@@ -39,6 +39,15 @@ enum class BlockShape : u8 {
 enum class Facing : u8 { North = 0 /* -Z */, East /* +X */, South /* +Z */, West /* -X */ };
 inline constexpr u32 kFacingCount = 4;
 
+// Liquids. Each fluid level is its own BlockId (see dc/world/fluid.hpp), so
+// chunk data, saves and replication carry fluid levels with no extra storage.
+// Fluid blocks are non-solid and drawn by the mesher's translucent pass.
+enum class Fluid : u8 { None = 0, Water, Lava };
+
+// Fluid levels: 1..7 flowing (higher = closer to its source), 8 = full
+// (a source, or fluid falling down a column).
+inline constexpr u8 kFluidFull = 8;
+
 struct BlockDesc {
     std::string name;        // unique, e.g. "stone", "hell_brimstone"
     bool solid = true;       // collides with players
@@ -58,6 +67,13 @@ struct BlockDesc {
     // hold and get back when breaking it). Empty = its own family.
     std::string family;
 
+    // Liquid this block holds. Plants that grow underwater (seaweed, coral
+    // fans) are waterlogged: fluid = Water, fluidLevel = kFluidFull, fluidSource,
+    // with their own shape; players swim in them and breaking one leaves water.
+    Fluid fluid = Fluid::None;
+    u8 fluidLevel = 0;        // 0 when fluid == None
+    bool fluidSource = false; // sources never drain; flowing levels do
+
     // Same texture on every face.
     static BlockDesc uniform(std::string name, std::string texture);
 };
@@ -75,6 +91,9 @@ struct BlockInfo {
     bool climbable = false;
     bool cutout = false;
     BlockId family = kAir; // own id unless this is an orientation variant
+    Fluid fluid = Fluid::None;
+    u8 fluidLevel = 0;
+    bool fluidSource = false;
 };
 
 class BlockRegistry {
@@ -89,6 +108,7 @@ public:
     bool isOpaque(BlockId id) const { return m_blocks[id].opaque; }
     bool isSolid(BlockId id) const { return m_blocks[id].solid; }
     BlockShape shape(BlockId id) const { return m_blocks[id].shape; }
+    Fluid fluid(BlockId id) const { return m_blocks[id].fluid; }
     TextureId texture(BlockId id, Face f) const { return m_blocks[id].faceTexture[static_cast<u8>(f)]; }
 
     std::optional<BlockId> find(std::string_view name) const;
