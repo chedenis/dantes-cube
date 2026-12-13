@@ -45,6 +45,11 @@ needs it. Stub bodies are marked `TODO(WSn)` with the owning workstream.
 * Chunks are cubic 32^3 (`dc::world::kChunkSize`); the world is unbounded in Y.
 * Local voxel index = `x + z*32 + y*1024`.
 * Face order: +X, -X, +Y, -Y, +Z, -Z (`dc::world::Face`).
+* Block shapes (`dc/world/shapes.hpp`): non-cube blocks (slabs, stairs, ladders,
+  fences, cross plants) are never opaque and are built from boxes on a 1/8 m
+  grid. Orientation is part of the block id: each facing / half is its own
+  BlockId in one family (`oak_stairs`, `oak_stairs_east`, `oak_stairs_top`, ...),
+  and `BlockInfo::family` names the block players hold and get back.
 * Namespaces: `dc::<module>`; files `snake_case.hpp`; types `PascalCase`;
   functions `camelCase`; members `m_name`.
 * No heap allocation per frame on hot paths (FrameArena), chunk data holds no

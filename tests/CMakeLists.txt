@@ -24,6 +24,7 @@ add_executable(dc_tests
     input_router_test.cpp
     camera_sandbox_test.cpp
     assets_test.cpp
+    vertex_test.cpp
     client_game_test.cpp
     items_test.cpp
     crafting_test.cpp
