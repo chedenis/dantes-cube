@@ -95,7 +95,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install dependencies
-        run: sudo apt-get update -q && sudo apt-get install -y -q ninja-build libglm-dev libgtest-dev libbenchmark-dev
+        run: sudo apt-get update -q && sudo apt-get install -y -q ninja-build libglm-dev libgtest-dev libbenchmark-dev libzstd-dev
       - name: Configure
         run: cmake --preset system-deps
       - name: Build
