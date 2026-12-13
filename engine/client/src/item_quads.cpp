@@ -1,5 +1,6 @@
 #include "item_quads.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 
