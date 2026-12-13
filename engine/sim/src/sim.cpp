@@ -54,6 +54,7 @@ struct Sim::Impl {
     std::unique_ptr<world::RegionStore> store; // null when SimConfig::saveDir is empty
     std::vector<net::PlayerCommand> sorted; // scratch
     std::vector<world::ChunkCoord> dirty;   // scratch
+    std::vector<net::PlayerId> inventoryDirty; // to replicate after this tick
     net::Tick tick = 0;
     net::PlayerId nextPlayer = 1;
     net::EntityId nextEntity = 1;
@@ -83,16 +84,73 @@ struct Sim::Impl {
         return registry.isSolid(world.getBlock(v));
     }
 
-    bool applyEdit(const PlayerInfo& p, const net::EditRequest& e, f32 maxReach, net::BlockEdit& out);
+    bool applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEdit& out);
+    bool applyInventory(PlayerInfo& p, const net::InventoryRequest& req);
+    bool stationNear(const PlayerInfo& p, world::BlockId station) const;
+    void markInventory(net::PlayerId id) {
+        if (std::find(inventoryDirty.begin(), inventoryDirty.end(), id) == inventoryDirty.end())
+            inventoryDirty.push_back(id);
+    }
+    const SimConfig* config = nullptr;
     void streamChunks(i32 radius);
     void unloadFarChunks(i32 radius);
 };
 
-bool Sim::Impl::applyEdit(const PlayerInfo& p, const net::EditRequest& e, f32 maxReach, net::BlockEdit& out) {
+static vec3 eyeOf(const PlayerInfo& p) {
     const world::PlayerShape shape;
     const f32 eyeHeight =
         p.move.crouching ? shape.eyeHeight - (shape.height - shape.crouchHeight) : shape.eyeHeight;
-    const vec3 eye = p.move.position + vec3(0.0f, eyeHeight, 0.0f);
+    return p.move.position + vec3(0.0f, eyeHeight, 0.0f);
+}
+
+bool Sim::Impl::stationNear(const PlayerInfo& p, world::BlockId station) const {
+    const items::Content& content = *config->content;
+    const vec3 eye = eyeOf(p);
+    const f32 reach = config->stationReach;
+    const ivec3 lo = world::voxelAt(eye - vec3(reach));
+    const ivec3 hi = world::voxelAt(eye + vec3(reach));
+    for (i32 y = lo.y; y <= hi.y; ++y)
+        for (i32 z = lo.z; z <= hi.z; ++z)
+            for (i32 x = lo.x; x <= hi.x; ++x) {
+                const ivec3 v(x, y, z);
+                if (!world.hasChunk(world::chunkOf(v)) || content.familyOf(world.getBlock(v)) != station)
+                    continue;
+                const vec3 closest = glm::clamp(eye, vec3(v), vec3(v) + vec3(1.0f));
+                if (glm::distance(eye, closest) <= reach)
+                    return true;
+            }
+    return false;
+}
+
+bool Sim::Impl::applyInventory(PlayerInfo& p, const net::InventoryRequest& req) {
+    if (!config->content)
+        return false;
+    const items::Content& content = *config->content;
+    switch (req.op) {
+    case net::InventoryOp::None:
+        return false;
+    case net::InventoryOp::MoveSlot:
+        return p.inventory.move(content.items, req.from, req.to);
+    case net::InventoryOp::Craft: {
+        if (req.recipe >= content.recipes.size())
+            return false;
+        const items::Recipe& recipe = content.recipes.get(req.recipe);
+        if (recipe.stationBlock != world::kInvalidBlock && !stationNear(p, recipe.stationBlock))
+            return false;
+        u32 made = 0;
+        const u32 times = std::clamp<u32>(req.times, 1, 64);
+        while (made < times && p.inventory.craft(content.items, recipe))
+            ++made;
+        return made > 0;
+    }
+    }
+    return false;
+}
+
+bool Sim::Impl::applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEdit& out) {
+    const f32 maxReach = config->maxReach;
+    const items::Content* content = config->content.get();
+    const vec3 eye = eyeOf(p);
     const vec3 vmin(e.target);
     const vec3 closest = glm::clamp(eye, vmin, vmin + vec3(1.0f));
     if (glm::distance(eye, closest) > maxReach)
@@ -106,11 +164,23 @@ bool Sim::Impl::applyEdit(const PlayerInfo& p, const net::EditRequest& e, f32 ma
             return false;
         world.setBlock(e.target, world::kAir);
         out = {e.target, world::kAir, p.id};
+        if (content) {
+            // The block goes straight into the breaker's inventory; with no room it is lost.
+            const items::ItemStack drop = content->dropFor(targetBlock);
+            if (!drop.empty() && p.inventory.add(content->items, drop) != drop.count)
+                markInventory(p.id);
+        }
     } else if (e.kind == net::EditKind::Place) {
         if (!isAxisNormal(e.normal) || targetBlock == world::kAir)
             return false;
         if (e.block == world::kAir || e.block >= registry.size())
             return false;
+        if (content) {
+            // Survival: the block must come from the selected hotbar slot.
+            const items::ItemStack& held = p.inventory.slot(p.selectedSlot);
+            if (held.empty() || content->items.info(held.item).block != content->familyOf(e.block))
+                return false;
+        }
         const ivec3 at = e.target + e.normal;
         if (!world.hasChunk(world::chunkOf(at)) || world.getBlock(at) != world::kAir)
             return false;
@@ -120,6 +190,10 @@ bool Sim::Impl::applyEdit(const PlayerInfo& p, const net::EditRequest& e, f32 ma
                     return false;
         world.setBlock(at, e.block);
         out = {at, e.block, p.id};
+        if (content) {
+            p.inventory.takeOne(p.selectedSlot);
+            markInventory(p.id);
+        }
     } else {
         return false;
     }
@@ -190,6 +264,7 @@ Sim::Sim(const world::BlockRegistry& registry, const SimConfig& config) : m_conf
         }
     }
     m_impl = std::make_unique<Impl>(registry, m_config);
+    m_impl->config = &m_config;
     m_impl->store = std::move(store);
     m_impl->tick = tick;
     if (m_impl->store)
@@ -204,7 +279,10 @@ net::PlayerId Sim::addPlayer(std::string_view name) {
     p.name = std::string(name);
     p.move.position = vec3(0.5f, static_cast<f32>(m_impl->generator.surfaceHeight(0, 0) + 1), 0.5f);
     m_impl->players.push_back(std::move(p));
-    return m_impl->players.back().id;
+    const net::PlayerId id = m_impl->players.back().id;
+    if (m_config.content)
+        m_impl->markInventory(id); // the owner gets its (empty) inventory with the first update
+    return id;
 }
 
 void Sim::removePlayer(net::PlayerId id) {
@@ -213,6 +291,26 @@ void Sim::removePlayer(net::PlayerId id) {
     std::erase_if(m_impl->players, [&](const PlayerInfo& p) { return p.id == id; });
     m_impl->yaw.erase(id);
     m_impl->near.erase(id);
+    std::erase(m_impl->inventoryDirty, id);
+}
+
+u32 Sim::give(net::PlayerId id, items::ItemStack stack) {
+    PlayerInfo* p = m_impl->findPlayer(id);
+    if (!p || !m_config.content)
+        return stack.count;
+    const u32 left = p->inventory.add(m_config.content->items, stack);
+    if (left != stack.count)
+        m_impl->markInventory(id);
+    return left;
+}
+
+net::InventorySnapshot snapshotOf(net::PlayerId player, const items::Inventory& inventory) {
+    net::InventorySnapshot s;
+    s.player = player;
+    s.slots.reserve(items::kInventorySlots);
+    for (const items::ItemStack& st : inventory.slots())
+        s.slots.push_back({st.item, st.count, st.instance});
+    return s;
 }
 
 const PlayerInfo* Sim::player(net::PlayerId id) const {
@@ -249,8 +347,11 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
         p->move = world::stepMovement(p->move, c.move, solid, dt);
         p->pitch = glm::clamp(c.pitch, -1.5707964f, 1.5707964f);
         s.yaw[p->id] = c.move.yaw;
+        p->selectedSlot = static_cast<u8>(std::min<u32>(c.selectedSlot, items::kHotbarSlots - 1));
+        if (c.inventory.op != net::InventoryOp::None && s.applyInventory(*p, c.inventory))
+            s.markInventory(p->id);
         net::BlockEdit edit;
-        if (c.edit.kind != net::EditKind::None && s.applyEdit(*p, c.edit, m_config.maxReach, edit))
+        if (c.edit.kind != net::EditKind::None && s.applyEdit(*p, c.edit, edit))
             r.edits.push_back(edit);
     }
 
@@ -277,6 +378,10 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
         if (std::find(commanded.begin(), commanded.end(), p.id) != commanded.end())
             r.acks.push_back({p.id, p.lastSequence, p.move});
     }
+    for (net::PlayerId id : s.inventoryDirty)
+        if (const PlayerInfo* p = s.findPlayer(id))
+            r.inventories.push_back(snapshotOf(id, p->inventory));
+    s.inventoryDirty.clear();
     r.despawned = std::move(s.pendingDespawn);
     s.pendingDespawn.clear();
     return r;

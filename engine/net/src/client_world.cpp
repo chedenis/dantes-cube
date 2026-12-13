@@ -27,6 +27,16 @@ void ClientWorld::apply(const ServerUpdate& u) {
         if (e.block < blockCount)
             m_world.setBlock(e.voxel, e.block);
 
+    // Inventories travel on the reliable channel, in order: the latest one wins.
+    for (const InventorySnapshot& inv : u.inventories) {
+        auto it = std::find_if(m_inventories.begin(), m_inventories.end(),
+                               [&](const InventorySnapshot& x) { return x.player == inv.player; });
+        if (it == m_inventories.end())
+            m_inventories.push_back(inv);
+        else
+            *it = inv;
+    }
+
     for (EntityId id : u.despawned)
         std::erase_if(m_entities, [&](const EntityState& x) { return x.id == id; });
 
@@ -57,6 +67,13 @@ std::optional<CommandAck> ClientWorld::latestAck(PlayerId player) const {
         if (a.player == player)
             return a;
     return std::nullopt;
+}
+
+const InventorySnapshot* ClientWorld::inventory(PlayerId player) const {
+    for (const InventorySnapshot& s : m_inventories)
+        if (s.player == player)
+            return &s;
+    return nullptr;
 }
 
 } // namespace dc::net
