@@ -99,6 +99,8 @@ std::unique_ptr<Device> Device::create(platform::Window* window, bool validation
     VkPhysicalDeviceVulkan13Features f13{};
     f13.dynamicRendering = VK_TRUE;
     f13.synchronization2 = VK_TRUE;
+    // Newer glslang emits discard as OpDemoteToHelperInvocation (SPIR-V 1.6); core and required in 1.3.
+    f13.shaderDemoteToHelperInvocation = VK_TRUE;
 
     vkb::PhysicalDeviceSelector sel(*vkbInst);
     sel.set_minimum_version(1, 3)

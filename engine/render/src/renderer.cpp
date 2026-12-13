@@ -43,4 +43,32 @@ std::unique_ptr<RendererInternal> createOffscreenRenderer(const OffscreenDesc& d
 #endif
 }
 
+void fillSeeThroughTexels(std::span<u8> rgba) {
+    // Chunks draw without alpha (opaque pass), so give see-through texels a
+    // dark shade of the texture's own colour instead of whatever RGB the PNG
+    // stored (usually black). Leaves then read as dense foliage.
+    u64 sum[3] = {0, 0, 0};
+    u64 count = 0;
+    for (usize i = 0; i + 3 < rgba.size(); i += 4) {
+        if (rgba[i + 3] >= 128) {
+            sum[0] += rgba[i];
+            sum[1] += rgba[i + 1];
+            sum[2] += rgba[i + 2];
+            ++count;
+        }
+    }
+    if (count == 0 || count * 4 == rgba.size())
+        return; // fully see-through or fully opaque: leave as is
+    u8 fill[3];
+    for (int c = 0; c < 3; ++c)
+        fill[c] = static_cast<u8>(sum[c] / count * 45 / 100);
+    for (usize i = 0; i + 3 < rgba.size(); i += 4) {
+        if (rgba[i + 3] < 128) {
+            rgba[i] = fill[0];
+            rgba[i + 1] = fill[1];
+            rgba[i + 2] = fill[2]; // alpha stays: the cutout path discards these texels
+        }
+    }
+}
+
 } // namespace dc::render

@@ -13,7 +13,8 @@ struct MeshOptions {
     bool ambientOcclusion = true; // per-vertex AO from the 3 neighbours of each corner
 };
 
-// Builds the opaque mesh for neighborhood.coord. Faces between two opaque
+// Builds the mesh for neighborhood.coord: opaque geometry in `vertices` and
+// fluid surfaces in `translucentVertices`. Faces between two opaque
 // blocks are culled; faces on the chunk border use the one-voxel border.
 MeshData meshChunk(const world::ChunkNeighborhood& neighborhood, const world::BlockRegistry& registry,
                    const MeshOptions& options = {});

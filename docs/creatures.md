@@ -1,0 +1,60 @@
+# Creatures, animals and NPCs
+
+Module `engine/creatures` (`dc::creatures`). The server owns every creature; clients
+only see `net::EntityState` rows and draw them.
+
+## Flow
+
+1. `Sim` builds a `CreatureSystem` from `SimConfig::creatures` and ticks it each
+   sim tick after chunk streaming, passing one `Observer` per player.
+2. `CreatureSystem::tick` (EnTT registry inside):
+   freeze far creatures / despawn beyond `despawnRadius` -> natural spawning
+   (`spawnAttemptsPerTick`, per-category caps per player) and settlement villagers
+   every 40 ticks -> neighbour grid -> staggered "think" (each archetype has
+   `thinkHz`) -> path requests within `pathNodeBudgetPerTick` -> movement,
+   hazards, attacks, animation state.
+3. `appendStates` writes `EntityState` rows (kind Creature / Npc / Monster,
+   archetype id, variant, anim, health). The Replicator filters by interest; an
+   entity missing from an update is a despawn.
+4. Client: `EntityView` interpolates snapshots (~100 ms behind), poses each
+   archetype's box model (`poseModel`) and hands `render::EntityBox`es to
+   `Renderer::setEntityBoxes`. The Vulkan renderer draws them as instanced,
+   rotated, depth-tested boxes with the same fog as terrain. Remote players use
+   `playerModel()`; dropped items are small spinning cubes.
+
+## AI
+
+Utility AI: each `Behaviour` (Idle, Wander, Graze, Flee, Hide, Roost, Visit,
+Socialize, GoHome, Hunt, Attack, Escape) scores the situation, multiplied by the
+archetype's weight, plus a little noise and inertia for the current goal. The
+winner picks a target; walkers get an A* path over the voxel grid (8 directions,
+step up 1, drop up to 3, swim if allowed, lava never; partial paths when the node
+cap is hit). Swimmers and fliers steer in 3D (seek + flocking for `schools`,
+containment probes keep them in their medium).
+
+Adding a hostile hell monster: add an `ArchetypeDesc` with `kind = Monster`,
+`temperament = Hostile`, Hunt/Attack weights, a `SpawnRule` with category
+`Monster` and the hell strata, and a model. Append it to the end of
+`roster.cpp`: archetype ids are wire ids and must never be reordered.
+
+## Spawning
+
+Rules per archetype: category, strata, ground / nearby blocks, y range, depth,
+sky or cover, group size, weight. Caps per player per category are in
+`CreatureConfig::capPerPlayer`. Villagers come from a `SettlementSource`
+(`SimConfig::settlements`, provided by the towns content) and stay near their POIs.
+Creatures are not saved; they respawn naturally.
+
+## Art direction
+
+Surface animals are bright with big eyes. Deeper creatures get darker palettes
+and glowing eyes or lures (anglerfish, cave newt, ember eel, ash imp).
+`tools/creature_gallery` renders every archetype offscreen:
+
+    build/system-deps/bin/creature_gallery --out /tmp/gallery --anim walk --frames 24
+
+## Damage
+
+`Sim::damagePlayer(player, amount, cause)` is the single entry point for player
+damage (creatures, drowning, lava, falls). At 0 health the player respawns at
+the spawn point with full health and `deaths` increments.

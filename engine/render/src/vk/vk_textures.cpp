@@ -21,6 +21,7 @@
 #endif
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_PNG
+#define STBI_ONLY_JPEG // glTF model textures (vk_models.cpp)
 #define STBI_NO_STDIO_OVERRIDE
 #include <stb_image.h>
 #if defined(__clang__)
@@ -113,6 +114,7 @@ bool VulkanRenderer::loadBlockTextures(std::span<const std::string> names, const
         const Decoded& d = decoded[i];
         if (d.width == w && d.height == h) {
             std::memcpy(dst, d.pixels.data(), d.pixels.size());
+            fillSeeThroughTexels(std::span(dst, d.pixels.size()));
         } else {
             if (d.width != 0)
                 DC_LOG_WARN("render: texture '{}' is {}x{}, expected {}x{}", names[i], d.width, d.height, w, h);

@@ -12,6 +12,8 @@
 #include "blocks.hpp"
 #include "item_content.hpp"
 #include "nature_features.hpp"
+#include "settlements.hpp"
+#include "town_ground.hpp"
 #include "dc/core/log.hpp"
 #include "dc/core/profile.hpp"
 #include "dc/core/time.hpp"
@@ -51,7 +53,12 @@ int main(int argc, char** argv) {
 
     world::BlockRegistry blocks;
     game::registerGameBlocks(blocks);
-    config.sim.featurePasses.push_back(game::makeNatureFeatures(blocks));
+    { // nature first (keeping off town ground), then towns; their villagers live there
+        auto towns = std::make_shared<game::TownPass>(blocks);
+        config.sim.featurePasses.push_back(game::makeNatureFeatures(blocks, game::townReservedGround(towns)));
+        config.sim.featurePasses.push_back(towns);
+        config.sim.settlements = game::makeTownSettlements(towns, blocks, config.sim.seed, config.sim.generator);
+    }
     if (!creative) {
         config.sim.content = game::loadGameContent(blocks);
         if (!config.sim.content) {

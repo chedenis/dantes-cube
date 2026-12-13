@@ -25,6 +25,7 @@ enum class Action : u8 {
     Inventory,
     Pause,
     ToggleDebugOverlay,
+    ToggleCamera, // first person <-> third person (F5 / right stick click)
     // Select hotbar slot 1..9 directly (number keys; no gamepad binding).
     Hotbar1,
     Hotbar2,

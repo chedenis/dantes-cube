@@ -22,6 +22,10 @@ struct View {
     mat4 projMatrix{1.0f};     // Vulkan clip space: depth 0..1, Y down handled by the renderer (reverse-Z allowed)
     Viewport viewport;
     f32 viewDistance = 512.0f; // metres; chunks beyond are culled
+    // Medium fog (camera under water or in lava): when fogDistance > 0 the view
+    // sky turns fogColor and everything fades to it, fully at fogDistance metres.
+    vec3 fogColor{0.0f};       // linear RGB
+    f32 fogDistance = 0.0f;
     bool drawCrosshair = true;
     // Optional highlighted voxel (crosshair target).
     bool hasHighlight = false;

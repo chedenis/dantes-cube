@@ -35,6 +35,7 @@ Bindings Bindings::defaults() {
     b.keys[hid::E] = Action::Inventory;
     b.keys[hid::Escape] = Action::Pause;
     b.keys[hid::F3] = Action::ToggleDebugOverlay;
+    b.keys[hid::F5] = Action::ToggleCamera;
     for (u16 i = 0; i < 9; ++i)
         b.keys[hid::Digit1 + i] = static_cast<Action>(static_cast<u8>(Action::Hotbar1) + i);
 
@@ -51,6 +52,7 @@ Bindings Bindings::defaults() {
     b.pad[idx(PadButton::LeftShoulder)] = Action::PrevItem;
     b.pad[idx(PadButton::Start)] = Action::Pause;
     b.pad[idx(PadButton::Back)] = Action::ToggleDebugOverlay;
+    b.pad[idx(PadButton::RightStick)] = Action::ToggleCamera;
     return b;
 }
 

@@ -23,6 +23,11 @@ struct MeshData {
     std::vector<PackedVertex> vertices;
     // Number of quads in each face group (sum * 4 == vertices.size()).
     std::array<u32, world::kFaceCount> faceQuadCounts{};
+    // Fluid surfaces (water, lava): quads in no particular face order, drawn
+    // after all opaque geometry with alpha blending, depth test without depth
+    // writes and no back-face culling (so the surface shows from below). Top
+    // faces sit at the fluid height via the PackedVertex y eighths.
+    std::vector<PackedVertex> translucentVertices;
     // Chunk revision this mesh was built from (ChunkData::revision of the centre chunk).
     u32 sourceRevision = 0;
 
@@ -32,7 +37,8 @@ struct MeshData {
             n += c;
         return n;
     }
-    bool empty() const { return vertices.empty(); }
+    u32 translucentQuadCount() const { return static_cast<u32>(translucentVertices.size() / 4); }
+    bool empty() const { return vertices.empty() && translucentVertices.empty(); }
     // First quad of a face group.
     u32 faceFirstQuad(world::Face f) const {
         u32 n = 0;
