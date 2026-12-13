@@ -53,6 +53,46 @@ pixel-identical to a frame with it off.
 - Front faces are counter-clockwise seen from outside (`dc/meshing/mesh.hpp`).
 - Up to 4 views per frame (`kMaxViews`); extra views are ignored.
 
+## Atmosphere and light
+
+The camera's height picks the look from a table of **depth bands**
+(`src/atmosphere.cpp`, `defaultDepthBands()`): surface, shallows, stone, deep,
+hell gate, hell, deep hell. It goes from a bright, warm, saturated surface to
+red-black murk in hell. Each band sets:
+
+- sky zenith and horizon colours and how much sky shows;
+- sun colour and disk, plus a *daylight* scale for voxel sky light;
+- ambient floor light and torch/lava light colour;
+- fog colour, start and density;
+- grade: tint, saturation, contrast, exposure and vignette.
+
+The camera blends the two bands around it with a smoothstep, per view, so
+split-screen players at different depths each get their own look.
+`RendererInternal::setDepthBands()` swaps the table; tests use
+`neutralAtmosphere()` for predictable shading.
+
+Per view, the first chunk pass draws a full-screen **sky** triangle, with no
+depth test and no depth write. Chunk fragments then shade as:
+
+```
+light = ambient + sunColour * daylight * curve(sky) * faceShade
+              + blockColour * curve(block) * torchFaceShade * (1 - 0.5 * daylightLuma)
+colour = grade(fog(albedo * AO * light))
+```
+
+`curve(l)` is about 0.82 per level below 15. The sky and block levels come from
+`PackedVertex` (`dc/world/light.hpp`, `docs/lighting.md`). Fog takes the sky's
+colour in the view direction, so surface haze matches the sky and underground
+haze is the band's murk. Fog always completes at the view distance, so culled
+chunks never pop.
+
+![Depth bands from the surface to hell](images/depth-bands.jpg)
+
+`dc_render_demo --scene depths [--site surface|shallows|stone|deep|hell|all]`
+builds one small site per band (`src/lit_scene.*`) from real voxels. Each site
+is lit by the light propagation and meshed by a simple per-face reference
+mesher that bakes AO and light. It writes one PNG per site.
+
 ## Internals for tools and tests
 
 `src/render_internal.hpp` (`RendererInternal`) adds what the frozen header does
@@ -78,5 +118,5 @@ synchronization validation) is on in the tests when the layers are installed.
 
 - Window path (swapchain, resize, present) is written but untested until the
   SDL3 window from WS4 lands; the offscreen path is what the tests cover.
-- Transparent/cutout blocks, lighting beyond per-face shade + vertex AO, a sky.
+- Transparent/cutout blocks; a day/night cycle (the sun is fixed mid-afternoon).
 - GPU-driven LOD for distant chunks; per-view HiZ is rebuilt every frame.

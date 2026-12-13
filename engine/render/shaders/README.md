@@ -7,6 +7,7 @@ embedded in `dc_render` as C++ arrays (`cmake/DcEmbedSpirv.cmake`).
 | --- | --- | --- |
 | `common.glsl` | include | `ViewData`, `ChunkGpu` and counter layouts (mirror `view_math.hpp`, `vk_renderer.hpp`) |
 | `chunk.vert/.frag` | graphics | Vertex pulling from the mesh arena, texture array, face shade, AO, fog |
+| `chunk_fluid.frag` | graphics | Water and lava surfaces: alpha blended, no depth writes, medium fog |
 | `cull.comp` | compute | Per-chunk frustum, distance, face-group and two-phase HiZ occlusion culling |
 | `hiz_reduce.comp` | compute | One level of a view's conservative depth pyramid |
 | `lines.vert/.frag` | graphics | Debug lines, highlight box, crosshair |

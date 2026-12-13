@@ -14,7 +14,7 @@ add_custom_command(
     OUTPUT ${DC_BLOCK_TEXTURE_DIR}/block_textures.dcta ${DC_BLOCK_TEXTURE_DIR}/block_textures.json
     COMMAND Python3::Interpreter -B ${texgen_dir}/pack_block_textures.py
             --src ${DC_BLOCK_TEXTURE_SRC} --out ${DC_BLOCK_TEXTURE_DIR}
-    DEPENDS ${DC_BLOCK_TEXTURE_SRC}/textures.json ${block_texture_pngs}
+    DEPENDS ${DC_BLOCK_TEXTURE_SRC}/textures.json ${DC_BLOCK_TEXTURE_SRC}/palette.json ${block_texture_pngs}
             ${texgen_dir}/pack_block_textures.py ${texgen_dir}/pngio.py
     COMMENT "Packing block textures"
     VERBATIM)
@@ -34,3 +34,23 @@ add_custom_command(
     VERBATIM)
 add_custom_target(game_data ALL DEPENDS ${DC_GAME_DATA_DIR}/content.dcc)
 set_target_properties(game_data PROPERTIES FOLDER "assets")
+
+# Models (glTF/GLB): copied next to the executables (bin/assets/models), where
+# the client loads ClientConfig::avatarModel from.
+set(DC_MODEL_DIR ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/models
+    CACHE INTERNAL "glTF models next to the executables")
+file(GLOB model_files CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/models/*.glb)
+set(model_outputs)
+foreach(model IN LISTS model_files)
+    get_filename_component(model_name ${model} NAME)
+    add_custom_command(
+        OUTPUT ${DC_MODEL_DIR}/${model_name}
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${DC_MODEL_DIR}
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${model} ${DC_MODEL_DIR}/${model_name}
+        DEPENDS ${model}
+        COMMENT "Copying model ${model_name}"
+        VERBATIM)
+    list(APPEND model_outputs ${DC_MODEL_DIR}/${model_name})
+endforeach()
+add_custom_target(models ALL DEPENDS ${model_outputs})
+set_target_properties(models PROPERTIES FOLDER "assets")

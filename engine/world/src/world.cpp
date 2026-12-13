@@ -6,6 +6,8 @@
 
 #include "dc/world/world.hpp"
 
+#include "dc/world/fluid.hpp"
+
 #include <algorithm>
 #include <array>
 #include <unordered_map>
@@ -91,7 +93,12 @@ bool World::setBlock(ivec3 voxel, BlockId id) {
 
 std::optional<RayHit> World::raycast(const Ray& ray, f32 maxDistance) const {
     return raycastVoxels(
-        ray, maxDistance, [&](ivec3 v) { return getBlock(v) != kAir; }, [&](ivec3 v) { return getBlock(v); });
+        ray, maxDistance,
+        [&](ivec3 v) {
+            const BlockId b = getBlock(v);
+            return b != kAir && !isPureFluid(m_registry->info(b)); // rays pass through water and lava
+        },
+        [&](ivec3 v) { return getBlock(v); });
 }
 
 bool World::hasChunk(ChunkCoord c) const { return m_impl->find(c) != nullptr; }

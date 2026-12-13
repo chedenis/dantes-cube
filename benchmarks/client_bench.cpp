@@ -18,6 +18,9 @@ public:
     bool loadBlockTextures(std::span<const std::string>, const std::filesystem::path&) override { return true; }
     void upload(world::ChunkCoord, const meshing::MeshData&) override {}
     void remove(world::ChunkCoord) override {}
+    void setEntityBoxes(std::span<const render::EntityBox>) override {}
+    render::ModelId addModel(const render::ModelMesh&) override { return 1; }
+    void setModelInstances(std::span<const render::ModelInstance>) override {}
     void render(std::span<const render::View>) override {}
     void resize(u32, u32) override {}
     render::RenderStats stats() const override { return {}; }
@@ -31,6 +34,7 @@ static void BM_ClientFrameSteady(benchmark::State& state) {
     net::LoopbackNetwork network;
     sim::ServerConfig sc;
     sc.sim.viewRadiusChunks = 3;
+    sc.sim.spawnCreatures = false; // creatures have their own benchmarks (creatures_bench.cpp)
     sim::Server server(registry, sc, network.createServer());
     DiscardRenderer renderer;
     JobSystem jobs;

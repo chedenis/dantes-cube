@@ -1,5 +1,9 @@
 #include "internal.hpp"
 
+#include "dc/world/fluid.hpp"
+
+#include <string>
+
 namespace dc::worldgen {
 
 using world::BlockDesc;
@@ -25,17 +29,49 @@ WorldgenBlocks registerWorldgenBlocks(world::BlockRegistry& r) {
     b.coalOre = add(rock("coal_ore", 1.5f));
     b.ironOre = add(rock("iron_ore", 2.0f));
     b.goldOre = add(rock("gold_ore", 2.5f));
-    b.garnetOre = add(rock("garnet_ore", 3.0f, 3));
+    b.garnetOre = add(rock("garnet_ore", 3.0f));
     b.obsidian = add(rock("obsidian", 8.0f));
     b.ash = add(rock("ash", 0.6f));
-    b.brimstone = add(rock("brimstone", 2.5f, 4));
+    b.brimstone = add(rock("brimstone", 2.5f));
     b.bone = add(rock("bone", 1.5f));
 
     BlockDesc lava = rock("lava", -1.0f, 15);
     lava.solid = false;
+    lava.opaque = false; // fluid surface: meshed by the translucent pass at its own height
+    lava.fluid = world::Fluid::Lava;
+    lava.fluidLevel = world::kFluidFull;
+    lava.fluidSource = true;
     b.lava = add(lava);
 
-    b.hellfireOre = add(rock("hellfire_ore", 4.0f, 9));
+    b.hellfireOre = add(rock("hellfire_ore", 4.0f));
+
+    // Oceans: every water and lava level, then the reef blocks.
+    const world::FluidBlocks fluids = world::registerFluidBlocks(r);
+    b.water = fluids.water.source;
+    auto plant = [&](const char* name) {
+        BlockDesc d = BlockDesc::uniform(name, name);
+        d.solid = false;
+        d.opaque = false;
+        d.hardness = 0.0f;
+        d.shape = world::BlockShape::Cross;
+        d.cutout = true;
+        d.fluid = world::Fluid::Water; // waterlogged
+        d.fluidLevel = world::kFluidFull;
+        d.fluidSource = true;
+        return add(d);
+    };
+    b.seaweed = plant("seaweed");
+    static constexpr const char* kCoral[4] = {"red", "yellow", "blue", "pink"};
+    for (usize i = 0; i < 4; ++i) {
+        const std::string block = std::string("coral_block_") + kCoral[i];
+        b.coralBlock[i] = add(rock(block.c_str(), 1.0f));
+    }
+    for (usize i = 0; i < 4; ++i) {
+        const std::string fan = std::string("coral_fan_") + kCoral[i];
+        b.coralFan[i] = plant(fan.c_str());
+    }
+    b.gravel = r.find("gravel").value_or(world::kInvalidBlock);
+    b.clay = r.find("clay").value_or(world::kInvalidBlock);
     return b;
 }
 
@@ -60,6 +96,14 @@ Palette makePalette(const world::CoreBlocks& core, const WorldgenBlocks& x) {
     p.bone = pick(x.bone, p.hellrock);
     p.lava = pick(x.lava, world::kAir);
     p.hellfireOre = pick(x.hellfireOre, p.hellrock);
+    p.water = pick(x.water, world::kAir);
+    p.seaweed = pick(x.seaweed, p.water);
+    p.gravel = pick(x.gravel, p.sand);
+    p.clay = pick(x.clay, p.sand);
+    for (usize i = 0; i < 4; ++i) {
+        p.coralBlock[i] = pick(x.coralBlock[i], p.sand);
+        p.coralFan[i] = pick(x.coralFan[i], p.water);
+    }
     return p;
 }
 
