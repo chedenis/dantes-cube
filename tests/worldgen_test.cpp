@@ -27,6 +27,19 @@ u64 fnv1a(const std::vector<std::byte>& bytes, u64 h = 0xcbf29ce484222325ull) {
     return h;
 }
 
+// Block ids in localIndex order, little-endian: independent of the chunk storage/encoding format.
+std::vector<std::byte> denseBytes(const world::ChunkData& c) {
+    std::vector<world::BlockId> ids(world::kChunkVolume);
+    c.copyTo(ids);
+    std::vector<std::byte> out;
+    out.reserve(ids.size() * 2);
+    for (world::BlockId id : ids) {
+        out.push_back(static_cast<std::byte>(id & 0xFF));
+        out.push_back(static_cast<std::byte>(id >> 8));
+    }
+    return out;
+}
+
 // Counts of each block id in a chunk.
 std::vector<u32> histogram(const world::ChunkData& c, usize ids) {
     std::vector<u32> n(ids, 0);
@@ -64,8 +77,8 @@ TEST(Generator, MatchesGoldenHash) {
     for (world::ChunkCoord c : {world::ChunkCoord(0, 0, 0), world::ChunkCoord(0, -1, 0), world::ChunkCoord(-5, -1, 9),
                                 world::ChunkCoord(2, -3, -2), world::ChunkCoord(1, -8, 1), world::ChunkCoord(-3, -17, 4),
                                 world::ChunkCoord(7, -30, -7), world::ChunkCoord(-1000, -200, 1000)})
-        h = fnv1a(world::encodeChunk(g.generate(c)), h);
-    EXPECT_EQ(h, 0xe5b7e605d621d541ull) << std::hex << "actual 0x" << h;
+        h = fnv1a(denseBytes(g.generate(c)), h);
+    EXPECT_EQ(h, 0x02e213c521f314edull) << std::hex << "actual 0x" << h;
 }
 
 TEST(Generator, SkyIsAirAndUndergroundIsMostlySolid) {
