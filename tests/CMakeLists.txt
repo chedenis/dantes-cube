@@ -11,6 +11,8 @@ add_executable(dc_tests
     meshing_test.cpp
     worldgen_test.cpp
     net_test.cpp
+    physics_test.cpp
+    multiplayer_test.cpp
     sim_test.cpp
     render_test.cpp
     client_test.cpp
@@ -26,6 +28,9 @@ target_link_libraries(dc_tests PRIVATE
     GTest::gtest)
 # White-box tests of dc::platform's backend-agnostic input router (private header).
 target_include_directories(dc_tests PRIVATE ${PROJECT_SOURCE_DIR}/engine/platform/src)
+if(DC_WITH_GNS)
+    target_compile_definitions(dc_tests PRIVATE DC_WITH_GNS=1) # GNS tests must pass instead of skipping
+endif()
 gtest_discover_tests(dc_tests DISCOVERY_TIMEOUT 60)
 
 # Every public header must compile on its own (include what you use).

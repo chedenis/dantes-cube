@@ -32,7 +32,9 @@
     },
     "net": {
       "description": "WS8: GameNetworkingSockets transport",
-      "dependencies": [ "gamenetworkingsockets" ]
+      "dependencies": [
+        { "name": "gamenetworkingsockets", "default-features": false }
+      ]
     },
     "sim": {
       "description": "WS8: entity storage for the authoritative sim",
