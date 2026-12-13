@@ -24,7 +24,7 @@ struct ModelInstance {
     float walkPhase;
     float stepHeight;
     float emissive;
-    uint reserved;
+    uint recolor;     // skin rgb565 | hair rgb565 << 16 (sRGB); 0 halves = keep
 };
 
 layout(std140, set = 0, binding = 0) uniform Views { ViewData views[kMaxViews]; };
@@ -38,6 +38,7 @@ layout(location = 1) out vec3 outNormal;
 layout(location = 2) out vec3 outRel;       // camera-relative position
 layout(location = 3) out vec4 outTint;     // rgb linear tint, a = hurt
 layout(location = 4) out float outEmissive;
+layout(location = 5) flat out uint outRecolor;
 
 vec3 rotate(vec4 q, vec3 v) { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
 
@@ -71,4 +72,5 @@ void main() {
     outRel = rel;
     outTint = vec4(pow(unpackUnorm4x8(inst.tint).rgb, vec3(2.2)), clamp(inst.hurt, 0.0, 1.0));
     outEmissive = inst.emissive;
+    outRecolor = inst.recolor;
 }
