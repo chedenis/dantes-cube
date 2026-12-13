@@ -799,8 +799,9 @@ TEST(CreatureSystem, WalkersDoNotHopOnFlatGround) {
 }
 
 TEST(CreatureSim, WalkersClimbRealTerrainWithoutBouncing) {
-    // Generated hills have one-block steps everywhere. A walker should hop each
-    // ledge once; jumping too low (or too early) made them bounce in place.
+    // Generated hills have one-block steps everywhere. A walker should clear
+    // each ledge with one jump; a jump that lands no higher than it started is
+    // a bounce off the ledge (too low a jump, or no forward push in the air).
     world::BlockRegistry reg;
     game::registerGameBlocks(reg);
     sim::SimConfig cfg;
@@ -810,9 +811,15 @@ TEST(CreatureSim, WalkersClimbRealTerrainWithoutBouncing) {
     s.addPlayer("a");
     for (int i = 0; i < 600; ++i)
         s.tick({});
-    std::map<net::EntityId, net::EntityState> last;
-    f32 rising = 0.0f, metres = 0.0f;
-    for (int i = 0; i < 600; ++i) {
+    struct Track {
+        f32 y = 0.0f;
+        bool inJump = false;
+        bool falling = false;
+        f32 startY = 0.0f;
+    };
+    std::map<net::EntityId, Track> tracks;
+    u32 jumps = 0, bounces = 0;
+    for (int i = 0; i < 900; ++i) {
         const sim::TickResult r = s.tick({});
         for (const net::EntityState& e : r.entities) {
             if (e.kind == net::EntityKind::Player)
@@ -820,16 +827,32 @@ TEST(CreatureSim, WalkersClimbRealTerrainWithoutBouncing) {
             const ArchetypeDesc& a = s.creatureSystem().catalog().get(e.archetype);
             if (a.locomotion != Locomotion::Walker)
                 continue;
-            if (auto it = last.find(e.id); it != last.end()) {
-                rising += e.position.y > it->second.position.y + 0.05f ? 1.0f : 0.0f;
-                metres += glm::length(vec2(e.position.x - it->second.position.x, e.position.z - it->second.position.z));
+            auto [it, fresh] = tracks.try_emplace(e.id, Track{e.position.y});
+            Track& t = it->second;
+            const f32 dy = e.position.y - t.y;
+            if (!fresh) {
+                // A jump: rising, then falling, and it ends when the fall stops
+                // (landed, or already rising into the next jump).
+                if (t.inJump && t.falling && dy > -0.005f) {
+                    t.inJump = false;
+                    ++jumps;
+                    // Landing near the start height: bounced off something. (Landing
+                    // lower is a hop down a drop, not a failed climb.)
+                    bounces += std::abs(t.y - t.startY) < 0.5f ? 1u : 0u;
+                }
+                if (t.inJump && dy < -0.005f)
+                    t.falling = true;
+                if (!t.inJump && dy > 0.05f) {
+                    t.inJump = true;
+                    t.falling = false;
+                    t.startY = t.y;
+                }
             }
-            last[e.id] = e;
+            t.y = e.position.y;
         }
     }
-    ASSERT_GT(metres, 50.0f) << "walkers barely moved";
-    // ~9 rising ticks per step; bouncing walkers measured over 5 per metre.
-    EXPECT_LT(rising / metres, 2.0f);
+    ASSERT_GT(jumps, 5u) << "walkers never climbed anything";
+    EXPECT_LT(static_cast<f32>(bounces), 0.1f * static_cast<f32>(jumps)) << bounces << " of " << jumps << " jumps bounced";
 }
 
 TEST(CreatureSim, VillagersLiveInTheHomeTown) {
