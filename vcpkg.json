@@ -4,7 +4,8 @@
   "version": "0.1.0",
   "builtin-baseline": "d07e37a8b507a250a09696253b41e1a82df0240e",
   "dependencies": [
-    "glm"
+    "glm",
+    "zstd"
   ],
   "features": {
     "tests": {
@@ -28,8 +29,8 @@
       "dependencies": [ "entt" ]
     },
     "runtime": {
-      "description": "WS6: job system and chunk compression",
-      "dependencies": [ "enkits", "zstd" ]
+      "description": "WS6: job system",
+      "dependencies": [ "enkits" ]
     },
     "profiling": {
       "description": "WS6: Tracy profiler",
