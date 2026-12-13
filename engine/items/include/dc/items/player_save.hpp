@@ -1,0 +1,38 @@
+#pragma once
+// Saved player state (inventory, position, hotbar slot) as text, keyed by
+// player name. Items are stored by name, so a save survives content changes
+// that renumber items; unknown items are dropped with a warning.
+//
+//     dcplayers 1
+//     player Dante
+//     pos 12.5 31 -4.5
+//     hotbar 2
+//     slot 0 oak_planks 12
+//     slot 3 iron_sword 1 7      # unique items keep their instance id
+//     end
+
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "dc/core/types.hpp"
+#include "dc/items/inventory.hpp"
+
+namespace dc::items {
+
+struct SavedPlayer {
+    std::string name;
+    bool hasPosition = false;
+    vec3 position{0.0f};
+    u8 selectedSlot = 0;
+    Inventory inventory;
+};
+
+std::string encodeSavedPlayers(std::span<const SavedPlayer> players, const ItemRegistry& items);
+
+// Malformed lines and unknown items are skipped and reported in `warnings`.
+std::vector<SavedPlayer> decodeSavedPlayers(std::string_view text, const ItemRegistry& items,
+                                            std::vector<std::string>* warnings = nullptr);
+
+} // namespace dc::items

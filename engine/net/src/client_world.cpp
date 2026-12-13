@@ -1,4 +1,11 @@
-// WS0 reference implementation of applying a ServerUpdate. WS8 owns this file.
+// Applies ServerUpdates to a client's world copy (WS8).
+//
+// The server sends two kinds of update each tick (see sim/src/server.cpp):
+//   * reliable, ordered: chunks, unloads, block edits, despawns;
+//   * unreliable, latest-wins: entity states and command acks.
+// Unreliable updates can arrive late or out of order, so entity and ack data
+// older than the newest tick already seen is ignored; otherwise a stale packet
+// could resurrect a despawned entity or rewind prediction.
 
 #include "dc/net/client_world.hpp"
 
@@ -15,26 +22,42 @@ void ClientWorld::apply(const ServerUpdate& u) {
             m_world.insertChunk(s.coord, std::move(*data));
     for (const world::ChunkCoord& c : u.unloadChunks)
         m_world.removeChunk(c);
+    const auto blockCount = static_cast<world::BlockId>(m_world.registry().size());
     for (const BlockEdit& e : u.edits)
-        m_world.setBlock(e.voxel, e.block);
+        if (e.block < blockCount)
+            m_world.setBlock(e.voxel, e.block);
 
-    for (const EntityState& e : u.entities) {
-        auto it = std::find_if(m_entities.begin(), m_entities.end(), [&](const EntityState& x) { return x.id == e.id; });
-        if (it == m_entities.end())
-            m_entities.push_back(e);
+    // Inventories travel on the reliable channel, in order: the latest one wins.
+    for (const InventorySnapshot& inv : u.inventories) {
+        auto it = std::find_if(m_inventories.begin(), m_inventories.end(),
+                               [&](const InventorySnapshot& x) { return x.player == inv.player; });
+        if (it == m_inventories.end())
+            m_inventories.push_back(inv);
         else
-            *it = e;
+            *it = inv;
     }
-    std::erase_if(m_entities, [&](const EntityState& x) {
-        return std::find(u.despawned.begin(), u.despawned.end(), x.id) != u.despawned.end();
-    });
 
-    for (const CommandAck& a : u.acks) {
-        auto it = std::find_if(m_acks.begin(), m_acks.end(), [&](const CommandAck& x) { return x.player == a.player; });
-        if (it == m_acks.end())
-            m_acks.push_back(a);
-        else
-            *it = a;
+    for (EntityId id : u.despawned)
+        std::erase_if(m_entities, [&](const EntityState& x) { return x.id == id; });
+
+    const bool stale = u.tick < m_lastTick;
+    if (!stale) {
+        for (const EntityState& e : u.entities) {
+            auto it = std::find_if(m_entities.begin(), m_entities.end(),
+                                   [&](const EntityState& x) { return x.id == e.id; });
+            if (it == m_entities.end())
+                m_entities.push_back(e);
+            else
+                *it = e;
+        }
+        for (const CommandAck& a : u.acks) {
+            auto it = std::find_if(m_acks.begin(), m_acks.end(),
+                                   [&](const CommandAck& x) { return x.player == a.player; });
+            if (it == m_acks.end())
+                m_acks.push_back(a);
+            else if (a.lastSequence >= it->lastSequence)
+                *it = a;
+        }
     }
     m_lastTick = std::max(m_lastTick, u.tick);
 }
@@ -44,6 +67,13 @@ std::optional<CommandAck> ClientWorld::latestAck(PlayerId player) const {
         if (a.player == player)
             return a;
     return std::nullopt;
+}
+
+const InventorySnapshot* ClientWorld::inventory(PlayerId player) const {
+    for (const InventorySnapshot& s : m_inventories)
+        if (s.player == player)
+            return &s;
+    return nullptr;
 }
 
 } // namespace dc::net
