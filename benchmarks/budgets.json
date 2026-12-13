@@ -8,6 +8,7 @@
     "BM_ChunkSetGet": { "budget_ns": 50 },
     "BM_FrameArenaAllocate": { "budget_ns": 20000 },
     "BM_JobSubmitWait/real_time": { "budget_ns": 200000, "max_regression": 0.5 },
-    "BM_JobParallelFor32k/real_time": { "budget_ns": 500000, "max_regression": 0.5 }
+    "BM_JobParallelFor32k/real_time": { "budget_ns": 500000, "max_regression": 0.5 },
+    "BM_ThreadFrameArenasParallelFor/real_time": { "budget_ns": 500000, "max_regression": 0.5 }
   }
 }
