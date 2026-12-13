@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "builtin-baseline": "d07e37a8b507a250a09696253b41e1a82df0240e",
   "dependencies": [
+    "entt",
     "glm",
     "zstd"
   ],
@@ -38,10 +39,6 @@
       "dependencies": [
         { "name": "gamenetworkingsockets", "default-features": false }
       ]
-    },
-    "sim": {
-      "description": "WS8: entity storage for the authoritative sim",
-      "dependencies": [ "entt" ]
     },
     "runtime": {
       "description": "WS6: job system",

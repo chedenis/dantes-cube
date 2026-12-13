@@ -67,6 +67,8 @@ ServerUpdate Replicator::buildUpdate(ConnectionId client, const ReplicationInput
     wanted.clear();
     wanted.insert(in.wantedChunks.begin(), in.wantedChunks.end());
 
+    u.inventories.assign(in.inventories.begin(), in.inventories.end());
+
     // Edits first, against the chunks held before this update.
     for (const BlockEdit& e : in.edits)
         if (cs.held.contains(world::chunkOf(e.voxel)))

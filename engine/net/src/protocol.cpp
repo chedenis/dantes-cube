@@ -238,8 +238,13 @@ void write(Writer& w, const PlayerCommand& c) {
     w.ivec3v(c.edit.normal);
     w.u16v(c.edit.block);
     w.u8v(c.selectedSlot);
+    w.u8v(static_cast<u8>(c.inventory.op));
+    w.u16v(c.inventory.recipe);
+    w.u8v(c.inventory.times);
+    w.u8v(c.inventory.from);
+    w.u8v(c.inventory.to);
 }
-constexpr usize kPlayerCommandBytes = 4 + 4 + (8 + 4 + 1) + 4 + 1 + 12 + 12 + 2 + 1;
+constexpr usize kPlayerCommandBytes = 4 + 4 + (8 + 4 + 1) + 4 + 1 + 12 + 12 + 2 + 1 + (1 + 2 + 1 + 1 + 1);
 void read(Reader& r, PlayerCommand& c) {
     c.player = r.u32v();
     c.sequence = r.u32v();
@@ -250,6 +255,11 @@ void read(Reader& r, PlayerCommand& c) {
     c.edit.normal = r.ivec3v();
     c.edit.block = r.u16v();
     c.selectedSlot = r.u8v();
+    c.inventory.op = r.enumv<InventoryOp>(static_cast<u8>(InventoryOp::Drop));
+    c.inventory.recipe = r.u16v();
+    c.inventory.times = r.u8v();
+    c.inventory.from = r.u8v();
+    c.inventory.to = r.u8v();
 }
 
 void write(Writer& w, const EntityState& e) {
@@ -261,11 +271,19 @@ void write(Writer& w, const EntityState& e) {
     w.f32v(e.yaw);
     w.f32v(e.pitch);
     w.u8v(static_cast<u8>((e.onGround ? 1u : 0u) | (e.crouching ? 2u : 0u)));
+    w.u16v(e.archetype);
+    w.u8v(e.variant);
+    w.u8v(e.anim);
+    w.u16v(e.health);
+    w.u16v(e.maxHealth);
+    w.u8v(e.breath);
+    w.u16v(e.item);
+    w.u16v(e.count);
 }
-constexpr usize kEntityStateBytes = 4 + 1 + 4 + 12 + 12 + 4 + 4 + 1;
+constexpr usize kEntityStateBytes = 4 + 1 + 4 + 12 + 12 + 4 + 4 + 1 + 2 + 1 + 1 + 2 + 2 + 1 + 2 + 2;
 void read(Reader& r, EntityState& e) {
     e.id = r.u32v();
-    e.kind = r.enumv<EntityKind>(static_cast<u8>(EntityKind::Monster));
+    e.kind = r.enumv<EntityKind>(static_cast<u8>(EntityKind::Npc));
     e.owner = r.u32v();
     e.position = r.vec3v();
     e.velocity = r.vec3v();
@@ -276,6 +294,14 @@ void read(Reader& r, EntityState& e) {
         r.fail();
     e.onGround = (flags & 1u) != 0;
     e.crouching = (flags & 2u) != 0;
+    e.archetype = r.u16v();
+    e.variant = r.u8v();
+    e.anim = r.u8v();
+    e.health = r.u16v();
+    e.maxHealth = r.u16v();
+    e.breath = r.u8v();
+    e.item = r.u16v();
+    e.count = r.u16v();
 }
 
 void write(Writer& w, const BlockEdit& e) {
@@ -300,6 +326,26 @@ void read(Reader& r, CommandAck& a) {
     a.player = r.u32v();
     a.lastSequence = r.u32v();
     read(r, a.state);
+}
+
+void write(Writer& w, const InventorySnapshot& s) {
+    w.u32v(s.player);
+    w.count(s.slots.size());
+    for (const SlotState& slot : s.slots) {
+        w.u16v(slot.item);
+        w.u16v(slot.count);
+        w.u32v(slot.instance);
+    }
+}
+constexpr usize kInventorySnapshotBytes = 4 + 4;
+void read(Reader& r, InventorySnapshot& s) {
+    s.player = r.u32v();
+    s.slots.resize(r.count(8));
+    for (SlotState& slot : s.slots) {
+        slot.item = r.u16v();
+        slot.count = r.u16v();
+        slot.instance = r.u32v();
+    }
 }
 
 template <class T> void writeVec(Writer& w, const std::vector<T>& v) {
@@ -339,6 +385,7 @@ void writeBody(Writer& w, const ServerWelcome& m) {
     w.u32v(m.tick);
     w.u32v(m.tickRateHz);
     w.u64v(m.worldSeed);
+    w.u64v(m.contentHash);
     w.count(m.players.size());
     for (PlayerId p : m.players)
         w.u32v(p);
@@ -348,6 +395,7 @@ bool readBody(Reader& r, ServerWelcome& m) {
     m.tick = r.u32v();
     m.tickRateHz = r.u32v();
     m.worldSeed = r.u64v();
+    m.contentHash = r.u64v();
     const u32 n = r.count(4);
     m.players.resize(n);
     for (PlayerId& p : m.players)
@@ -379,6 +427,7 @@ void writeBody(Writer& w, const ServerUpdate& m) {
     w.count(m.unloadChunks.size());
     for (const world::ChunkCoord& c : m.unloadChunks)
         w.ivec3v(c.v);
+    writeVec(w, m.inventories);
 }
 bool readBody(Reader& r, ServerUpdate& m) {
     m.tick = r.u32v();
@@ -398,6 +447,7 @@ bool readBody(Reader& r, ServerUpdate& m) {
     m.unloadChunks.resize(r.count(12));
     for (world::ChunkCoord& c : m.unloadChunks)
         c.v = r.ivec3v();
+    readVec(r, m.inventories, kInventorySnapshotBytes);
     return r.ok();
 }
 

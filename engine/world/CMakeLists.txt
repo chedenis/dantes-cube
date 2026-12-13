@@ -8,6 +8,7 @@ dc_add_module(world
         src/fluid.cpp
         src/swim.cpp
         src/region.cpp
+        src/light.cpp
     DEPS
         core
     PRIVATE_LIBS

@@ -23,7 +23,7 @@ struct View {
     Viewport viewport;
     f32 viewDistance = 512.0f; // metres; chunks beyond are culled
     // Medium fog (camera under water or in lava): when fogDistance > 0 the view
-    // is cleared to fogColor and everything fades to it, fully at fogDistance metres.
+    // sky turns fogColor and everything fades to it, fully at fogDistance metres.
     vec3 fogColor{0.0f};       // linear RGB
     f32 fogDistance = 0.0f;
     bool drawCrosshair = true;

@@ -4,12 +4,15 @@ dc_add_module(client
     SOURCES
         src/camera.cpp
         src/client.cpp
+        src/entity_view.cpp
         src/mesh_scheduler.cpp
     DEPS
         core
         platform
         world
+        items
         meshing
         net
+        creatures
         render
         tools)

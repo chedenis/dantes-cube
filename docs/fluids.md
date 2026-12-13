@@ -55,9 +55,8 @@ fixed order; the rest wait. Results go out as ordinary `BlockEdit`s
 - Breath (`PlayerInfo::breath`, `kMaxBreathTicks` = 10 s) drains while the
   eyes are under water and refills in one second. At zero you take 1 damage
   a second; lava does 2 damage every half second.
-- Damage is a stub (enough damage respawns at spawn) until the creatures
-  work lands `Sim::damagePlayer` and health; it then calls that with
-  `DamageCause::Drown / Lava`.
+- Damage goes through `Sim::damagePlayer` (`DamageCause::Drown / Lava`);
+  dying refills breath. `EntityState::breath` = breath * 255 / kMaxBreathTicks.
 
 ## Rendering
 - `MeshData::translucentVertices`: fluid surfaces with corner heights in
@@ -66,7 +65,16 @@ fixed order; the rest wait. Results go out as ordinary `BlockEdit`s
 - The renderer draws them after opaque chunks, sorted back to front, blended,
   without depth writes (`chunk_fluid.frag`).
 - `View::fogColor / fogDistance`: the client sets underwater fog (deep blue,
-  24 m) and lava fog (orange, 2 m) when the camera is inside a fluid.
+  24 m) and lava fog (orange, 2 m) when the camera is inside a fluid. Shaders
+  apply it after the depth-band fog (`applyMedium`, `GpuView::medium`), and the
+  sky pass turns into the fog colour.
+- Fluid quads carry no baked light yet (same as cube quads until the mesher's
+  light bake lands): they use full sky light.
+
+## Content
+- Seaweed and coral are `[natural]` in content.dcc; every fluid level is
+  `[unobtainable]` (no buckets yet). Fish (creatures module) spawn in any
+  `water*` / seaweed / coral fan voxel, reef fish near coral.
 
 ## Tools
 `dc_fluid_shot` renders a fluid scene offscreen:

@@ -9,7 +9,9 @@
 #include <tuple>
 #include <vector>
 
+#include "dc/creatures/catalog.hpp"
 #include "dc/meshing/mesher.hpp"
+#include "dc/sim/sim.hpp"
 #include "dc/world/fluid.hpp"
 #include "dc/world/physics.hpp"
 #include "dc/world/world.hpp"
@@ -433,4 +435,31 @@ TEST(FluidMesh, FlowingWaterSlopesTowardItsEdge) {
     const u32 nearSource = *heights[std::make_pair(11u * 8u, 10u * 8u)].begin();
     const u32 thinEnd = *heights[std::make_pair(13u * 8u, 10u * 8u)].begin();
     EXPECT_GT(nearSource, thinEnd);
+}
+
+// Fish (creatures module) find the generated ocean: they spawn in its water
+// and stay there.
+TEST(FluidWorld, FishSpawnInGeneratedOceans) {
+    Blocks b;
+    sim::SimConfig c;
+    c.viewRadiusChunks = 3;
+    sim::Sim s(b.reg, c);
+    s.addPlayer("Dante");
+    const creatures::Catalog& cat = creatures::defaultCatalog();
+    u32 fish = 0, dry = 0;
+    for (int i = 0; i < 900; ++i) {
+        const sim::TickResult r = s.tick({});
+        if (i % 100 != 99)
+            continue;
+        fish = dry = 0;
+        for (const net::EntityState& e : r.entities) {
+            if (e.kind != net::EntityKind::Creature || cat.get(e.archetype).breathes != creatures::Medium::Water)
+                continue;
+            ++fish;
+            if (fluidAt(s.world(), voxelAt(e.position + vec3(0.0f, 0.2f, 0.0f))) != Fluid::Water)
+                ++dry;
+        }
+    }
+    EXPECT_GT(fish, 0u);
+    EXPECT_LE(dry * 10, fish) << "fish out of water"; // a few may flop on a beach for a moment
 }

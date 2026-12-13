@@ -8,6 +8,7 @@ dc_add_module(sim
     DEPS
         core
         world
+        items
         worldgen
-        net)
-# WS8: link EnTT here (vcpkg feature 'sim') when entities move to an ECS.
+        net
+        creatures)

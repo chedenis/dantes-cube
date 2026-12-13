@@ -1,0 +1,134 @@
+#pragma once
+// Creature archetypes: everything that differs between a rabbit, a reef fish
+// and a villager is data here, so new creatures (including hostile monsters in
+// hell) are a new ArchetypeDesc, not new code. Server and client must build
+// the same catalog in the same order: EntityState::archetype is an index into it.
+
+#include <array>
+#include <climits>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "dc/core/types.hpp"
+#include "dc/creatures/medium.hpp"
+#include "dc/creatures/model.hpp"
+#include "dc/net/protocol.hpp"
+#include "dc/worldgen/generator.hpp"
+
+namespace dc::creatures {
+
+using ArchetypeId = u16;
+inline constexpr ArchetypeId kNoArchetype = 0; // players and anything without a catalog entry
+
+// How a creature moves. Walkers follow voxel paths (A*); hoppers are walkers
+// that move in jumps; swimmers and fliers steer freely in 3D inside their medium.
+enum class Locomotion : u8 { Walker, Hopper, Swimmer, Flier };
+
+// How it reacts to players.
+enum class Temperament : u8 {
+    Docile,   // ignores players
+    Skittish, // runs (or hides) when a player comes close
+    Hostile,  // hunts players in senseRadius and attacks in reach
+    Villager, // lives in a settlement, greets players
+};
+
+// Spawn pools. Each player's neighbourhood has a cap per category (CreatureConfig).
+enum class SpawnCategory : u8 { None = 0, Ground, Water, Cave, Lava, Settlement, Monster, Count };
+
+// Utility AI behaviours. Each tick a creature thinks, every behaviour its
+// archetype allows is scored and the best one runs (see brain.cpp).
+enum class Behaviour : u8 {
+    Idle = 0,  // stand, look around
+    Wander,    // walk/swim/fly to a random reachable spot nearby
+    Graze,     // stop and nibble (cosmetic idle with its own animation)
+    Flee,      // run from the nearest threat
+    Hide,      // curl up or puff up in place while a threat is near
+    Roost,     // bats: hang from a ceiling
+    Visit,     // villagers: walk to a point of interest in the settlement
+    Socialize, // villagers: walk up to another villager or a player and chat
+    GoHome,    // back inside the home radius
+    Hunt,      // hostile: chase a player
+    Attack,    // hostile: hit a player in reach
+    Escape,    // get out of a bad medium (land animal in water, fish on land)
+    Count
+};
+
+using BehaviourWeights = std::array<f32, static_cast<usize>(Behaviour::Count)>;
+
+constexpr BehaviourWeights weights(std::initializer_list<std::pair<Behaviour, f32>> list) {
+    BehaviourWeights w{};
+    for (const auto& [b, v] : list)
+        w[static_cast<usize>(b)] = v;
+    return w;
+}
+
+struct SpawnRule {
+    SpawnCategory category = SpawnCategory::Ground;
+    std::vector<worldgen::Stratum> strata;  // empty = any
+    std::vector<std::string> groundBlocks;  // block under the feet (walkers) or the sea floor (swimmers); empty = any
+    std::vector<std::string> nearBlocks;    // one of these within 4 m (coral for reef fish); empty = none needed
+    i32 minY = INT_MIN;
+    i32 maxY = INT_MAX;
+    i32 minDepth = 0;       // swimmers: fluid cells above the spawn point plus below, at least this many
+    bool needsSky = false;  // open sky above (surface animals)
+    bool needsCover = false; // a roof above (cave creatures)
+    u8 groupMin = 1;
+    u8 groupMax = 1;
+    f32 weight = 1.0f;
+};
+
+struct ArchetypeDesc {
+    std::string name;              // unique, e.g. "rabbit"
+    net::EntityKind kind = net::EntityKind::Creature;
+    Locomotion locomotion = Locomotion::Walker;
+    Temperament temperament = Temperament::Docile;
+    f32 halfWidth = 0.3f;          // collision box
+    f32 height = 0.6f;
+    f32 walkSpeed = 1.5f;          // m/s
+    f32 runSpeed = 3.5f;
+    f32 jumpVelocity = 7.0f;
+    f32 turnRate = 6.0f;           // radians per second
+    u16 maxHealth = 6;
+    f32 thinkHz = 4.0f;            // how often it re-scores behaviours when near a player
+    f32 wanderRadius = 10.0f;
+    f32 fearRadius = 6.0f;         // skittish: flee or hide when a player is this close
+    f32 senseRadius = 16.0f;       // hostile: notice players this far
+    f32 attackReach = 1.6f;
+    u16 attackDamage = 2;
+    f32 attackCooldown = 1.0f;     // seconds
+    bool schools = false;          // swimmers/fliers flock with their own kind
+    bool canSwim = false;          // walkers that paddle on water instead of avoiding it
+    bool fireproof = false;        // lava does not hurt
+    Medium breathes = Medium::Air; // out of this medium it suffocates (fish on land)
+    BehaviourWeights behaviours{};
+    std::vector<SpawnRule> spawns;
+    Model model;
+};
+
+class Catalog {
+public:
+    Catalog(); // id 0 is reserved (kNoArchetype)
+
+    // Returns the new id, or kNoArchetype if the name is taken.
+    ArchetypeId add(ArchetypeDesc desc);
+    const ArchetypeDesc& get(ArchetypeId id) const { return m_archetypes[id < m_archetypes.size() ? id : 0]; }
+    std::optional<ArchetypeId> find(std::string_view name) const;
+    usize size() const { return m_archetypes.size(); }
+    std::span<const ArchetypeDesc> all() const { return m_archetypes; }
+
+private:
+    std::vector<ArchetypeDesc> m_archetypes;
+};
+
+// The game's creatures (roster.cpp): cute and bright on the surface, darker and
+// stranger the deeper you go. Built once, shared by server and client.
+const Catalog& defaultCatalog();
+void registerDefaultCreatures(Catalog& catalog);
+
+// The box model remote players are drawn with.
+const Model& playerModel();
+
+} // namespace dc::creatures

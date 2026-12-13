@@ -12,11 +12,13 @@ Each module is a static library `dc::<name>` with public headers under
 | --- | --- | --- | --- |
 | core | types, log, assert, time, FrameArena/Pool, JobSystem, file IO, hashes, profiler macros | glm | WS0, then WS6 (jobs, Tracy) |
 | platform | Window, per-player InputSnapshot, gamepad assignment | core | WS4 |
-| world | BlockRegistry, ChunkData, World, raycast, player movement/collision, region saves | core | WS2 (movement: WS8) |
+| world | BlockRegistry, ChunkData, World, raycast, player movement/collision, region saves, voxel light | core | WS2 (movement: WS8, light: WS1) |
+| items | ItemRegistry, Inventory, data-driven content (items, drops, recipes) | core, world | Crafting |
 | meshing | PackedVertex, MeshData, `meshChunk()` (pure) | core, world | WS3 |
 | worldgen | `Generator::generate()` (pure, deterministic), strata | core, world | WS5 |
 | net | protocol messages, Transport (loopback, GNS), Replicator, ClientWorld | core, world | WS8 |
-| sim | authoritative Sim (30 Hz) and Server; headless | core, world, worldgen, net | WS8 |
+| creatures | creature/NPC catalog, utility AI, voxel A*, steering, spawning, box models, client interpolation (EnTT) | core, world, worldgen, net | creatures thread |
+| sim | authoritative Sim (30 Hz) and Server; headless | core, world, items, worldgen, net, creatures | WS8 |
 | render | Renderer (Vulkan), View, split-screen layouts | core, platform, world, meshing | WS1 |
 | tools | debug panel registry, ImGui overlay, frame stats | core, platform | WS6 |
 | client | Client frame loop, FirstPersonCamera, prediction | everything except sim | WS4 (camera) / WS7 |
@@ -67,6 +69,7 @@ Real backends are behind CMake options so CI stays fast until they exist:
 `DC_WITH_TRACY` and `DC_WITH_IMGUI` (WS6, both ON by default). The job system
 always uses enkiTS (vcpkg feature `runtime`). When a workstream turns its option
 on by default, it also adds the matching vcpkg feature (`platform`, `render`,
-`net`, `sim`, `runtime`, `profiling`, `debug-ui`) to `VCPKG_MANIFEST_FEATURES`
+`net`, `runtime`, `profiling`, `debug-ui`) to `VCPKG_MANIFEST_FEATURES`
 in the `vcpkg` preset. FastNoise2 is not in vcpkg; WS5 adds it with
-FetchContent or an overlay port.
+FetchContent or an overlay port. EnTT is a base vcpkg dependency (used by
+`creatures`); `system-deps` fetches it.

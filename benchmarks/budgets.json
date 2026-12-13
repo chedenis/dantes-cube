@@ -8,10 +8,15 @@
     "BM_ChunkSetGet": { "budget_ns": 50 },
     "BM_FluidSimFlood": { "budget_ns": 2000000 },
     "BM_MeshOceanChunk": { "budget_ns": 300000 },
-    "BM_FluidSimFlood": { "budget_ns": 2000000 },
-    "BM_MeshOceanChunk": { "budget_ns": 300000 },
+    "BM_GenerateChunkWithNature": { "budget_ns": 200000 },
+    "BM_InventoryPickup": { "budget_ns": 2000 },
+    "BM_CraftRecipe": { "budget_ns": 5000 },
     "BM_FrameArenaAllocate": { "budget_ns": 20000 },
     "BM_JobSubmitWait/real_time": { "budget_ns": 200000, "max_regression": 0.5 },
-    "BM_JobParallelFor32k/real_time": { "budget_ns": 500000, "max_regression": 0.5 }
+    "BM_JobParallelFor32k/real_time": { "budget_ns": 500000, "max_regression": 0.5 },
+    "BM_CreatureTick200": { "budget_ns": 1000000 },
+    "BM_PathfindOpenField": { "budget_ns": 100000 },
+    "BM_PathfindMaze": { "budget_ns": 2000000 },
+    "BM_PoseCreatures200": { "budget_ns": 300000 }
   }
 }
