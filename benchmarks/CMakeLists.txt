@@ -3,7 +3,8 @@ find_package(benchmark CONFIG REQUIRED)
 add_executable(dc_benchmarks
     core_bench.cpp
     world_bench.cpp
-    meshing_bench.cpp)
+    meshing_bench.cpp
+    worldgen_bench.cpp)
 target_link_libraries(dc_benchmarks PRIVATE
     dc::build_options dc::core dc::world dc::meshing dc::worldgen
     benchmark::benchmark benchmark::benchmark_main)
