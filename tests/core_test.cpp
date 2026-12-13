@@ -2,6 +2,9 @@
 
 #include <atomic>
 #include <filesystem>
+#include <mutex>
+#include <set>
+#include <thread>
 #include <string>
 #include <vector>
 
@@ -94,6 +97,85 @@ TEST(Jobs, SubmitAndParallelForRunEverything) {
     for (int h2 : hits)
         EXPECT_EQ(h2, 1);
     EXPECT_GE(jobs.threadCount(), 1u);
+}
+
+TEST(Jobs, RunsOnWorkerThreads) {
+    JobSystem jobs({.workerThreads = 3});
+    EXPECT_EQ(jobs.threadCount(), 4u);
+    std::mutex m;
+    std::set<std::thread::id> seen;
+    std::atomic<int> started{0};
+    // Each range blocks until all four have started, which only finishes if
+    // four threads run ranges at the same time.
+    auto h = jobs.parallelFor(4, 1, [&](u32, u32) {
+        started++;
+        while (started.load() < 4)
+            std::this_thread::yield();
+        std::lock_guard lock(m);
+        seen.insert(std::this_thread::get_id());
+    });
+    jobs.wait(h);
+    EXPECT_EQ(seen.size(), 4u);
+}
+
+TEST(Jobs, ParallelForCoversEveryIndexOnce) {
+    JobSystem jobs({.workerThreads = 4});
+    std::vector<std::atomic<int>> hits(100'003);
+    std::atomic<u32> maxRange{0};
+    auto h = jobs.parallelFor(static_cast<u32>(hits.size()), 1000, [&](u32 b, u32 e) {
+        ASSERT_LT(b, e);
+        for (u32 i = b; i < e; ++i)
+            hits[i]++;
+        u32 prev = maxRange.load();
+        while (e - b > prev && !maxRange.compare_exchange_weak(prev, e - b)) {
+        }
+    });
+    jobs.wait(h);
+    for (auto& v : hits)
+        ASSERT_EQ(v.load(), 1);
+    EXPECT_GE(maxRange.load(), 1000u);
+}
+
+TEST(Jobs, NestedSubmitAndWaitFromAJob) {
+    JobSystem jobs({.workerThreads = 2});
+    std::atomic<int> inner{0};
+    auto outer = jobs.submit([&] {
+        std::vector<JobHandle> children;
+        for (int i = 0; i < 16; ++i)
+            children.push_back(jobs.submit([&] { inner++; }));
+        for (auto& c : children)
+            jobs.wait(c);
+    });
+    jobs.wait(outer);
+    EXPECT_EQ(inner.load(), 16);
+}
+
+TEST(Jobs, DroppedHandlesStillRunAndEmptyJobsAreDone) {
+    std::atomic<int> ran{0};
+    {
+        JobSystem jobs({.workerThreads = 2});
+        for (int i = 0; i < 1000; ++i)
+            (void)jobs.submit([&] { ran++; }, static_cast<JobPriority>(i % 3));
+        EXPECT_TRUE(jobs.isDone(jobs.parallelFor(0, 1, [](u32, u32) {})));
+        EXPECT_TRUE(jobs.isDone(jobs.submit({})));
+        EXPECT_TRUE(jobs.isDone(JobHandle{}));
+        jobs.wait(JobHandle{});
+    } // destructor waits for everything
+    EXPECT_EQ(ran.load(), 1000);
+}
+
+TEST(Jobs, IsDoneTurnsTrueWithoutWait) {
+    JobSystem jobs({.workerThreads = 1});
+    std::atomic<bool> go{false};
+    auto h = jobs.submit([&] {
+        while (!go.load())
+            std::this_thread::yield();
+    });
+    EXPECT_FALSE(jobs.isDone(h));
+    go = true;
+    while (!jobs.isDone(h))
+        std::this_thread::yield();
+    SUCCEED();
 }
 
 TEST(Hash, DeterministicAndSpread) {
