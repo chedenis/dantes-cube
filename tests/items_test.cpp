@@ -226,3 +226,45 @@ TEST(Inventory, CraftIsAllOrNothing) {
     EXPECT_FALSE(full.craft(c.items, planks));
     EXPECT_EQ(full, before);
 }
+
+#include "dc/items/player_save.hpp"
+
+TEST(PlayerSave, RoundTripsByItemName) {
+    Blocks b;
+    Content c;
+    ASSERT_TRUE(loadContent(kSample, b.r, c).ok());
+    SavedPlayer p;
+    p.name = "Dante of Florence";
+    p.hasPosition = true;
+    p.position = vec3(12.5f, -31.25f, 0.1f);
+    p.selectedSlot = 4;
+    p.inventory.setSlot(0, {c.items.find("stick").value(), 9, 0});
+    p.inventory.setSlot(35, {c.items.itemForBlock(b.core.stone), 64, 0});
+    p.inventory.setSlot(7, {c.items.find("stick").value(), 1, 42});
+    SavedPlayer q;
+    q.name = "Virgil";
+    const std::string text = encodeSavedPlayers(std::vector<SavedPlayer>{p, q}, c.items);
+
+    std::vector<std::string> warnings;
+    const std::vector<SavedPlayer> back = decodeSavedPlayers(text, c.items, &warnings);
+    EXPECT_TRUE(warnings.empty());
+    ASSERT_EQ(back.size(), 2u);
+    EXPECT_EQ(back[0].name, p.name);
+    EXPECT_TRUE(back[0].hasPosition);
+    EXPECT_EQ(back[0].position, p.position);
+    EXPECT_EQ(back[0].selectedSlot, 4);
+    EXPECT_EQ(back[0].inventory, p.inventory);
+    EXPECT_FALSE(back[1].hasPosition);
+
+    // Items are saved by name: different content numbering still loads, unknown names are skipped.
+    Content other;
+    ASSERT_TRUE(loadContent("[item pebble]\nkind = material\n[item stick]\nkind = material\n", b.r, other).ok());
+    warnings.clear();
+    const std::vector<SavedPlayer> moved = decodeSavedPlayers(text + "slot 99 stick 1\n", other.items, &warnings);
+    ASSERT_EQ(moved.size(), 2u);
+    EXPECT_EQ(moved[0].inventory.slot(0).item, other.items.find("stick").value());
+    EXPECT_EQ(warnings.size(), 1u); // slot 99 is outside a player and out of range
+    EXPECT_TRUE(decodeSavedPlayers("player A\nslot 0 unobtainium 3\nend\n", c.items, &warnings)[0]
+                    .inventory.slot(0)
+                    .empty());
+}

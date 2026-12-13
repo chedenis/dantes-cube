@@ -255,7 +255,7 @@ void read(Reader& r, PlayerCommand& c) {
     c.edit.normal = r.ivec3v();
     c.edit.block = r.u16v();
     c.selectedSlot = r.u8v();
-    c.inventory.op = r.enumv<InventoryOp>(static_cast<u8>(InventoryOp::MoveSlot));
+    c.inventory.op = r.enumv<InventoryOp>(static_cast<u8>(InventoryOp::Drop));
     c.inventory.recipe = r.u16v();
     c.inventory.times = r.u8v();
     c.inventory.from = r.u8v();
@@ -271,8 +271,10 @@ void write(Writer& w, const EntityState& e) {
     w.f32v(e.yaw);
     w.f32v(e.pitch);
     w.u8v(static_cast<u8>((e.onGround ? 1u : 0u) | (e.crouching ? 2u : 0u)));
+    w.u16v(e.item);
+    w.u16v(e.count);
 }
-constexpr usize kEntityStateBytes = 4 + 1 + 4 + 12 + 12 + 4 + 4 + 1;
+constexpr usize kEntityStateBytes = 4 + 1 + 4 + 12 + 12 + 4 + 4 + 1 + 2 + 2;
 void read(Reader& r, EntityState& e) {
     e.id = r.u32v();
     e.kind = r.enumv<EntityKind>(static_cast<u8>(EntityKind::Monster));
@@ -286,6 +288,8 @@ void read(Reader& r, EntityState& e) {
         r.fail();
     e.onGround = (flags & 1u) != 0;
     e.crouching = (flags & 2u) != 0;
+    e.item = r.u16v();
+    e.count = r.u16v();
 }
 
 void write(Writer& w, const BlockEdit& e) {

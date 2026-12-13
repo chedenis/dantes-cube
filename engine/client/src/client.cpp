@@ -549,6 +549,11 @@ void Client::requestCraft(u32 local, items::RecipeId recipe, u8 times) {
         m_impl->players[local].inventoryOps.push_back({net::InventoryOp::Craft, recipe, times, 0, 0});
 }
 
+void Client::requestDrop(u32 local, u8 slot, u8 count) {
+    if (local < m_impl->players.size())
+        m_impl->players[local].inventoryOps.push_back({net::InventoryOp::Drop, 0, count, slot, 0});
+}
+
 void Client::requestMoveSlot(u32 local, u8 from, u8 to) {
     if (local < m_impl->players.size())
         m_impl->players[local].inventoryOps.push_back({net::InventoryOp::MoveSlot, 0, 1, from, to});

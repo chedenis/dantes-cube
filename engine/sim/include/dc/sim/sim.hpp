@@ -35,6 +35,11 @@ struct SimConfig {
     // placing spends the selected hotbar item, crafting needs inputs and station.
     std::shared_ptr<const items::Content> content;
     f32 stationReach = 4.0f;            // metres from the eye to a crafting station block
+    // Dropped items (a break with a full inventory, or InventoryOp::Drop) lie
+    // in the world as EntityKind::Item until a player walks over them.
+    f32 itemPickupRadius = 1.5f;        // metres from the player's feet-to-eye segment
+    f32 itemLifetimeSeconds = 300.0f;   // then they despawn
+    f32 dropPickupDelaySeconds = 1.5f;  // before anyone can pick up an item thrown on purpose
 };
 
 struct TickResult {
@@ -84,7 +89,17 @@ public:
     f32 tickSeconds() const { return 1.0f / static_cast<f32>(m_config.tickRateHz); }
     const SimConfig& config() const { return m_config; }
 
-    // Writes dirty chunks and metadata to config.saveDir.
+    // Items lying in the world (for tests and debug views).
+    struct DroppedItem {
+        net::EntityId entity = net::kInvalidEntity;
+        vec3 position{0.0f};
+        vec3 velocity{0.0f};
+        items::ItemStack stack;
+    };
+    std::vector<DroppedItem> droppedItems() const;
+
+    // Writes dirty chunks, metadata and players (inventory, position; keyed by
+    // name, restored by addPlayer) to config.saveDir.
     bool save();
 
 private:

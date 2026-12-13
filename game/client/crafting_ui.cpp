@@ -1,5 +1,6 @@
 #include "crafting_ui.hpp"
 
+#include <algorithm>
 #include <format>
 #include <string>
 
@@ -97,6 +98,11 @@ void CraftingUi::handleInput(u32 local, platform::InputSnapshot& in) {
         DC_LOG_INFO("[Player {}] crafting {}", local + 1,
                     m_content.items.info(m_content.recipes.get(p.recipe).output.item).displayName);
     }
+    if (in.wasPressed(Action::PickBlock)) {
+        const u32 slot = m_client.selectedSlot(local);
+        m_client.requestDrop(local, static_cast<u8>(slot), 1);
+        DC_LOG_INFO("[Player {}] dropped one item from hotbar slot {}", local + 1, slot + 1);
+    }
     if (in.wasPressed(Action::Break)) {
         p.open = false;
         DC_LOG_INFO("[Player {}] crafting closed", local + 1);
@@ -135,7 +141,7 @@ void CraftingUi::drawCrafting() {
         ImGui::TextUnformatted("No inventory yet");
         return;
     }
-    ImGui::TextUnformatted("Inventory (click two slots to move or swap)");
+    ImGui::TextUnformatted("Inventory (click two slots to move or swap; right click a slot to drop it)");
     for (u32 i = 0; i < inv->slots.size(); ++i) {
         const net::SlotState& s = inv->slots[i];
         if (i % items::kHotbarSlots != 0)
@@ -151,6 +157,8 @@ void CraftingUi::drawCrafting() {
                 m_moveFrom = -1;
             }
         }
+        if (s.count > 0 && ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Right))
+            m_client.requestDrop(local, static_cast<u8>(i), static_cast<u8>(std::min<u16>(s.count, 255)));
     }
     ImGui::Separator();
     static bool onlyCraftable = true;

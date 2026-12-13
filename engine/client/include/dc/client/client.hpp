@@ -60,6 +60,8 @@ public:
     // and the server applies it if the inputs, room and station check out.
     void requestCraft(u32 local, items::RecipeId recipe, u8 times = 1);
     void requestMoveSlot(u32 local, u8 from, u8 to);
+    // Throws `count` items from `slot` in front of the player.
+    void requestDrop(u32 local, u8 slot, u8 count = 1);
 
 private:
     struct Impl;

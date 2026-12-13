@@ -6,7 +6,8 @@
 //     recipe to craft, click two slots to move or swap them.
 //   * A controller-friendly crafting mode that needs no overlay: Inventory
 //     (E / pad North) toggles it per player; Next/Prev item cycles recipes,
-//     Place crafts one, Break or Inventory leaves. Each change is logged.
+//     Place crafts one, PickBlock drops one of the held item, Break or
+//     Inventory leaves. Each change is logged.
 #include <vector>
 
 #include "dc/client/client.hpp"

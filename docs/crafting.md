@@ -6,8 +6,17 @@ Everything here runs on the server. Clients send requests on their
 ## Playing
 
 * Breaking a block puts its drop straight into your inventory (stone drops
-  cobblestone; everything else drops itself). If the inventory is full the drop
-  is lost for now (dropped item entities are a follow-up).
+  cobblestone; everything else drops itself). If the inventory is full, the
+  drop pops out of the block as an item lying in the world (`EntityKind::Item`,
+  replicated with its item and count). Walk within 1.5 m to pick it up once you
+  have room. Items fall, slide to a stop and despawn after 5 minutes.
+* In crafting mode, middle click / pad West throws one of the selected hotbar
+  item; in the ImGui *Crafting* panel, right click a slot to throw the stack.
+  Thrown items can't be picked up for 1.5 s, so they don't bounce straight back.
+* Inventories, hotbar slot and position are saved with the world in
+  `<world>/players.dcp` (text, items by name) and come back when a player with
+  the same name joins again. A second player with the same name starts empty,
+  so items are never duplicated. Items lying in the world are not saved.
 * The hotbar is slots 1-9. Mouse wheel / shoulder buttons pick the slot, middle
   click / pad West picks the slot holding the block you look at. Right click
   places one of the selected item; you can only place what you carry.
@@ -129,7 +138,8 @@ their recipes activate as soon as those blocks are registered.
 ## Code map
 
 * `engine/items`: `ItemRegistry`, `Inventory` (9 hotbar + 27 slots),
-  `loadContent()`, `unobtainableBlocks()`. Pure logic, no platform code.
+  `loadContent()`, `unobtainableBlocks()`, saved-player text format
+  (`player_save.hpp`). Pure logic, no platform code.
 * `engine/sim/src/sim.cpp`: pickup on break, placement from the selected slot,
   crafts and slot moves (`InventoryRequest`), station check, inventory
   snapshots in `TickResult::inventories`.
@@ -137,7 +147,7 @@ their recipes activate as soon as those blocks are registered.
   `ServerWelcome::contentHash`); inventories go to their owner only, on the
   reliable channel.
 * `engine/client`: places from the hotbar when the server runs inventories;
-  `Client::requestCraft()`, `requestMoveSlot()`, `inventory()`.
+  `Client::requestCraft()`, `requestMoveSlot()`, `requestDrop()`, `inventory()`.
 * `game/content`: crafting stations, content loading, nature feature pass.
 * `game/client/crafting_ui.cpp`: crafting mode and ImGui panels.
 
@@ -150,7 +160,7 @@ protocol change to inventories.
 
 ## Follow-ups
 
-* Dropped item entities when the inventory is full, and dropping items on purpose.
-* Inventories are not saved with the world yet.
+* Drawing dropped items (the client has them as entities; nothing draws entities yet).
+* Saving items lying in the world.
 * An on-screen hotbar needs the renderer to draw the ImGui overlay (or a HUD pass).
 * Break time from hardness and tools; furnace fuel as its own slot.

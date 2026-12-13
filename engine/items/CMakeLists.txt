@@ -5,6 +5,7 @@ dc_add_module(items
         src/item.cpp
         src/inventory.cpp
         src/content.cpp
+        src/player_save.cpp
     DEPS
         core
         world)

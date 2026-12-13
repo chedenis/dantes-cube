@@ -12,6 +12,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <filesystem>
 #include <functional>
 #include <unordered_map>
 
@@ -336,4 +337,141 @@ TEST(Multiplayer, LoopbackInventoryReplicatesOnlyToOwner) {
                                [&](const net::SlotState& s) { return s.item == g.item("oak_planks") && s.count == 4; });
         },
         30, {}, {net::InventoryOp::Craft, g.recipe("oak_planks"), 1, 0, 0}));
+}
+
+namespace {
+u32 itemEntities(const sim::TickResult& r) {
+    return static_cast<u32>(std::count_if(r.entities.begin(), r.entities.end(),
+                                          [](const net::EntityState& e) { return e.kind == net::EntityKind::Item; }));
+}
+} // namespace
+
+TEST(SurvivalSim, FullInventoryDropsThePickupInTheWorld) {
+    SurvivalSim s;
+    s.settle();
+    // Fill every slot with something that is not dirt or grass.
+    while (s.sim.give(s.p, {s.g.item("stick"), 64, 0}) == 0) {
+    }
+    const sim::TickResult r = s.send({net::EditKind::Break, {1, s.y, 0}, {0, 1, 0}, world::kAir});
+    ASSERT_EQ(r.edits.size(), 1u);
+    ASSERT_EQ(s.sim.droppedItems().size(), 1u);
+    EXPECT_EQ(itemEntities(r), 1u);
+    const sim::Sim::DroppedItem d = s.sim.droppedItems()[0];
+    EXPECT_EQ(d.stack.item, s.g.content->dropFor(s.g.b.core.grass).item);
+    const auto it = std::find_if(r.entities.begin(), r.entities.end(),
+                                 [&](const net::EntityState& e) { return e.id == d.entity; });
+    ASSERT_NE(it, r.entities.end());
+    EXPECT_EQ(it->item, d.stack.item);
+    EXPECT_EQ(it->count, 1);
+
+    // It falls into the hole and rests on the block below.
+    for (int i = 0; i < 30; ++i)
+        s.send();
+    ASSERT_EQ(s.sim.droppedItems().size(), 1u);
+    EXPECT_NEAR(s.sim.droppedItems()[0].position.y, static_cast<f32>(s.y) + 0.01f, 0.005f)
+        << "rests on the block under the hole";
+    EXPECT_EQ(s.inv().count(d.stack.item), 0u); // still full: it stays
+
+    // Make room: the player is close enough, so it is picked up and despawns.
+    std::vector<net::EntityId> despawned = s.send({}, {net::InventoryOp::Drop, 0, 64, 0, 0}).despawned; // throw sticks away
+    for (int i = 0; i < 5 && s.sim.droppedItems().size() > 1; ++i) {
+        const sim::TickResult r2 = s.send();
+        despawned.insert(despawned.end(), r2.despawned.begin(), r2.despawned.end());
+    }
+    EXPECT_EQ(s.inv().count(d.stack.item), 1u);
+    EXPECT_TRUE(std::find(despawned.begin(), despawned.end(), d.entity) != despawned.end());
+    ASSERT_EQ(s.sim.droppedItems().size(), 1u); // only the thrown sticks remain
+    EXPECT_EQ(s.sim.droppedItems()[0].stack.item, s.g.item("stick"));
+}
+
+TEST(SurvivalSim, ThrownItemsWaitThenGetPickedUpOrExpire) {
+    SurvivalSim s;
+    s.settle();
+    s.sim.give(s.p, {s.g.item("stick"), 10, 0});
+    s.send({}, {net::InventoryOp::Drop, 0, 3, 0, 0});
+    EXPECT_EQ(s.inv().count(s.g.item("stick")), 7u);
+    ASSERT_EQ(s.sim.droppedItems().size(), 1u);
+    EXPECT_EQ(s.sim.droppedItems()[0].stack.count, 3);
+    // Drop from an empty slot or a bad slot: nothing.
+    s.send({}, {net::InventoryOp::Drop, 0, 1, 5, 0});
+    s.send({}, {net::InventoryOp::Drop, 0, 1, 200, 0});
+    EXPECT_EQ(s.sim.droppedItems().size(), 1u);
+    // Not picked straight back up while the delay runs, then it lies where it landed
+    // (thrown ~4 m/s forward, out of reach of the player standing still).
+    for (int i = 0; i < 60; ++i)
+        s.send();
+    EXPECT_EQ(s.inv().count(s.g.item("stick")), 7u);
+    ASSERT_EQ(s.sim.droppedItems().size(), 1u);
+    EXPECT_EQ(s.sim.droppedItems()[0].velocity, vec3(0.0f));
+    EXPECT_GT(glm::length(s.sim.droppedItems()[0].position - s.sim.player(s.p)->move.position), 1.5f);
+}
+
+TEST(SurvivalSim, ItemsExpire) {
+    Game g;
+    sim::SimConfig c;
+    c.viewRadiusChunks = 2;
+    c.generator.surfaceAmplitude = 0;
+    c.generator.caveDensity = 0.0f;
+    c.content = g.content;
+    c.itemLifetimeSeconds = 0.5f;
+    sim::Sim sim(g.r, c);
+    const net::PlayerId p = sim.addPlayer("Dante");
+    sim.give(p, {g.item("stick"), 1, 0});
+    net::PlayerCommand cmd;
+    cmd.player = p;
+    cmd.sequence = 1;
+    cmd.inventory = {net::InventoryOp::Drop, 0, 1, 0, 0};
+    sim.tick(std::span(&cmd, 1));
+    ASSERT_EQ(sim.droppedItems().size(), 1u);
+    const net::EntityId id = sim.droppedItems()[0].entity;
+    bool despawned = false;
+    for (u32 i = 2; i < 40; ++i) {
+        cmd.sequence = i;
+        cmd.inventory = {};
+        const sim::TickResult r = sim.tick(std::span(&cmd, 1));
+        despawned = despawned || std::find(r.despawned.begin(), r.despawned.end(), id) != r.despawned.end();
+    }
+    EXPECT_TRUE(despawned);
+    EXPECT_TRUE(sim.droppedItems().empty());
+}
+
+TEST(SurvivalSim, InventoriesAndPositionsAreSavedWithTheWorld) {
+    Game g;
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "dc_crafting_save_test";
+    std::filesystem::remove_all(dir);
+    sim::SimConfig c;
+    c.viewRadiusChunks = 1;
+    c.generator.surfaceAmplitude = 0;
+    c.generator.caveDensity = 0.0f;
+    c.content = g.content;
+    c.saveDir = dir;
+    vec3 where{0.0f};
+    {
+        sim::Sim sim(g.r, c);
+        const net::PlayerId a = sim.addPlayer("Dante");
+        const net::PlayerId b = sim.addPlayer("Virgil");
+        sim.give(a, {g.item("iron_ingot"), 5, 0});
+        sim.give(b, {g.item("coal"), 2, 0});
+        net::PlayerCommand cmd;
+        cmd.player = a;
+        for (u32 i = 1; i <= 15; ++i) {
+            cmd.sequence = i;
+            cmd.move.move = vec2(0.0f, 1.0f);
+            cmd.selectedSlot = 3;
+            sim.tick(std::span(&cmd, 1));
+        }
+        where = sim.player(a)->move.position;
+        sim.removePlayer(b); // left earlier in the session
+        ASSERT_TRUE(sim.save());
+    }
+    sim::Sim sim(g.r, c);
+    const net::PlayerId v = sim.addPlayer("Virgil");
+    const net::PlayerId d = sim.addPlayer("Dante");
+    const net::PlayerId d2 = sim.addPlayer("Dante"); // a second "Dante" must not duplicate the items
+    EXPECT_EQ(sim.player(d)->inventory.count(g.item("iron_ingot")), 5u);
+    EXPECT_EQ(sim.player(d)->selectedSlot, 3);
+    EXPECT_EQ(sim.player(d)->move.position, where);
+    EXPECT_EQ(sim.player(v)->inventory.count(g.item("coal")), 2u);
+    EXPECT_EQ(sim.player(d2)->inventory.count(g.item("iron_ingot")), 0u);
+    std::filesystem::remove_all(dir);
 }
