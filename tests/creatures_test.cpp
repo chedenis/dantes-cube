@@ -12,6 +12,7 @@
 
 #include "blocks.hpp"
 #include "nature_features.hpp"
+#include "settlements.hpp"
 #include "dc/creatures/catalog.hpp"
 #include "dc/creatures/interpolation.hpp"
 #include "dc/creatures/medium.hpp"
@@ -836,4 +837,40 @@ TEST(CreatureSim, WalkersClimbRealTerrainWithoutBouncing) {
     ASSERT_GT(metres, 50.0f) << "walkers barely moved";
     // ~9 rising ticks per step; bouncing walkers measured over 5 per metre.
     EXPECT_LT(rising / metres, 2.0f);
+}
+
+TEST(CreatureSim, VillagersLiveInTheHomeTown) {
+    world::BlockRegistry reg;
+    game::registerGameBlocks(reg);
+    sim::SimConfig cfg;
+    cfg.viewRadiusChunks = 3;
+    cfg.featurePasses.push_back(game::makeNatureFeatures(reg));
+    auto towns = std::make_shared<game::TownPass>(reg);
+    cfg.featurePasses.push_back(towns);
+    cfg.settlements = game::makeTownSettlements(towns, reg, cfg.seed, cfg.generator);
+    ASSERT_TRUE(cfg.settlements);
+
+    // The adapter reports the home town at the origin with its houses' doors.
+    const auto near = cfg.settlements->settlementsNear(ivec2(0), 64);
+    ASSERT_FALSE(near.empty());
+    const Settlement& home = near.front();
+    EXPECT_LE(std::abs(home.centre.x) + std::abs(home.centre.z), 16);
+    EXPECT_TRUE(std::any_of(home.pois.begin(), home.pois.end(),
+                            [](const SettlementPoi& p) { return p.kind == PoiKind::Door; }));
+
+    sim::Sim s(reg, cfg);
+    s.addPlayer("a");
+    usize villagers = 0;
+    for (int i = 0; i < 200 && villagers == 0; ++i) {
+        const sim::TickResult r = s.tick({});
+        villagers = 0;
+        for (const net::EntityState& e : r.entities)
+            if (e.kind == net::EntityKind::Npc) {
+                ++villagers;
+                EXPECT_LT(glm::length(vec2(e.position.x - static_cast<f32>(home.centre.x),
+                                           e.position.z - static_cast<f32>(home.centre.z))),
+                          static_cast<f32>(home.radius) + 8.0f);
+            }
+    }
+    EXPECT_GT(villagers, 0u) << "no villagers spawned in the home town";
 }

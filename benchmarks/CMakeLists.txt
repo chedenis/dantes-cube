@@ -13,13 +13,14 @@ add_executable(dc_benchmarks
     avatar_bench.cpp
     light_bench.cpp
     items_bench.cpp
+    towns_bench.cpp
     ${PROJECT_SOURCE_DIR}/game/content/blocks.cpp
     ${PROJECT_SOURCE_DIR}/game/content/surface_blocks.cpp
     ${PROJECT_SOURCE_DIR}/game/content/crafting_blocks.cpp
     ${PROJECT_SOURCE_DIR}/game/content/nature_features.cpp)
 target_include_directories(dc_benchmarks PRIVATE ${PROJECT_SOURCE_DIR}/tests ${PROJECT_SOURCE_DIR}/game/content)
 target_link_libraries(dc_benchmarks PRIVATE
-    dc::build_options dc::core dc::world dc::items dc::meshing dc::worldgen dc::net dc::creatures dc::sim dc::platform dc::assets dc::render dc::client
+    dc::build_options dc::core dc::world dc::items dc::meshing dc::worldgen dc::net dc::creatures dc::sim dc::platform dc::assets dc::render dc::client dc::game_towns
     dc_camera_sandbox_lib
     benchmark::benchmark benchmark::benchmark_main)
 # Input and renderer benchmarks use module internals (platform/src, render/src).
