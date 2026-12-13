@@ -14,6 +14,13 @@ Fluid sample(const FluidQuery& q, vec3 p) {
                    static_cast<i32>(std::floor(p.z))));
 }
 
+// Floating: the surface settles this far above the feet (head and shoulders
+// out). Swimming starts this deep; jump held floats a little higher.
+constexpr f32 kFloatDepth = 1.15f;
+constexpr f32 kSwimDepth = 0.6f;
+constexpr f32 kJumpFloatDepth = 0.85f;
+constexpr f32 kFloatStiffness = 3.0f; // vertical speed per metre away from the float depth
+
 f32 approach(f32 current, f32 target, f32 maxDelta) {
     if (current < target)
         return std::min(current + maxDelta, target);
@@ -39,14 +46,30 @@ Immersion playerImmersion(const MoveState& s, const FluidQuery& fluidAt, const P
 
 namespace detail {
 
-SwimMode swimMode(const Immersion& imm, const MoveInput& input) {
-    if (input.fly || imm.fluid == Fluid::None)
-        return SwimMode::None;
-    return imm.waist ? SwimMode::Swimming : SwimMode::Wading;
+f32 submersion(const MoveState& s, const FluidQuery& fluidAt) {
+    if (!fluidAt)
+        return 0.0f;
+    const i32 x = static_cast<i32>(std::floor(s.position.x));
+    const i32 z = static_cast<i32>(std::floor(s.position.z));
+    const i32 y0 = static_cast<i32>(std::floor(s.position.y + 0.05f));
+    // The surface is the top of the highest fluid voxel in an unbroken run
+    // from the feet up (checked a few voxels: deeper than that is "deep").
+    i32 y = y0;
+    while (y < y0 + 3 && fluidAt(ivec3(x, y, z)) != Fluid::None)
+        ++y;
+    if (y == y0)
+        return 0.0f;
+    return static_cast<f32>(y) - s.position.y;
 }
 
-void swimVelocity(MoveState& s, const MoveInput& input, const Immersion& imm, vec3 wishDir, const MoveTuning& t,
-                  f32 dt) {
+SwimMode swimMode(const Immersion& imm, f32 depth, const MoveInput& input) {
+    if (input.fly || imm.fluid == Fluid::None)
+        return SwimMode::None;
+    return depth >= kSwimDepth || imm.waist ? SwimMode::Swimming : SwimMode::Wading;
+}
+
+void swimVelocity(MoveState& s, const MoveInput& input, const Immersion& imm, f32 depth, vec3 wishDir,
+                  const MoveTuning& t, f32 dt) {
     const bool lava = imm.fluid == Fluid::Lava;
     const f32 scale = lava ? t.lavaSpeedScale : 1.0f;
     const f32 speed = t.swimSpeed * (input.sprint ? 1.4f : 1.0f) * scale;
@@ -55,15 +78,19 @@ void swimVelocity(MoveState& s, const MoveInput& input, const Immersion& imm, ve
     s.velocity.x = approach(s.velocity.x, wish.x, accel);
     s.velocity.z = approach(s.velocity.z, wish.z, accel);
 
+    // Vertical speed eases toward a target, so nothing snaps. Near the
+    // surface the target shrinks with the distance to the float depth: the
+    // player glides into place and rests there instead of bouncing out of
+    // the water and falling back in.
     f32 target;
-    if (input.jump)
-        target = t.swimUpSpeed * scale;
-    else if (input.crouch)
+    if (input.crouch)
         target = -t.swimDownSpeed * scale;
     else if (lava)
-        target = -t.floatSpeed; // lava has no buoyancy: sink slowly
+        target = input.jump ? t.swimUpSpeed * scale : -t.floatSpeed; // lava has no buoyancy: sink slowly
+    else if (input.jump)
+        target = std::min(t.swimUpSpeed, (depth - kJumpFloatDepth) * kFloatStiffness * 2.0f);
     else
-        target = t.floatSpeed; // buoyant: rise until the waist leaves the water, then gravity pulls back (bobbing)
+        target = std::clamp((depth - kFloatDepth) * kFloatStiffness, -t.floatSpeed, t.floatSpeed);
     // Fast entry speeds bleed off quickly (water drag grows with speed).
     const f32 drag = std::abs(s.velocity.y - target) * 6.0f * dt;
     s.velocity.y = approach(s.velocity.y, target, accel + drag);

@@ -48,9 +48,14 @@ fixed order; the rest wait. Results go out as ordinary `BlockEdit`s
   coralDensity` (0 turns each off).
 
 ## Swimming (`engine/world/src/swim.*`)
-- Immersion samples feet, waist and eyes. Feet only: wading (0.8x, 0.5x in
-  lava). Waist or deeper: swimming at 2.6 m/s, water drag, slow float up,
-  jump to rise, crouch to dive. Lava is 0.45x as fast.
+- Immersion samples feet, waist and eyes; `submersion` measures how deep the
+  feet are under the surface above them. Under 0.6 m: wading (0.8x, 0.5x in
+  lava). Deeper: swimming at 2.6 m/s with water drag; jump to rise, crouch to
+  dive. Lava is 0.45x as fast and has no buoyancy.
+- Floating is a damped spring, not a mode switch: vertical speed eases toward
+  3 m/s per metre away from the float depth (1.15 m, head and shoulders out;
+  0.85 m while holding jump). Entering, falling in or holding jump never
+  bounces the player out of the water (test `EnteringTheWaterNeverHops`).
 - Jump while swimming into a wall climbs out onto a one block ledge.
 - Breath (`PlayerInfo::breath`, `kMaxBreathTicks` = 10 s) drains while the
   eyes are under water and refills in one second. At zero you take 1 damage

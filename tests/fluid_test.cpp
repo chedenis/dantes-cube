@@ -288,23 +288,61 @@ MoveState swim(const Pool& p, MoveState s, const MoveInput& in, int steps) {
 
 } // namespace
 
-TEST(Swimming, PlayersFloatUpAndBobAtTheSurface) {
+TEST(Swimming, PlayersFloatUpAndRestAtTheSurface) {
     Pool p;
     MoveState s;
     s.position = {-5.5f, -7.0f, 0.5f};
-    s = swim(p, s, {}, 150); // 5 s
-    // The waist (0.8 m) hovers around the surface at y = 0.
-    EXPECT_GT(s.position.y, -1.6f);
-    EXPECT_LT(s.position.y, 0.0f);
+    s = swim(p, s, {}, 240); // 8 s: rises at floatSpeed from 7 m down
+    // Settled with the surface (y = 0) at chest height: no bobbing at all.
+    EXPECT_NEAR(s.position.y, -1.15f, 0.05f);
     f32 lo = 1e9f, hi = -1e9f;
     for (int i = 0; i < 90; ++i) {
         s = swim(p, s, {}, 1);
         lo = std::min(lo, s.position.y);
         hi = std::max(hi, s.position.y);
     }
-    EXPECT_LT(hi - lo, 0.6f) << "bobbing, not bouncing";
+    EXPECT_LT(hi - lo, 0.01f) << "floating must be still";
     const Immersion imm = playerImmersion(s, p.fq());
     EXPECT_FALSE(imm.eyes) << "head above water while floating";
+}
+
+// Ches's playtest: hopping when getting into water. Jumping or falling in,
+// or holding jump at the surface, must never bounce the player out of the
+// water and back: vertical speed changes sign at most once after entry.
+TEST(Swimming, EnteringTheWaterNeverHops) {
+    Pool p;
+    for (const bool holdJump : {false, true}) {
+        for (const f32 dropHeight : {0.0f, 1.0f, 4.0f}) {
+            MoveState s;
+            s.position = {-5.5f, dropHeight, 0.5f}; // above the pool (surface at y = 0)
+            MoveInput in;
+            in.jump = holdJump;
+            int flips = 0;
+            f32 lastVy = 0.0f, lowest = 1e9f, highestAfterLowest = -1e9f;
+            bool entered = false;
+            for (int i = 0; i < 240; ++i) {
+                s = swim(p, s, in, 1);
+                if (s.position.y < 0.0f)
+                    entered = true;
+                if (!entered)
+                    continue;
+                if (s.position.y < lowest) {
+                    lowest = s.position.y;
+                    highestAfterLowest = s.position.y;
+                }
+                highestAfterLowest = std::max(highestAfterLowest, s.position.y);
+                if (std::abs(s.velocity.y) > 0.05f) {
+                    if (lastVy != 0.0f && (lastVy > 0.0f) != (s.velocity.y > 0.0f))
+                        ++flips;
+                    lastVy = s.velocity.y;
+                }
+            }
+            EXPECT_LE(flips, 1) << "jump " << holdJump << " drop " << dropHeight;
+            // Rises back only to the float depth (1.15 m, 0.85 m holding jump), never out.
+            EXPECT_LT(highestAfterLowest, -0.8f) << "pops back out (jump " << holdJump << " drop " << dropHeight << ")";
+            EXPECT_LT(std::abs(s.velocity.y), 0.05f) << "at rest in the end";
+        }
+    }
 }
 
 TEST(Swimming, CrouchDivesAndJumpSwimsUp) {

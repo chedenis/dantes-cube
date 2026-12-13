@@ -7,11 +7,18 @@ namespace dc::world::detail {
 
 enum class SwimMode : u8 { None, Wading, Swimming };
 
-SwimMode swimMode(const Immersion& imm, const MoveInput& input);
+// How deep the feet are below the fluid surface over them, in metres (0 when
+// the feet are dry; capped a little above the float depth).
+f32 submersion(const MoveState& s, const FluidQuery& fluidAt);
+
+// Swimming once the fluid is deeper than kSwimDepth at the feet, wading
+// below that. Depth-based (not a waist sample), so floating at the surface
+// never flips between modes.
+SwimMode swimMode(const Immersion& imm, f32 depth, const MoveInput& input);
 
 // Replaces walking acceleration and gravity for one step in fluid. `wish` is
 // the horizontal wish direction scaled to [0, 1] (length of the move input).
-void swimVelocity(MoveState& s, const MoveInput& input, const Immersion& imm, vec3 wishDir, const MoveTuning& t,
-                  f32 dt);
+void swimVelocity(MoveState& s, const MoveInput& input, const Immersion& imm, f32 depth, vec3 wishDir,
+                  const MoveTuning& t, f32 dt);
 
 } // namespace dc::world::detail

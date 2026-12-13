@@ -135,7 +135,8 @@ MoveState stepMovement(const MoveState& state, const MoveInput& input, const Sol
     if (len > 1.0f)
         move /= len;
     const Immersion imm = fluidAt ? playerImmersion(s, fluidAt, shape) : Immersion{};
-    const detail::SwimMode swim = detail::swimMode(imm, input);
+    const f32 depth = imm.fluid != Fluid::None ? detail::submersion(s, fluidAt) : 0.0f;
+    const detail::SwimMode swim = detail::swimMode(imm, depth, input);
     const f32 wade = swim == detail::SwimMode::Wading ? (imm.fluid == Fluid::Lava ? 0.5f : 0.8f) : 1.0f;
     const f32 speed =
         (s.crouching ? tuning.crouchSpeed : (input.sprint ? tuning.sprintSpeed : tuning.walkSpeed)) * wade;
@@ -148,7 +149,7 @@ MoveState stepMovement(const MoveState& state, const MoveInput& input, const Sol
     }
 
     if (swim == detail::SwimMode::Swimming) {
-        detail::swimVelocity(s, input, imm, right * move.x + forward * move.y, tuning, dt);
+        detail::swimVelocity(s, input, imm, depth, right * move.x + forward * move.y, tuning, dt);
     } else if (input.fly) {
         const f32 up = (input.jump ? 1.0f : 0.0f) - (input.crouch ? 1.0f : 0.0f);
         s.velocity.y = approach(s.velocity.y, up * speed, tuning.groundAccel * dt);
