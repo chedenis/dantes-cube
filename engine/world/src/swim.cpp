@@ -18,6 +18,7 @@ Fluid sample(const FluidQuery& q, vec3 p) {
 // out). Swimming starts this deep; jump held floats a little higher.
 constexpr f32 kFloatDepth = 1.15f;
 constexpr f32 kSwimDepth = 0.6f;
+constexpr f32 kDeepWater = 1.5f; // swimming even when standing on the bottom
 constexpr f32 kJumpFloatDepth = 0.85f;
 constexpr f32 kFloatStiffness = 3.0f; // vertical speed per metre away from the float depth
 
@@ -62,10 +63,16 @@ f32 submersion(const MoveState& s, const FluidQuery& fluidAt) {
     return static_cast<f32>(y) - s.position.y;
 }
 
-SwimMode swimMode(const Immersion& imm, f32 depth, const MoveInput& input) {
+bool fluidBelowFeet(const MoveState& s, const FluidQuery& fluidAt) {
+    return fluidAt && sample(fluidAt, s.position - vec3(0.0f, 0.3f, 0.0f)) != Fluid::None;
+}
+
+SwimMode swimMode(const Immersion& imm, f32 depth, bool fluidBelow, const MoveInput& input) {
     if (input.fly || imm.fluid == Fluid::None)
         return SwimMode::None;
-    return depth >= kSwimDepth || imm.waist ? SwimMode::Swimming : SwimMode::Wading;
+    // Water about a block deep over a floor is wading (jumps work as on land);
+    // swimming needs water under the feet too, or real depth.
+    return (depth >= kSwimDepth && fluidBelow) || depth >= kDeepWater ? SwimMode::Swimming : SwimMode::Wading;
 }
 
 void swimVelocity(MoveState& s, const MoveInput& input, const Immersion& imm, f32 depth, vec3 wishDir,

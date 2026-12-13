@@ -1,5 +1,6 @@
 #include "dc/sim/server.hpp"
 #include "dc/sim/sim.hpp"
+#include "dc/world/fluid.hpp"
 #include "dc/worldgen/generator.hpp"
 
 #include <gtest/gtest.h>
@@ -329,4 +330,35 @@ TEST(Sim, SpawnIsOnDryLand) {
         EXPECT_EQ(r.info(w.getBlock({x, y, z})).fluid, world::Fluid::None) << seed;
         EXPECT_TRUE(r.isSolid(w.getBlock({x, y - 1, z}))) << seed;
     }
+}
+
+
+TEST(Sim, SpawnsOnDryLandNeverInWater) {
+    world::BlockRegistry r;
+    world::registerCoreBlocks(r);
+    worldgen::registerWorldgenBlocks(r);
+    world::registerFluidBlocks(r); // no-op if worldgen already added them
+    int wetOrigins = 0;
+    for (u64 seed = 0; seed <= 40; ++seed) {
+        SimConfig c; // seed 0 here means the game's default seed
+        if (seed != 0)
+            c.seed.value = seed;
+        c.spawnCreatures = false;
+        Sim sim(r, c);
+        const worldgen::Generator& g = sim.generator();
+        const auto blockAt = [&](ivec3 v) { return g.generate(world::chunkOf(v)).get(world::localOf(v)); };
+        // Where the old rule (the surface estimate at the origin) put players.
+        const i32 old = std::max(g.surfaceHeight(0, 0), g.params().seaLevel);
+        if (r.fluid(blockAt({0, old, 0})) != world::Fluid::None ||
+            r.fluid(blockAt({0, old + 1, 0})) != world::Fluid::None)
+            ++wetOrigins;
+        const vec3 at = sim.player(sim.addPlayer("Dante"))->move.position;
+        const ivec3 feet = world::voxelAt(at + vec3(0.0f, 0.1f, 0.0f));
+        EXPECT_EQ(blockAt(feet), world::kAir) << "seed " << seed;
+        EXPECT_EQ(blockAt(feet + ivec3(0, 1, 0)), world::kAir) << "seed " << seed;
+        const world::BlockId ground = blockAt(feet - ivec3(0, 1, 0));
+        EXPECT_TRUE(r.isSolid(ground)) << "seed " << seed;
+        EXPECT_EQ(r.fluid(ground), world::Fluid::None) << "seed " << seed;
+    }
+    EXPECT_GT(wetOrigins, 0) << "no seed put the old spawn in water; the test proves nothing";
 }

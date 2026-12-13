@@ -14,10 +14,11 @@ inline constexpr f32 kClimbOutDepth = 1.8f;
 // the feet are dry; capped a little above the float depth).
 f32 submersion(const MoveState& s, const FluidQuery& fluidAt);
 
-// Swimming once the fluid is deeper than kSwimDepth at the feet, wading
-// below that. Depth-based (not a waist sample), so floating at the surface
+// Swimming once the fluid is deeper than kSwimDepth at the feet with fluid
+// under them (or 1.5 m deep anyway), wading otherwise. Depth-based (not a waist sample), so floating at the surface
 // never flips between modes.
-SwimMode swimMode(const Immersion& imm, f32 depth, const MoveInput& input);
+bool fluidBelowFeet(const MoveState& s, const FluidQuery& fluidAt);
+SwimMode swimMode(const Immersion& imm, f32 depth, bool fluidBelow, const MoveInput& input);
 
 // Replaces walking acceleration and gravity for one step in fluid. `wish` is
 // the horizontal wish direction scaled to [0, 1] (length of the move input).

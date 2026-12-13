@@ -136,7 +136,8 @@ MoveState stepMovement(const MoveState& state, const MoveInput& input, const Sol
         move /= len;
     const Immersion imm = fluidAt ? playerImmersion(s, fluidAt, shape) : Immersion{};
     const f32 depth = imm.fluid != Fluid::None ? detail::submersion(s, fluidAt) : 0.0f;
-    const detail::SwimMode swim = detail::swimMode(imm, depth, input);
+    const bool fluidBelow = imm.fluid != Fluid::None && detail::fluidBelowFeet(s, fluidAt);
+    const detail::SwimMode swim = detail::swimMode(imm, depth, fluidBelow, input);
     const f32 surfaceY = s.position.y + depth; // fluid surface over the feet (when depth > 0)
     const f32 wade = swim == detail::SwimMode::Wading ? (imm.fluid == Fluid::Lava ? 0.5f : 0.8f) : 1.0f;
     const f32 speed =
@@ -186,11 +187,8 @@ MoveState stepMovement(const MoveState& state, const MoveInput& input, const Sol
     // per climb (not while already rising), and only when the ledge is at
     // most one block above the water with room to stand on it. Anything else
     // is just a wall: no boost, so holding jump can't hop up walls.
-    const bool deepBelow =
-        fluidAt && fluidAt(ivec3(static_cast<i32>(std::floor(s.position.x)), static_cast<i32>(std::floor(s.position.y - 0.3f)),
-                                 static_cast<i32>(std::floor(s.position.z)))) != Fluid::None;
     if (swim == detail::SwimMode::Swimming && hitWall && input.jump && vyBefore < 1.0f &&
-        depth < detail::kClimbOutDepth && deepBelow) {
+        depth < detail::kClimbOutDepth && fluidBelow) {
         const i32 airY = static_cast<i32>(std::floor(surfaceY + 0.01f)); // first voxel above the fluid
         const Aabb box = playerBounds(s, shape);
         const f32 probe = 0.05f;

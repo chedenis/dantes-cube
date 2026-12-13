@@ -540,3 +540,76 @@ TEST(Swimming, TallWallsAndShallowWaterGiveNoClimbBoost) {
         EXPECT_LT(s.position.x, 0.0f);
     }
 }
+
+// From the online-play thread (same playtest reports).
+namespace {
+
+// Highest the feet get while pushing into the wall at +X with jump held for 5 s,
+// in three press patterns: held, mashed every other tick, released every third.
+f32 peakAgainstWall(const SolidQuery& sq, const FluidQuery& fq, vec3 start) {
+    f32 best = -1e9f;
+    for (int pattern = 0; pattern < 3; ++pattern) {
+        MoveState s;
+        s.position = start;
+        for (int i = 0; i < 150; ++i) {
+            MoveInput in;
+            in.move = {0.0f, 1.0f};
+            in.yaw = -1.5707964f; // look down +X
+            in.jump = pattern == 0 || (pattern == 1 && i % 2 == 0) || (pattern == 2 && i % 3 != 0);
+            s = stepMovement(s, in, sq, fq, kDt);
+            best = std::max(best, s.position.y);
+        }
+    }
+    return best;
+}
+
+// Floor top at y = 0; wall columns at x = 1 of the given height; water `depth` voxels deep over x <= 0.
+struct WallScene {
+    i32 wallHeight = 6;
+    i32 waterDepth = 0;
+    SolidQuery sq() const {
+        return [h = wallHeight](ivec3 v) { return v.y < 0 || (v.x >= 1 && v.y < h); };
+    }
+    FluidQuery fq() const {
+        return [d = waterDepth](ivec3 v) {
+            return v.x <= 0 && v.y >= 0 && v.y < d ? Fluid::Water : Fluid::None;
+        };
+    }
+};
+
+} // namespace
+
+TEST(Swimming, HoldingJumpAgainstAWallNeverClimbsIt) {
+    // Dry land: a normal jump (about 1.14 m), however jump is pressed.
+    WallScene dry;
+    EXPECT_LT(peakAgainstWall(dry.sq(), dry.fq(), {0.5f, 0.0f, 0.5f}), 1.2f);
+    // Standing in water one block deep: still a normal jump, no climbing boost.
+    WallScene shallow;
+    shallow.waterDepth = 1;
+    EXPECT_LT(peakAgainstWall(shallow.sq(), shallow.fq(), {0.5f, 0.0f, 0.5f}), 1.2f);
+    // A two-block wall out of shallow water stays out of reach.
+    shallow.wallHeight = 2;
+    EXPECT_LT(peakAgainstWall(shallow.sq(), shallow.fq(), {0.5f, 0.0f, 0.5f}), 2.0f);
+    // Deep water against a wall two blocks above the surface: no way out.
+    WallScene deep;
+    deep.waterDepth = 4;
+    deep.wallHeight = 6;
+    EXPECT_LT(peakAgainstWall(deep.sq(), deep.fq(), {0.5f, 2.9f, 0.5f}), 5.0f);
+}
+
+TEST(Swimming, ShallowWaterStepsOntoALowBlock) {
+    WallScene shallow;
+    shallow.waterDepth = 1;
+    shallow.wallHeight = 1; // block top level with the water surface
+    MoveState s;
+    s.position = {0.5f, 0.0f, 0.5f};
+    MoveInput in;
+    in.move = {0.0f, 1.0f};
+    in.yaw = -1.5707964f;
+    in.jump = true;
+    for (int i = 0; i < 60; ++i)
+        s = stepMovement(s, in, shallow.sq(), shallow.fq(), kDt);
+    EXPECT_GT(s.position.x, 1.0f);
+    EXPECT_GE(s.position.y, 1.0f - 1e-3f);
+}
+
