@@ -17,9 +17,13 @@ blocks = stone dirt grass sand hellrock
 blocks = deepstone coal_ore iron_ore gold_ore garnet_ore obsidian ash brimstone bone hellfire_ore
 blocks = oak_log oak_leaves pine_log pine_needles blackwood_log gravel clay
 blocks = tall_grass flower_red flower_gold
+blocks = seaweed coral_block_red coral_block_yellow coral_block_blue coral_block_pink
+blocks = coral_fan_red coral_fan_yellow coral_fan_blue coral_fan_pink
 
 [unobtainable]
-blocks = lava
+# Fluids are not items (buckets may come later); every level and the falling form.
+blocks = lava lava_falling lava_1 lava_2 lava_3
+blocks = water water_falling water_1 water_2 water_3 water_4 water_5 water_6 water_7
 
 # ---------------------------------------------------------------------------
 # Drops. A block not listed here drops one of itself.

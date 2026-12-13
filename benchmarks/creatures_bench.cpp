@@ -9,16 +9,10 @@
 #include "dc/creatures/system.hpp"
 #include "dc/world/world.hpp"
 #include "dc/worldgen/generator.hpp"
+#include "dc/world/fluid.hpp"
 
 using namespace dc;
 
-static world::BlockDesc waterDesc() {
-    world::BlockDesc d = world::BlockDesc::uniform("water", "water");
-    d.solid = false;
-    d.opaque = false;
-    d.hardness = 100.0f;
-    return d;
-}
 using namespace dc::creatures;
 
 namespace {
@@ -26,7 +20,7 @@ namespace {
 struct FlatWorld {
     world::BlockRegistry reg;
     world::CoreBlocks core = world::registerCoreBlocks(reg);
-    world::BlockId water = reg.add(waterDesc());
+    world::BlockId water = world::registerFluidBlocks(reg).water.source;
     world::World world{reg};
     worldgen::Generator gen{reg, worldgen::Seed{3}, {}};
     explicit FlatWorld(i32 radius) {

@@ -32,6 +32,18 @@ add_dependencies(dc_demo_capture block_textures models)
 target_compile_definitions(dc_render_demo PRIVATE
     DC_SOURCE_BLOCK_TEXTURES="${PROJECT_SOURCE_DIR}/game/assets/textures/blocks")
 
+# Fluids viewer: generated oceans, reefs, lakes and lava rendered offscreen,
+# optionally after pouring fluid and running the server's flow sim.
+dc_add_executable(dc_fluid_shot
+    SOURCES fluid_shot/main.cpp ${PROJECT_SOURCE_DIR}/game/content/blocks.cpp
+            ${PROJECT_SOURCE_DIR}/game/content/surface_blocks.cpp ${PROJECT_SOURCE_DIR}/game/content/crafting_blocks.cpp
+            ${PROJECT_SOURCE_DIR}/game/content/town_blocks.cpp
+    DEPS core world meshing worldgen net sim render)
+target_include_directories(dc_fluid_shot PRIVATE
+    ${PROJECT_SOURCE_DIR}/engine/render/src ${PROJECT_SOURCE_DIR}/engine/sim/src ${PROJECT_SOURCE_DIR}/game/content)
+add_dependencies(dc_fluid_shot block_textures)
+set_target_properties(dc_fluid_shot PROPERTIES FOLDER "tools")
+
 # Creature gallery: every creature model on a grass stage, rendered offscreen to PNGs.
 dc_add_executable(creature_gallery
     SOURCES creature_gallery/main.cpp ${PROJECT_SOURCE_DIR}/game/content/blocks.cpp

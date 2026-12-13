@@ -66,6 +66,7 @@ GpuView makeGpuView(const View& view, u32 index, uvec2 targetSize) {
                         static_cast<f32>(r.height));
     g.hiz = vec4(0.0f, 0.0f, 0.0f, isReverseZ(view.projMatrix) ? 1.0f : 0.0f);
     g.invViewProj = glm::inverse(g.viewProj);
+    g.medium = view.fogDistance > 0.0f ? vec4(view.fogColor, view.fogDistance) : vec4(0.0f);
     return g;
 }
 

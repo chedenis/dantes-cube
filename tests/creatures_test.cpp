@@ -23,6 +23,7 @@
 #include "dc/sim/sim.hpp"
 #include "dc/world/world.hpp"
 #include "dc/worldgen/generator.hpp"
+#include "dc/world/fluid.hpp"
 
 using namespace dc;
 using namespace dc::creatures;
@@ -31,23 +32,14 @@ namespace {
 
 constexpr f32 kDt = 1.0f / 30.0f;
 
-// Non-solid, non-opaque, unbreakable-ish fluid stand-in.
-world::BlockDesc fluidDesc(const char* name, dc::u8 light) {
-    world::BlockDesc d = world::BlockDesc::uniform(name, name);
-    d.solid = false;
-    d.opaque = false;
-    d.hardness = 100.0f;
-    d.lightEmission = light;
-    return d;
-}
-
 // A flat test world: grass at y = -1 (top surface at y = 0), air above, in a
 // square of chunks around the origin. Water and lava blocks are registered.
 struct TestWorld {
     world::BlockRegistry reg;
     world::CoreBlocks core = world::registerCoreBlocks(reg);
-    world::BlockId water = reg.add(fluidDesc("water", 0));
-    world::BlockId lava = reg.add(fluidDesc("lava", 15));
+    world::FluidBlocks fluids = world::registerFluidBlocks(reg);
+    world::BlockId water = fluids.water.source;
+    world::BlockId lava = fluids.lava.source;
     world::BlockId coral = reg.add(world::BlockDesc::uniform("coral_block_red", "coral_block_red"));
     world::World world{reg};
     worldgen::Generator gen{reg, worldgen::Seed{7}, {}};

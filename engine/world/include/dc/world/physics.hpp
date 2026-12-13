@@ -37,12 +37,26 @@ struct MoveTuning {
     f32 airAccel = 12.0f;
     f32 stepHeight = 0.6f;  // auto step-up onto slabs and stairs while on the ground; 0 = off
     f32 climbSpeed = 3.0f;  // m/s up or down a ladder
+
+    // Swimming (water). Players are slightly buoyant: with no input they rise
+    // until their chest is at the surface; crouch dives, jump swims up.
+    f32 swimSpeed = 2.6f;        // m/s horizontal, sprint x1.4
+    f32 swimAccel = 16.0f;       // m/s^2 toward the wish velocity, every axis
+    f32 swimUpSpeed = 3.2f;      // m/s while holding jump
+    f32 swimDownSpeed = 3.2f;    // m/s while holding crouch
+    f32 floatSpeed = 1.2f;       // m/s upward drift when submerged and idle
+    f32 fluidExitVelocity = 8.5f; // vertical boost when swimming into a ledge with jump held
+    f32 lavaSpeedScale = 0.45f;  // every swim speed in lava (no buoyancy)
 };
 
 // What a player wants to do this tick (comes from a PlayerCommand).
 struct MoveInput {
     vec2 move{0.0f}; // x = strafe right, y = forward, each in [-1, 1]
     f32 yaw = 0.0f;  // radians, see dc/core/types.hpp for the convention
+    // Look pitch, radians, positive = up. Only swimming uses it: forward swims
+    // where the camera looks. Not on the wire: the server copies
+    // PlayerCommand::pitch into it, and client prediction does the same.
+    f32 pitch = 0.0f;
     bool jump = false;
     bool crouch = false;
     bool sprint = false;
@@ -56,6 +70,19 @@ struct MoveState {
     bool crouching = false;
     bool onLadder = false; // overlapping a climbable voxel this step
 };
+
+// Fluid in a voxel (waterlogged plants count as water). Unloaded chunks: None.
+using FluidQuery = std::function<Fluid(ivec3 voxel)>;
+
+// Which parts of a player box are in fluid. `fluid` is the fluid around the
+// waist if any, otherwise around the feet (water wins over lava on a tie).
+struct Immersion {
+    Fluid fluid = Fluid::None;
+    bool feet = false;  // 0.1 m above the bottom of the box
+    bool waist = false; // 0.8 m
+    bool eyes = false;  // eye height (drowning, underwater fog)
+};
+Immersion playerImmersion(const MoveState& s, const FluidQuery& fluidAt, const PlayerShape& shape = {});
 
 // Returns true if the voxel blocks movement as a full cube.
 using SolidQuery = std::function<bool(ivec3 voxel)>;
@@ -80,13 +107,20 @@ Aabb playerBounds(const MoveState& s, const PlayerShape& shape = {});
 MoveState stepMovement(const MoveState& state, const MoveInput& input, const SolidQuery& isSolid, f32 dt,
                        const PlayerShape& shape = {}, const MoveTuning& tuning = {});
 
+// Same, with swimming: in water or lava the player swims (see MoveTuning)
+// instead of walking. Without a FluidQuery this is exactly the overload above.
+MoveState stepMovement(const MoveState& state, const MoveInput& input, const SolidQuery& isSolid,
+                       const FluidQuery& fluidAt, f32 dt, const PlayerShape& shape = {},
+                       const MoveTuning& tuning = {});
+
 // Same, against shaped blocks: slabs, stairs, fences and ladders. Ladders:
 // while the box overlaps a climbable voxel, gravity is replaced by climbing
 // (jump or forward = up, crouch = hold, otherwise slide down).
 MoveState stepMovement(const MoveState& state, const MoveInput& input, const CollisionQuery& collision, f32 dt,
                        const PlayerShape& shape = {}, const MoveTuning& tuning = {});
 
-// Uses voxelCollision(world, v), so shaped blocks collide by their boxes.
+// Uses voxelCollision(world, v), so shaped blocks collide by their boxes, and
+// fluidAt(world, v) for swimming.
 MoveState stepMovement(const MoveState& state, const MoveInput& input, const World& world, f32 dt,
                        const PlayerShape& shape = {}, const MoveTuning& tuning = {});
 

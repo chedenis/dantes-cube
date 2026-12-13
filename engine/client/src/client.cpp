@@ -17,6 +17,8 @@
 
 #include "dc/client/client.hpp"
 
+#include "dc/world/fluid.hpp"
+
 #include "dc/client/camera.hpp"
 #include "dc/core/assert.hpp"
 #include "dc/core/log.hpp"
@@ -37,6 +39,34 @@
 #include <optional>
 
 namespace dc::client {
+
+namespace {
+
+// Under water or in lava the camera sees a short, dense fog of the fluid's
+// colour (and nothing beyond it is worth culling for).
+void applyMediumFog(render::View& v, const world::World& w) {
+    const ivec3 cell = world::voxelAt(v.position);
+    if (!w.hasChunk(world::chunkOf(cell)))
+        return;
+    const world::BlockRegistry& reg = w.registry();
+    const world::BlockInfo& info = reg.info(w.getBlock(cell));
+    if (info.fluid == world::Fluid::None)
+        return;
+    const bool sameAbove = reg.info(w.getBlock(cell + ivec3(0, 1, 0))).fluid == info.fluid;
+    const f32 surface = static_cast<f32>(world::fluidHeight8(info, sameAbove)) / 8.0f;
+    if (v.position.y - static_cast<f32>(cell.y) >= surface)
+        return; // eyes above the surface of a partly filled cell
+    if (info.fluid == world::Fluid::Water) {
+        v.fogColor = vec3(0.02f, 0.10f, 0.20f);
+        v.fogDistance = 24.0f;
+    } else {
+        v.fogColor = vec3(0.80f, 0.22f, 0.02f);
+        v.fogDistance = 2.0f;
+    }
+    v.viewDistance = std::min(v.viewDistance, v.fogDistance + 32.0f);
+}
+
+} // namespace
 namespace {
 
 constexpr f32 kReach = 5.0f;              // crosshair pick distance; the server allows 6 m to the block
@@ -94,6 +124,7 @@ struct Client::Impl {
     std::unique_ptr<MeshScheduler> mesher;
     std::vector<LocalPlayer> players;
     std::vector<world::BlockId> hotbar; // placeable blocks, registry order
+    world::BlockId waterSource = world::kInvalidBlock; // what a broken waterlogged plant leaves
     std::vector<PredictedEdit> predicted;
     std::vector<render::View> views;
     std::vector<net::TransportEvent> events;
@@ -213,6 +244,7 @@ struct Client::Impl {
             return true;
         return deps.registry->isSolid(world.world().getBlock(v));
     }
+    world::Fluid fluid(ivec3 v) const { return world::fluidAt(world.world(), v); }
 
     void receive();
     void applyUpdate(const net::ServerUpdate& u);
@@ -306,6 +338,7 @@ void Client::Impl::applyUpdate(const net::ServerUpdate& u) {
 
 void Client::Impl::reconcile() {
     const auto solidFn = [this](ivec3 v) { return solid(v); };
+    const auto fluidFn = [this](ivec3 v) { return fluid(v); };
     for (LocalPlayer& p : players) {
         const std::optional<net::CommandAck> ack = world.latestAck(p.id);
         if (!ack || ack->lastSequence <= p.lastAck)
@@ -320,7 +353,7 @@ void Client::Impl::reconcile() {
         // Rewind to the server's state and replay what it has not applied yet.
         world::MoveState s = ack->state;
         for (const net::PlayerCommand& c : p.unacked)
-            s = world::stepMovement(s, c.move, solidFn, tickSeconds);
+            s = world::stepMovement(s, c.move, solidFn, fluidFn, tickSeconds);
         if (!p.hasState) {
             p.state = p.previous = s;
             p.hasState = true;
@@ -379,8 +412,12 @@ void Client::Impl::handleClicks(LocalPlayer& p) {
         if (hit.id == world::kAir || reg.info(hit.id).hardness < 0.0f)
             return;
         p.edits.push_back({net::EditKind::Break, hit.block, hit.normal, world::kAir});
-        predicted.push_back({p.id, hit.block, hit.id, world::kAir, 0, 0});
-        w.setBlock(hit.block, world::kAir);
+        // Waterlogged plants leave water, exactly as the server does.
+        const world::BlockId left =
+            reg.info(hit.id).fluid == world::Fluid::Water && waterSource != world::kInvalidBlock ? waterSource
+                                                                                                 : world::kAir;
+        predicted.push_back({p.id, hit.block, hit.id, left, 0, 0});
+        w.setBlock(hit.block, left);
         mesher->voxelEdited(hit.block);
     } else if (in.wasPressed(platform::Action::Place) && !hotbar.empty()) {
         const world::BlockId block = hotbar[p.slot];
@@ -388,7 +425,7 @@ void Client::Impl::handleClicks(LocalPlayer& p) {
         if (placeBlocked(at, block))
             return;
         p.edits.push_back({net::EditKind::Place, hit.block, hit.normal, block});
-        predicted.push_back({p.id, at, world::kAir, block, 0, 0});
+        predicted.push_back({p.id, at, w.getBlock(at), block, 0, 0}); // air, or a fluid it displaces
         w.setBlock(at, block);
         mesher->voxelEdited(at);
     }
@@ -396,7 +433,11 @@ void Client::Impl::handleClicks(LocalPlayer& p) {
 
 bool Client::Impl::placeBlocked(ivec3 at, world::BlockId block) const {
     const world::World& w = world.world();
-    if (!w.hasChunk(world::chunkOf(at)) || w.getBlock(at) != world::kAir)
+    if (!w.hasChunk(world::chunkOf(at)))
+        return true;
+    // Blocks go into air or displace water / lava, as on the server.
+    const world::BlockId there = w.getBlock(at);
+    if (there != world::kAir && !world::isPureFluid(deps.registry->info(there)))
         return true;
     if (deps.registry->isSolid(block)) {
         // Same rule as the server: never place into a player.
@@ -458,8 +499,13 @@ void Client::Impl::handleSurvivalClicks(LocalPlayer& p) {
         if (hit.id == world::kAir || deps.registry->info(hit.id).hardness < 0.0f)
             return;
         p.edits.push_back({net::EditKind::Break, hit.block, hit.normal, world::kAir});
-        predicted.push_back({p.id, hit.block, hit.id, world::kAir, 0, 0});
-        w.setBlock(hit.block, world::kAir);
+        // Waterlogged plants leave water, exactly as the server does.
+        const world::BlockId left =
+            deps.registry->info(hit.id).fluid == world::Fluid::Water && waterSource != world::kInvalidBlock
+                ? waterSource
+                : world::kAir;
+        predicted.push_back({p.id, hit.block, hit.id, left, 0, 0});
+        w.setBlock(hit.block, left);
         mesher->voxelEdited(hit.block);
     } else if (in.wasPressed(platform::Action::Place)) {
         const world::BlockId block = heldBlock(p);
@@ -467,7 +513,7 @@ void Client::Impl::handleSurvivalClicks(LocalPlayer& p) {
         if (block == world::kInvalidBlock || placeBlocked(at, block))
             return;
         p.edits.push_back({net::EditKind::Place, hit.block, hit.normal, block});
-        predicted.push_back({p.id, at, world::kAir, block, 0, 0});
+        predicted.push_back({p.id, at, w.getBlock(at), block, 0, 0}); // air, or a fluid it displaces
         w.setBlock(at, block);
         mesher->voxelEdited(at);
     }
@@ -477,6 +523,7 @@ void Client::Impl::tick() {
     DC_PROFILE_ZONE();
     ++sequence;
     const auto solidFn = [this](ivec3 v) { return solid(v); };
+    const auto fluidFn = [this](ivec3 v) { return fluid(v); };
     net::ClientCommands packet;
     for (LocalPlayer& p : players) {
         const platform::InputSnapshot& in = p.input;
@@ -485,6 +532,7 @@ void Client::Impl::tick() {
         c.sequence = sequence;
         c.move.yaw = p.camera.yaw;
         c.pitch = p.camera.pitch;
+        c.move.pitch = c.pitch; // the server does the same with PlayerCommand::pitch
         c.selectedSlot = static_cast<u8>(std::min<u32>(p.slot, 255));
         if (in.connected) {
             c.move.move = in.move;
@@ -508,7 +556,7 @@ void Client::Impl::tick() {
         }
         if (p.hasState) {
             p.previous = p.state;
-            p.state = world::stepMovement(p.state, c.move, solidFn, tickSeconds);
+            p.state = world::stepMovement(p.state, c.move, solidFn, fluidFn, tickSeconds);
         }
         p.unacked.push_back(c);
         while (p.unacked.size() > 64) // the server keeps at most 64 queued; older ones are lost anyway
@@ -534,6 +582,7 @@ Client::Client(ClientDeps deps, const ClientConfig& config)
         s.players[i].camera.position = vec3(0.5f, 64.0f, 0.5f);
         s.players[i].thirdPerson = config.startInThirdPerson;
     }
+    s.waterSource = world::findFluidBlocks(*s.deps.registry).water.source;
     if (!config.avatarModel.empty())
         s.avatar.load(*s.deps.renderer, config.avatarModel, config.avatarHeight, config.avatarYawDegrees);
     s.entityView.setPlayerBoxes(!s.avatar.loaded());
@@ -637,6 +686,7 @@ std::span<const render::View> Client::frame(f32 dt, std::span<const platform::In
         const f32 vpAspect = aspect * (vp.width / vp.height);
         render::View v = p.thirdPerson ? s.thirdPersonCamera(p).makeView(vp, vpAspect, dist)
                                        : p.camera.makeView(vp, vpAspect, dist);
+        applyMediumFog(v, w);
         if (p.target) {
             v.hasHighlight = true;
             v.highlightVoxel = p.target->block;

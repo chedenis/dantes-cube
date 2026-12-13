@@ -15,7 +15,10 @@
 #include "dc/world/physics.hpp"
 #include "dc/world/region.hpp"
 
+#include "fluid_sim.hpp"
+
 #include <algorithm>
+#include <optional>
 #include <cmath>
 #include <unordered_map>
 #include <unordered_set>
@@ -25,8 +28,14 @@ namespace {
 
 constexpr u32 kMaxGeneratePerTick = 64;  // chunk generation budget per tick
 constexpr u32 kUnloadIntervalTicks = 30; // how often far chunks are dropped
-constexpr i32 kUnloadMarginChunks = 1;
-constexpr f32 kRestHeight = 0.01f;       // dropped items rest this far above the block below   // hysteresis beyond the view radius
+constexpr i32 kUnloadMarginChunks = 1;   // hysteresis beyond the view radius
+constexpr f32 kRestHeight = 0.01f;       // dropped items rest this far above the block below
+constexpr u32 kFluidScansPerTick = 8;    // newly loaded chunks checked for exposed fluid per tick
+constexpr u32 kDrownIntervalTicks = 30;  // one drowning hit per second at zero breath
+constexpr u16 kDrownDamage = 1;
+constexpr u32 kLavaIntervalTicks = 15;   // lava burns twice a second
+constexpr u16 kLavaDamage = 2;
+constexpr u16 kBreathRefillPerTick = 10; // a full breath refills in one second
 
 struct NearCache {
     world::ChunkCoord centre;
@@ -43,7 +52,7 @@ bool isAxisNormal(ivec3 n) {
 
 struct Sim::Impl {
     Impl(const world::BlockRegistry& r, const SimConfig& c)
-        : registry(r), world(r), generator(r, c.seed, c.generator) {
+        : registry(r), world(r), generator(r, c.seed, c.generator), fluids(r) {
         creatures::CreatureConfig cc = c.creatures;
         if (!c.spawnCreatures) { // creatures still live and think; only natural spawning is off
             cc.capPerPlayer.fill(0);
@@ -65,6 +74,9 @@ struct Sim::Impl {
     const world::BlockRegistry& registry;
     world::World world;
     worldgen::Generator generator;
+    FluidSim fluids;
+    world::FluidBlocks fluidIds = world::findFluidBlocks(registry);
+    std::vector<world::ChunkCoord> fluidScan; // loaded chunks waiting for FluidSim::onChunkLoaded
     std::vector<PlayerInfo> players;
     std::unordered_map<net::PlayerId, f32> yaw;
     std::unordered_map<net::PlayerId, NearCache> near;
@@ -90,9 +102,15 @@ struct Sim::Impl {
     std::unique_ptr<creatures::CreatureSystem> creatureSystem; // after the world it reads
     std::vector<creatures::Observer> observers;               // scratch
 
+    mutable std::optional<vec3> spawnCache;
+    // World spawn: the dry, flat spot nearest the origin (found once, from the
+    // generator alone, so every server with the same seed agrees).
     vec3 spawnPoint() const {
-        return vec3(0.5f, static_cast<f32>(generator.surfaceHeight(0, 0) + 1), 0.5f);
+        if (!spawnCache)
+            spawnCache = findDrySpawn();
+        return *spawnCache;
     }
+    vec3 findDrySpawn() const;
 
     // The one damage path for players (creatures, fluids, falls). Death respawns
     // at the world spawn with full health; the client snaps to it through its ack.
@@ -106,6 +124,7 @@ struct Sim::Impl {
         ++p.deaths;
         DC_LOG_INFO("sim: player {} died (cause {})", p.id, static_cast<int>(cause));
         p.health = p.maxHealth;
+        p.breath = kMaxBreathTicks;
         p.move = world::MoveState{};
         p.move.position = spawnPoint();
     }
@@ -134,6 +153,9 @@ struct Sim::Impl {
             return true;
         return registry.isSolid(world.getBlock(v));
     }
+    world::Fluid fluid(ivec3 v) const { return world::fluidAt(world, v); }
+
+    void tickBreath(PlayerInfo& p, net::Tick now);
 
     bool applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEdit& out);
     bool applyInventory(PlayerInfo& p, const net::InventoryRequest& req);
@@ -326,8 +348,12 @@ bool Sim::Impl::applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEd
     if (e.kind == net::EditKind::Break) {
         if (targetBlock == world::kAir || registry.info(targetBlock).hardness < 0.0f)
             return false;
-        world.setBlock(e.target, world::kAir);
-        out = {e.target, world::kAir, p.id};
+        // Breaking a waterlogged plant (seaweed, coral fan) leaves its water behind.
+        const world::BlockId remains = registry.info(targetBlock).fluid == world::Fluid::Water && fluidIds.valid()
+                                           ? fluidIds.water.source
+                                           : world::kAir;
+        world.setBlock(e.target, remains);
+        out = {e.target, remains, p.id};
         if (content) {
             // The block goes straight into the breaker's inventory; with no room it is lost.
             const items::ItemStack drop = content->dropFor(targetBlock);
@@ -350,7 +376,9 @@ bool Sim::Impl::applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEd
                 return false;
         }
         const ivec3 at = e.target + e.normal;
-        if (!world.hasChunk(world::chunkOf(at)) || world.getBlock(at) != world::kAir)
+        const world::BlockId there = world.getBlock(at);
+        // Blocks go into air or replace water and lava.
+        if (!world.hasChunk(world::chunkOf(at)) || (there != world::kAir && !world::isPureFluid(registry.info(there))))
             return false;
         if (registry.isSolid(e.block))
             for (const PlayerInfo& other : players)
@@ -366,7 +394,71 @@ bool Sim::Impl::applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEd
         return false;
     }
     editedChunks.insert(world::chunkOf(out.voxel));
+    fluids.onBlockChanged(world, out.voxel, tick);
     return true;
+}
+
+void Sim::Impl::tickBreath(PlayerInfo& p, net::Tick now) {
+    const world::Immersion imm = world::playerImmersion(p.move, [this](ivec3 v) { return fluid(v); });
+    if (imm.eyes && imm.fluid == world::Fluid::Water) {
+        if (p.breath > 0)
+            --p.breath;
+        else if (now % kDrownIntervalTicks == 0)
+            damagePlayer(p, kDrownDamage, creatures::DamageCause::Drown);
+    } else {
+        p.breath = static_cast<u16>(std::min<u32>(kMaxBreathTicks, u32{p.breath} + kBreathRefillPerTick));
+    }
+    if (imm.feet && imm.fluid == world::Fluid::Lava && now % kLavaIntervalTicks == 0)
+        damagePlayer(p, kLavaDamage, creatures::DamageCause::Lava);
+}
+
+// Spiral out from the origin in 4 m steps (up to 512 m) for a column whose
+// ground is above sea level, flat (neighbours within one block, all above the
+// sea), solid and not fluid, with two blocks of air above (no tree, no lake,
+// no lava pool). Falls back to the origin column.
+vec3 Sim::Impl::findDrySpawn() const {
+    const i32 sea = generator.params().seaLevel;
+    std::unordered_map<world::ChunkCoord, world::ChunkData, world::ChunkCoordHash> chunks;
+    auto blockAt = [&](ivec3 v) {
+        const world::ChunkCoord c = world::chunkOf(v);
+        auto it = chunks.find(c);
+        if (it == chunks.end())
+            it = chunks.emplace(c, generator.generate(c)).first;
+        return it->second.get(world::localOf(v));
+    };
+    auto tryColumn = [&](i32 x, i32 z) -> std::optional<vec3> {
+        const i32 h = generator.surfaceHeight(x, z);
+        if (h < sea + 1)
+            return std::nullopt;
+        static constexpr i32 kAround[4][2] = {{2, 0}, {-2, 0}, {0, 2}, {0, -2}};
+        for (const auto& d : kAround) {
+            const i32 hn = generator.surfaceHeight(x + d[0], z + d[1]);
+            if (hn <= sea || std::abs(hn - h) > 1)
+                return std::nullopt;
+        }
+        // The real top (features may add or carve a little): highest non-air in h-2..h+4.
+        for (i32 y = h + 4; y >= h - 2; --y) {
+            const world::BlockId b = blockAt({x, y, z});
+            if (b == world::kAir)
+                continue;
+            const world::BlockInfo& info = registry.info(b);
+            if (!info.solid || info.fluid != world::Fluid::None || y != h)
+                return std::nullopt; // fluid, a plant, a tree or a structure on top
+            if (blockAt({x, y + 1, z}) != world::kAir || blockAt({x, y + 2, z}) != world::kAir)
+                return std::nullopt;
+            return vec3(static_cast<f32>(x) + 0.5f, static_cast<f32>(y + 1), static_cast<f32>(z) + 0.5f);
+        }
+        return std::nullopt;
+    };
+    if (auto p = tryColumn(0, 0))
+        return *p;
+    constexpr i32 kStep = 4;
+    for (i32 r = 1; r <= 128; ++r) // square rings, nearest first
+        for (i32 i = -r; i <= r; ++i)
+            for (const ivec2 c : {ivec2(i, -r), ivec2(i, r), ivec2(-r, i), ivec2(r, i)})
+                if (auto p = tryColumn(c.x * kStep, c.y * kStep))
+                    return *p;
+    return vec3(0.5f, static_cast<f32>(std::max(generator.surfaceHeight(0, 0), sea) + 1), 0.5f);
 }
 
 void Sim::Impl::streamChunks(i32 radius) {
@@ -385,6 +477,7 @@ void Sim::Impl::streamChunks(i32 radius) {
                 // Saved chunks (edited in an earlier session) win over generation.
                 std::optional<world::ChunkData> saved = store ? store->loadChunk(list[at]) : std::nullopt;
                 world.insertChunk(list[at], saved ? std::move(*saved) : generator.generate(list[at]));
+                fluidScan.push_back(list[at]);
                 --budget;
                 ++at;
                 progress = true;
@@ -409,6 +502,8 @@ void Sim::Impl::unloadFarChunks(i32 radius) {
     });
     for (const world::ChunkCoord& c : drop) {
         std::optional<world::ChunkData> data = world.removeChunk(c);
+        fluids.onChunkUnloaded(c);
+        std::erase(fluidScan, c);
         if (store && data && editedChunks.erase(c) > 0)
             store->saveChunk(c, *data);
     }
@@ -529,6 +624,7 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
     TickResult r;
     const f32 dt = tickSeconds();
     const auto solid = [&s](ivec3 v) { return s.solid(v); };
+    const auto fluid = [&s](ivec3 v) { return s.fluid(v); };
 
     // Commands in (player, sequence) order so a batch replays exactly as the client predicted it.
     s.sorted.assign(commands.begin(), commands.end());
@@ -546,7 +642,9 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
         if (c.sequence <= p->lastSequence)
             continue;
         p->lastSequence = c.sequence;
-        p->move = world::stepMovement(p->move, c.move, solid, dt);
+        world::MoveInput move = c.move;
+        move.pitch = c.pitch; // not on the wire inside MoveInput (swimming follows the look)
+        p->move = world::stepMovement(p->move, move, solid, fluid, dt);
         p->pitch = glm::clamp(c.pitch, -1.5707964f, 1.5707964f);
         s.yaw[p->id] = c.move.yaw;
         p->selectedSlot = static_cast<u8>(std::min<u32>(c.selectedSlot, items::kHotbarSlots - 1));
@@ -558,7 +656,20 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
     }
 
     r.tick = ++s.tick;
+    for (PlayerInfo& p : s.players)
+        s.tickBreath(p, s.tick);
     s.streamChunks(m_config.viewRadiusChunks);
+
+    // Fluids: newly loaded chunks first (a few per tick), then due flow steps.
+    const usize scans = std::min<usize>(s.fluidScan.size(), kFluidScansPerTick);
+    for (usize i = 0; i < scans; ++i)
+        s.fluids.onChunkLoaded(s.world, s.fluidScan[i], s.tick);
+    s.fluidScan.erase(s.fluidScan.begin(), s.fluidScan.begin() + static_cast<std::ptrdiff_t>(scans));
+    const usize firstFluidEdit = r.edits.size();
+    r.fluidUpdates = s.fluids.step(s.world, s.tick, m_config.fluidUpdatesPerTick, r.edits);
+    r.fluidPending = static_cast<u32>(s.fluids.pending());
+    for (usize i = firstFluidEdit; i < r.edits.size(); ++i)
+        s.editedChunks.insert(world::chunkOf(r.edits[i].voxel));
     if (s.tick % kUnloadIntervalTicks == 0)
         s.unloadFarChunks(m_config.viewRadiusChunks);
     s.world.drainDirty(s.dirty); // nothing consumes the server's dirty queue until saving lands
@@ -584,6 +695,7 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
         e.crouching = p.move.crouching;
         e.health = p.health;
         e.maxHealth = p.maxHealth;
+        e.breath = static_cast<u8>(u32{p.breath} * 255u / kMaxBreathTicks);
         r.entities.push_back(e);
         if (std::find(commanded.begin(), commanded.end(), p.id) != commanded.end())
             r.acks.push_back({p.id, p.lastSequence, p.move});

@@ -17,6 +17,8 @@ struct Palette {
     BlockId grass = 0, dirt = 0, sand = 0, stone = 0, deepstone = 0;
     BlockId coalOre = 0, ironOre = 0, goldOre = 0, garnetOre = 0;
     BlockId obsidian = 0, hellrock = 0, ash = 0, brimstone = 0, bone = 0, lava = 0, hellfireOre = 0;
+    BlockId water = world::kAir, seaweed = world::kAir, gravel = 0, clay = 0;
+    std::array<BlockId, 4> coralBlock{}, coralFan{};
 };
 
 Palette makePalette(const world::CoreBlocks& core, const WorldgenBlocks& extra);
@@ -40,6 +42,18 @@ inline int fieldSeed(u64 worldSeed, u64 salt) {
 }
 
 // Ore veins stamped into a dense chunk (localIndex order). Only host rock is replaced.
+// Per-column terrain the water pass needs, in localIndex column order (x + z*32).
+struct Columns {
+    const i32* height; // surface height (top solid voxel before carving)
+    const f32* jitter; // boundary jitter noise, about -1..1
+};
+
+// Lakes and surface lava pools (carved bowls), cave lava pools, and seaweed and
+// coral on the ocean floor, stamped into a dense chunk after ores. Pure:
+// decisions come from the seed and coordinates only, so neighbouring chunks agree.
+void placeWaterFeatures(std::span<BlockId> blocks, world::ChunkCoord coord, const Generator& gen, const Palette& pal,
+                        const Columns& cols);
+
 void placeOres(std::span<BlockId> blocks, world::ChunkCoord coord, u64 worldSeed, const GeneratorParams& params,
                const Palette& pal);
 

@@ -78,7 +78,7 @@ TEST(Generator, MatchesGoldenHash) {
                                 world::ChunkCoord(2, -3, -2), world::ChunkCoord(1, -8, 1), world::ChunkCoord(-3, -17, 4),
                                 world::ChunkCoord(7, -30, -7), world::ChunkCoord(-1000, -200, 1000)})
         h = fnv1a(denseBytes(g.generate(c)), h);
-    EXPECT_EQ(h, 0x02e213c521f314edull) << std::hex << "actual 0x" << h;
+    EXPECT_EQ(h, 0xbcdcf6aac9a8f54cull) << std::hex << "actual 0x" << h;
 }
 
 TEST(Generator, SkyIsAirAndUndergroundIsMostlySolid) {
@@ -112,13 +112,30 @@ TEST(Generator, StrataUseTheirRock) {
     EXPECT_GT(count(-18, b.extra.ash), 0u);                      // circle 1 (y -513..-608): ash
     EXPECT_GT(count(-21, b.core.hellrock), 0u);                  // circle 2: hellrock
     EXPECT_GT(count(-24, b.extra.brimstone), 0u);                // circle 3: brimstone
-    EXPECT_EQ(count(-8, b.extra.lava) + count(-2, b.extra.lava), 0u); // lava only in hell
     EXPECT_GT(count(-19, b.extra.lava), 0u);                     // circle 1's lava lakes (y -608..-577)
+}
+
+TEST(Generator, CaveLavaPoolsOnlyWhenEnabled) {
+    Blocks b;
+    GeneratorParams p;
+    p.lavaPoolDensity = 0.0f;
+    Generator dry(b.registry, Seed{7}, p);
+    Generator wet(b.registry, Seed{7});
+    u32 dryLava = 0, wetLava = 0;
+    for (i32 x = -6; x < 6; ++x)
+        for (i32 z = -6; z < 6; ++z) {
+            dryLava += histogram(dry.generate({x, -8, z}), b.registry.size())[b.extra.lava];
+            wetLava += histogram(wet.generate({x, -8, z}), b.registry.size())[b.extra.lava];
+        }
+    EXPECT_EQ(dryLava, 0u); // without pools, lava only in hell
+    EXPECT_GT(wetLava, 0u); // deep caves flood with lava here and there
 }
 
 TEST(Generator, SurfaceHeightMatchesGeneratedTerrain) {
     Blocks b;
-    Generator g(b.registry, Seed{99});
+    GeneratorParams p; // terrain only: no lakes, pools or sea life on top of it
+    p.lakeDensity = p.lavaPoolDensity = p.seaweedDensity = p.coralDensity = 0.0f;
+    Generator g(b.registry, Seed{99}, p);
     const world::ChunkCoord lo(-2, -1, 3), hi(-2, 0, 3);
     const auto c0 = g.generate(lo), c1 = g.generate(hi);
     for (i32 lz = 0; lz < world::kChunkSize; lz += 3) {
@@ -129,7 +146,8 @@ TEST(Generator, SurfaceHeightMatchesGeneratedTerrain) {
             ASSERT_LT(h, 32);
             auto at = [&](i32 y) { return y < 0 ? c0.get(ivec3{lx, y + 32, lz}) : c1.get(ivec3{lx, y, lz}); };
             if (h + 1 < 32) {
-                EXPECT_EQ(at(h + 1), world::kAir);
+                const world::BlockId above = at(h + 1);
+                EXPECT_TRUE(above == world::kAir || (above == b.extra.water && h < 0)) << "column " << lx << "," << lz;
             }
             const world::BlockId top = at(h);
             EXPECT_TRUE(top == b.core.grass || top == b.core.sand || top == world::kAir) << "column " << lx << "," << lz;
@@ -278,4 +296,71 @@ TEST(Generator, FeaturePassesStampWholeStructuresAcrossChunks) {
         bone += n[b.extra.bone];
     }
     EXPECT_GT(bone, 0u);
+}
+
+namespace {
+
+// Surface survey of a square of chunk columns: counts of every block id in the
+// surface band (y -64..31).
+std::vector<u32> surveySurface(const Generator& g, usize ids, i32 x0, i32 z0, i32 chunks) {
+    std::vector<u32> n(ids, 0);
+    for (i32 cz = z0; cz < z0 + chunks; ++cz)
+        for (i32 cx = x0; cx < x0 + chunks; ++cx)
+            for (i32 cy = -2; cy <= 0; ++cy) {
+                const auto h = histogram(g.generate({cx, cy, cz}), ids);
+                for (usize i = 0; i < ids; ++i)
+                    n[i] += h[i];
+            }
+    return n;
+}
+
+} // namespace
+
+TEST(Generator, OceansFillBelowSeaLevel) {
+    Blocks b;
+    Generator g(b.registry, Seed{99});
+    // Every column whose terrain is under sea level holds water up to it.
+    for (i32 cx = -4; cx < 4; ++cx)
+        for (i32 cz = -4; cz < 4; ++cz) {
+            const world::ChunkData c = g.generate({cx, -1, cz}); // y -32..-1
+            const ivec3 o = world::ChunkCoord(cx, -1, cz).origin();
+            for (i32 lz = 0; lz < world::kChunkSize; lz += 5)
+                for (i32 lx = 0; lx < world::kChunkSize; lx += 5) {
+                    const i32 h = g.surfaceHeight(o.x + lx, o.z + lz);
+                    if (h >= -2)
+                        continue;
+                    const world::BlockId b1 = c.get(ivec3{lx, 31, lz}); // y = -1, just under sea level
+                    EXPECT_NE(b.registry.info(b1).fluid, world::Fluid::None)
+                        << "column " << o.x + lx << "," << o.z + lz << " h " << h;
+                }
+        }
+}
+
+TEST(Generator, SeaLifeLakesAndLavaPoolsAppear) {
+    Blocks b;
+    Generator g(b.registry, Seed{99});
+    const auto n = surveySurface(g, b.registry.size(), -8, -8, 16); // 512 m square
+    u32 coral = 0, fans = 0;
+    for (usize i = 0; i < 4; ++i) {
+        coral += n[b.extra.coralBlock[i]];
+        fans += n[b.extra.coralFan[i]];
+    }
+    EXPECT_GT(n[b.extra.water], 10000u);
+    EXPECT_GT(n[b.extra.seaweed], 50u);
+    EXPECT_GT(coral, 50u);
+    EXPECT_GT(fans, 10u);
+    EXPECT_GT(n[b.extra.lava], 0u); // surface pools (and the odd cave pool in y -64..-33)
+}
+
+TEST(Generator, NoWaterWithoutAWaterBlock) {
+    world::BlockRegistry r;
+    world::registerCoreBlocks(r); // no fluids registered: the old dry terrain
+    Generator g(r, Seed{99});
+    for (i32 cx = -2; cx < 2; ++cx) {
+        const auto n = histogram(g.generate({cx, -1, 0}), r.size());
+        u32 known = 0;
+        for (u32 v : n)
+            known += v;
+        EXPECT_EQ(known, world::kChunkVolume);
+    }
 }

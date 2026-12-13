@@ -8,6 +8,8 @@
     "BM_MeshTerrainCaves": { "budget_ns": 150000, "regression_from_ns": 1000 },
     "BM_GenerateChunk": { "budget_ns": 150000, "required": true, "regression_from_ns": 100000 },
     "BM_ChunkSetGet": { "budget_ns": 50 },
+    "BM_FluidSimFlood": { "budget_ns": 2000000 },
+    "BM_MeshOceanChunk": { "budget_ns": 300000 },
     "BM_GenerateChunkWithNature": { "budget_ns": 200000 },
     "BM_InventoryPickup": { "budget_ns": 2000 },
     "BM_CraftRecipe": { "budget_ns": 5000 },
