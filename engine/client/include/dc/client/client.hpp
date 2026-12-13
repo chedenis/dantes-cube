@@ -4,6 +4,7 @@
 // players, applies server updates, schedules meshing for dirty chunks, uploads
 // finished meshes and returns one View per local player.
 
+#include <filesystem>
 #include <memory>
 #include <span>
 #include <string>
@@ -24,6 +25,13 @@ struct ClientConfig {
     f32 viewDistanceSingle = 512.0f;       // 16 chunks
     u32 maxMeshJobsPerFrame = 32;
     u32 maxUploadsPerFrame = 64;
+    // glTF/GLB model drawn for every player (other players always, your own
+    // in third person). Empty or unloadable: players are drawn as box models.
+    std::filesystem::path avatarModel;
+    f32 avatarHeight = 1.8f;           // metres, matches the player's collision height
+    f32 avatarYawDegrees = 180.0f;     // turn applied at load; Tripo exports face +Z, players face -Z
+    bool startInThirdPerson = false;   // Action::ToggleCamera switches per player
+    f32 thirdPersonDistance = 3.5f;    // metres behind the eye, shortened by walls
 };
 
 struct ClientDeps {
