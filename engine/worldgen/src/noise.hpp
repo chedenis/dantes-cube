@@ -23,12 +23,19 @@ struct Generator::Noise {
     int heightSeed, jitterSeed, cheeseSeed, tunnelSeedA, tunnelSeedB, hellSeed;
 };
 
+// floor() to int without a libm call (GCC at -O2 without SSE4.1 calls floorf,
+// which keeps the per-column loop scalar). Exact for |v| < 2^31.
+inline i32 floorToInt(f32 v) {
+    const i32 i = static_cast<i32>(v);
+    return i - (v < static_cast<f32>(i) ? 1 : 0);
+}
+
 // Surface height from a raw height-noise sample (shared by generate() and surfaceHeight()).
 inline i32 surfaceFromNoise(f32 n, const GeneratorParams& p) {
     // Soft clamp into (-1, 1): broad hills, no flat-topped plateaus.
     const f32 k = n * 0.9f;
     const f32 t = k / std::sqrt(1.0f + k * k);
-    return p.seaLevel + static_cast<i32>(std::floor(t * static_cast<f32>(p.surfaceAmplitude)));
+    return p.seaLevel + floorToInt(t * static_cast<f32>(p.surfaceAmplitude));
 }
 
 } // namespace dc::worldgen
