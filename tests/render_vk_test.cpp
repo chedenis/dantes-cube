@@ -298,7 +298,12 @@ std::unique_ptr<RendererInternal> makeRenderer(u32 w = kW, u32 h = kH) {
     d.renderer.validation = true; // used when the layers are installed
     d.renderer.maxChunks = 16384;
     d.renderer.meshArenaBytes = 64ull << 20;
-    return createOffscreenRenderer(d);
+    auto r = createOffscreenRenderer(d);
+    if (r) { // predictable shading; the atmosphere has its own tests
+        const AtmosphereBand flat = neutralAtmosphere(vec3(0.30f, 0.22f, 0.20f));
+        r->setDepthBands(std::span(&flat, 1));
+    }
+    return r;
 }
 
 #define REQUIRE_VULKAN(r)                                                                                  \

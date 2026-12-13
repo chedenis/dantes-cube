@@ -4,6 +4,11 @@
 //
 //   dc_render_demo [--out shot.png] [--size 1280x720] [--views 1..4] [--frames N]
 //                  [--camera overview|ground|cave|deep] [--no-occlusion] [--bounds] [--validation]
+//   dc_render_demo --scene depths [--site surface|shallows|stone|deep|hell|all] [--textures dir]
+//
+// --scene depths draws the voxel-lit depth showcase (lit_scene.hpp): one site
+// per depth band, each lit by the real light propagation. --site all writes
+// one PNG per site (<out>-<site>.png).
 
 #include <charconv>
 #include <cstdlib>
@@ -14,6 +19,7 @@
 #include "dc/core/time.hpp"
 #include "dc/world/block.hpp"
 #include "render_internal.hpp"
+#include "lit_scene.hpp"
 #include "test_scene.hpp"
 
 using namespace dc;
@@ -30,6 +36,9 @@ struct Args {
     bool occlusion = true;
     bool bounds = false;
     bool validation = false;
+    std::string scene = "test";
+    std::string site = "all";
+    std::string textures = DC_SOURCE_BLOCK_TEXTURES;
 };
 
 bool parseU32(std::string_view s, u32& out) {
@@ -60,6 +69,12 @@ bool parse(int argc, char** argv, Args& a) {
             a.occlusion = false;
         } else if (k == "--bounds") {
             a.bounds = true;
+        } else if (k == "--scene") {
+            a.scene = std::string(next());
+        } else if (k == "--site") {
+            a.site = std::string(next());
+        } else if (k == "--textures") {
+            a.textures = std::string(next());
         } else if (k == "--validation") {
             a.validation = true;
         } else {
@@ -86,6 +101,52 @@ View cameraView(std::string_view name, const Viewport& vp, uvec2 size) {
     return makeLookAtView({-60.0f, 110.0f, 260.0f}, {40.0f, 0.0f, 0.0f}, vp, size);
 }
 
+bool savePng(RendererInternal& r, const std::string& path) {
+    std::vector<u8> pixels;
+    uvec2 size;
+    if (!r.readback(pixels, size) || !writePng(path, size.x, size.y, pixels)) {
+        DC_LOG_ERROR("could not write {}", path);
+        return false;
+    }
+    DC_LOG_INFO("wrote {}", path);
+    return true;
+}
+
+int runDepths(RendererInternal& r, const Args& args) {
+    world::BlockRegistry blocks;
+    const LitSceneBlocks lb = registerLitSceneBlocks(blocks);
+    if (!r.loadBlockTextures(blocks.textureNames(), args.textures))
+        DC_LOG_WARN("block textures unavailable in {}", args.textures);
+    Stopwatch sw;
+    const LitScene scene = buildLitScene(blocks, lb);
+    DC_LOG_INFO("depth showcase: {} chunks, {} quads, generated + lit + meshed in {:.0f} ms", scene.chunks.size(),
+                scene.quads, sw.elapsedSeconds() * 1000.0);
+    for (const meshing::MeshData& m : scene.chunks)
+        r.upload(m.coord, m);
+
+    std::string stem = args.out;
+    if (stem.size() > 4 && stem.ends_with(".png"))
+        stem.resize(stem.size() - 4);
+    bool ok = true;
+    for (const LitSite& site : scene.sites) {
+        if (args.site != "all" && args.site != site.name)
+            continue;
+        View v = makeLookAtView(site.eye, site.target, {}, {args.width, args.height}, 256.0f);
+        v.drawCrosshair = false;
+        for (u32 f = 0; f < args.frames; ++f)
+            r.render(std::span(&v, 1));
+        r.waitIdle();
+        const Atmosphere a = sampleAtmosphere(defaultDepthBands(), site.eye.y);
+        DC_LOG_INFO("{} at y {:.0f}: band '{}', daylight {:.2f}", site.name, site.eye.y, a.name, a.daylight);
+        ok &= savePng(r, args.site == "all" ? stem + "-" + std::string(site.name) + ".png" : args.out);
+    }
+    if (r.validationMessageCount() > 0) {
+        DC_LOG_ERROR("{} Vulkan validation messages", r.validationMessageCount());
+        return EXIT_FAILURE;
+    }
+    return ok ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -106,6 +167,8 @@ int main(int argc, char** argv) {
     }
     r->setOcclusionCulling(args.occlusion);
     r->setDebugChunkBounds(args.bounds);
+    if (args.scene == "depths")
+        return runDepths(*r, args);
 
     // Block textures: the core registry's names, generated as PNGs and loaded back.
     world::BlockRegistry blocks;

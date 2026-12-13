@@ -6,6 +6,7 @@ dc_add_module(world
         src/raycast.cpp
         src/physics.cpp
         src/region.cpp
+        src/light.cpp
     DEPS
         core
     PRIVATE_LIBS
