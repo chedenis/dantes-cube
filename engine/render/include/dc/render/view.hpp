@@ -2,6 +2,7 @@
 // One camera view to draw (frozen). Split screen passes one View per local
 // player; all views share the same chunk meshes on the GPU.
 
+#include <string>
 #include <vector>
 
 #include "dc/core/types.hpp"
@@ -30,6 +31,10 @@ struct View {
     // Optional highlighted voxel (crosshair target).
     bool hasHighlight = false;
     ivec3 highlightVoxel{0};
+    // Heads-up text drawn in the view's top-left corner ('\n' starts a new
+    // line): coordinates, facing, what is underfoot. Printable ASCII; other
+    // bytes draw as '?'. Empty = no text. Sized to the viewport's height.
+    std::string hudText;
 };
 
 // Standard split-screen layouts for 1-4 players (frozen so UI and input agree):
