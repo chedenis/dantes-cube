@@ -17,6 +17,7 @@ add_executable(dc_tests
     tools_test.cpp
     platform_test.cpp
     assets_test.cpp
+    vertex_test.cpp
     ${PROJECT_SOURCE_DIR}/game/content/surface_blocks.cpp)
 target_link_libraries(dc_tests PRIVATE
     dc::build_options
