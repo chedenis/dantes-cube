@@ -182,6 +182,17 @@ TEST(Generator, DeepstoneHasItsOwnTopAndBottomTexture) {
         EXPECT_EQ(b.registry.textureNames()[b.registry.texture(b.extra.deepstone, f)], "deepstone");
 }
 
+// Art direction: nothing acts like X-ray, so ores and band rock do not glow; only lava lights caves.
+TEST(Generator, OnlyLavaEmitsLight) {
+    Blocks b;
+    const world::BlockId ids[] = {b.extra.deepstone, b.extra.coalOre, b.extra.ironOre, b.extra.goldOre,
+                                  b.extra.garnetOre, b.extra.obsidian, b.extra.ash, b.extra.brimstone,
+                                  b.extra.bone, b.extra.hellfireOre};
+    for (world::BlockId id : ids)
+        EXPECT_EQ(b.registry.info(id).lightEmission, 0) << b.registry.info(id).name;
+    EXPECT_EQ(b.registry.info(b.extra.lava).lightEmission, 15);
+}
+
 TEST(Generator, HellCircles) {
     Blocks b;
     GeneratorParams p;
