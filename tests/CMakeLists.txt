@@ -38,7 +38,9 @@ add_executable(dc_tests
     items_test.cpp
     crafting_test.cpp
     shore_test.cpp
-    towns_test.cpp)
+    towns_test.cpp
+    inventory_ui_test.cpp
+    ${PROJECT_SOURCE_DIR}/game/client/inventory_ui.cpp)
 target_include_directories(dc_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(dc_tests PRIVATE
     dc::build_options
@@ -59,7 +61,7 @@ target_compile_definitions(dc_tests PRIVATE DC_BLOCK_TEXTURE_DIR="${DC_BLOCK_TEX
     DC_AVATAR_GLB="${PROJECT_SOURCE_DIR}/game/assets/models/my_dude.glb"
     DC_TOWNSFOLK_DIR="${PROJECT_SOURCE_DIR}/game/assets/models/townsfolk")
 add_dependencies(dc_tests block_textures models)
-target_include_directories(dc_tests PRIVATE ${PROJECT_SOURCE_DIR}/game/content)
+target_include_directories(dc_tests PRIVATE ${PROJECT_SOURCE_DIR}/game/content ${PROJECT_SOURCE_DIR}/game/client)
 gtest_discover_tests(dc_tests DISCOVERY_TIMEOUT 60)
 
 # Every public header must compile on its own (include what you use).

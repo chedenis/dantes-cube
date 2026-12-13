@@ -8,6 +8,7 @@ dc_add_module(client
         src/client.cpp
         src/climate_tint.cpp
         src/entity_view.cpp
+        src/item_quads.cpp
         src/mesh_scheduler.cpp
     DEPS
         core

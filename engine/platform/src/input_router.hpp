@@ -26,6 +26,7 @@ inline constexpr u16 E = 8;
 inline constexpr u16 Q = 20;
 inline constexpr u16 S = 22;
 inline constexpr u16 W = 26;
+inline constexpr u16 Digit1 = 30; // Digit2..Digit9 follow; Digit0 is 39
 inline constexpr u16 Escape = 41;
 inline constexpr u16 Tab = 43;
 inline constexpr u16 Space = 44;

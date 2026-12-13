@@ -2,7 +2,7 @@ add_subdirectory(content)
 add_subdirectory(content/towns)
 
 dc_add_executable(dantes_cube
-    SOURCES client/main.cpp client/autopilot.cpp client/crafting_ui.cpp
+    SOURCES client/main.cpp client/autopilot.cpp client/inventory_ui.cpp
     DEPS core platform world items meshing worldgen net sim render tools client game_towns game_content)
 target_include_directories(dantes_cube PRIVATE content client)
 
