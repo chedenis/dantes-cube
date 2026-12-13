@@ -34,6 +34,9 @@ BlockId BlockRegistry::add(const BlockDesc& desc) {
     info.opaque = desc.opaque;
     info.hardness = desc.hardness;
     info.lightEmission = desc.lightEmission;
+    info.fluid = desc.fluid;
+    info.fluidLevel = desc.fluid == Fluid::None ? u8{0} : desc.fluidLevel;
+    info.fluidSource = desc.fluid != Fluid::None && desc.fluidSource;
     for (u32 f = 0; f < kFaceCount; ++f)
         info.faceTexture[f] = internTexture(desc.faceTextures[f].empty() ? desc.name : desc.faceTextures[f]);
     const auto id = static_cast<BlockId>(m_blocks.size());

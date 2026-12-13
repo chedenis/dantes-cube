@@ -1,0 +1,412 @@
+# Dante's Cube item content: items, block drops, natural blocks and recipes.
+# Format: docs/crafting.md. Names are block or item names, never numeric ids.
+# Entries naming a block this build does not register yet are skipped with a
+# warning, so content for upcoming blocks (town blocks, stairs, plants) can
+# live here before those blocks land.
+#
+# Every block must be obtainable: generated naturally ([natural]) and dropped
+# when broken, or crafted from obtainable inputs. dc_tests checks this.
+
+# ---------------------------------------------------------------------------
+# Natural blocks: placed by worldgen (terrain, caves, ores, hell) or by the
+# game's nature pass (trees, plants, gravel and clay pockets).
+# ---------------------------------------------------------------------------
+
+[natural]
+blocks = stone dirt grass sand hellrock
+blocks = deepstone coal_ore iron_ore gold_ore garnet_ore obsidian ash brimstone bone hellfire_ore
+blocks = oak_log oak_leaves pine_log pine_needles blackwood_log gravel clay
+blocks = tall_grass flower_red flower_gold
+blocks = seaweed coral_block_red coral_block_yellow coral_block_blue coral_block_pink
+blocks = coral_fan_red coral_fan_yellow coral_fan_blue coral_fan_pink
+
+[unobtainable]
+# Fluids are not items (buckets may come later); every level and the falling form.
+blocks = lava lava_falling lava_1 lava_2 lava_3
+blocks = water water_falling water_1 water_2 water_3 water_4 water_5 water_6 water_7
+
+# ---------------------------------------------------------------------------
+# Drops. A block not listed here drops one of itself.
+# ---------------------------------------------------------------------------
+
+[drop stone]
+item = cobblestone
+
+# ---------------------------------------------------------------------------
+# Items that are not blocks. Kinds: material, tool, weapon, armor, consumable.
+# ---------------------------------------------------------------------------
+
+[item stick]
+kind = material
+tags = fuel wood
+
+[item coal]
+kind = material
+tags = fuel
+
+[item iron_ingot]
+kind = material
+tags = metal
+
+[item gold_ingot]
+kind = material
+tags = metal
+
+[item garnet]
+kind = material
+tags = gem
+
+[item hellfire_shard]
+kind = material
+display = Hellfire shard
+tags = gem hell
+
+[item plant_fiber]
+kind = material
+
+# ---------------------------------------------------------------------------
+# By hand (no station)
+# ---------------------------------------------------------------------------
+
+[recipe oak_planks]
+in = oak_log
+out = 4 oak_planks
+
+[recipe pine_planks]
+in = pine_log
+out = 4 pine_planks
+
+[recipe blackwood_planks]
+in = blackwood_log
+out = 4 blackwood_planks
+
+[recipe stick_from_oak]
+in = 2 oak_planks
+out = 4 stick
+
+[recipe stick_from_pine]
+in = 2 pine_planks
+out = 4 stick
+
+[recipe stick_from_blackwood]
+in = 2 blackwood_planks
+out = 4 stick
+
+[recipe workbench]
+in = 4 oak_planks
+out = workbench
+
+[recipe workbench_pine]
+in = 4 pine_planks
+out = workbench
+
+[recipe torch]
+in = coal, stick
+out = 4 torch
+
+[recipe plant_fiber]
+in = tall_grass
+out = 2 plant_fiber
+
+# Until plants (tall_grass) are registered blocks, fibre also comes from leaves,
+# so town cloth and thatch stay obtainable.
+[recipe plant_fiber_from_leaves]
+in = 4 oak_leaves
+out = plant_fiber
+
+[recipe hay_bale_from_fiber]
+in = 9 plant_fiber
+out = hay_bale
+station = workbench
+
+[recipe dirt_path]
+in = 4 dirt, gravel
+out = 4 dirt_path
+
+[recipe farmland]
+in = dirt, stick
+out = farmland
+
+# ---------------------------------------------------------------------------
+# Workbench: building blocks and shaped blocks
+# ---------------------------------------------------------------------------
+
+[recipe furnace]
+in = 8 cobblestone
+out = furnace
+station = workbench
+
+[recipe ladder]
+in = 7 stick
+out = 3 ladder
+station = workbench
+
+[recipe oak_stairs]
+in = 6 oak_planks
+out = 4 oak_stairs
+station = workbench
+
+[recipe oak_slab]
+in = 3 oak_planks
+out = 6 oak_slab
+station = workbench
+
+[recipe oak_fence]
+in = 4 oak_planks, 2 stick
+out = 3 oak_fence
+station = workbench
+
+[recipe pine_stairs]
+in = 6 pine_planks
+out = 4 pine_stairs
+station = workbench
+
+[recipe pine_slab]
+in = 3 pine_planks
+out = 6 pine_slab
+station = workbench
+
+[recipe pine_fence]
+in = 4 pine_planks, 2 stick
+out = 3 pine_fence
+station = workbench
+
+[recipe blackwood_stairs]
+in = 6 blackwood_planks
+out = 4 blackwood_stairs
+station = workbench
+
+[recipe blackwood_slab]
+in = 3 blackwood_planks
+out = 6 blackwood_slab
+station = workbench
+
+[recipe blackwood_fence]
+in = 4 blackwood_planks, 2 stick
+out = 3 blackwood_fence
+station = workbench
+
+[recipe cobblestone_stairs]
+in = 6 cobblestone
+out = 4 cobblestone_stairs
+station = workbench
+
+[recipe cobblestone_slab]
+in = 3 cobblestone
+out = 6 cobblestone_slab
+station = workbench
+
+[recipe stone_stairs]
+in = 6 stone
+out = 4 stone_stairs
+station = workbench
+
+[recipe stone_slab]
+in = 3 stone
+out = 6 stone_slab
+station = workbench
+
+[recipe stone_bricks]
+in = 4 stone
+out = 4 stone_bricks
+station = workbench
+
+[recipe stone_bricks_stairs]
+in = 6 stone_bricks
+out = 4 stone_bricks_stairs
+station = workbench
+
+[recipe stone_bricks_slab]
+in = 3 stone_bricks
+out = 6 stone_bricks_slab
+station = workbench
+
+[recipe mossy_stone_bricks]
+in = stone_bricks, oak_leaves
+out = mossy_stone_bricks
+station = workbench
+
+[recipe mossy_cobblestone]
+in = cobblestone, oak_leaves
+out = mossy_cobblestone
+station = workbench
+
+[recipe sandstone]
+in = 4 sand
+out = sandstone
+station = workbench
+
+[recipe flagstones]
+in = 2 stone, 2 sandstone
+out = 4 flagstones
+station = workbench
+
+[recipe cobbled_road]
+in = 2 cobblestone, 2 gravel
+out = 4 cobbled_road
+station = workbench
+
+[recipe plaster]
+in = 2 sand, clay
+out = 2 plaster
+station = workbench
+
+[recipe timber_frame]
+in = plaster, 2 stick
+out = timber_frame
+station = workbench
+
+[recipe timber_frame_cross]
+in = timber_frame, stick
+out = timber_frame_cross
+station = workbench
+
+[recipe hay_bale]
+in = 9 tall_grass
+out = hay_bale
+station = workbench
+
+[recipe thatch]
+in = hay_bale
+out = 4 thatch
+station = workbench
+
+[recipe wood_shingles]
+in = 3 oak_planks
+out = 4 wood_shingles
+station = workbench
+
+[recipe wood_shingles_pine]
+in = 3 pine_planks
+out = 4 wood_shingles
+station = workbench
+
+[recipe slate_tiles]
+in = 4 deepstone
+out = 4 slate_tiles
+station = workbench
+
+[recipe stained_planks]
+in = 4 oak_planks, coal
+out = 4 stained_planks
+station = workbench
+
+[recipe barrel]
+in = 7 oak_planks
+out = barrel
+station = workbench
+
+[recipe crate]
+in = 4 oak_planks, 4 stick
+out = crate
+station = workbench
+
+[recipe cloth_white]
+in = 4 plant_fiber
+out = cloth_white
+station = workbench
+
+[recipe cloth_red]
+in = cloth_white, flower_red
+out = cloth_red
+station = workbench
+
+# Red dye from garnet until flowers are registered blocks.
+[recipe cloth_red_from_garnet]
+in = cloth_white, garnet_ore
+out = cloth_red
+station = workbench
+
+[recipe cloth_blue]
+in = cloth_white, pine_needles
+out = cloth_blue
+station = workbench
+
+[recipe banner]
+in = 6 cloth_red, stick
+out = banner
+station = workbench
+
+[recipe door]
+in = 6 oak_planks
+out = 3 door
+station = workbench
+
+[recipe trapdoor]
+in = 6 oak_planks
+out = 2 trapdoor
+station = workbench
+
+[recipe iron_bars]
+in = 6 iron_ingot
+out = 16 iron_bars
+station = workbench
+
+[recipe lantern]
+in = iron_ingot, torch
+out = lantern
+station = workbench
+
+[recipe soul_lantern]
+in = iron_ingot, brimstone
+out = soul_lantern
+station = workbench
+
+[recipe bell]
+in = 4 gold_ingot
+out = bell
+station = workbench
+
+[recipe glass_pane]
+in = 6 glass
+out = 16 glass_pane
+station = workbench
+
+[recipe garnet]
+in = garnet_ore
+out = garnet
+station = workbench
+
+# ---------------------------------------------------------------------------
+# Furnace: smelting (coal is the fuel, consumed per batch)
+# ---------------------------------------------------------------------------
+
+[recipe coal]
+in = coal_ore
+out = 2 coal
+station = furnace
+
+[recipe stone]
+in = 4 cobblestone, coal
+out = 4 stone
+station = furnace
+
+[recipe iron_ingot]
+in = iron_ore, coal
+out = iron_ingot
+station = furnace
+
+[recipe gold_ingot]
+in = gold_ore, coal
+out = gold_ingot
+station = furnace
+
+[recipe hellfire_shard]
+in = hellfire_ore, coal
+out = hellfire_shard
+station = furnace
+
+[recipe glass]
+in = 2 sand, coal
+out = 2 glass
+station = furnace
+
+[recipe clay_tiles]
+in = 2 clay, coal
+out = 2 clay_tiles
+station = furnace
+
+[recipe cracked_stone_bricks]
+in = 2 stone_bricks, coal
+out = 2 cracked_stone_bricks
+station = furnace
