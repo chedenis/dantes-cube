@@ -18,15 +18,10 @@ namespace {
 
 constexpr f64 kTick = 1.0 / 30.0;
 
-// Flat, cave-free terrain: top block at y = -1, players spawn at y = 0.
-inline dc::worldgen::GeneratorParams flatTerrain() {
-    dc::worldgen::GeneratorParams g;
-    g.seaLevel = -1;
-    g.surfaceAmplitude = 0;
-    g.caveDensity = 0.0f;
-    g.oreDensity = 0.0f;
-    return g;
-}
+// A solid surface block a few metres from spawn, and the voxel above it.
+// Set by Fixture from the generator (flat terrain, so every column matches spawn).
+ivec3 kGround{3, -1, 0};
+ivec3 kPlaced{3, 0, 0};
 
 struct Fixture {
     world::BlockRegistry registry;
@@ -34,15 +29,19 @@ struct Fixture {
 
     static sim::ServerConfig config() {
         sim::ServerConfig c;
-        c.sim.viewRadiusChunks = 2; // keeps the tests fast
-        c.sim.generator = flatTerrain();
+        c.sim.viewRadiusChunks = 2;           // keeps the tests fast
+        c.sim.generator.surfaceAmplitude = 0; // flat, cave-free terrain
+        c.sim.generator.caveDensity = 0.0f;
         return c;
     }
-};
 
-// Flat terrain: the top block (grass or beach sand) is at y = -1; players spawn at (0.5, 0, 0.5).
-const ivec3 kGround{3, -1, 0};
-const ivec3 kPlaced = kGround + ivec3(0, 1, 0);
+    Fixture() {
+        const sim::ServerConfig c = config();
+        const worldgen::Generator gen(registry, c.sim.seed, c.sim.generator);
+        kGround = {3, gen.surfaceHeight(3, 0), 0};
+        kPlaced = kGround + ivec3(0, 1, 0);
+    }
+};
 
 net::EditRequest place(world::BlockId block) {
     return {net::EditKind::Place, kGround, {0, 1, 0}, block};
@@ -111,7 +110,7 @@ TEST(Multiplayer, LoopbackEditReplicatesToOtherClient) {
                             [&] { return a.welcomed() && b.welcomed() && hasGround(a) && hasGround(b); }));
     EXPECT_EQ(server.stats().clients, 2u);
     EXPECT_EQ(server.stats().players, 2u);
-    EXPECT_NE(b.world().world().getBlock(kGround), world::kAir);
+    EXPECT_TRUE(f.registry.isSolid(b.world().world().getBlock(kGround)));
 
     // A places stone; B sees it.
     a.tick(place(f.blocks.stone));

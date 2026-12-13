@@ -38,7 +38,8 @@ bool isAxisNormal(ivec3 n) {
 } // namespace
 
 struct Sim::Impl {
-    Impl(const world::BlockRegistry& r, const SimConfig& c) : registry(r), world(r), generator(r, c.seed, c.generator) {}
+    Impl(const world::BlockRegistry& r, const SimConfig& c)
+        : registry(r), world(r), generator(r, c.seed, c.generator) {}
 
     const world::BlockRegistry& registry;
     world::World world;
