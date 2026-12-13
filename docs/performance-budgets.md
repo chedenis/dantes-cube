@@ -7,7 +7,9 @@ benchmark is over its `budget_ns` or slower than the base by more than its
 `max_regression` (15% by default, 50% for the noisier multi-threaded job
 benchmarks). Budgets live in `benchmarks/budgets.json`; the checker is
 `tools/bench_gate.py`. New benchmarks are gated against the base as soon as the
-base has them; add a budget entry when the hot path has a target.
+base has them; add a budget entry when the hot path has a target. A benchmark whose base is still a WS0 stub sets `regression_from_ns`, so
+the PR that replaces the stub is held to its budget only (the comparison
+resumes once the base is real).
 
 Run it locally:
 
