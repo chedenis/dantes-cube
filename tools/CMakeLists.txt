@@ -69,3 +69,14 @@ if(DC_BUILD_TESTS)
     add_test(NAME smoke.town_map
         COMMAND town_map --size 40 --scale 1 --out ${CMAKE_CURRENT_BINARY_DIR}/smoke_town.png)
 endif()
+
+# Top-down biome map of a world (headless, writes a PNG).
+dc_add_executable(biome_map
+    SOURCES biome_map/main.cpp
+    DEPS core world worldgen game_content)
+target_include_directories(biome_map PRIVATE ${PROJECT_SOURCE_DIR}/game/content)
+set_target_properties(biome_map PROPERTIES FOLDER "tools")
+if(DC_BUILD_TESTS)
+    add_test(NAME smoke.biome_map
+        COMMAND biome_map --size 64 --scale 16 --out ${CMAKE_CURRENT_BINARY_DIR}/smoke_biomes.png)
+endif()

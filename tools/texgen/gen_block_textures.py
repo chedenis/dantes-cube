@@ -879,7 +879,8 @@ def gen_cracked_stone_bricks(rng):
     return img
 
 
-def gen_sandstone(rng):
+def gen_sandstone(rng, pal=None):
+    pal = pal or SANDSTONE
     noise = fbm(rng, (8, 16), (0.5, 0.5))
     img = [[None] * N for _ in range(N)]
     for y in range(N):
@@ -899,7 +900,7 @@ def gen_sandstone(rng):
                 v = 0.05
             elif joint == 0:
                 v += 0.18
-            img[y][x] = shade(SANDSTONE, max(0.0, min(1.0, v)), x, y, 0.5)
+            img[y][x] = shade(pal, max(0.0, min(1.0, v)), x, y, 0.5)
     return img
 
 
@@ -1411,6 +1412,278 @@ def gen_vines(rng):
     return img
 
 
+# ------------------------------------------------------------- biomes ---
+# Surface blocks, woods and plants of the surface biomes (game::registerBiomeBlocks).
+# Names follow the usual block-game names so local resource-pack mappings line up.
+
+SNOW = tone(hexpal("7f90a6", "9dafc2", "b9c8d7", "d1dce6", "e4ecf2", "f4f8fb"), **CUTE)
+PODZOL = tone(hexpal("2c1a0e", "3f2614", "53331b", "684223", "7d532c", "926637"), **CUTE)
+MUD = tone(hexpal("1c1511", "291f18", "372a20", "46372a", "554434", "65523f"), **dict(CUTE, sat=1.0))
+RED_SAND = tone(hexpal("6a2c12", "873a18", "a24c20", "ba5f2b", "cf7539", "e08d4e"), **dict(CUTE, sat=1.05))
+TC = {
+    "plain": tone(hexpal("57311f", "6c3e29", "804c34", "945b40", "a56b4e", "b57c5e"), **dict(WORKED, sat=0.9, lift=0.06)),
+    "orange": tone(hexpal("6a3410", "864319", "a15523", "b8682e", "cb7c3c", "da914f"), **dict(WORKED, sat=0.9, lift=0.06)),
+    "white": tone(hexpal("857469", "9c8a7e", "b19f92", "c4b2a5", "d3c3b6", "e0d3c7"), **dict(WORKED, sat=0.9, lift=0.06)),
+    "brown": tone(hexpal("2c1b12", "3a251a", "4a3022", "593b2a", "684733", "78543d"), **dict(WORKED, sat=0.9, lift=0.06)),
+}
+BIRCH_BARK = tone(hexpal("1f1d1b", "3a3733", "8e8981", "b6b1a8", "d2cdc4", "e7e3dc"), **CUTE)
+BIRCH_WOOD = tone(hexpal("957d50", "ab9360", "bea672", "ceb884", "dbc796", "e6d6a8"), **CUTE)
+BIRCH_LEAF = tone(hexpal("203318", "2d4720", "3c5c29", "4f7234", "648a41", "7ca250", shift=False), **CUTE)
+JUNGLE_BARK = tone(hexpal("281d0f", "3a2a16", "4d381e", "614827", "755930", "896b3b"), **CUTE)
+JUNGLE_WOOD = tone(hexpal("6b4225", "835232", "99633f", "ae754d", "c0885e", "cf9b70"), **CUTE)
+JUNGLE_LEAF = tone(hexpal("0f2d0b", "164211", "1f5817", "2a701f", "388829", "4ca035", shift=False), **CUTE)
+ACACIA_BARK = tone(hexpal("2c2925", "403c37", "55504a", "6a645c", "7f786f", "948c82"), **CUTE)
+ACACIA_WOOD = tone(hexpal("773215", "93401b", "ab5023", "c1612d", "d3743a", "e1894b"), **CUTE)
+ACACIA_LEAF = tone(hexpal("1d2e0f", "2a4115", "38551b", "476921", "597d29", "6d9133", shift=False), **CUTE)
+DARK_OAK_BARK = tone(hexpal("130d08", "1e150d", "2a1e13", "37281a", "443222", "533d2a"), **CUTE)
+DARK_OAK_WOOD = tone(hexpal("2c1c0f", "3b2614", "4b3118", "5b3d1e", "6b4925", "7c562d"), **CUTE)
+DARK_OAK_LEAF = tone(hexpal("0d1e09", "142c0d", "1c3b11", "254b16", "2f5b1c", "3c6d23", shift=False), **CUTE)
+CHERRY_BARK = tone(hexpal("1d0f11", "2b171a", "3a2023", "492a2d", "583438", "684044"), **CUTE)
+CHERRY_WOOD = tone(hexpal("865755", "9c6965", "b07b75", "c28e86", "d2a098", "dfb3aa"), **CUTE)
+CHERRY_LEAF = tone(hexpal("7f3552", "9c4767", "b85b7e", "cf7596", "e293b0", "f2b4ca"), **CUTE)
+CACTUS = tone(hexpal("12300f", "1a4617", "235e20", "2e772a", "3c8e35", "50a443"), **CUTE)
+CACTUS_SPINE = hexpal("c8c19a", "e8e2c4")
+DRY = tone(hexpal("5a4a1c", "776324", "947c2e", "ae953c", "c4ab4e", "d6bf64"), **CUTE)
+TWIG = tone(hexpal("2e1d10", "45301c", "5e4428", "775936"), **CUTE)
+PETAL = {
+    "pink": tone(hexpal("8c3359", "b84d7a", "de739c", "f4a6c2"), **CUTE),
+    "purple": tone(hexpal("3e1a5c", "5f2a88", "8445b3", "ad73d6"), **CUTE),
+    "blue": tone(hexpal("13245e", "1f3c92", "3561c4", "6b93e6"), **CUTE),
+}
+BAMBOO = tone(hexpal("2f4a12", "40631a", "547e22", "6a982c", "82b03a", "9cc650"), **CUTE)
+
+
+def gen_smooth(rng, pal, lo=0.3, hi=0.7, speckle=0):
+    """Calm, slightly mottled surface (terracotta, mud, snow)."""
+    h = fbm(rng, (4, 8, 16), (0.5, 0.3, 0.2))
+    img = paint(pal, [[lo + (hi - lo) * v for v in r] for r in h], dither=0.7)
+    for _ in range(speckle):
+        x, y = rng.randrange(N), rng.randrange(N)
+        put(img, x, y, pal[min(len(pal) - 1, 4)])
+        put(img, x + 1, y + 1, pal[1])
+    return img
+
+
+def gen_snow(rng):
+    """Soft drifts lit from the top-left, a few sparkles."""
+    img = gen_smooth(rng, SNOW, 0.5, 0.95)
+    for _ in range(10):
+        put(img, rng.randrange(N), rng.randrange(N), SNOW[5])
+    return img
+
+
+def gen_snowy_grass_side(rng):
+    """Dirt under a thick snow cap that drips down unevenly."""
+    img = gen_dirt(random.Random(rng.random()))
+    snow = gen_snow(random.Random(rng.random()))
+    fringe = value_noise(rng, 8)
+    for x in range(N):
+        depth = 5 + int(fringe[0][x] * 4) + (rng.randint(1, 3) if rng.random() < 0.15 else 0)
+        for y in range(depth):
+            img[y][x] = snow[y][x]
+        img[depth - 1][x] = SNOW[2]
+        img[depth][x] = DIRT[0]
+    return img
+
+
+def gen_podzol_top(rng):
+    """Needle litter: short warm strokes over dark soil, a few cones."""
+    img = gen_smooth(rng, PODZOL, 0.15, 0.45)
+    for _ in range(130):
+        x, y = rng.randrange(N), rng.randrange(N)
+        dx = rng.choice((-1, 1))
+        t = rng.randint(3, 5)
+        for i in range(rng.randint(2, 4)):
+            put(img, x + i * dx, y + (i if rng.random() < 0.5 else 0), PODZOL[t if i else min(5, t + 1)])
+    for _ in range(3):
+        x, y = rng.randrange(N), rng.randrange(N)
+        put(img, x, y, PODZOL[4])
+        put(img, x + 1, y, PODZOL[2])
+        put(img, x, y + 1, PODZOL[1])
+    return img
+
+
+def gen_podzol_side(rng):
+    img = gen_dirt(random.Random(rng.random()))
+    top = gen_podzol_top(random.Random(rng.random()))
+    fringe = value_noise(rng, 8)
+    for x in range(N):
+        depth = 3 + int(fringe[0][x] * 3)
+        for y in range(depth):
+            img[y][x] = top[y][x]
+        img[depth][x] = DIRT[0]
+    return img
+
+
+def gen_mud(rng):
+    img = gen_smooth(rng, MUD, 0.2, 0.6)
+    for _ in range(5):  # wet glints and puddle rims, lit top-left
+        x, y = rng.randrange(2, N - 3), rng.randrange(2, N - 3)
+        put(img, x, y, MUD[5])
+        put(img, x + 1, y, MUD[4])
+        put(img, x + 1, y + 1, MUD[0])
+    return img
+
+
+def gen_red_sand(rng):
+    h = fbm(rng, (8, 16), (0.6, 0.4))
+    img = paint(RED_SAND, [[0.3 + 0.45 * v for v in r] for r in h], dither=1.0)
+    for _ in range(16):
+        put(img, rng.randrange(N), rng.randrange(N), RED_SAND[rng.choice((1, 5))])
+    return img
+
+
+def gen_birch_bark(rng):
+    """White bark with dark horizontal lenticels and a few black scars."""
+    fine = value_noise(rng, 16)
+    g = [[0.72 + 0.2 * (fine[y][x] - 0.5) for x in range(N)] for y in range(N)]
+    img = paint(BIRCH_BARK, g, dither=0.5)
+    for _ in range(14):
+        x, y, w = rng.randrange(N), rng.randrange(N), rng.randint(2, 6)
+        for i in range(w):
+            put(img, x + i, y, BIRCH_BARK[1] if i in (0, w - 1) else BIRCH_BARK[0])
+        put(img, x + 1, y + 1, BIRCH_BARK[3])
+    for _ in range(2):  # a larger black scar
+        x, y = rng.randrange(N), rng.randrange(N)
+        for oy in range(3):
+            for ox in range(3 - abs(oy - 1)):
+                put(img, x + ox, y + oy, BIRCH_BARK[0])
+    return img
+
+
+def gen_cactus_side(rng):
+    """Ribbed green column with pale spine tufts."""
+    img = [[None] * N for _ in range(N)]
+    noise = value_noise(rng, 8)
+    for y in range(N):
+        for x in range(N):
+            rib = math.cos(2 * math.pi * (x - 2) / 8)
+            v = 0.5 + 0.3 * rib + 0.15 * (noise[y][x] - 0.5)
+            img[y][x] = shade(CACTUS, max(0.0, min(1.0, v)), x, y, 0.4)
+    for x0 in (2, 10, 18, 26):
+        for y in range(2 + (x0 % 3), N, 6):
+            put(img, x0, y, CACTUS_SPINE[1])
+            put(img, x0 + 1, y - 1, CACTUS_SPINE[0])
+    return img
+
+
+def gen_cactus_top(rng):
+    img = [[None] * N for _ in range(N)]
+    for y in range(N):
+        for x in range(N):
+            d = max(abs(x - 15.5), abs(y - 15.5))
+            ring = 0.5 + 0.25 * math.cos(2 * math.pi * d / 8)
+            img[y][x] = shade(CACTUS, ring if d < 14 else 0.15, x, y, 0.4)
+    for _ in range(8):
+        x, y = rng.randrange(3, N - 3), rng.randrange(3, N - 3)
+        put(img, x, y, CACTUS_SPINE[1])
+    return img
+
+
+def gen_dead_bush(rng):
+    img = [[TRANSPARENT] * N for _ in range(N)]
+
+    def twig(x, y, ang, length, depth):
+        for i in range(length):
+            xx = int(round(x + math.cos(ang) * i))
+            yy = int(round(y - math.sin(ang) * i))
+            put(img, xx, yy, TWIG[min(3, 1 + depth)])
+            if depth == 0:
+                put(img, xx + 1, yy, TWIG[0])
+        ex, ey = x + math.cos(ang) * length, y - math.sin(ang) * length
+        if depth < 3:
+            for da in (-0.55, 0.45):
+                twig(ex, ey, ang + da + rng.uniform(-0.2, 0.2), max(2, length - 2), depth + 1)
+
+    twig(15.0, N - 1, math.pi / 2 + rng.uniform(-0.1, 0.1), 6, 0)
+    return img
+
+
+def gen_blades(rng, pal, count=12, lo=12, hi=28):
+    img = [[TRANSPARENT] * N for _ in range(N)]
+    for _ in range(count):
+        x = rng.randrange(2, N - 2)
+        height = rng.randint(lo, hi)
+        lean = rng.uniform(-0.45, 0.45)
+        for i in range(height):
+            y = N - 1 - i
+            xx = int(round(x + lean * i * i / height))
+            if 0 <= xx < N:
+                img[y][xx] = pal[min(5, 1 + i * 5 // height)]
+    return img
+
+
+def gen_fern(rng):
+    """Three arching fronds with paired leaflets; tinted like grass."""
+    img = [[TRANSPARENT] * N for _ in range(N)]
+    for k, (ang, length) in enumerate(((1.95, 20), (1.2, 22), (1.6, 26))):
+        x, y = 15.5 + (k - 1) * 2, N - 1.0
+        for i in range(length):
+            bend = ang - 0.025 * i * (1 if ang > 1.57 else -1)
+            x += math.cos(bend)
+            y -= math.sin(bend) * 0.95
+            xi, yi = int(round(x)), int(round(y))
+            put(img, xi, yi, GRASS[2])
+            if i > 2 and i % 2 == 0:
+                w = max(1, (length - i) // 4)
+                for j in range(1, w + 1):
+                    put(img, xi - j, yi + (j // 2), GRASS[min(5, 3 + (j == 1))])
+                    put(img, xi + j, yi + (j // 2), GRASS[min(5, 2 + (j == 1))])
+    return img
+
+
+def gen_petals(rng, pal, count=9):
+    """Little flowers scattered over the ground (cutout, seen on a cross)."""
+    img = [[TRANSPARENT] * N for _ in range(N)]
+    for _ in range(count):
+        cx, cy = rng.randrange(3, N - 3), rng.randrange(N // 2, N - 3)
+        for y in range(cy + 1, N):
+            put(img, cx, y, GRASS[2] if (y - cy) % 4 else GRASS[1])
+        for ox, oy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            put(img, cx + ox, cy + oy, pal[2 if ox + oy < 0 else 1])
+        put(img, cx, cy, pal[3])
+    return img
+
+
+def gen_globe_flower(rng, pal):
+    """Allium-like: a round head of tiny florets on a tall stem."""
+    img = [[TRANSPARENT] * N for _ in range(N)]
+    sx = 15 + rng.randint(-1, 1)
+    for y in range(12, N):
+        put(img, sx, y, GRASS[2] if y % 5 else GRASS[1])
+    for i in range(3):
+        put(img, sx - 1 - i, 26 - i, GRASS[3])
+    cx, cy = sx, 8
+    for y in range(cy - 5, cy + 6):
+        for x in range(cx - 5, cx + 6):
+            d = (x - cx) ** 2 + (y - cy) ** 2
+            if d <= 26:
+                lit = (x - cx) + (y - cy)
+                t = 3 if lit < -3 else (2 if lit < 2 else 1)
+                if (x * 7 + y * 3) % 5 == 0:
+                    t = max(0, t - 1)
+                put(img, x, y, pal[0] if d > 20 else pal[t])
+    return img
+
+
+def gen_bamboo(rng):
+    """Two stalks with nodes and a few leaves (cutout)."""
+    img = [[TRANSPARENT] * N for _ in range(N)]
+    for sx in (9, 20):
+        off = rng.randrange(8)
+        for y in range(N):
+            node = (y + off) % 11 == 0
+            for ox in range(3):
+                t = 0 if node else (4 if ox == 0 else 3 if ox == 1 else 2)
+                put(img, sx + ox, y, BAMBOO[t])
+        for _ in range(2):
+            y = rng.randrange(4, N - 6)
+            side = rng.choice((-1, 1))
+            for i in range(6):
+                put(img, sx + (3 if side > 0 else -1) + side * i, y - i // 2, BAMBOO[5 - (i > 3)])
+    return img
+
+
 ALPHA = {}  # stem -> {(x, y): alpha} for translucent layers (water)
 
 
@@ -1548,6 +1821,47 @@ GENERATORS = {
     "door_top": lambda rng: gen_door(rng_for("door_bottom"), True),
     "trapdoor": gen_trapdoor,
     "vines": gen_vines,
+    # Surface biomes (game::registerBiomeBlocks).
+    "snow": gen_snow,
+    "snowy_grass_side": gen_snowy_grass_side,
+    "podzol_top": gen_podzol_top,
+    "podzol_side": gen_podzol_side,
+    "mud": gen_mud,
+    "red_sand": gen_red_sand,
+    "red_sandstone": lambda rng: gen_sandstone(rng_for("sandstone"), RED_SAND),
+    "terracotta": lambda rng: gen_smooth(rng, TC["plain"], speckle=4),
+    "orange_terracotta": lambda rng: gen_smooth(rng, TC["orange"], speckle=4),
+    "white_terracotta": lambda rng: gen_smooth(rng, TC["white"], speckle=4),
+    "brown_terracotta": lambda rng: gen_smooth(rng, TC["brown"], speckle=4),
+    "birch_log": gen_birch_bark,
+    "birch_log_top": lambda rng: gen_log_end(rng, BIRCH_BARK, BIRCH_WOOD),
+    "birch_planks": lambda rng: gen_planks(rng, BIRCH_WOOD),
+    "birch_leaves": lambda rng: gen_leaves(rng, BIRCH_LEAF),
+    "jungle_log": lambda rng: gen_bark(rng, JUNGLE_BARK),
+    "jungle_log_top": lambda rng: gen_log_end(rng, JUNGLE_BARK, JUNGLE_WOOD),
+    "jungle_planks": lambda rng: gen_planks(rng, JUNGLE_WOOD),
+    "jungle_leaves": lambda rng: gen_leaves(rng, JUNGLE_LEAF),
+    "acacia_log": lambda rng: gen_bark(rng, ACACIA_BARK, plated=True),
+    "acacia_log_top": lambda rng: gen_log_end(rng, ACACIA_BARK, ACACIA_WOOD),
+    "acacia_planks": lambda rng: gen_planks(rng, ACACIA_WOOD),
+    "acacia_leaves": lambda rng: gen_leaves(rng, ACACIA_LEAF),
+    "dark_oak_log": lambda rng: gen_bark(rng, DARK_OAK_BARK),
+    "dark_oak_log_top": lambda rng: gen_log_end(rng, DARK_OAK_BARK, DARK_OAK_WOOD),
+    "dark_oak_planks": lambda rng: gen_planks(rng, DARK_OAK_WOOD),
+    "dark_oak_leaves": lambda rng: gen_leaves(rng, DARK_OAK_LEAF),
+    "cherry_log": lambda rng: gen_bark(rng, CHERRY_BARK, plated=True),
+    "cherry_log_top": lambda rng: gen_log_end(rng, CHERRY_BARK, CHERRY_WOOD),
+    "cherry_planks": lambda rng: gen_planks(rng, CHERRY_WOOD),
+    "cherry_leaves": lambda rng: gen_leaves(rng, CHERRY_LEAF),
+    "cactus_side": gen_cactus_side,
+    "cactus_top": gen_cactus_top,
+    "dead_bush": gen_dead_bush,
+    "dry_grass": lambda rng: gen_blades(rng, DRY, 13, 10, 24),
+    "fern": gen_fern,
+    "pink_petals": lambda rng: gen_petals(rng, PETAL["pink"], 16),
+    "allium": lambda rng: gen_globe_flower(rng, PETAL["purple"]),
+    "cornflower": lambda rng: gen_flower(rng, PETAL["blue"], (250, 240, 200)),
+    "bamboo": gen_bamboo,
 }
 
 
@@ -1567,10 +1881,13 @@ for _stem, (_base, _detail, _w) in VARIANTS.items():
 # Ores, flowers and functional blocks keep their deliberate sparkle.
 SPECIAL = {"coal_ore", "iron_ore", "gold_ore", "garnet_ore", "hellfire_ore", "flower_red", "flower_gold",
            "glass", "iron_bars", "lantern", "soul_lantern", "torch", "bell", "ladder", "door_bottom",
-           "door_top", "trapdoor", "bone", "lava", "crate", "barrel", "barrel_top"}
+           "door_top", "trapdoor", "bone", "lava", "crate", "barrel", "barrel_top",
+           "pink_petals", "allium", "cornflower", "cactus_side", "cactus_top"}
 # Tinted layers -> tint name; the first stem named for a tint is its reference.
 TINTS = {"grass_top": "grass", "grass_side": "grass", "tall_grass": "grass", "grass_top_v1": "grass",
-         "oak_leaves": "foliage", "vines": "foliage", "pine_needles": "pine", "water": "water"}
+         "oak_leaves": "foliage", "vines": "foliage", "pine_needles": "pine", "water": "water",
+         "jungle_leaves": "foliage", "acacia_leaves": "foliage", "dark_oak_leaves": "foliage",
+         "birch_leaves": "birch", "fern": "grass"}
 TINT_MID = 153  # in game: out = texel * tint / TINT_MID
 SPECKLE = 0.11  # relative luminance gap that makes a lone pixel stand out
 
@@ -1604,7 +1921,7 @@ def ramps():
         if name.isupper() and isinstance(val, list) and val and all(
                 isinstance(c, tuple) and len(c) == 3 for c in val):
             out[name.lower()] = val
-    for name, d in (("cloth", CLOTH), ("coral", CORAL)):
+    for name, d in (("cloth", CLOTH), ("coral", CORAL), ("tc", TC), ("petal", PETAL)):
         for k, val in d.items():
             out[f"{name}_{k}"] = val
     return out

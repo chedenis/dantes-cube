@@ -19,6 +19,11 @@ blocks = oak_log oak_leaves pine_log pine_needles blackwood_log gravel clay
 blocks = tall_grass flower_red flower_gold
 blocks = seaweed coral_block_red coral_block_yellow coral_block_blue coral_block_pink
 blocks = coral_fan_red coral_fan_yellow coral_fan_blue coral_fan_pink
+# Surface biomes (docs/biomes.md): biome surfaces, the five biome woods, plants.
+blocks = snow snowy_grass podzol mud red_sand terracotta orange_terracotta white_terracotta brown_terracotta
+blocks = birch_log birch_leaves jungle_log jungle_leaves acacia_log acacia_leaves
+blocks = dark_oak_log dark_oak_leaves cherry_log cherry_leaves
+blocks = cactus dead_bush dry_grass fern pink_petals allium cornflower bamboo
 
 [unobtainable]
 # Fluids are not items (buckets may come later); every level and the falling form.
@@ -99,6 +104,80 @@ out = workbench
 [recipe workbench_pine]
 in = 4 pine_planks
 out = workbench
+
+# Biome woods: planks, sticks and a workbench from any of them.
+
+[recipe birch_planks]
+in = birch_log
+out = 4 birch_planks
+
+[recipe stick_from_birch]
+in = 2 birch_planks
+out = 4 stick
+
+[recipe workbench_birch]
+in = 4 birch_planks
+out = workbench
+
+[recipe jungle_planks]
+in = jungle_log
+out = 4 jungle_planks
+
+[recipe stick_from_jungle]
+in = 2 jungle_planks
+out = 4 stick
+
+[recipe workbench_jungle]
+in = 4 jungle_planks
+out = workbench
+
+[recipe acacia_planks]
+in = acacia_log
+out = 4 acacia_planks
+
+[recipe stick_from_acacia]
+in = 2 acacia_planks
+out = 4 stick
+
+[recipe workbench_acacia]
+in = 4 acacia_planks
+out = workbench
+
+[recipe dark_oak_planks]
+in = dark_oak_log
+out = 4 dark_oak_planks
+
+[recipe stick_from_dark_oak]
+in = 2 dark_oak_planks
+out = 4 stick
+
+[recipe workbench_dark_oak]
+in = 4 dark_oak_planks
+out = workbench
+
+[recipe cherry_planks]
+in = cherry_log
+out = 4 cherry_planks
+
+[recipe stick_from_cherry]
+in = 2 cherry_planks
+out = 4 stick
+
+[recipe workbench_cherry]
+in = 4 cherry_planks
+out = workbench
+
+[recipe stick_from_bamboo]
+in = 2 bamboo
+out = stick
+
+[recipe plant_fiber_from_fern]
+in = fern
+out = 2 plant_fiber
+
+[recipe plant_fiber_from_dry_grass]
+in = dry_grass
+out = 2 plant_fiber
 
 [recipe torch]
 in = coal, stick
@@ -234,6 +313,11 @@ station = workbench
 [recipe sandstone]
 in = 4 sand
 out = sandstone
+station = workbench
+
+[recipe red_sandstone]
+in = 4 red_sand
+out = red_sandstone
 station = workbench
 
 [recipe flagstones]

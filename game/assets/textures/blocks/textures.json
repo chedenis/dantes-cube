@@ -1,5 +1,5 @@
 {
-  "comment": "Block texture set (32x32). 'layers' is the texture array order: world::registerCoreBlocks, game::registerSurfaceBlocks, game::registerTownBlocks, worldgen::registerWorldgenBlocks, the sea (water, seaweed, coral), then game::registerShapedBlocks (plants, then ladder); textures no block uses yet (door, trapdoor, vines) and the variant layers go at the end. The renderer matches layers by stem name. 'blocks' gives each block's face textures in dc::world::Face order: +X, -X, +Y, -Y, +Z, -Z. See docs/textures.md for tint, tintMask, cutout, translucent, rotate and variants. tools/texgen/pack_block_textures.py checks it all and builds the array.",
+  "comment": "Block texture set (32x32). 'layers' is the texture array order: world::registerCoreBlocks, game::registerSurfaceBlocks, game::registerTownBlocks, worldgen::registerWorldgenBlocks, the sea (water, seaweed, coral), then game::registerShapedBlocks (plants, then ladder); textures no block uses yet (door, trapdoor, vines), then game::registerBiomeBlocks (biome surfaces, woods, plants) and the variant layers go at the end. The renderer matches layers by stem name. 'blocks' gives each block's face textures in dc::world::Face order: +X, -X, +Y, -Y, +Z, -Z. See docs/textures.md for tint, tintMask, cutout, translucent, rotate and variants. tools/texgen/pack_block_textures.py checks it all and builds the array.",
   "size": 32,
   "layers": [
     "stone",
@@ -83,6 +83,46 @@
     "door_top",
     "trapdoor",
     "vines",
+    "snow",
+    "snowy_grass_side",
+    "podzol_top",
+    "podzol_side",
+    "mud",
+    "red_sand",
+    "red_sandstone",
+    "terracotta",
+    "orange_terracotta",
+    "white_terracotta",
+    "brown_terracotta",
+    "birch_log",
+    "birch_log_top",
+    "birch_planks",
+    "birch_leaves",
+    "jungle_log",
+    "jungle_log_top",
+    "jungle_planks",
+    "jungle_leaves",
+    "acacia_log",
+    "acacia_log_top",
+    "acacia_planks",
+    "acacia_leaves",
+    "dark_oak_log",
+    "dark_oak_log_top",
+    "dark_oak_planks",
+    "dark_oak_leaves",
+    "cherry_log",
+    "cherry_log_top",
+    "cherry_planks",
+    "cherry_leaves",
+    "cactus_side",
+    "cactus_top",
+    "dead_bush",
+    "dry_grass",
+    "fern",
+    "pink_petals",
+    "allium",
+    "cornflower",
+    "bamboo",
     "stone_v1",
     "stone_v2",
     "dirt_v1",
@@ -100,7 +140,12 @@
     "pine_needles": "pine",
     "tall_grass": "grass",
     "vines": "foliage",
-    "water": "water"
+    "water": "water",
+    "jungle_leaves": "foliage",
+    "acacia_leaves": "foliage",
+    "dark_oak_leaves": "foliage",
+    "birch_leaves": "birch",
+    "fern": "grass"
   },
   "tintMask": [
     "grass_side"
@@ -125,7 +170,19 @@
     "ladder",
     "door_top",
     "trapdoor",
-    "vines"
+    "vines",
+    "birch_leaves",
+    "jungle_leaves",
+    "acacia_leaves",
+    "dark_oak_leaves",
+    "cherry_leaves",
+    "dead_bush",
+    "dry_grass",
+    "fern",
+    "pink_petals",
+    "allium",
+    "cornflower",
+    "bamboo"
   ],
   "translucent": [
     "water"
@@ -833,6 +890,270 @@
       "lava",
       "lava",
       "lava"
+    ],
+    "snow": [
+      "snow",
+      "snow",
+      "snow",
+      "snow",
+      "snow",
+      "snow"
+    ],
+    "snowy_grass": [
+      "snowy_grass_side",
+      "snowy_grass_side",
+      "snow",
+      "dirt",
+      "snowy_grass_side",
+      "snowy_grass_side"
+    ],
+    "podzol": [
+      "podzol_side",
+      "podzol_side",
+      "podzol_top",
+      "dirt",
+      "podzol_side",
+      "podzol_side"
+    ],
+    "mud": [
+      "mud",
+      "mud",
+      "mud",
+      "mud",
+      "mud",
+      "mud"
+    ],
+    "red_sand": [
+      "red_sand",
+      "red_sand",
+      "red_sand",
+      "red_sand",
+      "red_sand",
+      "red_sand"
+    ],
+    "red_sandstone": [
+      "red_sandstone",
+      "red_sandstone",
+      "red_sandstone",
+      "red_sandstone",
+      "red_sandstone",
+      "red_sandstone"
+    ],
+    "terracotta": [
+      "terracotta",
+      "terracotta",
+      "terracotta",
+      "terracotta",
+      "terracotta",
+      "terracotta"
+    ],
+    "orange_terracotta": [
+      "orange_terracotta",
+      "orange_terracotta",
+      "orange_terracotta",
+      "orange_terracotta",
+      "orange_terracotta",
+      "orange_terracotta"
+    ],
+    "white_terracotta": [
+      "white_terracotta",
+      "white_terracotta",
+      "white_terracotta",
+      "white_terracotta",
+      "white_terracotta",
+      "white_terracotta"
+    ],
+    "brown_terracotta": [
+      "brown_terracotta",
+      "brown_terracotta",
+      "brown_terracotta",
+      "brown_terracotta",
+      "brown_terracotta",
+      "brown_terracotta"
+    ],
+    "birch_log": [
+      "birch_log",
+      "birch_log",
+      "birch_log_top",
+      "birch_log_top",
+      "birch_log",
+      "birch_log"
+    ],
+    "birch_planks": [
+      "birch_planks",
+      "birch_planks",
+      "birch_planks",
+      "birch_planks",
+      "birch_planks",
+      "birch_planks"
+    ],
+    "birch_leaves": [
+      "birch_leaves",
+      "birch_leaves",
+      "birch_leaves",
+      "birch_leaves",
+      "birch_leaves",
+      "birch_leaves"
+    ],
+    "jungle_log": [
+      "jungle_log",
+      "jungle_log",
+      "jungle_log_top",
+      "jungle_log_top",
+      "jungle_log",
+      "jungle_log"
+    ],
+    "jungle_planks": [
+      "jungle_planks",
+      "jungle_planks",
+      "jungle_planks",
+      "jungle_planks",
+      "jungle_planks",
+      "jungle_planks"
+    ],
+    "jungle_leaves": [
+      "jungle_leaves",
+      "jungle_leaves",
+      "jungle_leaves",
+      "jungle_leaves",
+      "jungle_leaves",
+      "jungle_leaves"
+    ],
+    "acacia_log": [
+      "acacia_log",
+      "acacia_log",
+      "acacia_log_top",
+      "acacia_log_top",
+      "acacia_log",
+      "acacia_log"
+    ],
+    "acacia_planks": [
+      "acacia_planks",
+      "acacia_planks",
+      "acacia_planks",
+      "acacia_planks",
+      "acacia_planks",
+      "acacia_planks"
+    ],
+    "acacia_leaves": [
+      "acacia_leaves",
+      "acacia_leaves",
+      "acacia_leaves",
+      "acacia_leaves",
+      "acacia_leaves",
+      "acacia_leaves"
+    ],
+    "dark_oak_log": [
+      "dark_oak_log",
+      "dark_oak_log",
+      "dark_oak_log_top",
+      "dark_oak_log_top",
+      "dark_oak_log",
+      "dark_oak_log"
+    ],
+    "dark_oak_planks": [
+      "dark_oak_planks",
+      "dark_oak_planks",
+      "dark_oak_planks",
+      "dark_oak_planks",
+      "dark_oak_planks",
+      "dark_oak_planks"
+    ],
+    "dark_oak_leaves": [
+      "dark_oak_leaves",
+      "dark_oak_leaves",
+      "dark_oak_leaves",
+      "dark_oak_leaves",
+      "dark_oak_leaves",
+      "dark_oak_leaves"
+    ],
+    "cherry_log": [
+      "cherry_log",
+      "cherry_log",
+      "cherry_log_top",
+      "cherry_log_top",
+      "cherry_log",
+      "cherry_log"
+    ],
+    "cherry_planks": [
+      "cherry_planks",
+      "cherry_planks",
+      "cherry_planks",
+      "cherry_planks",
+      "cherry_planks",
+      "cherry_planks"
+    ],
+    "cherry_leaves": [
+      "cherry_leaves",
+      "cherry_leaves",
+      "cherry_leaves",
+      "cherry_leaves",
+      "cherry_leaves",
+      "cherry_leaves"
+    ],
+    "cactus": [
+      "cactus_side",
+      "cactus_side",
+      "cactus_top",
+      "cactus_top",
+      "cactus_side",
+      "cactus_side"
+    ],
+    "dead_bush": [
+      "dead_bush",
+      "dead_bush",
+      "dead_bush",
+      "dead_bush",
+      "dead_bush",
+      "dead_bush"
+    ],
+    "dry_grass": [
+      "dry_grass",
+      "dry_grass",
+      "dry_grass",
+      "dry_grass",
+      "dry_grass",
+      "dry_grass"
+    ],
+    "fern": [
+      "fern",
+      "fern",
+      "fern",
+      "fern",
+      "fern",
+      "fern"
+    ],
+    "pink_petals": [
+      "pink_petals",
+      "pink_petals",
+      "pink_petals",
+      "pink_petals",
+      "pink_petals",
+      "pink_petals"
+    ],
+    "allium": [
+      "allium",
+      "allium",
+      "allium",
+      "allium",
+      "allium",
+      "allium"
+    ],
+    "cornflower": [
+      "cornflower",
+      "cornflower",
+      "cornflower",
+      "cornflower",
+      "cornflower",
+      "cornflower"
+    ],
+    "bamboo": [
+      "bamboo",
+      "bamboo",
+      "bamboo",
+      "bamboo",
+      "bamboo",
+      "bamboo"
     ]
   }
 }
