@@ -86,6 +86,8 @@ colour in the view direction, so surface haze matches the sky and underground
 haze is the band's murk. Fog always completes at the view distance, so culled
 chunks never pop.
 
+![Depth bands from the surface to hell](images/depth-bands.jpg)
+
 `dc_render_demo --scene depths [--site surface|shallows|stone|deep|hell|all]`
 builds one small site per band (`src/lit_scene.*`) from real voxels. Each site
 is lit by the light propagation and meshed by a simple per-face reference
