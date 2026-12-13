@@ -302,14 +302,15 @@ struct CreatureSystem::Impl {
                 rec.data = std::move(s);
                 // Consecutive variants from a random start: every house a
                 // different townsperson until the town has them all.
-                const u8 firstVariant = static_cast<u8>(rng.rangeInt(0, 255));
-                u8 nextVariant = firstVariant;
+                const i32 looks = std::max<i32>(1, static_cast<i32>(catalog.get(*villager).model.palettes.size()));
+                i32 nextVariant = rng.rangeInt(0, looks - 1);
                 for (const ivec3& h : homes) {
                     if (!env.world->hasChunk(world::chunkOf(h)))
                         continue;
                     const vec3 pos = vec3(h) + vec3(0.5f, 0.0f, 0.5f);
                     const net::EntityId id =
-                        create(*villager, pos, nextVariant++, SpawnCategory::Settlement);
+                        create(*villager, pos, static_cast<u8>(nextVariant), SpawnCategory::Settlement);
+                    nextVariant = (nextVariant + 1) % looks;
                     if (id == net::kInvalidEntity)
                         continue;
                     Home& home = reg.emplace<Home>(byId[id]);

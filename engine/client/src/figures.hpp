@@ -28,6 +28,14 @@ enum class FigureIdle : u8 {
     Peck,  // bobs down to peck the ground now and then (chicken)
 };
 
+// Which skin and hair colours a figure is drawn with (recolouring the
+// texels the generator marks as skin and hair).
+enum class FigureLooks : u8 {
+    Fixed, // as modelled (animals)
+    Any,   // any natural skin tone and hair colour
+    Elder, // any skin tone; grey, silver or white hair
+};
+
 struct FigureSpec {
     std::string_view archetype; // creature archetype name
     u8 variant;                 // EntityState::variant (palette index) it draws
@@ -37,11 +45,17 @@ struct FigureSpec {
     f32 footHeight;             // metres of the model that step (legs, shoes)
     f32 strideScale;            // walk-phase multiplier (short legs step faster)
     FigureIdle idle;
+    FigureLooks looks;          // which skin and hair colours it may get
 };
 
 // Villager variant i is townsfolk i; the order matches the villager palettes in
 // engine/creatures/src/roster.cpp and the CHARACTERS list in the generator.
 std::span<const FigureSpec> townsfolkSpecs();
+
+// ModelInstance::recolor for one figure: a skin tone and hair colour picked
+// from natural sets by a stable seed (the entity id, so every client sees the
+// same person). 0 for FigureLooks::Fixed.
+u32 figureRecolor(const FigureSpec& spec, u64 seed);
 
 struct FigurePose {
     vec3 feet{0.0f};
@@ -51,6 +65,7 @@ struct FigurePose {
     f32 hurt = 0.0f;      // 0..1
     f32 time = 0.0f;      // seconds, desynchronised per entity
     creatures::Anim anim = creatures::Anim::Idle;
+    u32 recolor = 0;      // figureRecolor()
 };
 
 // Pure: the model instance for one figure this frame.

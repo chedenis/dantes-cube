@@ -9,6 +9,7 @@
 //   avatar_gallery [--model FILE.glb] [--out DIR] [--size WxH] [--frames N]
 
 #include <charconv>
+#include <span>
 #include <cstdlib>
 #include <filesystem>
 #include <format>
@@ -124,47 +125,76 @@ int main(int argc, char** argv) {
     r->setModelInstances(std::span(instances.data(), 1));
     shoot(vec3(-2.0f, 1.5f, 2.2f), vec3(-3.0f, 1.0f, 0.0f), "closeup.png");
 
-    // Townsfolk lineup: the player, then villager variants 0..9, with chickens
-    // pecking about in front.
+    // Townsfolk: a two-row lineup of the player and every villager variant
+    // (as modelled), a close-up of the five newest, and a crowd showing the
+    // per-villager skin and hair colours.
     client::FigureModels figures;
-    std::vector<render::ModelInstance> town;
     if (figures.load(*r, model.parent_path() / "townsfolk") > 0) {
         const creatures::Catalog& cat = creatures::defaultCatalog();
         const creatures::ArchetypeId villager = *cat.find("villager"), chicken = *cat.find("chicken");
-        f32 x = -9.6f;
+        const u8 looks = static_cast<u8>(cat.get(villager).model.palettes.size());
+        std::vector<render::ModelInstance> town;
+        auto person = [&](u8 variant, vec3 feet, u32 recolor) {
+            if (const auto* e = figures.find(villager, variant)) {
+                client::FigurePose p;
+                p.feet = feet;
+                p.yaw = kPi;
+                p.recolor = recolor;
+                town.push_back(client::poseFigure(e->model, *e->spec, p, e->height));
+            }
+        };
+        auto hens = [&](std::span<const vec3> spots) {
+            if (const auto* e = figures.find(chicken, 0))
+                for (usize i = 0; i < spots.size(); ++i) {
+                    client::FigurePose p;
+                    p.feet = spots[i];
+                    p.yaw = kPi + 0.9f * static_cast<f32>(i % 2 == 0 ? 1 : -1);
+                    p.time = 0.2f + 0.25f * static_cast<f32>(i);
+                    town.push_back(client::poseFigure(e->model, *e->spec, p, e->height));
+                }
+        };
         {
             client::AvatarPose p;
-            p.feet = vec3(x, 0.0f, 0.0f);
+            p.feet = vec3(-6.4f, 0.0f, 1.2f);
             p.yaw = kPi;
             town.push_back(client::poseAvatar(avatar.model(), p, avatar.height(), 0));
         }
-        for (u8 v = 0; v < 10; ++v) {
+        const u8 front = static_cast<u8>((looks + 1) / 2);
+        for (u8 v = 0; v < looks; ++v) {
+            const bool back = v >= front;
+            const f32 slot = static_cast<f32>(back ? v - front : v + 1);
+            f32 x = -6.4f + slot * 1.6f + (back ? 0.8f : 0.0f);
+            if (!back && v >= 1)
+                x += 0.8f; // room for the flower seller's cart
+            person(v, vec3(x, 0.0f, back ? -2.6f : 1.2f), 0);
+        }
+        const vec3 lineupHens[] = {{-4.6f, 0.0f, 2.8f}, {0.3f, 0.0f, 3.1f}, {4.4f, 0.0f, 2.7f}};
+        hens(lineupHens);
+        r->setModelInstances(town);
+        shoot(vec3(-0.2f, 5.2f, 8.8f), vec3(-0.2f, 0.4f, -0.8f), "lineup.png");
+
+        town.clear();
+        for (u8 v = 10; v < looks; ++v)
+            person(v, vec3(-3.2f + static_cast<f32>(v - 10) * 1.6f, 0.0f, 0.0f), 0);
+        r->setModelInstances(town);
+        shoot(vec3(0.0f, 1.5f, 6.0f), vec3(0.0f, 0.9f, 0.0f), "new_townsfolk.png");
+
+        // A crowd: the same few townsfolk as different people.
+        town.clear();
+        const u8 crowd[] = {8, 11, 6, 2, 12, 13, 3, 14};
+        for (usize i = 0; i < 16; ++i) {
+            const u8 v = crowd[i % std::size(crowd)];
             const auto* e = figures.find(villager, v);
             if (!e)
                 continue;
-            x += v == 1 ? 2.4f : 1.6f; // room for the flower seller's cart
-            client::FigurePose p;
-            p.feet = vec3(x, 0.0f, 0.0f);
-            p.yaw = kPi;
-            town.push_back(client::poseFigure(e->model, *e->spec, p, e->height));
+            const bool back = i >= 8;
+            const f32 x = -5.6f + static_cast<f32>(i % 8) * 1.6f + (back ? 0.8f : 0.0f);
+            person(v, vec3(x, 0.0f, back ? -2.6f : 1.2f), client::figureRecolor(*e->spec, 1000 + i * 7));
         }
-        if (const auto* e = figures.find(chicken, 0)) {
-            const vec3 spots[] = {{-6.3f, 0.0f, 1.5f}, {-0.9f, 0.0f, 1.8f}, {4.2f, 0.0f, 1.4f}, {8.0f, 0.0f, 1.7f}};
-            for (usize i = 0; i < std::size(spots); ++i) {
-                client::FigurePose p;
-                p.feet = spots[i];
-                p.yaw = kPi + 0.9f * static_cast<f32>(i % 2 == 0 ? 1 : -1);
-                p.time = 0.2f + 0.25f * static_cast<f32>(i);
-                town.push_back(client::poseFigure(e->model, *e->spec, p, e->height));
-            }
-        }
+        const vec3 crowdHens[] = {{-3.0f, 0.0f, 2.8f}, {2.6f, 0.0f, 3.0f}};
+        hens(crowdHens);
         r->setModelInstances(town);
-        shoot(vec3(-0.8f, 1.7f, 7.6f), vec3(-0.8f, 0.85f, 0.0f), "lineup.png");
-        for (usize i = 1; i + 4 < town.size(); i += 5) { // close-ups in groups of five
-            r->setModelInstances(town);
-            const vec3 c = (town[i].position + town[std::min(i + 4, town.size() - 5)].position) * 0.5f;
-            shoot(c + vec3(0.0f, 1.4f, 6.4f), c + vec3(0.0f, 0.95f, 0.0f), std::format("lineup_{}.png", i / 5));
-        }
+        shoot(vec3(0.0f, 5.2f, 8.6f), vec3(0.0f, 0.4f, -0.8f), "variations.png");
     }
 
     // Walk cycle: one avatar walking towards the camera's right, 15 fps.

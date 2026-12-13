@@ -38,6 +38,19 @@ class Vox:
         self.voxel = voxel
         self.jitter = jitter
         self.v = {}  # (x, y, z) -> (rgb, jitter)
+        # Recolourable materials: voxels whose base colour is in one of these
+        # lists are marked in the texture alpha (render::kModelSkinAlpha /
+        # kModelHairAlpha). The first colour of each list is the reference the
+        # others' brightness is measured against.
+        self.skin = []
+        self.hair = []
+
+    def mark(self, kind, *cols):
+        lst = self.skin if kind == "skin" else self.hair
+        for c in cols:
+            c = rgb(c) if isinstance(c, str) else c
+            if c not in lst:
+                lst.append(c)
 
     def box(self, x0, x1, y0, y1, z0, z1, col, jitter=None):
         c = rgb(col) if isinstance(col, str) else col
@@ -85,6 +98,9 @@ def humanoid(m, skin, shirt, trousers, shoes, sleeves=None, hands=None, long_rob
         m.box(x0, x0 + 2, 5, 9, -2, 1, sl)
         m.box(x0, x0 + 2, 4, 5, -2, 1, hands or skin)
     m.box(*HEAD, skin)
+    m.mark("skin", skin)
+    if hands:
+        m.mark("skin", hands)
     eyes(m)
 
 
@@ -99,8 +115,10 @@ def eyes(m, col="#1b1414", y=12):
         m.clear(x, x + 1, y, y + 2, -5, -4)
 
 
-def hair(m, col, back_to=10, side_to=12, fringe_from=15, jitter=0.08, top=18):
+def hair(m, col, back_to=10, side_to=12, fringe_from=15, jitter=0.08, top=18, mark=True):
     """Hair as a one-voxel shell around the head: top, back, sides, fringe."""
+    if mark:
+        m.mark("hair", col)
     for x in range(-5, 5):
         for y in range(9, top):
             for z in range(-5, 4):
@@ -122,6 +140,7 @@ def hair(m, col, back_to=10, side_to=12, fringe_from=15, jitter=0.08, top=18):
 
 
 def beard(m, col, bottom=8, top=12, width=3, moustache=True, chest=True):
+    m.mark("hair", col)
     m.box(-width, width, max(bottom, 9), top, -5, -4, col, 0.1)
     if moustache:
         m.box(-2, 2, top, top + 1, -5, -4, col, 0.1)
@@ -144,7 +163,7 @@ def friar():
     m = Vox("friar")
     humanoid(m, "#e7b98f", "#6b4428", "#4a2f1d", "#2b1c12", long_robe=True)
     # Hood: a shell round the head with a deep face opening.
-    hair(m, "#5c3a22", back_to=8, side_to=8, fringe_from=16, jitter=0.06)
+    hair(m, "#5c3a22", back_to=8, side_to=8, fringe_from=16, jitter=0.06, mark=False)  # the hood
     m.box(-5, 5, 8, 9, -4, 3, "#5c3a22", 0.06)  # hood falls onto the shoulders
     m.box(-4, 4, 17, 18, -5, -4, "#5c3a22", 0.06)  # hood brim over the brow
     belt(m, "#3a2414", 5)
@@ -190,6 +209,7 @@ def guard():
     humanoid(m, "#efc4a0", "#7f8f7a", "#5a4a38", "#3a2a1e", sleeves="#9aa3a6")
     hair(m, "#e6a93a", back_to=12, side_to=13, fringe_from=15, jitter=0.12, top=19)
     m.box(-3, 3, 18, 19, -3, 2, "#f0bf55", 0.12)  # spiky crown
+    m.mark("hair", "#f0bf55")
     # Shoulder plates and a chest plate.
     m.box(-7, -3, 8, 10, -3, 2, "#b9c0c4", 0.06)
     m.box(3, 7, 8, 10, -3, 2, "#b9c0c4", 0.06)
@@ -234,6 +254,7 @@ def weaver():
     hair(m, "#d39a78", back_to=6, side_to=9, fringe_from=15, jitter=0.1, top=18)
     m.box(-5, 5, 6, 9, 3, 4, "#d39a78", 0.1)  # long hair down the back
     m.box(-1, 1, 18, 19, 0, 2, "#c98d6b", 0.1)  # bun
+    m.mark("hair", "#c98d6b")
     for (x, y) in [(-3, 3), (2, 6), (-2, 7), (1, 3)]:  # patches
         m.set(x, y, -4, "#9a6b44", 0.05)
     belt(m, "#4a3021", 4, "#9a9a9a")
@@ -278,6 +299,7 @@ def trapper():
     m.paint(-6, 6, 5, 9, -2, 1, "#c4a176", 0.14)
     m.box(-1, 1, 11, 12, -5, -4, "#f4f0ea", 0.04)  # white moustache
     m.box(-2, 2, 10, 11, -5, -4, "#f4f0ea", 0.04)
+    m.mark("hair", "#f4f0ea")
     # Fur hat, wide and lumpy.
     m.box(-5, 5, 14, 18, -5, 4, "#2e2a28", 0.12)
     m.clear(-4, 4, 14, 15, -5, -4)
@@ -287,6 +309,80 @@ def trapper():
     m.box(-5, 5, 8, 10, -4, 3, "#d8c4a0", 0.12)  # fur collar
     m.clear(-3, 3, 9, 10, -4, -3)
     return m, "Old Hesk", "trapper"
+
+
+# ---- Second sheet (2026-12-13): five more townsfolk -------------------------
+
+def goggles(m, col="#b8913f"):
+    """Spectacles in front of the face: a brow bar, rims beside each eye and a
+    bridge; the eyes stay visible."""
+    for x in range(-3, 3):
+        m.set(x, 14, -5, col, 0.0)
+    for x in (-3, 2):
+        m.box(x, x + 1, 12, 14, -5, -4, col, 0.0)
+    m.box(-1, 1, 13, 14, -5, -4, col, 0.0)
+
+
+def tinker():
+    m = Vox("tinker")
+    humanoid(m, "#dfa982", "#b59b6c", "#9c8458", "#d9c7a0", sleeves="#a88f60")
+    hair(m, "#6e4b32", back_to=12, side_to=13, fringe_from=99, jitter=0.06, top=18)
+    beard(m, "#4f3322", bottom=4, top=11, width=4, moustache=False)
+    m.box(-3, 3, 11, 12, -5, -4, "#4f3322", 0.1)  # moustache under the goggles
+    goggles(m)
+    m.box(-4, 4, 4, 5, -3, 2, "#6b4a2c", 0.03)  # tool belt
+    m.box(2, 4, 2, 4, -4, -3, "#8a6a40", 0.05)  # pouch
+    return m, "Tibbs", "tinker"
+
+
+def herbalist():
+    m = Vox("herbalist")
+    humanoid(m, "#f3d3bd", "#5f9a7c", "#3d5c4a", "#4a3324")
+    hair(m, "#efe3c8", back_to=10, side_to=11, fringe_from=15, jitter=0.1, top=18)
+    for (x, z) in [(-3, -3), (0, -2), (2, 0), (-2, 1), (3, -3)]:  # shaggy tufts
+        m.set(x, 18, z, "#efe3c8", 0.1)
+    m.box(-3, 3, 8, 9, -4, -3, "#f2efe6", 0.03)  # white collar
+    m.box(-1, 1, 6, 8, -4, -3, "#f2efe6", 0.03)
+    belt(m, "#6b4026", 4, "#c9b26a")
+    return m, "Fennel", "herbalist"
+
+
+def hunter():
+    m = Vox("hunter")
+    humanoid(m, "#6e4429", "#a87b52", "#3b2619", "#5a2222")
+    hair(m, "#151212", back_to=11, side_to=12, fringe_from=16, jitter=0.04, top=18)
+    m.box(-1, 1, 18, 20, -1, 1, "#151212", 0.04)  # topknot
+    m.box(-4, 4, 2, 3, -3, 2, "#7a5434", 0.05)  # tunic hem
+    for i in range(7):  # satchel strap
+        m.set(3 - i, 8 - i, -4, "#3a2616", 0.04)
+    m.box(-6, -3, 2, 5, -2, 2, "#6b4a2c", 0.06)  # satchel
+    return m, "Ayo", "hunter"
+
+
+def apothecary():
+    m = Vox("apothecary")
+    humanoid(m, "#f2cdb2", "#ece6da", "#2c2f3d", "#2a2522", long_robe=True)
+    hair(m, "#e06f2c", back_to=7, side_to=8, fringe_from=15, jitter=0.07, top=18)
+    m.box(-2, 2, 2, 9, -4, -3, "#2f3446", 0.04)  # dark shirt under the open coat
+    m.box(-4, -2, 3, 4, -4, -3, "#d9d2c4", 0.03)  # pockets
+    m.box(2, 4, 3, 4, -4, -3, "#d9d2c4", 0.03)
+    return m, "Juniper", "apothecary"
+
+
+def mayor():
+    m = Vox("mayor")
+    humanoid(m, "#eab996", "#6e7378", "#3a3b40", "#25211e", long_robe=True)
+    m.mark("hair", "#f1efe9")
+    m.box(-5, -4, 11, 14, -3, 1, "#f1efe9", 0.05)  # white side tufts (bald on top)
+    m.box(4, 5, 11, 14, -3, 1, "#f1efe9", 0.05)
+    m.box(-4, -1, 10, 11, -5, -4, "#f1efe9", 0.05)  # moustache, swept out
+    m.box(1, 4, 10, 11, -5, -4, "#f1efe9", 0.05)
+    m.set(-5, 11, -4, "#f1efe9", 0.05)
+    m.set(4, 11, -4, "#f1efe9", 0.05)
+    m.box(-2, 2, 3, 9, -4, -3, "#8c2a2a", 0.05)  # red waistcoat
+    for y in (4, 6, 8):
+        m.set(0, y, -5, "#d9b24a", 0.0)  # brass buttons
+    return m, "Mayor Aldous", "mayor"
 
 
 def chicken():
@@ -309,7 +405,8 @@ def chicken():
     return m, "Chicken", "chicken"
 
 
-CHARACTERS = [friar, flower_seller, courier, guard, lamplighter, gardener, weaver, miner, smith, trapper]
+CHARACTERS = [friar, flower_seller, courier, guard, lamplighter, gardener, weaver, miner, smith, trapper,
+              tinker, herbalist, hunter, apothecary, mayor]  # append only: index = villager variant
 ANIMALS = [chicken]
 
 # ---------------------------------------------------------------------------
@@ -336,6 +433,26 @@ for n, t1, t2 in DIRS:
 BLOCK = 4  # texels per voxel side
 
 
+SKIN_ALPHA, HAIR_ALPHA = 64, 128  # render::kModelSkinAlpha, kModelHairAlpha
+
+
+def linear_luma(c):
+    def lin(v):
+        v /= 255.0
+        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+    return 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2])
+
+
+def material_alpha(m, base, texel):
+    """Texture alpha: 255, or a skin/hair mark with the texel's brightness
+    relative to the material's reference colour (shade 0.5..1.5 in 6 bits)."""
+    for lst, a0 in ((m.skin, SKIN_ALPHA), (m.hair, HAIR_ALPHA)):
+        if base in lst:
+            shade = linear_luma(texel) / max(linear_luma(lst[0]), 1e-4)
+            return a0 + max(0, min(63, round((shade - 0.5) * 63)))
+    return 255
+
+
 def mesh(m, seed):
     rnd = random.Random(seed)
     exposed = [p for p in sorted(m.v) if any((p[0] + n[0], p[1] + n[1], p[2] + n[2]) not in m.v for n, _, _ in DIRS)]
@@ -350,7 +467,8 @@ def mesh(m, seed):
     for i, p in enumerate(exposed):
         (r, g, b), jit = m.v[p]
         k = 1.0 + rnd.uniform(-jit, jit)
-        c = (min(255, int(r * k)), min(255, int(g * k)), min(255, int(b * k)), 255)
+        c = (min(255, int(r * k)), min(255, int(g * k)), min(255, int(b * k)))
+        c = c + (material_alpha(m, (r, g, b), c),)
         tx, ty = (i % per_row) * BLOCK, (i // per_row) * BLOCK
         for yy in range(BLOCK):
             for xx in range(BLOCK):

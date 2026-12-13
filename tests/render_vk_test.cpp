@@ -649,7 +649,7 @@ struct CubeModel {
     std::vector<u32> indices;
     std::vector<u8> rgba;
 };
-CubeModel cubeModel(u8 r, u8 g, u8 b) {
+CubeModel cubeModel(u8 r, u8 g, u8 b, u8 a = 255) {
     CubeModel m;
     const vec3 n[6] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
     for (const vec3& nn : n) {
@@ -670,7 +670,7 @@ CubeModel cubeModel(u8 r, u8 g, u8 b) {
             m.indices.push_back(base + i);
     }
     for (int i = 0; i < 4; ++i)
-        m.rgba.insert(m.rgba.end(), {r, g, b, 255});
+        m.rgba.insert(m.rgba.end(), {r, g, b, a});
     return m;
 }
 } // namespace
@@ -738,6 +738,42 @@ TEST(VulkanRenderer, DrawsTexturedModelsAndHidesThemPerView) {
     EXPECT_EQ(r->validationMessageCount(), 0u);
 }
 
+
+TEST(VulkanRenderer, RecoloursSkinAndHairTexelsPerInstance) {
+    auto r = makeRenderer(kW, kH);
+    REQUIRE_VULKAN(r);
+    // A red cube whose texels are all marked as skin at shade 1.0.
+    const CubeModel cube = cubeModel(200, 30, 30, static_cast<u8>(kModelSkinAlpha + 32));
+    ModelMesh mesh;
+    mesh.vertices = cube.vertices;
+    mesh.indices = cube.indices;
+    mesh.rgba = cube.rgba;
+    mesh.width = mesh.height = 2;
+    const ModelId id = r->addModel(mesh);
+    View v = makeLookAtView({0, 1.5f, 4}, {0, 0.5f, 0}, {}, {kW, kH}, 64.0f);
+    v.drawCrosshair = false;
+    auto count = [&](bool green) {
+        const Image img = grab(*r);
+        u32 n = 0;
+        for (u32 y = 0; y < kH; ++y)
+            for (u32 x = 0; x < kW; ++x) {
+                const auto p = img.at(x, y);
+                n += green ? (p.g > 90 && p.r < 70 && p.b < 70) : (p.r > 90 && p.g < 70 && p.b < 70);
+            }
+        return n;
+    };
+    ModelInstance inst;
+    inst.model = id;
+    r->setModelInstances(std::span(&inst, 1));
+    r->render(std::span(&v, 1));
+    EXPECT_GT(count(false), 200u) << "recolor 0 keeps the texture's own colour";
+    inst.recolor = packRgb565(30, 200, 30) | (packRgb565(30, 30, 200) << 16); // green skin, blue hair
+    r->setModelInstances(std::span(&inst, 1));
+    r->render(std::span(&v, 1));
+    EXPECT_GT(count(true), 200u) << "skin texels take the instance's skin colour";
+    EXPECT_EQ(count(false), 0u);
+    EXPECT_EQ(r->validationMessageCount(), 0u);
+}
 TEST(VulkanRenderer, LoadsThePlayerModelWithItsJpegTexture) {
     auto r = makeRenderer(kW, kH);
     REQUIRE_VULKAN(r);
