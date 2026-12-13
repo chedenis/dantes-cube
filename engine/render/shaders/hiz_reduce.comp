@@ -1,0 +1,33 @@
+#version 460
+// Builds one level of a view's depth pyramid. Each destination texel stores the
+// farthest depth (max, or min for reverse-Z) of every source texel it covers,
+// so the pyramid is conservative for any source/destination size ratio.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler2D src; // depth (level 0) or the previous HiZ mip
+layout(set = 0, binding = 1, r32f) uniform writeonly image2D dst;
+
+layout(push_constant) uniform Push {
+    ivec2 srcOffset; // viewport origin inside the depth image (0 for HiZ mips)
+    ivec2 srcSize;
+    ivec2 dstSize;
+    int srcLod;
+    uint reverseZ;
+} pc;
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(p, pc.dstSize)))
+        return;
+    ivec2 lo = (p * pc.srcSize) / pc.dstSize;
+    ivec2 hi = max(((p + 1) * pc.srcSize + pc.dstSize - 1) / pc.dstSize, lo + 1);
+    float farthest = pc.reverseZ != 0u ? 1.0 : 0.0;
+    for (int y = lo.y; y < hi.y; ++y) {
+        for (int x = lo.x; x < hi.x; ++x) {
+            float d = texelFetch(src, pc.srcOffset + ivec2(x, y), pc.srcLod).r;
+            farthest = pc.reverseZ != 0u ? min(farthest, d) : max(farthest, d);
+        }
+    }
+    imageStore(dst, p, vec4(farthest));
+}

@@ -7,6 +7,7 @@
 // Depth strata (voxel Y, surface near 0): surface -> stone -> deep caves ->
 // hell bands, continuing downward without limit.
 
+#include <array>
 #include <memory>
 #include <string_view>
 #include <vector>
@@ -33,6 +34,13 @@ struct GeneratorParams {
     f32 caveDensity = 0.08f;
     i32 hellCircleThickness = 96; // metres per circle of hell below hellStart
     f32 oreDensity = 1.0f;        // multiplier on every ore vein rate
+    // Water and lava bodies. Below seaLevel open terrain is ocean (needs a
+    // "water" block). Lakes fill natural basins; lava pools are carved into the
+    // surface (never within 64 m of the origin) and flood cave floors.
+    f32 lakeDensity = 1.0f;
+    f32 lavaPoolDensity = 1.0f;   // surface and cave lava pools (hell lava lakes are separate)
+    f32 seaweedDensity = 1.0f;
+    f32 coralDensity = 1.0f;
 };
 
 // Blocks that generation places beyond world::CoreBlocks (ores, deep rock and
@@ -50,9 +58,20 @@ struct WorldgenBlocks {
     world::BlockId bone = world::kInvalidBlock;
     world::BlockId lava = world::kInvalidBlock;        // non-solid, emits light
     world::BlockId hellfireOre = world::kInvalidBlock; // hell ore
+    // Oceans, lakes and reefs. Water levels come from world::registerFluidBlocks.
+    world::BlockId water = world::kInvalidBlock;       // source
+    world::BlockId seaweed = world::kInvalidBlock;     // waterlogged Cross plant
+    world::BlockId gravel = world::kInvalidBlock;      // sea floor (game content registers it)
+    world::BlockId clay = world::kInvalidBlock;        // lake floor (game content registers it)
+    std::array<world::BlockId, 4> coralBlock{world::kInvalidBlock, world::kInvalidBlock, world::kInvalidBlock,
+                                             world::kInvalidBlock}; // red, yellow, blue, pink
+    std::array<world::BlockId, 4> coralFan{world::kInvalidBlock, world::kInvalidBlock, world::kInvalidBlock,
+                                           world::kInvalidBlock};   // waterlogged Cross plants
 };
 
-// Adds the WorldgenBlocks set (call after registerCoreBlocks) and returns their ids.
+// Adds the WorldgenBlocks set (call after registerCoreBlocks) and returns their
+// ids. Also registers every fluid level (world::registerFluidBlocks). Gravel and
+// clay are only looked up: game content registers them.
 WorldgenBlocks registerWorldgenBlocks(world::BlockRegistry& registry);
 
 class Generator;

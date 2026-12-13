@@ -1,0 +1,128 @@
+#include "dc/items/inventory.hpp"
+
+#include <algorithm>
+
+#include "dc/items/content.hpp"
+
+namespace dc::items {
+namespace {
+
+bool stackable(const ItemStack& s, ItemId item) {
+    return s.item == item && s.instance == 0 && s.count > 0;
+}
+
+} // namespace
+
+u32 Inventory::add(const ItemRegistry& items, ItemStack stack) {
+    if (stack.empty() || !items.valid(stack.item))
+        return stack.count;
+    const u32 max = items.maxStack(stack.item);
+    u32 left = stack.count;
+    if (stack.instance == 0) {
+        for (ItemStack& s : m_slots) {
+            if (left == 0)
+                break;
+            if (!stackable(s, stack.item) || s.count >= max)
+                continue;
+            const u32 n = std::min<u32>(left, max - s.count);
+            s.count = static_cast<u16>(s.count + n);
+            left -= n;
+        }
+    }
+    for (ItemStack& s : m_slots) {
+        if (left == 0)
+            break;
+        if (!s.empty())
+            continue;
+        const u32 n = stack.instance == 0 ? std::min(left, max) : 1u;
+        s = {stack.item, static_cast<u16>(n), stack.instance};
+        left -= n;
+    }
+    return left;
+}
+
+u32 Inventory::room(const ItemRegistry& items, ItemId item) const {
+    if (!items.valid(item))
+        return 0;
+    const u32 max = items.maxStack(item);
+    u32 n = 0;
+    for (const ItemStack& s : m_slots) {
+        if (s.empty())
+            n += max;
+        else if (stackable(s, item))
+            n += max - std::min<u32>(s.count, max);
+    }
+    return n;
+}
+
+u32 Inventory::count(ItemId item) const {
+    u32 n = 0;
+    for (const ItemStack& s : m_slots)
+        if (s.item == item)
+            n += s.count;
+    return n;
+}
+
+bool Inventory::remove(ItemId item, u32 amount) {
+    if (item == kNoItem || count(item) < amount)
+        return false;
+    for (auto it = m_slots.rbegin(); it != m_slots.rend() && amount > 0; ++it) {
+        if (it->item != item)
+            continue;
+        const u32 n = std::min<u32>(amount, it->count);
+        it->count = static_cast<u16>(it->count - n);
+        amount -= n;
+        if (it->count == 0)
+            *it = {};
+    }
+    return true;
+}
+
+bool Inventory::takeOne(u32 index) {
+    if (index >= kInventorySlots || m_slots[index].empty())
+        return false;
+    ItemStack& s = m_slots[index];
+    if (--s.count == 0)
+        s = {};
+    return true;
+}
+
+bool Inventory::move(const ItemRegistry& items, u32 from, u32 to) {
+    if (from >= kInventorySlots || to >= kInventorySlots)
+        return false;
+    if (from == to)
+        return true;
+    ItemStack& a = m_slots[from];
+    ItemStack& b = m_slots[to];
+    if (!a.empty() && !b.empty() && a.item == b.item && a.instance == 0 && b.instance == 0) {
+        const u32 max = items.maxStack(a.item);
+        const u32 n = std::min<u32>(a.count, max - std::min<u32>(b.count, max));
+        b.count = static_cast<u16>(b.count + n);
+        a.count = static_cast<u16>(a.count - n);
+        if (a.count == 0)
+            a = {};
+        return true;
+    }
+    std::swap(a, b);
+    return true;
+}
+
+bool Inventory::canCraft(const ItemRegistry& items, const Recipe& recipe) const {
+    Inventory copy = *this;
+    return copy.craft(items, recipe);
+}
+
+bool Inventory::craft(const ItemRegistry& items, const Recipe& recipe) {
+    if (recipe.output.empty() || !items.valid(recipe.output.item))
+        return false;
+    Inventory next = *this;
+    for (const ItemStack& in : recipe.inputs)
+        if (!next.remove(in.item, in.count))
+            return false;
+    if (next.add(items, {recipe.output.item, recipe.output.count, 0}) != 0)
+        return false;
+    *this = next;
+    return true;
+}
+
+} // namespace dc::items
