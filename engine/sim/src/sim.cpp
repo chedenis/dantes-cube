@@ -265,6 +265,8 @@ Sim::Sim(const world::BlockRegistry& registry, const SimConfig& config) : m_conf
     }
     m_impl = std::make_unique<Impl>(registry, m_config);
     m_impl->config = &m_config;
+    for (const auto& pass : m_config.featurePasses)
+        m_impl->generator.addFeaturePass(pass);
     m_impl->store = std::move(store);
     m_impl->tick = tick;
     if (m_impl->store)

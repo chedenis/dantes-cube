@@ -23,7 +23,13 @@ add_executable(dc_tests
     camera_sandbox_test.cpp
     assets_test.cpp
     client_game_test.cpp
-    ${PROJECT_SOURCE_DIR}/game/content/surface_blocks.cpp)
+    items_test.cpp
+    crafting_test.cpp
+    ${PROJECT_SOURCE_DIR}/game/content/surface_blocks.cpp
+    ${PROJECT_SOURCE_DIR}/game/content/blocks.cpp
+    ${PROJECT_SOURCE_DIR}/game/content/crafting_blocks.cpp
+    ${PROJECT_SOURCE_DIR}/game/content/item_content.cpp
+    ${PROJECT_SOURCE_DIR}/game/content/nature_features.cpp)
 target_include_directories(dc_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(dc_tests PRIVATE
     dc::build_options
@@ -37,7 +43,8 @@ target_include_directories(dc_tests PRIVATE
 if(DC_WITH_GNS)
     target_compile_definitions(dc_tests PRIVATE DC_WITH_GNS=1) # GNS tests must pass instead of skipping
 endif()
-target_compile_definitions(dc_tests PRIVATE DC_BLOCK_TEXTURE_DIR="${DC_BLOCK_TEXTURE_DIR}")
+target_compile_definitions(dc_tests PRIVATE DC_BLOCK_TEXTURE_DIR="${DC_BLOCK_TEXTURE_DIR}"
+    DC_CONTENT_FILE="${PROJECT_SOURCE_DIR}/game/assets/data/content.dcc")
 add_dependencies(dc_tests block_textures)
 target_include_directories(dc_tests PRIVATE ${PROJECT_SOURCE_DIR}/game/content)
 gtest_discover_tests(dc_tests DISCOVERY_TIMEOUT 60)

@@ -6,6 +6,9 @@
     "BM_MeshSurfaceChunk": { "budget_ns": 100000, "required": true },
     "BM_GenerateChunk": { "budget_ns": 150000, "required": true },
     "BM_ChunkSetGet": { "budget_ns": 50 },
+    "BM_GenerateChunkWithNature": { "budget_ns": 200000 },
+    "BM_InventoryPickup": { "budget_ns": 2000 },
+    "BM_CraftRecipe": { "budget_ns": 5000 },
     "BM_FrameArenaAllocate": { "budget_ns": 20000 },
     "BM_JobSubmitWait/real_time": { "budget_ns": 200000, "max_regression": 0.5 },
     "BM_JobParallelFor32k/real_time": { "budget_ns": 500000, "max_regression": 0.5 }
