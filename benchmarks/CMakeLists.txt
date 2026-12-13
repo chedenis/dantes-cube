@@ -6,10 +6,12 @@ add_executable(dc_benchmarks
     meshing_bench.cpp
     worldgen_bench.cpp
     input_bench.cpp
-    render_bench.cpp)
+    render_bench.cpp
+    net_bench.cpp)
 target_include_directories(dc_benchmarks PRIVATE ${PROJECT_SOURCE_DIR}/tests)
 target_link_libraries(dc_benchmarks PRIVATE
-    dc::build_options dc::core dc::world dc::meshing dc::worldgen dc::platform dc::render dc_camera_sandbox_lib
+    dc::build_options dc::core dc::world dc::meshing dc::worldgen dc::platform dc::render dc::net dc::sim
+    dc_camera_sandbox_lib
     benchmark::benchmark benchmark::benchmark_main)
 # Input and renderer benchmarks use module internals.
 target_include_directories(dc_benchmarks PRIVATE
