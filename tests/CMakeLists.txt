@@ -29,6 +29,7 @@ add_executable(dc_tests
     items_test.cpp
     crafting_test.cpp
     ${PROJECT_SOURCE_DIR}/game/content/surface_blocks.cpp
+    ${PROJECT_SOURCE_DIR}/game/content/town_blocks.cpp
     ${PROJECT_SOURCE_DIR}/game/content/blocks.cpp
     ${PROJECT_SOURCE_DIR}/game/content/crafting_blocks.cpp
     ${PROJECT_SOURCE_DIR}/game/content/item_content.cpp

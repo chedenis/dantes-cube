@@ -13,6 +13,7 @@ add_executable(dc_benchmarks
     items_bench.cpp
     ${PROJECT_SOURCE_DIR}/game/content/blocks.cpp
     ${PROJECT_SOURCE_DIR}/game/content/surface_blocks.cpp
+    ${PROJECT_SOURCE_DIR}/game/content/town_blocks.cpp
     ${PROJECT_SOURCE_DIR}/game/content/crafting_blocks.cpp
     ${PROJECT_SOURCE_DIR}/game/content/nature_features.cpp)
 target_include_directories(dc_benchmarks PRIVATE ${PROJECT_SOURCE_DIR}/tests ${PROJECT_SOURCE_DIR}/game/content)
