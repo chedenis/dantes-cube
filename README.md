@@ -19,6 +19,10 @@ ctest --preset linux-debug
 ./build/linux-debug/bin/dantes_cube_server --ticks 300
 ```
 
+Online play needs the GameNetworkingSockets transport (`DC_WITH_GNS`, on in the
+vcpkg presets). Run `dantes_cube_server --port 27020` on the host; see
+[docs/networking.md](docs/networking.md).
+
 On Windows run the presets from a "x64 Native Tools" prompt (or open the folder
 in Visual Studio / CLion, which read `CMakePresets.json` directly).
 
