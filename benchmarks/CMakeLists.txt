@@ -9,15 +9,19 @@ add_executable(dc_benchmarks
     worldgen_bench.cpp
     render_bench.cpp
     client_bench.cpp
-    creatures_bench.cpp)
+    creatures_bench.cpp
+    avatar_bench.cpp)
 target_include_directories(dc_benchmarks PRIVATE ${PROJECT_SOURCE_DIR}/tests)
 target_link_libraries(dc_benchmarks PRIVATE
-    dc::build_options dc::core dc::world dc::meshing dc::worldgen dc::net dc::creatures dc::sim dc::platform dc::render dc::client
+    dc::build_options dc::core dc::world dc::meshing dc::worldgen dc::net dc::creatures dc::sim dc::platform dc::assets dc::render dc::client
     dc_camera_sandbox_lib
     benchmark::benchmark benchmark::benchmark_main)
 # Input and renderer benchmarks use module internals (platform/src, render/src).
 target_include_directories(dc_benchmarks PRIVATE
-    ${PROJECT_SOURCE_DIR}/engine/platform/src ${PROJECT_SOURCE_DIR}/engine/render/src)
+    ${PROJECT_SOURCE_DIR}/engine/platform/src ${PROJECT_SOURCE_DIR}/engine/render/src
+    ${PROJECT_SOURCE_DIR}/engine/client/src)
+target_compile_definitions(dc_benchmarks PRIVATE
+    DC_AVATAR_GLB="${PROJECT_SOURCE_DIR}/game/assets/models/my_dude.glb")
 
 if(DC_BUILD_TESTS)
     # Smoke run so benchmarks never rot. Budgets and regressions are enforced by the

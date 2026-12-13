@@ -635,3 +635,130 @@ TEST(VulkanRenderer, DrawsRotatedEntityBoxesUpright) {
             any += !next.isClear(x, y);
     EXPECT_EQ(any, 0u);
 }
+
+namespace {
+// A unit cube (feet at y = 0) as a textured model: 24 vertices, 12 triangles.
+// Texture: 2x2 RGBA, all one colour.
+struct CubeModel {
+    std::vector<ModelVertex> vertices;
+    std::vector<u32> indices;
+    std::vector<u8> rgba;
+};
+CubeModel cubeModel(u8 r, u8 g, u8 b) {
+    CubeModel m;
+    const vec3 n[6] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+    for (const vec3& nn : n) {
+        // Two tangents with t1 x t2 = n (counter-clockwise from outside).
+        const vec3 t1 = std::abs(nn.y) > 0.5f ? vec3(0, 0, nn.y) : vec3(0, 1, 0);
+        const vec3 t2 = glm::cross(nn, t1);
+        const u32 base = static_cast<u32>(m.vertices.size());
+        const vec2 st[4] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
+        for (const vec2& s : st) {
+            ModelVertex v;
+            v.position = (nn + s.x * t2 + s.y * t1) * 0.5f + vec3(0, 0.5f, 0);
+            v.normal = nn;
+            v.u = s.x * 0.5f + 0.5f;
+            v.v = s.y * 0.5f + 0.5f;
+            m.vertices.push_back(v);
+        }
+        for (u32 i : {0u, 1u, 2u, 2u, 3u, 0u})
+            m.indices.push_back(base + i);
+    }
+    for (int i = 0; i < 4; ++i)
+        m.rgba.insert(m.rgba.end(), {r, g, b, 255});
+    return m;
+}
+} // namespace
+
+TEST(VulkanRenderer, DrawsTexturedModelsAndHidesThemPerView) {
+    auto r = makeRenderer(kW, kH);
+    REQUIRE_VULKAN(r);
+    const CubeModel cube = cubeModel(30, 200, 40);
+    ModelMesh mesh;
+    mesh.vertices = cube.vertices;
+    mesh.indices = cube.indices;
+    mesh.rgba = cube.rgba;
+    mesh.width = mesh.height = 2;
+    const ModelId id = r->addModel(mesh);
+    ASSERT_NE(id, kNoModel);
+
+    // Two side-by-side-ish views (top/bottom split) both looking at the cube.
+    const auto layout = splitScreenLayout(2);
+    std::vector<View> views;
+    for (u32 i = 0; i < 2; ++i) {
+        View v = makeLookAtView({0, 1.5f, 4}, {0, 0.5f, 0}, layout[i], {kW, kH}, 64.0f);
+        v.drawCrosshair = false;
+        views.push_back(v);
+    }
+    auto countGreen = [&](const Image& img, u32 view) {
+        const PixelRect pr = viewportPixels(layout[view], {kW, kH});
+        u32 n = 0;
+        for (u32 y = static_cast<u32>(pr.y); y < static_cast<u32>(pr.y) + pr.height; ++y)
+            for (u32 x = static_cast<u32>(pr.x); x < static_cast<u32>(pr.x) + pr.width; ++x) {
+                const auto p = img.at(x, y);
+                n += p.g > 100 && p.r < 90 && p.b < 90;
+            }
+        return n;
+    };
+
+    ModelInstance inst;
+    inst.model = id;
+    const glm::quat q = glm::angleAxis(0.5f, vec3(0, 1, 0));
+    inst.rotation = vec4(q.x, q.y, q.z, q.w);
+    inst.hiddenInViews = 0b01u; // not in view 0
+    ModelInstance unknown = inst;
+    unknown.model = 99; // skipped
+    const ModelInstance both[] = {inst, unknown};
+    r->setModelInstances(both);
+    r->render(views);
+    Image img = grab(*r);
+    EXPECT_EQ(countGreen(img, 0), 0u) << "hidden in view 0";
+    EXPECT_GT(countGreen(img, 1), 200u) << "drawn in view 1";
+    EXPECT_EQ(r->stats().modelInstances, 1u);
+
+    // With the foot animation on, still drawn in both views once unhidden.
+    inst.hiddenInViews = 0;
+    inst.walkPhase = 1.0f;
+    inst.stepHeight = 0.1f;
+    r->setModelInstances(std::span(&inst, 1));
+    r->render(views);
+    img = grab(*r);
+    EXPECT_GT(countGreen(img, 0), 200u);
+    EXPECT_GT(countGreen(img, 1), 200u);
+
+    r->setModelInstances({});
+    r->render(views);
+    img = grab(*r);
+    EXPECT_EQ(countGreen(img, 0) + countGreen(img, 1), 0u);
+    EXPECT_EQ(r->validationMessageCount(), 0u);
+}
+
+TEST(VulkanRenderer, LoadsThePlayerModelWithItsJpegTexture) {
+    auto r = makeRenderer(kW, kH);
+    REQUIRE_VULKAN(r);
+    // The real avatar GLB's JPEG, through the encodedImage path, on a plain mesh.
+    std::FILE* f = std::fopen(DC_AVATAR_GLB, "rb");
+    ASSERT_NE(f, nullptr);
+    std::vector<u8> glb(2u << 20);
+    glb.resize(std::fread(glb.data(), 1, glb.size(), f));
+    std::fclose(f);
+    // Find the embedded JPEG (SOI marker followed by JFIF APP0).
+    usize jpeg = 0;
+    for (usize i = 0; i + 4 < glb.size(); ++i)
+        if (glb[i] == 0xFF && glb[i + 1] == 0xD8 && glb[i + 2] == 0xFF && glb[i + 3] == 0xE0) {
+            jpeg = i;
+            break;
+        }
+    ASSERT_GT(jpeg, 0u);
+    const CubeModel cube = cubeModel(255, 255, 255);
+    ModelMesh mesh;
+    mesh.vertices = cube.vertices;
+    mesh.indices = cube.indices;
+    mesh.encodedImage = std::span(glb).subspan(jpeg);
+    EXPECT_NE(r->addModel(mesh), kNoModel);
+    ModelMesh broken = mesh;
+    const u32 badIndex[] = {0, 1, 999};
+    broken.indices = badIndex;
+    EXPECT_EQ(r->addModel(broken), kNoModel);
+    EXPECT_EQ(r->validationMessageCount(), 0u);
+}

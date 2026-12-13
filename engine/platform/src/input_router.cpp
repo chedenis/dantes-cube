@@ -35,6 +35,7 @@ Bindings Bindings::defaults() {
     b.keys[hid::E] = Action::Inventory;
     b.keys[hid::Escape] = Action::Pause;
     b.keys[hid::F3] = Action::ToggleDebugOverlay;
+    b.keys[hid::F5] = Action::ToggleCamera;
 
     b.mouse[idx(MouseButton::Left)] = Action::Break;
     b.mouse[idx(MouseButton::Right)] = Action::Place;
@@ -49,6 +50,7 @@ Bindings Bindings::defaults() {
     b.pad[idx(PadButton::LeftShoulder)] = Action::PrevItem;
     b.pad[idx(PadButton::Start)] = Action::Pause;
     b.pad[idx(PadButton::Back)] = Action::ToggleDebugOverlay;
+    b.pad[idx(PadButton::RightStick)] = Action::ToggleCamera;
     return b;
 }
 

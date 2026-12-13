@@ -31,6 +31,13 @@ public:
     }
     void remove(world::ChunkCoord c) override { meshes.erase(c); }
     void setEntityBoxes(std::span<const render::EntityBox> boxes) override { entityBoxes.assign(boxes.begin(), boxes.end()); }
+    render::ModelId addModel(const render::ModelMesh& mesh) override {
+        modelVertices.push_back(static_cast<u32>(mesh.vertices.size()));
+        return static_cast<render::ModelId>(modelVertices.size());
+    }
+    void setModelInstances(std::span<const render::ModelInstance> instances) override {
+        modelInstances.assign(instances.begin(), instances.end());
+    }
     void render(std::span<const render::View>) override {}
     void resize(u32, u32) override {}
     render::RenderStats stats() const override { return {}; }
@@ -38,6 +45,8 @@ public:
 
     u64 uploads = 0;
     std::vector<render::EntityBox> entityBoxes; // last frame's
+    std::vector<u32> modelVertices;              // per added model
+    std::vector<render::ModelInstance> modelInstances; // last frame's
     std::unordered_map<world::ChunkCoord, u32, world::ChunkCoordHash> meshes; // coord -> quads
 };
 
@@ -53,7 +62,7 @@ struct Game {
     std::unique_ptr<client::Client> client;
     std::vector<platform::InputSnapshot> inputs;
 
-    explicit Game(u32 players) {
+    explicit Game(u32 players, std::filesystem::path avatar = {}, bool thirdPerson = false) {
         sim::ServerConfig sc;
         sc.sim.viewRadiusChunks = 2;
         sc.sim.generator.seaLevel = -1; // flat, cave-free: top block at y = -1, spawn at y = 0
@@ -65,6 +74,8 @@ struct Game {
         cc.localPlayerNames.clear();
         for (u32 i = 0; i < players; ++i)
             cc.localPlayerNames.push_back("P" + std::to_string(i + 1));
+        cc.avatarModel = avatar;
+        cc.startInThirdPerson = thirdPerson;
         client = std::make_unique<client::Client>(
             client::ClientDeps{&registry, &renderer, &jobs, network.connectClient()}, cc);
         inputs.resize(players);
@@ -238,4 +249,94 @@ TEST(ClientGame, DrawsCreaturesButNotLocalPlayers) {
     cs.despawn(id);
     g.run(10);
     EXPECT_TRUE(g.renderer.entityBoxes.empty());
+}
+
+TEST(ClientGame, AvatarModelDrawsSplitScreenPlayersButHidesYourOwnBody) {
+    Game g(2, DC_AVATAR_GLB);
+    g.run(30);
+    g.inputs[1].move = vec2(0.0f, 1.0f); // player 2 walks off the shared spawn point
+    g.run(20);
+    g.inputs[1].move = vec2(0.0f);
+    g.run(30);
+    ASSERT_EQ(g.renderer.modelVertices.size(), 1u) << "the avatar model is uploaded once";
+    EXPECT_EQ(g.renderer.modelVertices[0], 10660u);
+    EXPECT_TRUE(g.renderer.entityBoxes.empty()) << "players are models now, not boxes";
+    ASSERT_EQ(g.renderer.modelInstances.size(), 2u);
+    // Player i is hidden in view i only, so each sees the other.
+    EXPECT_EQ(g.renderer.modelInstances[0].hiddenInViews, 0b01u);
+    EXPECT_EQ(g.renderer.modelInstances[1].hiddenInViews, 0b10u);
+    for (usize i = 0; i < 2; ++i) {
+        EXPECT_EQ(g.renderer.modelInstances[i].model, 1u);
+        const vec3 feet = g.serverPlayer(i).move.position;
+        EXPECT_LT(glm::distance(g.renderer.modelInstances[i].position, feet), 0.3f);
+    }
+}
+
+TEST(ClientGame, ThirdPersonToggleMovesTheCameraBehindTheAvatar) {
+    Game g(1, DC_AVATAR_GLB);
+    const auto first = g.run(60);
+    ASSERT_EQ(g.renderer.modelInstances.size(), 1u);
+    EXPECT_EQ(g.renderer.modelInstances[0].hiddenInViews, 1u);
+    g.press(0, platform::Action::ToggleCamera);
+    const auto third = g.frame();
+    EXPECT_EQ(g.renderer.modelInstances[0].hiddenInViews, 0u) << "you can see yourself in third person";
+    // The camera moved back (yaw 0 looks down -Z, so back is +Z) and stays at eye height or so.
+    const vec3 d = third[0].position - first[0].position;
+    EXPECT_GT(d.z, 2.0f);
+    EXPECT_LT(std::abs(d.x), 0.2f);
+    g.press(0, platform::Action::ToggleCamera);
+    const auto back = g.frame();
+    EXPECT_LT(glm::distance(back[0].position, first[0].position), 0.05f);
+    EXPECT_EQ(g.renderer.modelInstances[0].hiddenInViews, 1u);
+}
+
+TEST(ClientGame, ThirdPersonCameraStopsAtTheGround) {
+    Game g(1, DC_AVATAR_GLB, true);
+    g.run(60);
+    // Look almost straight up: the camera swings down behind the player into
+    // the ground (top block at y = -1, so its surface is y = 0) and must stop above it.
+    g.inputs[0].look = vec2(0.0f, 1.45f);
+    const auto views = g.run(5);
+    const vec3 feet = g.serverPlayer(0).move.position;
+    EXPECT_GT(views[0].position.y, 0.05f) << "camera above the ground";
+    EXPECT_LT(glm::distance(views[0].position, feet + vec3(0, 1.62f, 0)), 3.0f) << "pulled in from 3.5 m";
+}
+
+TEST(ClientGame, OnlinePlayersSeeEachOthersAvatars) {
+    Game g(1, DC_AVATAR_GLB);
+    RecordingRenderer otherRenderer;
+    client::ClientConfig cc;
+    cc.localPlayerNames = {"Friend"};
+    cc.avatarModel = DC_AVATAR_GLB;
+    client::Client other({&g.registry, &otherRenderer, &g.jobs, g.network.connectClient()}, cc);
+    std::vector<platform::InputSnapshot> otherInputs(1);
+    otherInputs[0].connected = true;
+    for (int i = 0; i < 90; ++i) {
+        otherInputs[0].move = vec2(0.0f, i >= 30 && i < 50 ? 1.0f : 0.0f); // walk off the spawn point
+        g.frame();
+        other.frame(kDt, otherInputs, 16.0f / 9.0f);
+    }
+    // Each client: its own player (hidden in its own view) plus the other one.
+    for (const RecordingRenderer* r : {&g.renderer, &otherRenderer}) {
+        ASSERT_EQ(r->modelInstances.size(), 2u);
+        EXPECT_EQ(r->modelInstances[0].hiddenInViews, 1u);
+        EXPECT_EQ(r->modelInstances[1].hiddenInViews, 0u) << "the remote player is visible";
+    }
+}
+
+TEST(ClientGame, MissingAvatarFileFallsBackToBoxes) {
+    Game g(1, "no/such/model.glb");
+    g.run(30);
+    EXPECT_TRUE(g.renderer.modelVertices.empty());
+    EXPECT_TRUE(g.renderer.modelInstances.empty());
+}
+
+TEST(ClientGame, OverlappingPlayersDoNotFillEachOthersView) {
+    Game g(2, DC_AVATAR_GLB);
+    g.run(60);
+    // Both spawn on the same spot, so each camera is inside the other's avatar.
+    ASSERT_LT(glm::distance(g.serverPlayer(0).move.position, g.serverPlayer(1).move.position), 0.3f);
+    ASSERT_EQ(g.renderer.modelInstances.size(), 2u);
+    EXPECT_EQ(g.renderer.modelInstances[0].hiddenInViews, 0b11u);
+    EXPECT_EQ(g.renderer.modelInstances[1].hiddenInViews, 0b11u);
 }

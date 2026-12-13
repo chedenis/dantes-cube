@@ -30,6 +30,7 @@ inline constexpr u16 Escape = 41;
 inline constexpr u16 Tab = 43;
 inline constexpr u16 Space = 44;
 inline constexpr u16 F3 = 60;
+inline constexpr u16 F5 = 62;
 inline constexpr u16 LeftCtrl = 224;
 inline constexpr u16 LeftShift = 225;
 inline constexpr u16 Count = 512;

@@ -21,6 +21,7 @@
 #endif
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_PNG
+#define STBI_ONLY_JPEG // glTF model textures (vk_models.cpp)
 #define STBI_NO_STDIO_OVERRIDE
 #include <stb_image.h>
 #if defined(__clang__)

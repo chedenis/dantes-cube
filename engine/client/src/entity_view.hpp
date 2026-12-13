@@ -15,6 +15,17 @@
 
 namespace dc::client {
 
+// A replicated player seen this frame (local ones included), for avatars.
+struct PlayerSighting {
+    net::PlayerId owner = net::kInvalidPlayer;
+    vec3 position{0.0f}; // feet, interpolated
+    vec3 velocity{0.0f};
+    f32 yaw = 0.0f;
+    f32 walkPhase = 0.0f;
+    f32 hurt = 0.0f;
+    bool local = false;
+};
+
 class EntityView {
 public:
     explicit EntityView(const world::BlockRegistry* registry = nullptr) : m_registry(registry) {}
@@ -24,6 +35,12 @@ public:
     // Returns the boxes for this frame (valid until the next call).
     std::span<const render::EntityBox> build(f32 dt, f32 tickRateHz, std::span<const net::PlayerId> localPlayers,
                                              std::span<const vec3> cameras, f32 maxDistance);
+
+    // Players seen by the last build() (local ones included, never culled).
+    // With player boxes off, build() leaves players out of the boxes so the
+    // client can draw them as avatar models instead.
+    std::span<const PlayerSighting> players() const { return m_players; }
+    void setPlayerBoxes(bool enabled) { m_playerBoxes = enabled; }
 
     // Representative colour of a block (dropped items, held blocks): from a
     // small table of known block names, else a stable colour from the name.
@@ -37,6 +54,8 @@ private:
     std::vector<creatures::SmoothedEntity> m_smoothed;
     std::vector<creatures::PosedBox> m_posed;
     std::vector<render::EntityBox> m_boxes;
+    std::vector<PlayerSighting> m_players;
+    bool m_playerBoxes = true;
     f32 m_time = 0.0f;
 };
 

@@ -4,6 +4,7 @@
 //   dantes_cube [--players N] [--frames N] [--connect host:port | --host [port]]
 //               [--world DIR] [--seed N] [--no-save] [--size WxH]
 //               [--autopilot] [--fixed-dt] [--overlay] [--stress-jobs]
+//               [--avatar FILE.glb] [--third-person]
 //     --players N    local split-screen players (1-4)
 //     --connect A    join a dedicated or player-hosted server at host:port
 //     --host [port]  host an online game others can --connect to (default port 27020)
@@ -15,9 +16,11 @@
 //     --fixed-dt     advance 1/60 s per frame whatever the wall clock says
 //     --overlay      show the ImGui debug overlay from the first frame
 //     --stress-jobs  run a parallel dummy workload every frame (profiler demo)
+//     --avatar F     player model (default assets/models/my_dude.glb next to the exe)
+//     --third-person start with the camera behind your avatar (F5 toggles)
 //
 // Controls: mouse look, WASD move, Space jump, Ctrl crouch, Shift sprint,
-// left click break, right click place, wheel picks the block, Esc frees the mouse.
+// left click break, right click place, wheel picks the block, F5 third person, Esc frees the mouse.
 
 #include <algorithm>
 #include <atomic>
@@ -64,6 +67,8 @@ struct Args {
     bool fixedDt = false;
     bool overlay = false;
     bool stressJobs = false;
+    bool thirdPerson = false;
+    std::filesystem::path avatar;
 };
 
 bool parseU64(std::string_view s, dc::u64& out) {
@@ -114,6 +119,10 @@ bool parseArgs(int argc, char** argv, Args& a) {
             a.overlay = true;
         else if (k == "--stress-jobs")
             a.stressJobs = true;
+        else if (k == "--third-person")
+            a.thirdPerson = true;
+        else if (k == "--avatar" && i + 1 < argc)
+            a.avatar = argv[++i];
         else {
             DC_LOG_ERROR("unknown or invalid argument '{}'", k);
             return false;
@@ -203,6 +212,8 @@ int main(int argc, char** argv) {
     cc.localPlayerNames.clear();
     for (u32 i = 0; i < args.players; ++i)
         cc.localPlayerNames.push_back(std::format("Player {}", i + 1));
+    cc.avatarModel = args.avatar.empty() ? fs::executableDir() / "assets" / "models" / "my_dude.glb" : args.avatar;
+    cc.startInThirdPerson = args.thirdPerson;
     client::Client gameClient({&blocks, renderer.get(), &jobs, std::move(clientTransport)}, cc);
 
     // A headless build (null window) has no way to close, so cap it.

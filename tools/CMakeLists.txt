@@ -27,7 +27,7 @@ dc_add_executable(dc_demo_capture
     DEPS core platform world meshing worldgen net sim render client)
 target_include_directories(dc_demo_capture PRIVATE
     ${PROJECT_SOURCE_DIR}/engine/render/src ${PROJECT_SOURCE_DIR}/game/client ${PROJECT_SOURCE_DIR}/game/content)
-add_dependencies(dc_demo_capture block_textures)
+add_dependencies(dc_demo_capture block_textures models)
 
 # Creature gallery: every creature model on a grass stage, rendered offscreen to PNGs.
 dc_add_executable(creature_gallery
@@ -38,3 +38,13 @@ target_include_directories(creature_gallery PRIVATE
     ${PROJECT_SOURCE_DIR}/engine/render/src ${PROJECT_SOURCE_DIR}/game/content)
 add_dependencies(creature_gallery block_textures)
 set_target_properties(creature_gallery PROPERTIES FOLDER "tools")
+
+# Avatar gallery: the player model on a grass stage, rendered offscreen to PNGs.
+dc_add_executable(avatar_gallery
+    SOURCES avatar_gallery/main.cpp ${PROJECT_SOURCE_DIR}/game/content/blocks.cpp
+            ${PROJECT_SOURCE_DIR}/game/content/surface_blocks.cpp
+    DEPS core world meshing render client)
+target_include_directories(avatar_gallery PRIVATE
+    ${PROJECT_SOURCE_DIR}/engine/render/src ${PROJECT_SOURCE_DIR}/engine/client/src ${PROJECT_SOURCE_DIR}/game/content)
+add_dependencies(avatar_gallery block_textures models)
+set_target_properties(avatar_gallery PROPERTIES FOLDER "tools")

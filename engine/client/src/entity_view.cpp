@@ -61,13 +61,17 @@ std::span<const render::EntityBox> EntityView::build(f32 dt, f32 tickRateHz, std
     m_time = std::fmod(m_time + std::max(dt, 0.0f), 3600.0f);
     m_interp.update(dt, tickRateHz, m_smoothed);
     m_posed.clear();
+    m_players.clear();
     const creatures::Catalog& catalog = creatures::defaultCatalog();
     const f32 max2 = maxDistance * maxDistance;
     for (const creatures::SmoothedEntity& s : m_smoothed) {
         const net::EntityState& e = s.state;
-        if (e.kind == net::EntityKind::Player &&
-            std::find(localPlayers.begin(), localPlayers.end(), e.owner) != localPlayers.end())
-            continue;
+        if (e.kind == net::EntityKind::Player) {
+            const bool local = std::find(localPlayers.begin(), localPlayers.end(), e.owner) != localPlayers.end();
+            m_players.push_back({e.owner, e.position, e.velocity, e.yaw, s.walkPhase, s.hurt, local});
+            if (local || !m_playerBoxes)
+                continue;
+        }
         bool visible = cameras.empty();
         for (const vec3& c : cameras) {
             const vec3 d = e.position - c;
