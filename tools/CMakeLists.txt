@@ -26,7 +26,7 @@ target_compile_definitions(dc_render_demo PRIVATE
 # renderer drawing offscreen, writing PNG frames. Uses renderer internals.
 dc_add_executable(dc_demo_capture
     SOURCES demo_capture/main.cpp ${PROJECT_SOURCE_DIR}/game/client/autopilot.cpp ${PROJECT_SOURCE_DIR}/game/content/blocks.cpp
-            ${PROJECT_SOURCE_DIR}/game/content/surface_blocks.cpp
+            ${PROJECT_SOURCE_DIR}/game/content/surface_blocks.cpp ${PROJECT_SOURCE_DIR}/game/content/crafting_blocks.cpp
     DEPS core platform world meshing worldgen net sim render client)
 target_include_directories(dc_demo_capture PRIVATE
     ${PROJECT_SOURCE_DIR}/engine/render/src ${PROJECT_SOURCE_DIR}/game/client ${PROJECT_SOURCE_DIR}/game/content)
@@ -35,7 +35,7 @@ add_dependencies(dc_demo_capture block_textures)
 # Creature gallery: every creature model on a grass stage, rendered offscreen to PNGs.
 dc_add_executable(creature_gallery
     SOURCES creature_gallery/main.cpp ${PROJECT_SOURCE_DIR}/game/content/blocks.cpp
-            ${PROJECT_SOURCE_DIR}/game/content/surface_blocks.cpp
+            ${PROJECT_SOURCE_DIR}/game/content/surface_blocks.cpp ${PROJECT_SOURCE_DIR}/game/content/crafting_blocks.cpp
     DEPS core world meshing worldgen creatures render)
 target_include_directories(creature_gallery PRIVATE
     ${PROJECT_SOURCE_DIR}/engine/render/src ${PROJECT_SOURCE_DIR}/game/content)

@@ -39,9 +39,8 @@ u32 EntityView::blockColor(const world::BlockRegistry& registry, world::BlockId 
 }
 
 void EntityView::addItem(const creatures::SmoothedEntity& s) {
-    // Dropped items: a small block that spins and bobs. The crafting system's
-    // EntityState::item names the item; until that field lands in this branch
-    // every item draws as a neutral parcel (see blockColor).
+    // Dropped items: a small block that spins and bobs, coloured like the block
+    // the item places (non-block items are a neutral parcel, see blockColor).
     const net::EntityState& e = s.state;
     const f32 t = m_time + static_cast<f32>(e.id % 61) * 0.5f;
     const quat spin = glm::angleAxis(t * 1.8f, vec3(0.0f, 1.0f, 0.0f));
@@ -49,7 +48,10 @@ void EntityView::addItem(const creatures::SmoothedEntity& s) {
     b.rotation = vec4(spin.x, spin.y, spin.z, spin.w);
     b.halfExtents = vec3(0.125f);
     b.center = e.position + vec3(0.0f, 0.2f + 0.06f * std::sin(t * 2.5f), 0.0f);
-    b.color = m_registry ? blockColor(*m_registry, world::kInvalidBlock) : creatures::rgba(214, 196, 160);
+    world::BlockId block = world::kInvalidBlock;
+    if (m_content && m_content->items.valid(e.item))
+        block = m_content->items.info(e.item).block;
+    b.color = m_registry ? blockColor(*m_registry, block) : creatures::rgba(214, 196, 160);
     m_posed.push_back(b);
 }
 

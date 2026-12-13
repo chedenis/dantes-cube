@@ -13,6 +13,8 @@
 #include "dc/core/types.hpp"
 #include "dc/creatures/settlement.hpp"
 #include "dc/creatures/system.hpp"
+#include "dc/items/content.hpp"
+#include "dc/items/inventory.hpp"
 #include "dc/net/protocol.hpp"
 #include "dc/world/world.hpp"
 #include "dc/worldgen/generator.hpp"
@@ -31,6 +33,20 @@ struct SimConfig {
     creatures::CreatureConfig creatures;
     // Where villagers live (towns). Null = no villagers.
     std::shared_ptr<const creatures::SettlementSource> settlements;
+    // Extra generation passes (towns, trees, quest sites), added to the Sim's
+    // Generator in this order right after it is built. Each must be pure (see
+    // worldgen::FeaturePass) so every server and client agrees on the world.
+    std::vector<std::shared_ptr<const worldgen::FeaturePass>> featurePasses;
+    // Items, drops and recipes. Null = no inventories: any block may be placed
+    // freely (tools and tests). Set = survival rules: breaking gives the drop,
+    // placing spends the selected hotbar item, crafting needs inputs and station.
+    std::shared_ptr<const items::Content> content;
+    f32 stationReach = 4.0f;            // metres from the eye to a crafting station block
+    // Dropped items (a break with a full inventory, or InventoryOp::Drop) lie
+    // in the world as EntityKind::Item until a player walks over them.
+    f32 itemPickupRadius = 1.5f;        // metres from the player's feet-to-eye segment
+    f32 itemLifetimeSeconds = 300.0f;   // then they despawn
+    f32 dropPickupDelaySeconds = 1.5f;  // before anyone can pick up an item thrown on purpose
 };
 
 struct TickResult {
@@ -39,6 +55,7 @@ struct TickResult {
     std::vector<net::EntityState> entities;   // every live entity
     std::vector<net::EntityId> despawned;
     std::vector<net::CommandAck> acks;        // one per player that sent commands
+    std::vector<net::InventorySnapshot> inventories; // players whose inventory changed (or joined)
 };
 
 struct PlayerInfo {
@@ -51,6 +68,8 @@ struct PlayerInfo {
     u16 health = 20;
     u16 maxHealth = 20;
     u32 deaths = 0;
+    items::Inventory inventory;   // empty unless SimConfig::content is set
+    u8 selectedSlot = 0;          // hotbar slot from the latest command
 };
 
 class Sim : NonCopyable {
@@ -66,6 +85,10 @@ public:
     // Applies commands (any order, any players; stale sequences are ignored),
     // advances one fixed step, and streams chunks in and out around players.
     TickResult tick(std::span<const net::PlayerCommand> commands);
+
+    // Puts items into a player's inventory (starting kits, quest rewards, admin
+    // commands). Returns how many did not fit. Needs SimConfig::content.
+    u32 give(net::PlayerId player, items::ItemStack stack);
 
     // Chunks a player should have loaded, nearest first.
     std::vector<world::ChunkCoord> chunksNear(net::PlayerId player) const;
@@ -84,7 +107,17 @@ public:
     // full health (deaths counts it). Fluids (drowning, lava) and creatures use this.
     void damagePlayer(net::PlayerId player, u16 amount, creatures::DamageCause cause);
 
-    // Writes dirty chunks and metadata to config.saveDir.
+    // Items lying in the world (for tests and debug views).
+    struct DroppedItem {
+        net::EntityId entity = net::kInvalidEntity;
+        vec3 position{0.0f};
+        vec3 velocity{0.0f};
+        items::ItemStack stack;
+    };
+    std::vector<DroppedItem> droppedItems() const;
+
+    // Writes dirty chunks, metadata and players (inventory, position; keyed by
+    // name, restored by addPlayer) to config.saveDir.
     bool save();
 
 private:
@@ -92,6 +125,9 @@ private:
     SimConfig m_config;
     std::unique_ptr<Impl> m_impl;
 };
+
+// Wire form of an inventory.
+net::InventorySnapshot snapshotOf(net::PlayerId player, const items::Inventory& inventory);
 
 // Chunk coordinates within `radius` chunks of `centre` (a sphere), nearest first.
 std::vector<world::ChunkCoord> chunksInRadius(world::ChunkCoord centre, i32 radius);

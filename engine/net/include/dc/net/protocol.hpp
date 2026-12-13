@@ -18,7 +18,7 @@
 
 namespace dc::net {
 
-inline constexpr u32 kProtocolVersion = 2; // 2: creature fields and health in EntityState
+inline constexpr u32 kProtocolVersion = 3; // 2: items in EntityState, 3: creature fields and health
 inline constexpr u16 kDefaultPort = 27020;
 
 using PlayerId = u32;       // stable for a session; 0 = invalid
@@ -45,13 +45,26 @@ struct EditRequest {
     world::BlockId block = world::kAir; // block to place
 };
 
+// Inventory and crafting. Items and recipes are numbered by the shared content
+// file (dc::items::Content); ServerWelcome::contentHash guards against a mismatch.
+enum class InventoryOp : u8 { None = 0, Craft, MoveSlot, Drop };
+
+struct InventoryRequest {
+    InventoryOp op = InventoryOp::None;
+    u16 recipe = 0;   // Craft: index into the RecipeBook
+    u8 times = 1;     // Craft: repeat count (stops early when inputs run out); Drop: how many
+    u8 from = 0;      // MoveSlot, Drop: source slot
+    u8 to = 0;        // MoveSlot: destination slot (merge or swap)
+};
+
 struct PlayerCommand {
     PlayerId player = kInvalidPlayer;
     u32 sequence = 0;       // increments every client tick, per player
     world::MoveInput move;  // movement intent and yaw
     f32 pitch = 0.0f;       // radians, for look direction replication
-    EditRequest edit;
-    u8 selectedSlot = 0;
+    EditRequest edit;       // Place uses the item in the selected hotbar slot
+    u8 selectedSlot = 0;    // hotbar slot, 0..8
+    InventoryRequest inventory;
 };
 
 struct ClientHello {
@@ -72,6 +85,7 @@ struct ServerWelcome {
     Tick tick = 0;
     u32 tickRateHz = 30;
     u64 worldSeed = 0;
+    u64 contentHash = 0;           // items::Content::hash; 0 = no inventories (free placement)
     std::vector<PlayerId> players; // one per ClientHello name, same order
 };
 
@@ -98,12 +112,28 @@ struct EntityState {
     u16 health = 0;     // whole points; players have 20
     u16 maxHealth = 0;
     u8 breath = 255;    // air left underwater, 255 = full (players)
+    u16 item = 0;           // EntityKind::Item: what is lying there (items::ItemId) and how many
+    u16 count = 0;
 };
 
 struct BlockEdit {
     ivec3 voxel{0};
     world::BlockId block = world::kAir;
     PlayerId cause = kInvalidPlayer;
+};
+
+// One inventory slot on the wire (mirrors items::ItemStack without depending on it).
+struct SlotState {
+    u16 item = 0;       // 0 = empty
+    u16 count = 0;
+    u32 instance = 0;   // unique-gear instance, 0 for stackable items
+    bool operator==(const SlotState&) const = default;
+};
+
+// A player's whole inventory, sent reliably to its owner whenever it changes.
+struct InventorySnapshot {
+    PlayerId player = kInvalidPlayer;
+    std::vector<SlotState> slots;
 };
 
 // Lets the client reconcile its prediction: replay commands after lastSequence on top of state.
@@ -126,6 +156,7 @@ struct ServerUpdate {
     std::vector<BlockEdit> edits;         // applied in order
     std::vector<ChunkSnapshot> chunks;    // newly in range
     std::vector<world::ChunkCoord> unloadChunks;
+    std::vector<InventorySnapshot> inventories; // owner's players only, when changed
 };
 
 struct Disconnect {

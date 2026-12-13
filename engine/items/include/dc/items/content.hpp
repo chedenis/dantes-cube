@@ -1,0 +1,87 @@
+#pragma once
+// Data-driven item content: item definitions, block drops and crafting recipes
+// loaded from a text file (game/assets/data/content.dcc). See docs/crafting.md
+// for the format. Names refer to blocks and items, never numeric ids, so
+// content keeps working when other blocks are added or reordered.
+
+#include <functional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "dc/core/types.hpp"
+#include "dc/items/item.hpp"
+#include "dc/world/block.hpp"
+
+namespace dc::items {
+
+using RecipeId = u16;
+inline constexpr RecipeId kNoRecipe = 0xFFFF;
+
+struct Recipe {
+    std::string name;               // unique, e.g. "oak_planks_from_log"
+    std::vector<ItemStack> inputs;  // shapeless: counts of each item consumed
+    ItemStack output;
+    // Block that must be within reach to craft ("" = by hand), e.g. "workbench", "furnace".
+    std::string station;
+    world::BlockId stationBlock = world::kInvalidBlock;
+};
+
+class RecipeBook {
+public:
+    RecipeId add(Recipe recipe); // kNoRecipe if the name is taken
+    const Recipe& get(RecipeId id) const { return m_recipes[id]; }
+    usize size() const { return m_recipes.size(); }
+    const std::vector<Recipe>& all() const { return m_recipes; }
+    RecipeId find(std::string_view name) const;
+    // Recipes that produce `item`.
+    std::vector<RecipeId> producing(ItemId item) const;
+
+private:
+    std::vector<Recipe> m_recipes;
+};
+
+// Maps a block variant (an east-facing stair, a top slab) to the block players
+// hold and get back when they break it. Identity by default.
+using BlockFamilyFn = std::function<world::BlockId(world::BlockId)>;
+
+struct Content {
+    ItemRegistry items;
+    RecipeBook recipes;
+    // Blocks the world generates (from the file's [natural] section): with
+    // drops and recipes they make every block obtainable, which tests check.
+    std::vector<world::BlockId> natural;
+    // Blocks that are deliberately unobtainable (lava, bedrock-like hell crust).
+    std::vector<world::BlockId> unobtainable;
+    // Family block per block id (identity unless a BlockFamilyFn said otherwise).
+    std::vector<world::BlockId> blockFamily;
+    u64 hash = 0; // of item names and recipes, compared at connect time
+
+    world::BlockId familyOf(world::BlockId b) const { return b < blockFamily.size() ? blockFamily[b] : b; }
+    // What breaking `b` (any variant) gives.
+    ItemStack dropFor(world::BlockId b) const { return items.dropFor(familyOf(b)); }
+};
+
+struct ContentLoadResult {
+    std::vector<std::string> warnings; // unknown names (content not registered yet): skipped
+    std::vector<std::string> errors;   // malformed lines
+    bool ok() const { return errors.empty(); }
+};
+
+// Registers one Block item per registered block whose family is itself (air
+// and variants are skipped), then applies the text: [item], [drop],
+// [natural], [unobtainable] and [recipe] sections.
+ContentLoadResult loadContent(std::string_view text, const world::BlockRegistry& blocks, Content& out,
+                              const BlockFamilyFn& family = {});
+
+// Reads the file and calls loadContent(); a missing file is an error.
+ContentLoadResult loadContentFile(const std::string& path, const world::BlockRegistry& blocks, Content& out,
+                                  const BlockFamilyFn& family = {});
+
+// Blocks (by family) that cannot be obtained: not natural or not dropping
+// anything obtainable, and not the output of a recipe whose inputs are all
+// obtainable. Used by tests to keep "every block is gettable" true.
+std::vector<world::BlockId> unobtainableBlocks(const Content& content, const world::BlockRegistry& blocks,
+                                               const BlockFamilyFn& family = {});
+
+} // namespace dc::items

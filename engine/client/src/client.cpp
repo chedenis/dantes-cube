@@ -21,6 +21,7 @@
 #include "dc/core/assert.hpp"
 #include "dc/core/log.hpp"
 #include "dc/core/profile.hpp"
+#include "dc/items/inventory.hpp"
 #include "dc/net/client_world.hpp"
 #include "dc/tools/debug_ui.hpp"
 #include "dc/world/physics.hpp"
@@ -68,7 +69,8 @@ struct LocalPlayer {
     std::deque<net::PlayerCommand> unacked;
     u32 lastAck = 0;
     std::deque<net::EditRequest> edits; // clicked, waiting for the next command
-    u32 slot = 0;                // index into Impl::hotbar
+    std::deque<net::InventoryRequest> inventoryOps; // crafts and slot moves, one per command
+    u32 slot = 0;                // index into Impl::hotbar, or hotbar slot 0..8 with inventories
     std::optional<world::RayHit> target;
     platform::InputSnapshot input; // latest snapshot (for movement at tick time)
 };
@@ -86,13 +88,14 @@ struct Client::Impl {
     std::vector<render::View> views;
     std::vector<net::TransportEvent> events;
     std::vector<ivec3> playerVoxels;
-    EntityView entityView{deps.registry}; // creatures, remote players and items, as boxes
+    EntityView entityView{deps.registry, deps.content}; // creatures, remote players and items, as boxes
     std::vector<net::PlayerId> localIds;
     std::vector<vec3> cameraPositions;
     ClientState state = ClientState::Connecting;
     f64 tickAccum = 0.0;
     f32 tickSeconds = 1.0f / 30.0f;
     u32 sequence = 0;
+    bool survival = false; // server runs inventories: place from the hotbar slot's item
 
     explicit Impl(ClientDeps d, const ClientConfig& c) : deps(std::move(d)), config(c), world(*deps.registry) {}
 
@@ -122,6 +125,9 @@ struct Client::Impl {
     void reconcile();
     void rollBackUnconfirmedEdits();
     void handleClicks(LocalPlayer& p);
+    void handleSurvivalClicks(LocalPlayer& p);
+    bool placeBlocked(ivec3 at, world::BlockId block) const;
+    world::BlockId heldBlock(const LocalPlayer& p) const;
     void tick();
 };
 
@@ -159,6 +165,14 @@ void Client::Impl::receive() {
                 }
                 for (usize i = 0; i < players.size(); ++i)
                     players[i].id = w->players[i];
+                if (w->contentHash != 0 && (!deps.content || deps.content->hash != w->contentHash)) {
+                    DC_LOG_ERROR("client: server item content {:#x} differs from ours {:#x}", w->contentHash,
+                                 deps.content ? deps.content->hash : 0);
+                    send(net::Channel::Reliable, net::Disconnect{"item content mismatch"});
+                    state = ClientState::Disconnected;
+                    break;
+                }
+                survival = w->contentHash != 0;
                 tickSeconds = 1.0f / static_cast<f32>(std::max(1u, w->tickRateHz));
                 state = ClientState::Connected;
                 DC_LOG_INFO("client: joined (seed {:#x}, {} Hz)", w->worldSeed, w->tickRateHz);
@@ -248,6 +262,10 @@ void Client::Impl::handleClicks(LocalPlayer& p) {
     const platform::InputSnapshot& in = p.input;
     if (!in.connected || !p.hasState)
         return;
+    if (survival) {
+        handleSurvivalClicks(p);
+        return;
+    }
     if (in.wasPressed(platform::Action::NextItem) && !hotbar.empty())
         p.slot = (p.slot + 1) % static_cast<u32>(hotbar.size());
     if (in.wasPressed(platform::Action::PrevItem) && !hotbar.empty())
@@ -273,23 +291,87 @@ void Client::Impl::handleClicks(LocalPlayer& p) {
     } else if (in.wasPressed(platform::Action::Place) && !hotbar.empty()) {
         const world::BlockId block = hotbar[p.slot];
         const ivec3 at = hit.block + hit.normal;
-        if (!w.hasChunk(world::chunkOf(at)) || w.getBlock(at) != world::kAir)
+        if (placeBlocked(at, block))
             return;
-        if (reg.isSolid(block)) {
-            // Same rule as the server: never place into a player.
-            for (const LocalPlayer& other : players)
-                if (other.hasState && world::overlapsVoxel(world::playerBounds(other.state), at))
-                    return;
-            for (const net::EntityState& e : world.entities()) {
-                if (e.kind != net::EntityKind::Player || findPlayer(e.owner))
-                    continue;
-                world::MoveState s;
-                s.position = e.position;
-                s.crouching = e.crouching;
-                if (world::overlapsVoxel(world::playerBounds(s), at))
-                    return;
-            }
+        p.edits.push_back({net::EditKind::Place, hit.block, hit.normal, block});
+        predicted.push_back({p.id, at, world::kAir, block, 0, 0});
+        w.setBlock(at, block);
+        mesher->voxelEdited(at);
+    }
+}
+
+bool Client::Impl::placeBlocked(ivec3 at, world::BlockId block) const {
+    const world::World& w = world.world();
+    if (!w.hasChunk(world::chunkOf(at)) || w.getBlock(at) != world::kAir)
+        return true;
+    if (deps.registry->isSolid(block)) {
+        // Same rule as the server: never place into a player.
+        for (const LocalPlayer& other : players)
+            if (other.hasState && world::overlapsVoxel(world::playerBounds(other.state), at))
+                return true;
+        for (const net::EntityState& e : world.entities()) {
+            if (e.kind != net::EntityKind::Player)
+                continue;
+            bool local = false;
+            for (const LocalPlayer& lp : players)
+                local = local || lp.id == e.owner;
+            if (local)
+                continue;
+            world::MoveState s;
+            s.position = e.position;
+            s.crouching = e.crouching;
+            if (world::overlapsVoxel(world::playerBounds(s), at))
+                return true;
         }
+    }
+    return false;
+}
+
+world::BlockId Client::Impl::heldBlock(const LocalPlayer& p) const {
+    const net::InventorySnapshot* inv = world.inventory(p.id);
+    if (!inv || p.slot >= inv->slots.size() || !deps.content)
+        return world::kInvalidBlock;
+    const net::SlotState& slot = inv->slots[p.slot];
+    if (slot.count == 0 || !deps.content->items.valid(slot.item))
+        return world::kInvalidBlock;
+    return deps.content->items.info(slot.item).block;
+}
+
+// With inventories: the hotbar is the first 9 slots, breaking needs nothing and
+// placing uses the selected slot's block. Counts are not predicted; the
+// server's inventory snapshot follows within a tick.
+void Client::Impl::handleSurvivalClicks(LocalPlayer& p) {
+    const platform::InputSnapshot& in = p.input;
+    constexpr u32 kSlots = items::kHotbarSlots;
+    if (in.wasPressed(platform::Action::NextItem))
+        p.slot = (p.slot + 1) % kSlots;
+    if (in.wasPressed(platform::Action::PrevItem))
+        p.slot = (p.slot + kSlots - 1) % kSlots;
+    if (in.wasPressed(platform::Action::PickBlock) && p.target && deps.content) {
+        const items::ItemId want = deps.content->items.itemForBlock(deps.content->familyOf(p.target->id));
+        if (const net::InventorySnapshot* inv = world.inventory(p.id))
+            for (u32 i = 0; i < kSlots && i < inv->slots.size(); ++i)
+                if (want != items::kNoItem && inv->slots[i].item == want && inv->slots[i].count > 0) {
+                    p.slot = i;
+                    break;
+                }
+    }
+    if (!p.target)
+        return;
+    const world::RayHit& hit = *p.target;
+    world::World& w = world.world();
+    if (in.wasPressed(platform::Action::Break)) {
+        if (hit.id == world::kAir || deps.registry->info(hit.id).hardness < 0.0f)
+            return;
+        p.edits.push_back({net::EditKind::Break, hit.block, hit.normal, world::kAir});
+        predicted.push_back({p.id, hit.block, hit.id, world::kAir, 0, 0});
+        w.setBlock(hit.block, world::kAir);
+        mesher->voxelEdited(hit.block);
+    } else if (in.wasPressed(platform::Action::Place)) {
+        const world::BlockId block = heldBlock(p);
+        const ivec3 at = hit.block + hit.normal;
+        if (block == world::kInvalidBlock || placeBlocked(at, block))
+            return;
         p.edits.push_back({net::EditKind::Place, hit.block, hit.normal, block});
         predicted.push_back({p.id, at, world::kAir, block, 0, 0});
         w.setBlock(at, block);
@@ -315,6 +397,10 @@ void Client::Impl::tick() {
             c.move.jump = in.isDown(platform::Action::Jump);
             c.move.crouch = in.isDown(platform::Action::Crouch);
             c.move.sprint = in.isDown(platform::Action::Sprint);
+        }
+        if (!p.inventoryOps.empty()) {
+            c.inventory = p.inventoryOps.front();
+            p.inventoryOps.pop_front();
         }
         if (!p.edits.empty()) {
             c.edit = p.edits.front();
@@ -462,6 +548,32 @@ std::span<const render::View> Client::frame(f32 dt, std::span<const platform::In
 }
 
 ClientState Client::state() const { return m_impl->state; }
+
+const net::InventorySnapshot* Client::inventory(u32 local) const {
+    const Impl& s = *m_impl;
+    if (local >= s.players.size() || !s.survival)
+        return nullptr;
+    return s.world.inventory(s.players[local].id);
+}
+
+u32 Client::selectedSlot(u32 local) const {
+    return local < m_impl->players.size() ? m_impl->players[local].slot : 0;
+}
+
+void Client::requestCraft(u32 local, items::RecipeId recipe, u8 times) {
+    if (local < m_impl->players.size())
+        m_impl->players[local].inventoryOps.push_back({net::InventoryOp::Craft, recipe, times, 0, 0});
+}
+
+void Client::requestDrop(u32 local, u8 slot, u8 count) {
+    if (local < m_impl->players.size())
+        m_impl->players[local].inventoryOps.push_back({net::InventoryOp::Drop, 0, count, slot, 0});
+}
+
+void Client::requestMoveSlot(u32 local, u8 from, u8 to) {
+    if (local < m_impl->players.size())
+        m_impl->players[local].inventoryOps.push_back({net::InventoryOp::MoveSlot, 0, 1, from, to});
+}
 u32 Client::localPlayerCount() const { return static_cast<u32>(m_impl->players.size()); }
 
 } // namespace dc::client

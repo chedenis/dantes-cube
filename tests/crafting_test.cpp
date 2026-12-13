@@ -1,0 +1,477 @@
+// Crafting end to end: the game's content file, server-side pickup, placement
+// and crafting rules, replication to the owner, and the nature feature pass.
+
+#include "blocks.hpp"
+#include "dc/net/transport.hpp"
+#include "dc/sim/server.hpp"
+#include "dc/sim/sim.hpp"
+#include "item_content.hpp"
+#include "nature_features.hpp"
+#include "net_test_client.hpp"
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <filesystem>
+#include <functional>
+#include <unordered_map>
+
+using namespace dc;
+
+namespace {
+
+struct Game {
+    world::BlockRegistry r;
+    game::GameBlocks b = game::registerGameBlocks(r);
+    std::shared_ptr<const items::Content> content = game::loadGameContent(r, DC_CONTENT_FILE);
+
+    items::ItemId item(const char* name) const { return content->items.find(name).value_or(items::kNoItem); }
+    items::RecipeId recipe(const char* name) const { return content->recipes.find(name); }
+};
+
+// Flat, cave-free world with the game's content (the sim fixture of sim_test.cpp).
+struct SurvivalSim {
+    Game g;
+    sim::Sim sim{g.r, [this] {
+                     sim::SimConfig c;
+                     c.viewRadiusChunks = 2;
+                     c.generator.surfaceAmplitude = 0;
+                     c.generator.caveDensity = 0.0f;
+                     c.content = g.content;
+                     return c;
+                 }()};
+    net::PlayerId p = sim.addPlayer("Dante");
+    i32 y = sim.generator().surfaceHeight(0, 0);
+    u32 seq = 0;
+
+    sim::TickResult send(net::EditRequest edit = {}, net::InventoryRequest inv = {}, u8 slot = 0) {
+        net::PlayerCommand c;
+        c.player = p;
+        c.sequence = ++seq;
+        c.edit = edit;
+        c.inventory = inv;
+        c.selectedSlot = slot;
+        return sim.tick(std::span(&c, 1));
+    }
+    void settle() {
+        for (int i = 0; i < 20; ++i)
+            send();
+    }
+    const items::Inventory& inv() const { return sim.player(p)->inventory; }
+    static net::InventoryRequest craft(items::RecipeId r, u8 times = 1) {
+        return {net::InventoryOp::Craft, r, times, 0, 0};
+    }
+};
+
+} // namespace
+
+TEST(GameContent, LoadsCleanly) {
+    Game g;
+    ASSERT_NE(g.content, nullptr);
+    EXPECT_GE(g.content->recipes.size(), 10u); // more as town and shaped blocks land
+    for (const char* name : {"stick", "coal", "iron_ingot", "workbench", "furnace", "oak_planks", "cobblestone"})
+        EXPECT_NE(g.item(name), items::kNoItem) << name;
+    EXPECT_NE(g.recipe("oak_planks"), items::kNoRecipe);
+    EXPECT_EQ(g.content->recipes.get(g.recipe("iron_ingot")).station, "furnace");
+}
+
+// Ches's rule: every block in the game can be obtained, naturally or by crafting.
+TEST(GameContent, EveryBlockIsObtainable) {
+    Game g;
+    ASSERT_NE(g.content, nullptr);
+    const std::vector<world::BlockId> missing = items::unobtainableBlocks(*g.content, g.r, game::blockFamily(g.r));
+    std::string names;
+    for (world::BlockId b : missing)
+        names += g.r.info(b).name + " ";
+    EXPECT_TRUE(missing.empty()) << "no natural source or recipe for: " << names;
+}
+
+TEST(GameContent, EveryNaturalBlockIsGenerated) {
+    // Blocks listed as natural must really appear: terrain and ores from
+    // worldgen, the rest from the nature pass. Checked for the pass's blocks.
+    Game g;
+    worldgen::Generator gen(g.r, worldgen::Seed{7});
+    gen.addFeaturePass(game::makeNatureFeatures(g.r));
+    std::unordered_map<world::BlockId, u32> seen;
+    for (i32 cz = -3; cz < 3; ++cz)
+        for (i32 cx = -3; cx < 3; ++cx)
+            for (i32 cy = -1; cy <= 1; ++cy) {
+                const world::ChunkData c = gen.generate(world::ChunkCoord(cx, cy, cz));
+                for (u32 i = 0; i < world::kChunkVolume; ++i)
+                    ++seen[c.get(i)];
+            }
+    const game::NatureBlocks n = game::NatureBlocks::find(g.r);
+    for (world::BlockId b : {n.oakLog, n.oakLeaves, n.gravel, n.clay})
+        EXPECT_GT(seen[b], 0u) << g.r.info(b).name;
+    // Pines grow on hills; at least one tree species must be present.
+    EXPECT_GT(seen[n.pineLog] + seen[n.oakLog], 0u);
+}
+
+TEST(NatureFeatures, TreesAgreeAcrossChunkBordersAndStandOnGround) {
+    Game g;
+    worldgen::Generator gen(g.r, worldgen::Seed{11});
+    gen.addFeaturePass(game::makeNatureFeatures(g.r));
+    // Regenerating gives identical chunks (pure), whatever the order.
+    const world::ChunkCoord a(0, 0, 0), b(1, 0, 0);
+    const world::ChunkData b1 = gen.generate(b);
+    const world::ChunkData a1 = gen.generate(a);
+    const world::ChunkData a2 = gen.generate(a), b2 = gen.generate(b);
+    for (u32 i = 0; i < world::kChunkVolume; ++i) {
+        ASSERT_EQ(a2.get(i), a1.get(i));
+        ASSERT_EQ(b2.get(i), b1.get(i));
+    }
+    // Every log column starts on solid ground (no floating trunks).
+    const game::NatureBlocks n = game::NatureBlocks::find(g.r);
+    u32 trunks = 0, floating = 0;
+    for (i32 cz = -2; cz < 2; ++cz)
+        for (i32 cx = -2; cx < 2; ++cx) {
+            world::ChunkData col[2] = {gen.generate(world::ChunkCoord(cx, -1, cz)),
+                                       gen.generate(world::ChunkCoord(cx, 0, cz))};
+            auto at = [&](i32 x, i32 y, i32 z) { return col[(y + 32) / 32].get(ivec3(x, (y + 32) % 32, z)); };
+            for (i32 z = 0; z < 32; ++z)
+                for (i32 x = 0; x < 32; ++x)
+                    for (i32 y = -31; y < 32; ++y) {
+                        const world::BlockId here = at(x, y, z);
+                        if ((here != n.oakLog && here != n.pineLog) || at(x, y - 1, z) == here)
+                            continue;
+                        ++trunks;
+                        if (!g.r.isSolid(at(x, y - 1, z)) || at(x, y - 1, z) == n.oakLeaves ||
+                            at(x, y - 1, z) == n.pineNeedles)
+                            ++floating;
+                    }
+        }
+    EXPECT_GT(trunks, 0u);
+    EXPECT_LE(floating * 10, trunks) << floating << " of " << trunks << " trunks float"; // rare tunnel cuts allowed
+}
+
+TEST(SurvivalSim, BreakingPicksUpTheDrop) {
+    SurvivalSim s;
+    s.settle();
+    const sim::TickResult r = s.send({net::EditKind::Break, {2, s.y, 0}, {0, 1, 0}, world::kAir});
+    ASSERT_EQ(r.edits.size(), 1u);
+    ASSERT_EQ(r.inventories.size(), 1u);
+    EXPECT_EQ(r.inventories[0].player, s.p);
+    const world::BlockId top = s.g.b.core.grass;
+    EXPECT_EQ(s.inv().slot(0).item, s.g.content->dropFor(top).item);
+    EXPECT_EQ(s.inv().slot(0).count, 1);
+    // Stone drops cobblestone.
+    s.send({net::EditKind::Break, {2, s.y - 1, 0}, {0, 1, 0}, world::kAir});
+    s.send({net::EditKind::Break, {2, s.y - 2, 0}, {0, 1, 0}, world::kAir});
+    s.send({net::EditKind::Break, {2, s.y - 3, 0}, {0, 1, 0}, world::kAir});
+    s.send({net::EditKind::Break, {2, s.y - 4, 0}, {0, 1, 0}, world::kAir});
+    s.send({net::EditKind::Break, {2, s.y - 5, 0}, {0, 1, 0}, world::kAir});
+    EXPECT_GE(s.inv().count(s.g.item("cobblestone")), 1u);
+    EXPECT_EQ(s.inv().count(s.g.item("stone")), 0u);
+}
+
+TEST(SurvivalSim, PlacingSpendsTheSelectedHotbarItem) {
+    SurvivalSim s;
+    s.settle();
+    const ivec3 ground{2, s.y, 0};
+    const world::BlockId planks = s.g.b.surface.oakPlanks;
+    // Nothing held: rejected.
+    EXPECT_TRUE(s.send({net::EditKind::Place, ground, {0, 1, 0}, planks}).edits.empty());
+    EXPECT_EQ(s.sim.give(s.p, {s.g.item("oak_planks"), 2, 0}), 0u);
+    s.send();
+    // Wrong slot or wrong block: rejected.
+    EXPECT_TRUE(s.send({net::EditKind::Place, ground, {0, 1, 0}, planks}, {}, 3).edits.empty());
+    EXPECT_TRUE(s.send({net::EditKind::Place, ground, {0, 1, 0}, s.g.b.core.stone}).edits.empty());
+    // Right slot: placed and spent.
+    const sim::TickResult r = s.send({net::EditKind::Place, ground, {0, 1, 0}, planks});
+    ASSERT_EQ(r.edits.size(), 1u);
+    EXPECT_EQ(s.inv().count(s.g.item("oak_planks")), 1u);
+    ASSERT_EQ(r.inventories.size(), 1u);
+    EXPECT_EQ(r.inventories[0].slots[0].count, 1);
+}
+
+TEST(SurvivalSim, CraftingByHandAndAtStations) {
+    SurvivalSim s;
+    s.settle();
+    s.sim.give(s.p, {s.g.item("oak_log"), 3, 0});
+    s.send({}, SurvivalSim::craft(s.g.recipe("oak_planks"), 2));
+    EXPECT_EQ(s.inv().count(s.g.item("oak_planks")), 8u);
+    EXPECT_EQ(s.inv().count(s.g.item("oak_log")), 1u);
+
+    // Not enough inputs: no change.
+    s.sim.give(s.p, {s.g.item("cobblestone"), 7, 0});
+    s.send({}, SurvivalSim::craft(s.g.recipe("furnace")));
+    EXPECT_EQ(s.inv().count(s.g.item("furnace")), 0u);
+
+    // Ladders need a workbench in reach.
+    s.sim.give(s.p, {s.g.item("stick"), 7, 0});
+    s.send({}, SurvivalSim::craft(s.g.recipe("ladder")));
+    EXPECT_EQ(s.inv().count(s.g.item("ladder")), 0u);
+    s.send({}, SurvivalSim::craft(s.g.recipe("workbench")));
+    ASSERT_EQ(s.inv().count(s.g.item("workbench")), 1u);
+    const u8 benchSlot = [&] {
+        for (u8 i = 0; i < items::kHotbarSlots; ++i)
+            if (s.inv().slot(i).item == s.g.item("workbench"))
+                return i;
+        return u8{0};
+    }();
+    ASSERT_EQ(s.send({net::EditKind::Place, {2, s.y, 0}, {0, 1, 0}, s.g.b.crafting.workbench}, {}, benchSlot)
+                  .edits.size(),
+              1u);
+    if (s.g.item("ladder") != items::kNoItem) {
+        s.send({}, SurvivalSim::craft(s.g.recipe("ladder")));
+        EXPECT_EQ(s.inv().count(s.g.item("ladder")), 3u);
+    }
+    s.send({}, SurvivalSim::craft(s.g.recipe("stick_from_oak")));
+    EXPECT_EQ(s.inv().count(s.g.item("stick")), s.g.item("ladder") != items::kNoItem ? 4u : 11u);
+
+    // Bad recipe ids and slot moves are validated.
+    s.send({}, SurvivalSim::craft(items::kNoRecipe));
+    const items::Inventory before = s.inv();
+    s.send({}, {net::InventoryOp::MoveSlot, 0, 1, 0, 200});
+    EXPECT_EQ(s.inv(), before);
+    s.send({}, {net::InventoryOp::MoveSlot, 0, 1, 0, 20});
+    EXPECT_EQ(s.inv().slot(20), before.slot(0));
+}
+
+TEST(SurvivalSim, WithoutContentPlacementStaysFree) {
+    world::BlockRegistry r;
+    const world::CoreBlocks b = world::registerCoreBlocks(r);
+    sim::SimConfig c;
+    c.viewRadiusChunks = 2;
+    c.generator.surfaceAmplitude = 0;
+    c.generator.caveDensity = 0.0f;
+    sim::Sim sim(r, c);
+    const net::PlayerId p = sim.addPlayer("Dante");
+    EXPECT_EQ(sim.give(p, {1, 1, 0}), 1u);
+    net::PlayerCommand cmd;
+    cmd.player = p;
+    for (u32 i = 1; i <= 20; ++i) {
+        cmd.sequence = i;
+        EXPECT_TRUE(sim.tick(std::span(&cmd, 1)).inventories.empty());
+    }
+    cmd.sequence = 21;
+    cmd.edit = {net::EditKind::Place, {2, sim.generator().surfaceHeight(2, 0), 0}, {0, 1, 0}, b.stone};
+    EXPECT_EQ(sim.tick(std::span(&cmd, 1)).edits.size(), 1u);
+}
+
+TEST(Protocol, InventoryFieldsRoundTrip) {
+    net::ClientCommands cmds;
+    net::PlayerCommand c;
+    c.player = 4;
+    c.sequence = 9;
+    c.selectedSlot = 7;
+    c.inventory = {net::InventoryOp::Craft, 513, 8, 3, 30};
+    cmds.commands.push_back(c);
+    auto back = net::decodeMessage(net::encodeMessage(cmds));
+    ASSERT_TRUE(back);
+    const net::PlayerCommand& d = std::get<net::ClientCommands>(*back).commands.at(0);
+    EXPECT_EQ(d.inventory.op, net::InventoryOp::Craft);
+    EXPECT_EQ(d.inventory.recipe, 513);
+    EXPECT_EQ(d.inventory.times, 8);
+    EXPECT_EQ(d.inventory.to, 30);
+    EXPECT_EQ(d.selectedSlot, 7);
+
+    net::ServerUpdate u;
+    u.inventories.push_back({4, {{1, 2, 0}, {}, {700, 64, 123456}}});
+    auto ub = net::decodeMessage(net::encodeMessage(u));
+    ASSERT_TRUE(ub);
+    const auto& inv = std::get<net::ServerUpdate>(*ub).inventories.at(0);
+    EXPECT_EQ(inv.player, 4u);
+    ASSERT_EQ(inv.slots.size(), 3u);
+    EXPECT_EQ(inv.slots[2], (net::SlotState{700, 64, 123456}));
+
+    net::ServerWelcome w;
+    w.contentHash = 0xABCDEF0123ull;
+    auto wb = net::decodeMessage(net::encodeMessage(w));
+    ASSERT_TRUE(wb);
+    EXPECT_EQ(std::get<net::ServerWelcome>(*wb).contentHash, 0xABCDEF0123ull);
+
+    // A bad op is rejected rather than misread.
+    std::vector<std::byte> bytes = net::encodeMessage(cmds);
+    const usize opAt = bytes.size() - 6; // op, recipe(2), times, from, to
+    bytes[opAt] = std::byte{9};
+    EXPECT_FALSE(net::decodeMessage(bytes));
+}
+
+TEST(Multiplayer, LoopbackInventoryReplicatesOnlyToOwner) {
+    Game g;
+    sim::ServerConfig sc;
+    sc.sim.viewRadiusChunks = 2;
+    sc.sim.generator.surfaceAmplitude = 0;
+    sc.sim.generator.caveDensity = 0.0f;
+    sc.sim.content = g.content;
+    net::LoopbackNetwork network;
+    sim::Server server(g.r, sc, network.createServer());
+    test::NetTestClient a(g.r, network.connectClient(), {"Dante"});
+    test::NetTestClient b(g.r, network.connectClient(), {"Virgil"});
+    const ivec3 ground{3, worldgen::Generator(g.r, sc.sim.seed, sc.sim.generator).surfaceHeight(3, 0), 0};
+
+    auto run = [&](const std::function<bool()>& done, int maxTicks = 300, net::EditRequest edit = {},
+                   net::InventoryRequest inv = {}) {
+        for (int i = 0; i < maxTicks; ++i) {
+            a.pump();
+            a.tick(i == 0 ? edit : net::EditRequest{}, {}, i == 0 ? inv : net::InventoryRequest{});
+            b.pump();
+            b.tick();
+            server.update(1.0 / 30.0);
+            network.advanceTime(1.0 / 30.0);
+            a.pump();
+            b.pump();
+            if (done())
+                return true;
+        }
+        return false;
+    };
+    ASSERT_TRUE(run([&] {
+        return a.welcomed() && b.welcomed() && a.world().world().hasChunk(world::chunkOf(ground)) &&
+               a.world().inventory(a.players()[0]);
+    }));
+    const net::PlayerId pa = a.players()[0];
+    EXPECT_EQ(a.world().inventory(pa)->slots.size(), items::kInventorySlots);
+    EXPECT_EQ(b.world().inventory(pa), nullptr); // never sent to other clients
+
+    // Dig: the drop shows up in A's replicated inventory.
+    ASSERT_TRUE(run([&] { return a.world().inventory(pa)->slots[0].count == 1; }, 30,
+                    {net::EditKind::Break, ground, {0, 1, 0}, world::kAir}));
+    // Craft logs into planks through the protocol.
+    server.sim().give(pa, {g.item("oak_log"), 1, 0});
+    ASSERT_TRUE(run(
+        [&] {
+            const auto* inv = a.world().inventory(pa);
+            return std::any_of(inv->slots.begin(), inv->slots.end(),
+                               [&](const net::SlotState& s) { return s.item == g.item("oak_planks") && s.count == 4; });
+        },
+        30, {}, {net::InventoryOp::Craft, g.recipe("oak_planks"), 1, 0, 0}));
+}
+
+namespace {
+u32 itemEntities(const sim::TickResult& r) {
+    return static_cast<u32>(std::count_if(r.entities.begin(), r.entities.end(),
+                                          [](const net::EntityState& e) { return e.kind == net::EntityKind::Item; }));
+}
+} // namespace
+
+TEST(SurvivalSim, FullInventoryDropsThePickupInTheWorld) {
+    SurvivalSim s;
+    s.settle();
+    // Fill every slot with something that is not dirt or grass.
+    while (s.sim.give(s.p, {s.g.item("stick"), 64, 0}) == 0) {
+    }
+    const sim::TickResult r = s.send({net::EditKind::Break, {1, s.y, 0}, {0, 1, 0}, world::kAir});
+    ASSERT_EQ(r.edits.size(), 1u);
+    ASSERT_EQ(s.sim.droppedItems().size(), 1u);
+    EXPECT_EQ(itemEntities(r), 1u);
+    const sim::Sim::DroppedItem d = s.sim.droppedItems()[0];
+    EXPECT_EQ(d.stack.item, s.g.content->dropFor(s.g.b.core.grass).item);
+    const auto it = std::find_if(r.entities.begin(), r.entities.end(),
+                                 [&](const net::EntityState& e) { return e.id == d.entity; });
+    ASSERT_NE(it, r.entities.end());
+    EXPECT_EQ(it->item, d.stack.item);
+    EXPECT_EQ(it->count, 1);
+
+    // It falls into the hole and rests on the block below.
+    for (int i = 0; i < 30; ++i)
+        s.send();
+    ASSERT_EQ(s.sim.droppedItems().size(), 1u);
+    EXPECT_NEAR(s.sim.droppedItems()[0].position.y, static_cast<f32>(s.y) + 0.01f, 0.005f)
+        << "rests on the block under the hole";
+    EXPECT_EQ(s.inv().count(d.stack.item), 0u); // still full: it stays
+
+    // Make room: the player is close enough, so it is picked up and despawns.
+    std::vector<net::EntityId> despawned = s.send({}, {net::InventoryOp::Drop, 0, 64, 0, 0}).despawned; // throw sticks away
+    for (int i = 0; i < 5 && s.sim.droppedItems().size() > 1; ++i) {
+        const sim::TickResult r2 = s.send();
+        despawned.insert(despawned.end(), r2.despawned.begin(), r2.despawned.end());
+    }
+    EXPECT_EQ(s.inv().count(d.stack.item), 1u);
+    EXPECT_TRUE(std::find(despawned.begin(), despawned.end(), d.entity) != despawned.end());
+    ASSERT_EQ(s.sim.droppedItems().size(), 1u); // only the thrown sticks remain
+    EXPECT_EQ(s.sim.droppedItems()[0].stack.item, s.g.item("stick"));
+}
+
+TEST(SurvivalSim, ThrownItemsWaitThenGetPickedUpOrExpire) {
+    SurvivalSim s;
+    s.settle();
+    s.sim.give(s.p, {s.g.item("stick"), 10, 0});
+    s.send({}, {net::InventoryOp::Drop, 0, 3, 0, 0});
+    EXPECT_EQ(s.inv().count(s.g.item("stick")), 7u);
+    ASSERT_EQ(s.sim.droppedItems().size(), 1u);
+    EXPECT_EQ(s.sim.droppedItems()[0].stack.count, 3);
+    // Drop from an empty slot or a bad slot: nothing.
+    s.send({}, {net::InventoryOp::Drop, 0, 1, 5, 0});
+    s.send({}, {net::InventoryOp::Drop, 0, 1, 200, 0});
+    EXPECT_EQ(s.sim.droppedItems().size(), 1u);
+    // Not picked straight back up while the delay runs, then it lies where it landed
+    // (thrown ~4 m/s forward, out of reach of the player standing still).
+    for (int i = 0; i < 60; ++i)
+        s.send();
+    EXPECT_EQ(s.inv().count(s.g.item("stick")), 7u);
+    ASSERT_EQ(s.sim.droppedItems().size(), 1u);
+    EXPECT_EQ(s.sim.droppedItems()[0].velocity, vec3(0.0f));
+    EXPECT_GT(glm::length(s.sim.droppedItems()[0].position - s.sim.player(s.p)->move.position), 1.5f);
+}
+
+TEST(SurvivalSim, ItemsExpire) {
+    Game g;
+    sim::SimConfig c;
+    c.viewRadiusChunks = 2;
+    c.generator.surfaceAmplitude = 0;
+    c.generator.caveDensity = 0.0f;
+    c.content = g.content;
+    c.itemLifetimeSeconds = 0.5f;
+    sim::Sim sim(g.r, c);
+    const net::PlayerId p = sim.addPlayer("Dante");
+    sim.give(p, {g.item("stick"), 1, 0});
+    net::PlayerCommand cmd;
+    cmd.player = p;
+    cmd.sequence = 1;
+    cmd.inventory = {net::InventoryOp::Drop, 0, 1, 0, 0};
+    sim.tick(std::span(&cmd, 1));
+    ASSERT_EQ(sim.droppedItems().size(), 1u);
+    const net::EntityId id = sim.droppedItems()[0].entity;
+    bool despawned = false;
+    for (u32 i = 2; i < 40; ++i) {
+        cmd.sequence = i;
+        cmd.inventory = {};
+        const sim::TickResult r = sim.tick(std::span(&cmd, 1));
+        despawned = despawned || std::find(r.despawned.begin(), r.despawned.end(), id) != r.despawned.end();
+    }
+    EXPECT_TRUE(despawned);
+    EXPECT_TRUE(sim.droppedItems().empty());
+}
+
+TEST(SurvivalSim, InventoriesAndPositionsAreSavedWithTheWorld) {
+    Game g;
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "dc_crafting_save_test";
+    std::filesystem::remove_all(dir);
+    sim::SimConfig c;
+    c.viewRadiusChunks = 1;
+    c.generator.surfaceAmplitude = 0;
+    c.generator.caveDensity = 0.0f;
+    c.content = g.content;
+    c.saveDir = dir;
+    vec3 where{0.0f};
+    {
+        sim::Sim sim(g.r, c);
+        const net::PlayerId a = sim.addPlayer("Dante");
+        const net::PlayerId b = sim.addPlayer("Virgil");
+        sim.give(a, {g.item("iron_ingot"), 5, 0});
+        sim.give(b, {g.item("coal"), 2, 0});
+        net::PlayerCommand cmd;
+        cmd.player = a;
+        for (u32 i = 1; i <= 15; ++i) {
+            cmd.sequence = i;
+            cmd.move.move = vec2(0.0f, 1.0f);
+            cmd.selectedSlot = 3;
+            sim.tick(std::span(&cmd, 1));
+        }
+        where = sim.player(a)->move.position;
+        sim.removePlayer(b); // left earlier in the session
+        ASSERT_TRUE(sim.save());
+    }
+    sim::Sim sim(g.r, c);
+    const net::PlayerId v = sim.addPlayer("Virgil");
+    const net::PlayerId d = sim.addPlayer("Dante");
+    const net::PlayerId d2 = sim.addPlayer("Dante"); // a second "Dante" must not duplicate the items
+    EXPECT_EQ(sim.player(d)->inventory.count(g.item("iron_ingot")), 5u);
+    EXPECT_EQ(sim.player(d)->selectedSlot, 3);
+    EXPECT_EQ(sim.player(d)->move.position, where);
+    EXPECT_EQ(sim.player(v)->inventory.count(g.item("coal")), 2u);
+    EXPECT_EQ(sim.player(d2)->inventory.count(g.item("iron_ingot")), 0u);
+    std::filesystem::remove_all(dir);
+}

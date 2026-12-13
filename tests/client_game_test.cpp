@@ -239,3 +239,31 @@ TEST(ClientGame, DrawsCreaturesButNotLocalPlayers) {
     g.run(10);
     EXPECT_TRUE(g.renderer.entityBoxes.empty());
 }
+
+#include "entity_view.hpp"
+
+TEST(EntityView, DroppedItemsTakeTheirBlockColour) {
+    world::BlockRegistry blocks;
+    const world::CoreBlocks core = world::registerCoreBlocks(blocks);
+    items::Content content;
+    ASSERT_TRUE(items::loadContent("", blocks, content).ok());
+    const items::ItemId grassItem = content.items.itemForBlock(core.grass);
+    ASSERT_NE(grassItem, items::kNoItem);
+
+    client::EntityView view(&blocks, &content);
+    net::ServerUpdate u;
+    u.tick = 1;
+    net::EntityState item;
+    item.id = 7;
+    item.kind = net::EntityKind::Item;
+    item.item = grassItem;
+    item.count = 3;
+    u.entities.push_back(item);
+    view.push(u);
+    u.tick = 2;
+    view.push(u);
+    const auto boxes = view.build(0.5f, 30.0f, {}, {}, 100.0f);
+    ASSERT_EQ(boxes.size(), 1u);
+    EXPECT_EQ(boxes[0].color, client::EntityView::blockColor(blocks, core.grass));
+    EXPECT_NE(boxes[0].color, client::EntityView::blockColor(blocks, world::kInvalidBlock));
+}

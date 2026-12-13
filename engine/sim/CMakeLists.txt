@@ -7,6 +7,7 @@ dc_add_module(sim
     DEPS
         core
         world
+        items
         worldgen
         net
         creatures)

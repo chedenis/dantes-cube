@@ -700,7 +700,7 @@ TEST(CreatureSim, SpawningCanBeTurnedOff) {
 }
 
 TEST(CreatureProtocol, EntityStateV2FieldsRoundTrip) {
-    EXPECT_EQ(net::kProtocolVersion, 2u);
+    EXPECT_EQ(net::kProtocolVersion, 3u);
     net::ServerUpdate u;
     net::EntityState e;
     e.id = 9;

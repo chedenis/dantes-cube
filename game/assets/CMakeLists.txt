@@ -21,3 +21,16 @@ add_custom_command(
 add_custom_target(block_textures ALL
     DEPENDS ${DC_BLOCK_TEXTURE_DIR}/block_textures.dcta ${DC_BLOCK_TEXTURE_DIR}/block_textures.json)
 set_target_properties(block_textures PROPERTIES FOLDER "assets")
+
+# Item content (items, drops, recipes): copied next to the executables
+# (bin/assets/data), where game::defaultContentPath() looks for it.
+set(DC_GAME_DATA_DIR ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/data
+    CACHE INTERNAL "Game data files (content.dcc)")
+add_custom_command(
+    OUTPUT ${DC_GAME_DATA_DIR}/content.dcc
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_CURRENT_SOURCE_DIR}/data/content.dcc ${DC_GAME_DATA_DIR}/content.dcc
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/data/content.dcc
+    COMMENT "Copying item content"
+    VERBATIM)
+add_custom_target(game_data ALL DEPENDS ${DC_GAME_DATA_DIR}/content.dcc)
+set_target_properties(game_data PROPERTIES FOLDER "assets")
