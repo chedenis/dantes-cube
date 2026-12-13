@@ -4,6 +4,7 @@
 // players, applies server updates, schedules meshing for dirty chunks, uploads
 // finished meshes and returns one View per local player.
 
+#include <filesystem>
 #include <memory>
 #include <span>
 #include <string>
@@ -11,6 +12,8 @@
 
 #include "dc/core/jobs.hpp"
 #include "dc/core/types.hpp"
+#include "dc/items/content.hpp"
+#include "dc/net/protocol.hpp"
 #include "dc/net/transport.hpp"
 #include "dc/platform/input.hpp"
 #include "dc/render/renderer.hpp"
@@ -24,6 +27,13 @@ struct ClientConfig {
     f32 viewDistanceSingle = 512.0f;       // 16 chunks
     u32 maxMeshJobsPerFrame = 32;
     u32 maxUploadsPerFrame = 64;
+    // glTF/GLB model drawn for every player (other players always, your own
+    // in third person). Empty or unloadable: players are drawn as box models.
+    std::filesystem::path avatarModel;
+    f32 avatarHeight = 1.8f;           // metres, matches the player's collision height
+    f32 avatarYawDegrees = 180.0f;     // turn applied at load; Tripo exports face +Z, players face -Z
+    bool startInThirdPerson = false;   // Action::ToggleCamera switches per player
+    f32 thirdPersonDistance = 3.5f;    // metres behind the eye, shortened by walls
 };
 
 struct ClientDeps {
@@ -31,6 +41,9 @@ struct ClientDeps {
     render::Renderer* renderer = nullptr;
     JobSystem* jobs = nullptr;
     std::unique_ptr<net::Transport> transport; // loopback or GNS
+    // Items and recipes, identical to the server's. Null = free placement from a
+    // palette of every block (no inventory).
+    const items::Content* content = nullptr;
 };
 
 enum class ClientState : u8 { Connecting, Connected, Disconnected };
@@ -46,6 +59,17 @@ public:
 
     ClientState state() const;
     u32 localPlayerCount() const;
+
+    // Inventory and crafting for local player `local` (0-based). The inventory
+    // is the server's latest copy; null before it arrives or without content.
+    const net::InventorySnapshot* inventory(u32 local) const;
+    u32 selectedSlot(u32 local) const;
+    // Queues a craft or slot move; it goes out with that player's next command
+    // and the server applies it if the inputs, room and station check out.
+    void requestCraft(u32 local, items::RecipeId recipe, u8 times = 1);
+    void requestMoveSlot(u32 local, u8 from, u8 to);
+    // Throws `count` items from `slot` in front of the player.
+    void requestDrop(u32 local, u8 slot, u8 count = 1);
 
 private:
     struct Impl;

@@ -1,7 +1,12 @@
-#include <gtest/gtest.h>
-
 #include "dc/sim/server.hpp"
 #include "dc/sim/sim.hpp"
+#include "dc/world/fluid.hpp"
+#include "dc/worldgen/generator.hpp"
+
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <filesystem>
 
 using namespace dc;
 using namespace dc::sim;
@@ -39,4 +44,366 @@ TEST(Server, RunsFixedTicks) {
     server.update(1.0 / 30.0 + 1e-6);
     server.update(1.0 / 30.0);
     EXPECT_EQ(server.stats().tick, 2u);
+}
+
+// ---- Authoritative edits and movement ---------------------------------------
+
+namespace {
+struct SimFixture {
+    world::BlockRegistry r;
+    world::CoreBlocks b = world::registerCoreBlocks(r);
+    Sim sim{r, [] {
+                SimConfig c;
+                c.viewRadiusChunks = 2;
+                c.spawnCreatures = false; // these tests count player entities only
+                c.generator.surfaceAmplitude = 0; // flat, cave-free terrain
+                c.generator.caveDensity = 0.0f;
+                return c;
+            }()};
+    net::PlayerId p = sim.addPlayer("Dante");
+    i32 y = sim.generator().surfaceHeight(0, 0); // top solid voxel (flat terrain)
+    u32 seq = 0;
+
+    TickResult send(net::EditRequest edit = {}, world::MoveInput move = {}) {
+        net::PlayerCommand c;
+        c.player = p;
+        c.sequence = ++seq;
+        c.move = move;
+        c.edit = edit;
+        return sim.tick(std::span(&c, 1));
+    }
+    void settle() {
+        for (int i = 0; i < 20; ++i)
+            send();
+    }
+};
+} // namespace
+
+TEST(Sim, StreamsChunksAndPlayerStandsOnGround) {
+    SimFixture f;
+    f.settle();
+    EXPECT_TRUE(f.sim.world().hasChunk(world::chunkOf({0, f.y, 0})));
+    EXPECT_EQ(f.sim.world().chunkCount(), chunksInRadius({}, 2).size());
+    const PlayerInfo* p = f.sim.player(f.p);
+    EXPECT_NEAR(p->move.position.y, static_cast<f32>(f.y + 1), 1e-3f);
+    EXPECT_TRUE(p->move.onGround);
+}
+
+TEST(Sim, ValidatesEdits) {
+    SimFixture f;
+    f.settle();
+    const ivec3 ground{3, f.y, 0};
+    const i32 up = f.y + 1;
+    // Valid place.
+    TickResult r = f.send({net::EditKind::Place, ground, {0, 1, 0}, f.b.stone});
+    ASSERT_EQ(r.edits.size(), 1u);
+    EXPECT_EQ(r.edits[0].voxel, ivec3(3, up, 0));
+    EXPECT_EQ(r.edits[0].cause, f.p);
+    EXPECT_EQ(f.sim.world().getBlock({3, up, 0}), f.b.stone);
+    // Occupied target.
+    EXPECT_TRUE(f.send({net::EditKind::Place, ground, {0, 1, 0}, f.b.dirt}).edits.empty());
+    // Into the player's own body.
+    EXPECT_TRUE(f.send({net::EditKind::Place, {0, f.y, 0}, {0, 1, 0}, f.b.stone}).edits.empty());
+    // Out of reach.
+    EXPECT_TRUE(f.send({net::EditKind::Place, {20, f.y, 0}, {0, 1, 0}, f.b.stone}).edits.empty());
+    // Bad normal and bad block ids.
+    EXPECT_TRUE(f.send({net::EditKind::Place, ground, {1, 1, 0}, f.b.stone}).edits.empty());
+    EXPECT_TRUE(f.send({net::EditKind::Place, {2, f.y, 0}, {0, 1, 0}, world::kAir}).edits.empty());
+    EXPECT_TRUE(f.send({net::EditKind::Place, {2, f.y, 0}, {0, 1, 0}, 999}).edits.empty());
+    // Break air fails; break the placed block works.
+    EXPECT_TRUE(f.send({net::EditKind::Break, {2, up, 0}, {}, {}}).edits.empty());
+    r = f.send({net::EditKind::Break, {3, up, 0}, {}, {}});
+    ASSERT_EQ(r.edits.size(), 1u);
+    EXPECT_EQ(f.sim.world().getBlock({3, up, 0}), world::kAir);
+}
+
+TEST(Sim, StaleAndForeignCommandsIgnored) {
+    SimFixture f;
+    f.settle();
+    const vec3 before = f.sim.player(f.p)->move.position;
+    net::PlayerCommand stale;
+    stale.player = f.p;
+    stale.sequence = 1; // already applied
+    stale.move.move = {0.0f, 1.0f};
+    net::PlayerCommand unknown = stale;
+    unknown.player = 999;
+    unknown.sequence = 1000;
+    const net::PlayerCommand cmds[] = {stale, unknown};
+    f.sim.tick(cmds);
+    EXPECT_EQ(f.sim.player(f.p)->move.position, before);
+}
+
+TEST(Sim, WalkingMovesPlayerAndRemovalDespawns) {
+    SimFixture f;
+    f.settle();
+    world::MoveInput fwd;
+    fwd.move = {0.0f, 1.0f};
+    for (int i = 0; i < 30; ++i)
+        f.send({}, fwd);
+    EXPECT_LT(f.sim.player(f.p)->move.position.z, -3.0f);
+    const net::EntityId e = f.sim.player(f.p)->entity;
+    f.sim.removePlayer(f.p);
+    const TickResult r = f.sim.tick({});
+    EXPECT_EQ(r.despawned, std::vector<net::EntityId>{e});
+    EXPECT_TRUE(r.entities.empty());
+}
+
+TEST(Sim, UnloadsChunksNobodyIsNear) {
+    SimFixture f;
+    f.settle();
+    world::MoveInput fly;
+    fly.fly = true;
+    fly.move = {0.0f, 1.0f};
+    fly.sprint = true;
+    for (int i = 0; i < 800; ++i) // ~150 m: beyond radius + unload margin from any spawn height
+        f.send({}, fly);
+    EXPECT_FALSE(f.sim.world().hasChunk(world::chunkOf({0, f.y, 0})));
+}
+
+// ---- Saving and loading ----------------------------------------------------
+
+namespace {
+// Flat, cave-free terrain with the top block at y = -1, so players spawn at y = 0.
+worldgen::GeneratorParams flatTerrain() {
+    worldgen::GeneratorParams g;
+    g.seaLevel = -1;
+    g.surfaceAmplitude = 0;
+    g.caveDensity = 0.0f;
+    g.oreDensity = 0.0f;
+    return g;
+}
+
+std::filesystem::path freshSaveDir(const char* name) {
+    const auto dir = std::filesystem::temp_directory_path() / "dc_sim_save_test" / name;
+    std::filesystem::remove_all(dir);
+    return dir;
+}
+
+SimConfig savingConfig(const std::filesystem::path& dir, u64 seed) {
+    SimConfig c;
+    c.viewRadiusChunks = 2;
+    c.generator = flatTerrain();
+    c.saveDir = dir;
+    c.seed.value = seed;
+    return c;
+}
+
+void settle(Sim& sim, net::PlayerId p, u32& seq, net::EditRequest edit = {}, world::MoveInput move = {}) {
+    net::PlayerCommand c;
+    c.player = p;
+    c.sequence = ++seq;
+    c.move = move;
+    c.edit = edit;
+    sim.tick(std::span(&c, 1));
+}
+} // namespace
+
+TEST(Sim, SavedEditsLoadBackInANewSession) {
+    const auto dir = freshSaveDir("reload");
+    world::BlockRegistry r;
+    const world::CoreBlocks b = world::registerCoreBlocks(r);
+    const ivec3 placed{3, 0, 0};
+    {
+        Sim sim(r, savingConfig(dir, 1234));
+        const net::PlayerId p = sim.addPlayer("Dante");
+        u32 seq = 0;
+        for (int i = 0; i < 20; ++i)
+            settle(sim, p, seq);
+        settle(sim, p, seq, {net::EditKind::Place, {3, -1, 0}, {0, 1, 0}, b.stone});
+        settle(sim, p, seq, {net::EditKind::Break, {2, -1, 0}, {}, {}});
+        ASSERT_EQ(sim.world().getBlock(placed), b.stone);
+        ASSERT_TRUE(sim.save());
+    }
+    // The second session asks for another seed: the saved world's seed wins.
+    Sim sim(r, savingConfig(dir, 999));
+    EXPECT_EQ(sim.config().seed.value, 1234u);
+    const net::PlayerId p = sim.addPlayer("Virgil");
+    u32 seq = 0;
+    for (int i = 0; i < 20; ++i)
+        settle(sim, p, seq);
+    EXPECT_EQ(sim.world().getBlock(placed), b.stone);
+    EXPECT_EQ(sim.world().getBlock({2, -1, 0}), world::kAir);
+    EXPECT_GT(sim.currentTick(), 20u); // the tick counter continues from the save
+}
+
+TEST(Sim, EditedChunksAreWrittenWhenUnloaded) {
+    const auto dir = freshSaveDir("unload");
+    world::BlockRegistry r;
+    const world::CoreBlocks b = world::registerCoreBlocks(r);
+    Sim sim(r, savingConfig(dir, 77));
+    const net::PlayerId p = sim.addPlayer("Dante");
+    u32 seq = 0;
+    for (int i = 0; i < 20; ++i)
+        settle(sim, p, seq);
+    settle(sim, p, seq, {net::EditKind::Place, {3, -1, 0}, {0, 1, 0}, b.stone});
+    // Fly away until the edited chunk unloads; it must be on disk without save().
+    world::MoveInput fly;
+    fly.fly = true;
+    fly.sprint = true;
+    fly.move = {0.0f, 1.0f};
+    for (int i = 0; i < 800; ++i) // ~150 m
+        settle(sim, p, seq, {}, fly);
+    ASSERT_FALSE(sim.world().hasChunk({0, 0, 0}));
+    // Walking back streams the chunk in from the save, edit included.
+    fly.move = {0.0f, -1.0f};
+    for (int i = 0; i < 800; ++i)
+        settle(sim, p, seq, {}, fly);
+    ASSERT_TRUE(sim.world().hasChunk({0, 0, 0}));
+    EXPECT_EQ(sim.world().getBlock({3, 0, 0}), b.stone);
+}
+
+// ---- Fluids: breath and drowning --------------------------------------------
+
+TEST(Sim, BreathRunsOutUnderwaterAndRefillsInAir) {
+    world::BlockRegistry r;
+    const world::CoreBlocks b = world::registerCoreBlocks(r);
+    const worldgen::WorldgenBlocks wg = worldgen::registerWorldgenBlocks(r);
+    SimConfig c;
+    c.viewRadiusChunks = 2;
+    c.generator.surfaceAmplitude = 0;
+    c.generator.caveDensity = 0.0f;
+    c.generator.lakeDensity = c.generator.lavaPoolDensity = 0.0f;
+    c.maxReach = 8.0f;
+    Sim sim(r, c);
+    const net::PlayerId p = sim.addPlayer("Dante");
+    const i32 y = sim.generator().surfaceHeight(0, 0);
+    u32 seq = 0;
+    auto send = [&](net::EditRequest e, world::MoveInput m) {
+        net::PlayerCommand cmd;
+        cmd.player = p;
+        cmd.sequence = ++seq;
+        cmd.move = m;
+        cmd.edit = e;
+        return sim.tick(std::span(&cmd, 1));
+    };
+    for (int i = 0; i < 20; ++i)
+        send({}, {});
+    // A 2x1 well four deep at x = 2..3, filled with water sources from the sides.
+    for (i32 x = 2; x <= 3; ++x)
+        for (i32 d = 0; d < 4; ++d)
+            ASSERT_EQ(send({net::EditKind::Break, {x, y - d, 0}, {}, {}}, {}).edits.size(), 1u);
+    for (i32 d = 3; d >= 0; --d) {
+        ASSERT_EQ(send({net::EditKind::Place, {1, y - d, 0}, {1, 0, 0}, wg.water}, {}).edits.size(), 1u) << d;
+        ASSERT_EQ(send({net::EditKind::Place, {4, y - d, 0}, {-1, 0, 0}, wg.water}, {}).edits.size(), 1u) << d;
+    }
+    EXPECT_EQ(sim.player(p)->breath, kMaxBreathTicks);
+    // Walk in and hold crouch at the bottom: breath runs down.
+    world::MoveInput walk;
+    walk.move = {1.0f, 0.0f}; // strafe right = +x at yaw 0
+    for (int i = 0; i < 14; ++i)
+        send({}, walk);
+    world::MoveInput dive;
+    dive.crouch = true;
+    for (int i = 0; i < 120; ++i)
+        send({}, dive);
+    const PlayerInfo* pi = sim.player(p);
+    EXPECT_LT(pi->move.position.y, static_cast<f32>(y - 1)) << "sank into the well, x " << pi->move.position.x;
+    EXPECT_LT(pi->breath, kMaxBreathTicks - 60);
+    // Let go: floats up with the head out, breath refills.
+    for (int i = 0; i < 150; ++i)
+        send({}, {});
+    EXPECT_EQ(sim.player(p)->breath, kMaxBreathTicks);
+    (void)b;
+}
+
+// Ches: never start in the water. With real terrain (oceans at sea level) the
+// spawn is dry, flat land above the sea.
+TEST(Sim, SpawnIsOnDryLand) {
+    world::BlockRegistry r;
+    world::registerCoreBlocks(r);
+    worldgen::registerWorldgenBlocks(r);
+    for (u64 seed : {1ull, 7ull, 99ull, 0xDA17E5C0BEull}) {
+        SimConfig c;
+        c.seed = worldgen::Seed{seed};
+        c.viewRadiusChunks = 1;
+        Sim sim(r, c);
+        const net::PlayerId p = sim.addPlayer("Dante");
+        const vec3 at = sim.player(p)->move.position;
+        const i32 x = static_cast<i32>(std::floor(at.x)), z = static_cast<i32>(std::floor(at.z));
+        const i32 y = static_cast<i32>(std::floor(at.y));
+        EXPECT_GT(y, c.generator.seaLevel) << seed;
+        EXPECT_EQ(sim.generator().surfaceHeight(x, z) + 1, y) << seed;
+        // Once its chunks load: solid ground under the feet, no fluid around them.
+        for (int i = 0; i < 40; ++i)
+            sim.tick({});
+        const world::World& w = sim.world();
+        EXPECT_EQ(r.info(w.getBlock({x, y, z})).fluid, world::Fluid::None) << seed;
+        EXPECT_TRUE(r.isSolid(w.getBlock({x, y - 1, z}))) << seed;
+    }
+}
+
+
+TEST(Sim, SpawnsOnDryLandNeverInWater) {
+    world::BlockRegistry r;
+    world::registerCoreBlocks(r);
+    worldgen::registerWorldgenBlocks(r);
+    world::registerFluidBlocks(r); // no-op if worldgen already added them
+    int wetOrigins = 0;
+    for (u64 seed = 0; seed <= 40; ++seed) {
+        SimConfig c; // seed 0 here means the game's default seed
+        if (seed != 0)
+            c.seed.value = seed;
+        c.spawnCreatures = false;
+        Sim sim(r, c);
+        const worldgen::Generator& g = sim.generator();
+        const auto blockAt = [&](ivec3 v) { return g.generate(world::chunkOf(v)).get(world::localOf(v)); };
+        // Where the old rule (the surface estimate at the origin) put players.
+        const i32 old = std::max(g.surfaceHeight(0, 0), g.params().seaLevel);
+        if (r.fluid(blockAt({0, old, 0})) != world::Fluid::None ||
+            r.fluid(blockAt({0, old + 1, 0})) != world::Fluid::None)
+            ++wetOrigins;
+        const vec3 at = sim.player(sim.addPlayer("Dante"))->move.position;
+        const ivec3 feet = world::voxelAt(at + vec3(0.0f, 0.1f, 0.0f));
+        EXPECT_EQ(blockAt(feet), world::kAir) << "seed " << seed;
+        EXPECT_EQ(blockAt(feet + ivec3(0, 1, 0)), world::kAir) << "seed " << seed;
+        const world::BlockId ground = blockAt(feet - ivec3(0, 1, 0));
+        EXPECT_TRUE(r.isSolid(ground)) << "seed " << seed;
+        EXPECT_EQ(r.fluid(ground), world::Fluid::None) << "seed " << seed;
+    }
+    EXPECT_GT(wetOrigins, 0) << "no seed put the old spawn in water; the test proves nothing";
+}
+
+namespace {
+// Stand-in for the home town: a dry 11x11 stone plaza at the origin, one
+// block above the sea or the ground, with the air cleared above it.
+class PlazaPass final : public worldgen::FeaturePass {
+public:
+    explicit PlazaPass(world::BlockId floor) : m_floor(floor) {}
+    void apply(const worldgen::Generator& g, world::ChunkCoord coord, world::ChunkData& chunk) const override {
+        const i32 top = plazaTop(g);
+        for (i32 z = -5; z <= 5; ++z)
+            for (i32 x = -5; x <= 5; ++x)
+                for (i32 y = top - 3; y <= top + 6; ++y) {
+                    const ivec3 v(x, y, z);
+                    if (world::chunkOf(v) == coord)
+                        chunk.set(world::localOf(v), y <= top ? m_floor : world::kAir);
+                }
+    }
+    static i32 plazaTop(const worldgen::Generator& g) {
+        return std::max(g.surfaceHeight(0, 0), g.params().seaLevel) + 1;
+    }
+
+private:
+    world::BlockId m_floor;
+};
+} // namespace
+
+// With the home town on, players start on its plaza at the origin, even where
+// the bare terrain there is shoreline.
+TEST(Sim, SpawnPrefersADryPlazaAtTheOrigin) {
+    world::BlockRegistry r;
+    const world::BlockId floor = world::registerCoreBlocks(r).stone;
+    worldgen::registerWorldgenBlocks(r);
+    for (u64 seed : {1ull, 7ull, 99ull, 0xDA17E5C0BEull}) {
+        SimConfig c;
+        c.seed = worldgen::Seed{seed};
+        c.viewRadiusChunks = 1;
+        c.spawnCreatures = false;
+        c.featurePasses.push_back(std::make_shared<PlazaPass>(floor));
+        Sim sim(r, c);
+        const vec3 at = sim.player(sim.addPlayer("Dante"))->move.position;
+        EXPECT_FLOAT_EQ(at.x, 0.5f) << seed;
+        EXPECT_FLOAT_EQ(at.z, 0.5f) << seed;
+        EXPECT_FLOAT_EQ(at.y, static_cast<f32>(PlazaPass::plazaTop(sim.generator()) + 1)) << seed;
+    }
 }

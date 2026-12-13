@@ -87,7 +87,10 @@ def evaluate(budgets: dict, current: dict[str, float], baseline: dict[str, float
             continue
         if budget_ns is not None and cur > float(budget_ns):
             problems.append(f"over budget ({fmt_ns(cur)} > {fmt_ns(float(budget_ns))})")
-        if base is not None and base > 0:
+        # regression_from_ns: compare against the base only once the base is a
+        # real implementation. A WS0 stub (e.g. an empty mesher, ~2 ns) is not
+        # a baseline, so the PR that replaces it is held to its budget alone.
+        if base is not None and base > 0 and base >= float(cfg.get("regression_from_ns", 0.0)):
             change = cur / base - 1.0
             if change > max_reg and (cur - base) > noise_floor_ns:
                 problems.append(f"{change:+.1%} vs base (allowed {max_reg:+.0%})")

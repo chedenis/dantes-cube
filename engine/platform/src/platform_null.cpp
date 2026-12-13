@@ -1,10 +1,11 @@
-// WS0 null backend: no window, no input. Lets the app and tests run headless.
-// WS4 adds platform_sdl.cpp and makes Window::create pick SDL when DC_WITH_SDL is on.
+// Null backend: no window, no input. Lets the app and tests run headless.
+// With DC_WITH_SDL the SDL backend (platform_sdl.cpp) falls back to it when
+// there is no display, e.g. CI or a machine without a desktop session.
 
 #include <array>
 
 #include "dc/core/log.hpp"
-#include "dc/platform/window.hpp"
+#include "null_window.hpp"
 
 namespace dc::platform {
 namespace {
@@ -36,9 +37,13 @@ private:
 
 } // namespace
 
+std::unique_ptr<Window> detail::createNullWindow(const WindowDesc& desc) { return std::make_unique<NullWindow>(desc); }
+
+#if !DC_WITH_SDL
 std::unique_ptr<Window> Window::create(const WindowDesc& desc) {
     DC_LOG_INFO("platform: null backend (no window); build with DC_WITH_SDL for a real window");
-    return std::make_unique<NullWindow>(desc);
+    return detail::createNullWindow(desc);
 }
+#endif
 
 } // namespace dc::platform

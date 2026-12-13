@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "dc/core/arena.hpp"
+#include "dc/core/frame_arenas.hpp"
 #include "dc/core/jobs.hpp"
 
 static void BM_FrameArenaAllocate(benchmark::State& state) {
@@ -44,3 +45,21 @@ static void BM_JobParallelFor32k(benchmark::State& state) {
     state.SetItemsProcessed(state.iterations() * static_cast<int64_t>(data.size()));
 }
 BENCHMARK(BM_JobParallelFor32k)->UseRealTime();
+
+// Per-thread scratch inside a parallel loop: arena lookup + allocation per range.
+static void BM_ThreadFrameArenasParallelFor(benchmark::State& state) {
+    dc::JobSystem jobs({.workerThreads = 3});
+    dc::ThreadFrameArenas scratch(jobs, 1 << 20);
+    for (auto _ : state) {
+        auto h = jobs.parallelFor(32768, 256, [&](dc::u32 b, dc::u32 e) {
+            auto tmp = scratch.local().allocateArray<dc::u32>(e - b);
+            for (dc::u32 i = 0; i < tmp.size(); ++i)
+                tmp[i] = b + i;
+            benchmark::DoNotOptimize(tmp.data());
+        });
+        jobs.wait(h);
+        scratch.resetAll();
+    }
+    state.SetItemsProcessed(state.iterations() * 32768);
+}
+BENCHMARK(BM_ThreadFrameArenasParallelFor)->UseRealTime();
