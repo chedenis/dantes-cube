@@ -17,10 +17,12 @@ add_executable(dc_tests
     tools_test.cpp
     platform_test.cpp
     assets_test.cpp
+    towns_test.cpp
     ${PROJECT_SOURCE_DIR}/game/content/surface_blocks.cpp)
 target_link_libraries(dc_tests PRIVATE
     dc::build_options
     dc::core dc::platform dc::world dc::meshing dc::worldgen dc::net dc::sim dc::render dc::tools dc::client
+    dc::game_towns
     GTest::gtest)
 target_compile_definitions(dc_tests PRIVATE DC_BLOCK_TEXTURE_DIR="${DC_BLOCK_TEXTURE_DIR}")
 add_dependencies(dc_tests block_textures)
