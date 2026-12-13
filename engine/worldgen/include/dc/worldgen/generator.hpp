@@ -136,6 +136,11 @@ public:
     // This world's climate field, for the renderer's biome colours.
     const ClimateField& climateField() const { return m_climate; }
 
+    // True when a lake or surface lava pool (its bowl or its cut-down bank)
+    // comes within `margin` metres of column (x, z): that ground is reshaped
+    // after surfaceHeight(), so feature passes keep trees and buildings off it.
+    bool nearWaterFeature(i32 x, i32 z, i32 margin) const;
+
     // Deterministic per-seed hash of a position and a salt, for feature passes.
     u64 hashAt(ivec3 p, u64 salt) const;
 

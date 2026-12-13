@@ -8,6 +8,7 @@
 #include <set>
 
 #include "dc/world/block.hpp"
+#include "dc/world/world.hpp"
 #include "dc/worldgen/generator.hpp"
 #include "structure.hpp"
 #include "surface_blocks.hpp"
@@ -187,4 +188,87 @@ TEST(Towns, CoreOnlyRegistryStillBuildsTowns) {
     const auto chunk = g.generate(world::chunkOf(home->centre));
     for (u32 i = 0; i < world::kChunkVolume; ++i)
         ASSERT_LT(chunk.get(i), r.size());
+}
+
+namespace {
+
+// Stand-in for a vegetation pass that runs before towns: a 5 m log column on
+// the natural ground every 7 m.
+struct Posts final : worldgen::FeaturePass {
+    world::BlockId log;
+    explicit Posts(world::BlockId l) : log(l) {}
+    void apply(const worldgen::Generator& g, world::ChunkCoord c, world::ChunkData& chunk) const override {
+        const ivec3 o = c.origin();
+        for (i32 z = 0; z < world::kChunkSize; ++z)
+            for (i32 x = 0; x < world::kChunkSize; ++x) {
+                if ((o.x + x) % 7 != 0 || (o.z + z) % 7 != 0)
+                    continue;
+                const i32 h = g.surfaceHeight(o.x + x, o.z + z);
+                for (i32 y = h + 1; y <= h + 5; ++y)
+                    if (y >= o.y && y < o.y + world::kChunkSize)
+                        chunk.set({x, y - o.y, z}, log);
+            }
+    }
+};
+
+} // namespace
+
+TEST(Towns, ClearsWhatEarlierPassesStoodOnTheOldGround) {
+    Blocks b;
+    const world::BlockId log = b.surface.pineLog; // towns themselves only use oak logs
+    worldgen::Generator g(b.registry, worldgen::Seed{1});
+    auto towns = std::make_shared<TownPass>(b.registry);
+    g.addFeaturePass(std::make_shared<Posts>(log));
+    g.addFeaturePass(towns);
+    const auto home = towns->townInCell(g, {0, 0});
+    ASSERT_TRUE(home.has_value());
+    const i32 e = home->radius + home->blend;
+    world::World w(b.registry);
+    const world::ChunkCoord lo = world::chunkOf(home->centre - ivec3(e, 40, e));
+    const world::ChunkCoord hi = world::chunkOf(home->centre + ivec3(e, 40, e));
+    auto at = [&](ivec3 v) { return w.getBlock(v); };
+    for (i32 cy = lo.v.y; cy <= hi.v.y; ++cy)
+        for (i32 cz = lo.v.z; cz <= hi.v.z; ++cz)
+            for (i32 cx = lo.v.x; cx <= hi.v.x; ++cx)
+                w.insertChunk({cx, cy, cz}, g.generate({cx, cy, cz}));
+    usize floating = 0, standing = 0;
+    for (i32 z = -e - 8; z <= e + 8; ++z)
+        for (i32 x = -e - 8; x <= e + 8; ++x)
+            for (i32 y = home->centre.y - 30; y <= home->centre.y + 36; ++y) {
+                const ivec3 v = home->centre + ivec3(x, y - home->centre.y, z);
+                if (at(v) != log || at(v - ivec3(0, 1, 0)) == log)
+                    continue;
+                const bool inTown = x * x + z * z <= e * e;
+                if (at(v - ivec3(0, 1, 0)) == world::kAir)
+                    floating += inTown; // outside, the natural ground itself can have cave holes
+                else
+                    standing += !inTown;
+            }
+    EXPECT_EQ(floating, 0u);
+    EXPECT_GT(standing, 0u); // posts outside the town stand untouched
+}
+
+TEST(Towns, SomeTimberHousesGetShingleRoofs) {
+    Blocks b;
+    const world::BlockId thatch = b.registry.add(world::BlockDesc::uniform("thatch", "thatch"));
+    const world::BlockId shingles = b.registry.add(world::BlockDesc::uniform("wood_shingles", "wood_shingles"));
+    auto towns = std::make_shared<TownPass>(b.registry);
+    worldgen::Generator g(b.registry, worldgen::Seed{1});
+    g.addFeaturePass(towns);
+    const auto home = towns->townInCell(g, {0, 0});
+    ASSERT_TRUE(home.has_value());
+    usize nThatch = 0, nShingles = 0;
+    const world::ChunkCoord c = world::chunkOf(home->centre);
+    for (i32 cz = -1; cz <= 1; ++cz)
+        for (i32 cx = -1; cx <= 1; ++cx)
+            for (i32 cy = 0; cy <= 1; ++cy) {
+                const auto chunk = g.generate({c.v.x + cx, c.v.y + cy, c.v.z + cz});
+                for (u32 i = 0; i < world::kChunkVolume; ++i) {
+                    nThatch += chunk.get(i) == thatch;
+                    nShingles += chunk.get(i) == shingles;
+                }
+            }
+    EXPECT_GT(nThatch, 0u);
+    EXPECT_GT(nShingles, 0u);
+    EXPECT_GT(nThatch, nShingles); // thatch stays the main look
 }

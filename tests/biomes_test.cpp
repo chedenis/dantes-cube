@@ -278,3 +278,26 @@ TEST(Biomes, ClimateTintIsNeutralInTheMeadow) {
     EXPECT_EQ(t.lagoon[1 * 5 + 2], 0.0f);
     EXPECT_EQ(t.lagoon[4 * 5 + 0], 0.0f);
 }
+
+TEST(Biomes, NoTreesOverLakes) {
+    // A forest lake (seed 0x5EED) once grew an oak trunk straight out of the water.
+    Game game;
+    worldgen::Generator g(game.r, worldgen::Seed{0x5EED});
+    g.addFeaturePass(game::makeNatureFeatures(game.r));
+    EXPECT_TRUE(g.nearWaterFeature(-149, -268, 0));
+    EXPECT_FALSE(g.nearWaterFeature(0, 0, 4)); // spawn stays dry
+    std::map<std::tuple<i32, i32, i32>, world::ChunkData> cache;
+    auto at = [&](ivec3 v) {
+        const world::ChunkCoord c = world::chunkOf(v);
+        auto it = cache.find({c.v.x, c.v.y, c.v.z});
+        if (it == cache.end())
+            it = cache.emplace(std::tuple{c.v.x, c.v.y, c.v.z}, g.generate(c)).first;
+        return it->second.get(world::localOf(v));
+    };
+    for (i32 z = -290; z <= -250; ++z)
+        for (i32 x = -170; x <= -130; ++x)
+            for (i32 y = 0; y <= 12; ++y)
+                if (std::string_view(game.r.info(at(ivec3(x, y, z))).name).ends_with("_log")) {
+                    ASSERT_EQ(game.r.info(at(ivec3(x, y - 1, z))).fluid, world::Fluid::None) << x << "," << y << "," << z;
+                }
+}

@@ -26,6 +26,7 @@ namespace {
 
 constexpr i32 kLakeCell = 80;      // lake / surface pool site grid (metres)
 constexpr i32 kLakeMaxRadius = 14;
+constexpr i32 kBankWidth = 3;      // metres round a bowl cut down to a one-block bank
 constexpr i32 kCaveCellXZ = 48;    // cave lava pool grid
 constexpr i32 kCaveCellY = 32;
 constexpr i32 kCaveMaxRadius = 12;
@@ -96,24 +97,44 @@ bool siteBowl(const Generator& gen, const Palette& pal, i32 cx, i32 cz, Bowl& ou
     return true;
 }
 
-void stampBowl(std::span<BlockId> blocks, ivec3 o, const Bowl& b, const Columns& cols) {
+void stampBowl(std::span<BlockId> blocks, ivec3 o, const Bowl& b, const Columns& cols, const Palette& pal) {
     const i32 r2 = b.radius * b.radius;
+    const i32 bank = b.radius + kBankWidth;
+    const i32 bank2 = bank * bank;
+    const i32 shore = b.centre.y + 1; // the bank's top: one block above the surface
     for (i32 lz = 0; lz < kChunkSize; ++lz)
         for (i32 lx = 0; lx < kChunkSize; ++lx) {
             const i32 dx = o.x + lx - b.centre.x, dz = o.z + lz - b.centre.z;
             const i32 d2 = dx * dx + dz * dz;
-            if (d2 > r2)
+            if (d2 > bank2)
                 continue;
             const i32 col = lx + lz * kChunkSize;
-            // Ground more than a voxel above the water stays land (islands, steep shores).
-            if (cols.height[col] > b.centre.y + 1)
+            const i32 h = cols.height[col];
+            // Higher ground in and round the bowl is cut down to a bank one
+            // block above the water, so anyone swimming in can climb out on
+            // any side (a lake on a hillside used to have two-block walls).
+            // Cave air just under the new bank is filled, so the bank is a
+            // solid step and not an overhang.
+            if (h > shore) {
+                for (i32 y = std::max(b.centre.y - 2, o.y); y <= std::min(h, o.y + kChunkSize - 1); ++y) {
+                    BlockId& v = blocks[localIndex(lx, y - o.y, lz)];
+                    if (y > shore)
+                        v = kAir;
+                    else if (y == shore)
+                        v = pal.grass;
+                    else if (v == kAir)
+                        v = pal.dirt;
+                }
                 continue;
+            }
+            if (d2 > r2)
+                continue; // bank ring at or below bank height: untouched
             // Shallow at the edge, deepest in the middle; jitter roughens the shore.
             const i32 jag = cols.jitter[col] > 0.4f ? 1 : 0;
             const i32 depth = std::max(1, (b.depth * (r2 - d2) + r2 - 1) / r2 + jag);
             const i32 bottom = b.centre.y - depth; // floor voxel
-            const i32 top = std::max(cols.height[col], b.centre.y);
-            const i32 start = std::min(bottom, cols.height[col] + 1); // fill any dip under the floor
+            const i32 top = std::max(h, b.centre.y);
+            const i32 start = std::min(bottom, h + 1); // fill any dip under the floor
             for (i32 y = std::max(start, o.y); y <= std::min(top, o.y + kChunkSize - 1); ++y) {
                 BlockId& v = blocks[localIndex(lx, y - o.y, lz)];
                 if (y <= bottom)
@@ -129,10 +150,11 @@ void stampBowl(std::span<BlockId> blocks, ivec3 o, const Bowl& b, const Columns&
 void placeBowls(std::span<BlockId> blocks, ivec3 o, const Generator& gen, const Palette& pal, const Columns& cols) {
     const GeneratorParams& P = gen.params();
     // Bowls sit between seaLevel and the highest hill; skip chunks far from that band.
-    if (o.y > P.seaLevel + P.surfaceAmplitude + 1 || o.y + kChunkSize < P.seaLevel - P.surfaceAmplitude - 8)
+    if (o.y > gen.maxSurfaceHeight() + 1 || o.y + kChunkSize < P.seaLevel - P.surfaceAmplitude - 8)
         return;
-    const i32 cx0 = floorDiv(o.x - kLakeMaxRadius - 2, kLakeCell), cx1 = floorDiv(o.x + kChunkSize + kLakeMaxRadius + 2, kLakeCell);
-    const i32 cz0 = floorDiv(o.z - kLakeMaxRadius - 2, kLakeCell), cz1 = floorDiv(o.z + kChunkSize + kLakeMaxRadius + 2, kLakeCell);
+    const i32 reach = kLakeMaxRadius + kBankWidth + 2;
+    const i32 cx0 = floorDiv(o.x - reach, kLakeCell), cx1 = floorDiv(o.x + kChunkSize + reach, kLakeCell);
+    const i32 cz0 = floorDiv(o.z - reach, kLakeCell), cz1 = floorDiv(o.z + kChunkSize + reach, kLakeCell);
     for (i32 cz = cz0; cz <= cz1; ++cz)
         for (i32 cx = cx0; cx <= cx1; ++cx) {
             Bowl b;
@@ -142,9 +164,11 @@ void placeBowls(std::span<BlockId> blocks, ivec3 o, const Generator& gen, const 
             if (b.centre.x + b.radius < o.x || b.centre.x - b.radius >= o.x + kChunkSize ||
                 b.centre.z + b.radius < o.z || b.centre.z - b.radius >= o.z + kChunkSize)
                 continue;
-            if (b.centre.y - b.depth - 1 >= o.y + kChunkSize || b.centre.y + P.surfaceAmplitude < o.y)
+            // Banks are cut down from at most 6 m above the rim, plus the hill's own rise.
+            if (b.centre.y - b.depth - 1 >= o.y + kChunkSize ||
+                b.centre.y + P.surfaceAmplitude + (gen.maxSurfaceHeight() - P.seaLevel - P.surfaceAmplitude) < o.y)
                 continue;
-            stampBowl(blocks, o, b, cols);
+            stampBowl(blocks, o, b, cols, pal);
         }
 }
 
@@ -252,3 +276,23 @@ void placeWaterFeatures(std::span<BlockId> blocks, ChunkCoord coord, const Gener
 }
 
 } // namespace dc::worldgen::detail
+
+namespace dc::worldgen {
+
+bool Generator::nearWaterFeature(i32 x, i32 z, i32 margin) const {
+    using namespace detail;
+    const Palette pal = makePalette(m_blocks, m_extra);
+    const i32 reach = kLakeMaxRadius + kBankWidth + margin;
+    for (i32 cz = floorDiv(z - reach, kLakeCell); cz <= floorDiv(z + reach, kLakeCell); ++cz)
+        for (i32 cx = floorDiv(x - reach, kLakeCell); cx <= floorDiv(x + reach, kLakeCell); ++cx) {
+            Bowl b;
+            if (!siteBowl(*this, pal, cx, cz, b))
+                continue;
+            const i32 dx = x - b.centre.x, dz = z - b.centre.z, r = b.radius + kBankWidth + margin;
+            if (dx * dx + dz * dz <= r * r)
+                return true;
+        }
+    return false;
+}
+
+} // namespace dc::worldgen

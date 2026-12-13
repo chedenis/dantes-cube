@@ -95,6 +95,9 @@ TownPalette makeTownPalette(const BlockRegistry& reg, TownStyle style) {
         const BlockId roof = R.pick({"thatch"}, R.pick({"pine_planks"}, oakPlanks));
         setAll(p, Role::Roof, roof);
         setStairs(p, R, Role::RoofStair, {"thatch"}, roof);
+        const BlockId shingles = R.pick({"wood_shingles"}, roof);
+        setAll(p, Role::RoofAlt, shingles);
+        setStairs(p, R, Role::RoofAltStair, {"wood_shingles"}, shingles);
         setAll(p, Role::Gable, R.pick({"timber_frame", "plaster"}, oakPlanks));
         setAll(p, Role::Road, R.pick({"dirt_path"}, R.pick({"gravel"}, dirt)));
         setAll(p, Role::Plaza, R.pick({"cobbled_road", "flagstones"}, cobble));
@@ -116,6 +119,8 @@ TownPalette makeTownPalette(const BlockRegistry& reg, TownStyle style) {
         const BlockId roof = R.pick({"clay_tiles"}, R.pick({"wood_shingles"}, pine));
         setAll(p, Role::Roof, roof);
         setStairs(p, R, Role::RoofStair, {"clay_tiles"}, roof);
+        p.ids[static_cast<usize>(Role::RoofAlt)] = p.ids[static_cast<usize>(Role::Roof)];
+        p.ids[static_cast<usize>(Role::RoofAltStair)] = p.ids[static_cast<usize>(Role::RoofStair)];
         setAll(p, Role::Gable, bricks);
         setAll(p, Role::Road, R.pick({"cobbled_road"}, cobble));
         setAll(p, Role::Plaza, R.pick({"flagstones", "cobbled_road"}, cobble));
@@ -136,6 +141,8 @@ TownPalette makeTownPalette(const BlockRegistry& reg, TownStyle style) {
         const BlockId roof = R.pick({"slate_tiles"}, cobble);
         setAll(p, Role::Roof, roof);
         setStairs(p, R, Role::RoofStair, {"slate_tiles"}, roof);
+        p.ids[static_cast<usize>(Role::RoofAlt)] = p.ids[static_cast<usize>(Role::Roof)];
+        p.ids[static_cast<usize>(Role::RoofAltStair)] = p.ids[static_cast<usize>(Role::RoofStair)];
         setAll(p, Role::Gable, planks);
         setAll(p, Role::Road, R.pick({"gravel"}, dirt));
         setAll(p, Role::Plaza, R.pick({"mossy_cobblestone", "cobbled_road"}, cobble));

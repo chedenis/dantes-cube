@@ -253,6 +253,10 @@ void NatureFeatures::trees(const worldgen::Generator& g, world::ChunkCoord coord
                 steep = steep || std::abs(g.surfaceHeight(x + d.x, z + d.y) - ground) > 1;
             if (steep)
                 continue;
+            // Lakes and lava pools reshape their banks after surfaceHeight(): no
+            // trunks over water or floating crowns there (checked last, it is the dearest).
+            if (g.nearWaterFeature(x, z, 4))
+                continue;
 
             const u64 bits = h >> 32;
             ivec3 top(x, trunkTop, z); // last trunk block (the acacia's leans)

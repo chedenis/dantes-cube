@@ -12,7 +12,8 @@ namespace {
 // Gable roof over the footprint [x0,x1] x [z0,z1], eaves at the beam course y0,
 // one block of overhang all round. Rises one block per block inward.
 // Returns the y of the ridge.
-i32 gableRoof(StructureBuilder& b, i32 x0, i32 x1, i32 z0, i32 z1, i32 y0, bool ridgeAlongX) {
+i32 gableRoof(StructureBuilder& b, i32 x0, i32 x1, i32 z0, i32 z1, i32 y0, bool ridgeAlongX, bool alt = false) {
+    const Role roof = alt ? Role::RoofAlt : Role::Roof, stair = alt ? Role::RoofAltStair : Role::RoofStair;
     // Work in (u = across the slopes, v = along the ridge) and map back.
     const i32 u0 = ridgeAlongX ? z0 : x0, u1 = ridgeAlongX ? z1 : x1;
     const i32 v0 = ridgeAlongX ? x0 : z0, v1 = ridgeAlongX ? x1 : z1;
@@ -30,10 +31,10 @@ i32 gableRoof(StructureBuilder& b, i32 x0, i32 x1, i32 z0, i32 z1, i32 y0, bool 
         ridge = y;
         for (i32 v = v0 - 1; v <= v1 + 1; ++v) {
             if (lo == hi) {
-                put(lo, y, v, Role::Roof);
+                put(lo, y, v, roof);
             } else {
-                put(lo, y, v, Role::RoofStair, up);
-                put(hi, y, v, Role::RoofStair, down);
+                put(lo, y, v, stair, up);
+                put(hi, y, v, stair, down);
             }
         }
         if (y > y0) {
@@ -120,7 +121,7 @@ Template buildHouse(const HouseSpec& s) {
     }
 
     const bool ridgeAlongX = w >= d;
-    const i32 ridge = gableRoof(b, 0, w - 1, 0, d - 1, H, ridgeAlongX);
+    const i32 ridge = gableRoof(b, 0, w - 1, 0, d - 1, H, ridgeAlongX, s.altRoof);
     if (s.chimney) {
         for (i32 y = 1; y <= ridge + 1; ++y)
             b.set(1, y, 1, Role::Foundation);
