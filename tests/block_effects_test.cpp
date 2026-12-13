@@ -256,6 +256,23 @@ TEST(BlockEffects, DrawOnTheGpu) {
     EXPECT_GT(changed, 500u) << "cracks and chips show up";
     EXPECT_EQ(rend->validationMessageCount(), 0u);
 
+    // Pieces of tinted layers (grass, leaves) get their tint, not the raw grey.
+    render::WorldQuad grass;
+    const vec3 at = v.position + vec3(0.0f, -0.4f, -1.0f);
+    const client::EffectView& e = ev;
+    grass.pos = {at - e.right + e.up, at - e.right - e.up, at + e.right - e.up, at + e.right + e.up};
+    grass.uv = {vec2(0, 0), vec2(0, 1), vec2(1, 1), vec2(1, 0)};
+    grass.texture = render::UiTexture::Block;
+    grass.layer = r.texture(b.grass, world::Face::PosY);
+    const std::vector<u8> green = shoot(std::span(&grass, 1));
+    u32 greenish = 0, grey = 0;
+    for (usize i = 0; i < green.size(); i += 4) {
+        if (std::abs(green[i] - plain[i]) + std::abs(green[i + 1] - plain[i + 1]) < 20)
+            continue; // not the quad
+        (green[i + 1] > green[i] + 20 && green[i + 1] > green[i + 2] + 20 ? greenish : grey)++;
+    }
+    EXPECT_GT(greenish, grey * 4) << "grass pieces are tinted green";
+
     const auto dir = std::filesystem::temp_directory_path() / "dc_block_effects";
     std::filesystem::create_directories(dir);
     render::writePng(dir / "break.png", d.width, d.height, fxPx);
