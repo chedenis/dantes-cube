@@ -11,6 +11,8 @@
 #include <vector>
 
 #include "dc/core/types.hpp"
+#include "dc/creatures/settlement.hpp"
+#include "dc/creatures/system.hpp"
 #include "dc/net/protocol.hpp"
 #include "dc/world/world.hpp"
 #include "dc/worldgen/generator.hpp"
@@ -24,6 +26,11 @@ struct SimConfig {
     i32 viewRadiusChunks = 8;           // horizontal and vertical chunk radius kept loaded per player
     f32 maxReach = 6.0f;                // metres; edits beyond this are rejected
     std::filesystem::path saveDir;      // empty = no saving
+    // Creatures: animals, fish and villagers spawn and think on the server.
+    bool spawnCreatures = true;
+    creatures::CreatureConfig creatures;
+    // Where villagers live (towns). Null = no villagers.
+    std::shared_ptr<const creatures::SettlementSource> settlements;
 };
 
 struct TickResult {
@@ -41,6 +48,9 @@ struct PlayerInfo {
     world::MoveState move;
     f32 pitch = 0.0f;
     u32 lastSequence = 0;
+    u16 health = 20;
+    u16 maxHealth = 20;
+    u32 deaths = 0;
 };
 
 class Sim : NonCopyable {
@@ -65,6 +75,14 @@ public:
     net::Tick currentTick() const;
     f32 tickSeconds() const { return 1.0f / static_cast<f32>(m_config.tickRateHz); }
     const SimConfig& config() const { return m_config; }
+
+    // Server-side creatures (spawning, AI, debug stats).
+    creatures::CreatureSystem& creatureSystem();
+    const creatures::CreatureSystem& creatureSystem() const;
+
+    // Hurts a player. At 0 health the player respawns at the world spawn with
+    // full health (deaths counts it). Fluids (drowning, lava) and creatures use this.
+    void damagePlayer(net::PlayerId player, u16 amount, creatures::DamageCause cause);
 
     // Writes dirty chunks and metadata to config.saveDir.
     bool save();

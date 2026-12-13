@@ -13,6 +13,7 @@
 
 #include "dc/core/types.hpp"
 #include "dc/meshing/mesh.hpp"
+#include "dc/render/entity.hpp"
 #include "dc/platform/window.hpp"
 #include "dc/render/view.hpp"
 #include "dc/world/coords.hpp"
@@ -25,12 +26,14 @@ struct RendererDesc {
     u32 framesInFlight = 2;
     u64 meshArenaBytes = 512ull << 20; // GPU memory for chunk vertices
     u32 maxChunks = 65536;
+    u32 maxEntityBoxes = 16384;        // per frame, all views share them
 };
 
 struct RenderStats {
     u32 chunksResident = 0;
     u32 chunksDrawn = 0;      // summed over views
     u64 quadsDrawn = 0;
+    u32 entityBoxes = 0;      // boxes drawn per view last frame
     u64 meshArenaUsed = 0;
     f32 gpuFrameMs = 0.0f;
     f32 cpuFrameMs = 0.0f;
@@ -51,6 +54,11 @@ public:
     // Uploads or replaces a chunk mesh. An empty mesh removes the chunk.
     virtual void upload(world::ChunkCoord coord, const meshing::MeshData& mesh) = 0;
     virtual void remove(world::ChunkCoord coord) = 0;
+
+    // Boxes to draw in every view on the next render() (creatures, other
+    // players). Copied; call once per frame before render(). Boxes beyond the
+    // renderer's capacity (RendererDesc::maxEntityBoxes) are dropped.
+    virtual void setEntityBoxes(std::span<const EntityBox> boxes) = 0;
 
     // Draws every view into its viewport and presents.
     virtual void render(std::span<const View> views) = 0;
