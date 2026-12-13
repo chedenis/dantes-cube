@@ -1,0 +1,445 @@
+// Content file parser and the "every block is obtainable" analysis.
+//
+// The format is line based (docs/crafting.md):
+//
+//     # comment
+//     [item stick]            kind = material, max_stack = 64, tags = fuel wood
+//     [drop grass]            item = dirt         (or "item = none")
+//     [natural]               blocks = stone dirt grass ...
+//     [unobtainable]          blocks = lava
+//     [recipe oak_planks]     in = oak_log        out = 4 oak_planks   station = workbench
+//
+// A name that is not registered (a block another branch adds later) skips
+// that entry with a warning, so content and blocks can land in any order.
+
+#include "dc/items/content.hpp"
+
+#include <algorithm>
+#include <charconv>
+#include <optional>
+#include <unordered_set>
+
+#include "dc/core/file.hpp"
+#include "dc/core/hash.hpp"
+
+namespace dc::items {
+
+RecipeId RecipeBook::add(Recipe recipe) {
+    if (recipe.name.empty() || find(recipe.name) != kNoRecipe || m_recipes.size() >= kNoRecipe)
+        return kNoRecipe;
+    m_recipes.push_back(std::move(recipe));
+    return static_cast<RecipeId>(m_recipes.size() - 1);
+}
+
+RecipeId RecipeBook::find(std::string_view name) const {
+    for (usize i = 0; i < m_recipes.size(); ++i)
+        if (m_recipes[i].name == name)
+            return static_cast<RecipeId>(i);
+    return kNoRecipe;
+}
+
+std::vector<RecipeId> RecipeBook::producing(ItemId item) const {
+    std::vector<RecipeId> out;
+    for (usize i = 0; i < m_recipes.size(); ++i)
+        if (m_recipes[i].output.item == item)
+            out.push_back(static_cast<RecipeId>(i));
+    return out;
+}
+
+namespace {
+
+std::string_view trim(std::string_view s) {
+    const auto ws = [](char c) { return c == ' ' || c == '\t' || c == '\r'; };
+    while (!s.empty() && ws(s.front()))
+        s.remove_prefix(1);
+    while (!s.empty() && ws(s.back()))
+        s.remove_suffix(1);
+    return s;
+}
+
+std::vector<std::string_view> split(std::string_view s, char sep) {
+    std::vector<std::string_view> out;
+    while (true) {
+        const usize at = s.find(sep);
+        const std::string_view part = trim(s.substr(0, at));
+        if (!part.empty())
+            out.push_back(part);
+        if (at == std::string_view::npos)
+            break;
+        s.remove_prefix(at + 1);
+    }
+    return out;
+}
+
+std::vector<std::string_view> words(std::string_view s) {
+    std::vector<std::string_view> out;
+    for (std::string_view part : split(s, ' '))
+        for (std::string_view w : split(part, '\t'))
+            out.push_back(w);
+    return out;
+}
+
+std::optional<u32> parseCount(std::string_view s) {
+    u32 v = 0;
+    auto [p, ec] = std::from_chars(s.data(), s.data() + s.size(), v);
+    if (ec != std::errc{} || p != s.data() + s.size())
+        return std::nullopt;
+    return v;
+}
+
+// "4 oak_planks" or "oak_planks" -> (count, name).
+std::optional<std::pair<u32, std::string_view>> parseStackText(std::string_view s) {
+    const std::vector<std::string_view> w = words(s);
+    if (w.size() == 1)
+        return std::pair<u32, std::string_view>{1, w[0]};
+    if (w.size() == 2)
+        if (auto n = parseCount(w[0]); n && *n > 0 && *n <= 0xFFFF)
+            return std::pair<u32, std::string_view>{*n, w[1]};
+    return std::nullopt;
+}
+
+std::optional<ItemKind> parseKind(std::string_view s) {
+    if (s == "block") return ItemKind::Block;
+    if (s == "material") return ItemKind::Material;
+    if (s == "tool") return ItemKind::Tool;
+    if (s == "weapon") return ItemKind::Weapon;
+    if (s == "armor") return ItemKind::Armor;
+    if (s == "consumable") return ItemKind::Consumable;
+    return std::nullopt;
+}
+
+struct Section {
+    enum class Kind { None, Item, Drop, Natural, Unobtainable, Recipe } kind = Kind::None;
+    std::string name;
+    usize line = 0;
+    std::vector<std::pair<std::string, std::string>> keys;
+};
+
+class Loader {
+public:
+    Loader(const world::BlockRegistry& blocks, Content& out, const BlockFamilyFn& family, ContentLoadResult& r)
+        : m_blocks(blocks), m_out(out), m_family(family), m_r(r) {}
+
+    void registerBlockItems() {
+        m_out.blockFamily.resize(m_blocks.size());
+        for (usize i = 0; i < m_blocks.size(); ++i) {
+            const auto id = static_cast<world::BlockId>(i);
+            m_out.blockFamily[i] = m_family ? m_family(id) : id;
+        }
+        for (usize i = 1; i < m_blocks.size(); ++i) {
+            const auto id = static_cast<world::BlockId>(i);
+            if (m_family && m_family(id) != id)
+                continue; // variants are held and dropped as their family block
+            ItemDesc d;
+            d.name = m_blocks.info(id).name;
+            d.kind = ItemKind::Block;
+            d.block = id;
+            m_out.items.add(std::move(d));
+        }
+    }
+
+    void run(std::string_view text) {
+        Section cur;
+        usize lineNo = 0;
+        while (!text.empty()) {
+            ++lineNo;
+            const usize nl = text.find('\n');
+            std::string_view line = text.substr(0, nl);
+            text.remove_prefix(nl == std::string_view::npos ? text.size() : nl + 1);
+            if (const usize hash = line.find('#'); hash != std::string_view::npos)
+                line = line.substr(0, hash);
+            line = trim(line);
+            if (line.empty())
+                continue;
+            if (line.front() == '[') {
+                finish(cur);
+                cur = {};
+                cur.line = lineNo;
+                if (line.back() != ']') {
+                    error(lineNo, "unterminated section header");
+                    continue;
+                }
+                const std::vector<std::string_view> w = words(line.substr(1, line.size() - 2));
+                if (w.empty()) {
+                    error(lineNo, "empty section header");
+                    continue;
+                }
+                using K = Section::Kind;
+                const std::string_view kind = w[0];
+                const bool named = kind == "item" || kind == "drop" || kind == "recipe";
+                if (named != (w.size() == 2) || w.size() > 2) {
+                    error(lineNo, "section '" + std::string(kind) + (named ? "' needs one name" : "' takes no name"));
+                    continue;
+                }
+                cur.kind = kind == "item" ? K::Item
+                    : kind == "drop" ? K::Drop
+                    : kind == "recipe" ? K::Recipe
+                    : kind == "natural" ? K::Natural
+                    : kind == "unobtainable" ? K::Unobtainable
+                    : K::None;
+                if (cur.kind == K::None)
+                    error(lineNo, "unknown section '" + std::string(kind) + "'");
+                if (named)
+                    cur.name = std::string(w[1]);
+                continue;
+            }
+            const usize eq = line.find('=');
+            if (eq == std::string_view::npos) {
+                error(lineNo, "expected 'key = value'");
+                continue;
+            }
+            if (cur.kind == Section::Kind::None) {
+                error(lineNo, "key outside a section");
+                continue;
+            }
+            cur.keys.emplace_back(std::string(trim(line.substr(0, eq))), std::string(trim(line.substr(eq + 1))));
+        }
+        finish(cur);
+    }
+
+    // Recipes and drops refer to items that may be defined later in the file.
+    void resolveDeferred() {
+        for (const Section& s : m_deferred)
+            s.kind == Section::Kind::Drop ? drop(s) : recipe(s);
+    }
+
+private:
+    void error(usize line, const std::string& msg) { m_r.errors.push_back("line " + std::to_string(line) + ": " + msg); }
+    void warn(usize line, const std::string& msg) { m_r.warnings.push_back("line " + std::to_string(line) + ": " + msg); }
+
+    std::optional<world::BlockId> block(std::string_view name, usize line) {
+        auto id = m_blocks.find(name);
+        if (!id)
+            warn(line, "unknown block '" + std::string(name) + "'");
+        return id;
+    }
+
+    std::optional<ItemStack> stack(std::string_view text, usize line) {
+        auto parsed = parseStackText(text);
+        if (!parsed) {
+            error(line, "bad item stack '" + std::string(text) + "'");
+            return std::nullopt;
+        }
+        auto item = m_out.items.find(parsed->second);
+        if (!item || *item == kNoItem) {
+            warn(line, "unknown item '" + std::string(parsed->second) + "'");
+            return std::nullopt;
+        }
+        return ItemStack{*item, static_cast<u16>(parsed->first), 0};
+    }
+
+    void finish(const Section& s) {
+        using K = Section::Kind;
+        switch (s.kind) {
+        case K::None: break;
+        case K::Item: item(s); break;
+        case K::Drop:
+        case K::Recipe: m_deferred.push_back(s); break;
+        case K::Natural:
+        case K::Unobtainable:
+            for (const auto& [k, v] : s.keys) {
+                if (k != "blocks") {
+                    error(s.line, "unknown key '" + k + "'");
+                    continue;
+                }
+                for (std::string_view name : words(v))
+                    if (auto id = block(name, s.line))
+                        (s.kind == K::Natural ? m_out.natural : m_out.unobtainable).push_back(*id);
+            }
+            break;
+        }
+    }
+
+    void item(const Section& s) {
+        ItemDesc d;
+        d.name = s.name;
+        for (const auto& [k, v] : s.keys) {
+            if (k == "kind") {
+                auto kind = parseKind(v);
+                if (!kind || *kind == ItemKind::Block) {
+                    error(s.line, "bad item kind '" + v + "' (block items come from the block registry)");
+                    return;
+                }
+                d.kind = *kind;
+            } else if (k == "max_stack") {
+                auto n = parseCount(v);
+                if (!n || *n == 0 || *n > 0xFFFF) {
+                    error(s.line, "bad max_stack '" + v + "'");
+                    return;
+                }
+                d.maxStack = static_cast<u16>(*n);
+            } else if (k == "tags") {
+                for (std::string_view t : words(v))
+                    d.tags.emplace_back(t);
+            } else if (k == "display") {
+                d.displayName = v;
+            } else {
+                error(s.line, "unknown item key '" + k + "'");
+                return;
+            }
+        }
+        if (m_out.items.add(std::move(d)) == kNoItem)
+            error(s.line, "duplicate item '" + s.name + "'");
+    }
+
+    void drop(const Section& s) {
+        auto b = block(s.name, s.line);
+        if (!b)
+            return;
+        for (const auto& [k, v] : s.keys) {
+            if (k != "item") {
+                error(s.line, "unknown drop key '" + k + "'");
+                return;
+            }
+            if (v == "none") {
+                m_out.items.setDrop(*b, {});
+            } else if (auto st = stack(v, s.line)) {
+                m_out.items.setDrop(*b, *st);
+            }
+        }
+    }
+
+    void recipe(const Section& s) {
+        Recipe r;
+        r.name = s.name;
+        bool hasIn = false;
+        for (const auto& [k, v] : s.keys) {
+            if (k == "in") {
+                hasIn = true;
+                for (std::string_view part : split(v, ',')) {
+                    auto st = stack(part, s.line);
+                    if (!st)
+                        return; // unknown input: skip the recipe (warned)
+                    auto same = std::find_if(r.inputs.begin(), r.inputs.end(),
+                                             [&](const ItemStack& x) { return x.item == st->item; });
+                    if (same != r.inputs.end())
+                        same->count = static_cast<u16>(std::min<u32>(0xFFFF, u32{same->count} + st->count));
+                    else
+                        r.inputs.push_back(*st);
+                }
+            } else if (k == "out") {
+                auto st = stack(v, s.line);
+                if (!st)
+                    return;
+                r.output = *st;
+            } else if (k == "station") {
+                auto b = block(v, s.line);
+                if (!b)
+                    return;
+                r.station = v;
+                r.stationBlock = *b;
+            } else {
+                error(s.line, "unknown recipe key '" + k + "'");
+                return;
+            }
+        }
+        if (!hasIn || r.inputs.empty() || r.output.empty()) {
+            error(s.line, "recipe '" + s.name + "' needs 'in' and 'out'");
+            return;
+        }
+        if (m_out.recipes.add(std::move(r)) == kNoRecipe)
+            error(s.line, "duplicate recipe '" + s.name + "'");
+    }
+
+    const world::BlockRegistry& m_blocks;
+    Content& m_out;
+    const BlockFamilyFn& m_family;
+    ContentLoadResult& m_r;
+    std::vector<Section> m_deferred;
+};
+
+u64 fnv(u64 h, std::string_view s) {
+    for (char c : s) {
+        h ^= static_cast<u8>(c);
+        h *= 0x100000001B3ull;
+    }
+    return hashCombine(h, s.size());
+}
+
+u64 contentHash(const Content& c) {
+    u64 h = 0xCBF29CE484222325ull;
+    for (usize i = 0; i < c.items.size(); ++i) {
+        const ItemDesc& d = c.items.info(static_cast<ItemId>(i));
+        h = fnv(h, d.name);
+        h = hashCombine(h, (u64{d.maxStack} << 16) | static_cast<u64>(d.kind));
+    }
+    for (const Recipe& r : c.recipes.all()) {
+        h = fnv(h, r.name);
+        h = fnv(h, r.station);
+        for (const ItemStack& s : r.inputs)
+            h = hashCombine(h, (u64{s.item} << 16) | s.count);
+        h = hashCombine(h, (u64{r.output.item} << 16) | r.output.count);
+    }
+    return h;
+}
+
+} // namespace
+
+ContentLoadResult loadContent(std::string_view text, const world::BlockRegistry& blocks, Content& out,
+                              const BlockFamilyFn& family) {
+    ContentLoadResult r;
+    out = Content{};
+    Loader loader(blocks, out, family, r);
+    loader.registerBlockItems();
+    loader.run(text);
+    loader.resolveDeferred();
+    out.hash = contentHash(out);
+    return r;
+}
+
+ContentLoadResult loadContentFile(const std::string& path, const world::BlockRegistry& blocks, Content& out,
+                                  const BlockFamilyFn& family) {
+    auto text = fs::readText(path);
+    if (!text) {
+        ContentLoadResult r;
+        r.errors.push_back("cannot read content file '" + path + "'");
+        out = Content{};
+        return r;
+    }
+    return loadContent(*text, blocks, out, family);
+}
+
+std::vector<world::BlockId> unobtainableBlocks(const Content& content, const world::BlockRegistry& blocks,
+                                               const BlockFamilyFn& family) {
+    const auto fam = [&](world::BlockId b) { return family ? family(b) : b; };
+    std::vector<bool> have(content.items.size(), false);
+    // Seed: what breaking natural blocks gives.
+    for (world::BlockId b : content.natural) {
+        const ItemStack d = content.items.dropFor(fam(b));
+        if (!d.empty())
+            have[d.item] = true;
+    }
+    // Fixed point: recipes with every input obtainable, and drops of blocks you can place.
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (const Recipe& r : content.recipes.all()) {
+            if (have[r.output.item])
+                continue;
+            const bool ok = std::all_of(r.inputs.begin(), r.inputs.end(), [&](const ItemStack& s) { return have[s.item]; })
+                && (r.stationBlock == world::kInvalidBlock || have[content.items.itemForBlock(fam(r.stationBlock))]);
+            if (ok)
+                have[r.output.item] = changed = true;
+        }
+        for (usize i = 1; i < content.items.size(); ++i) {
+            const ItemDesc& d = content.items.info(static_cast<ItemId>(i));
+            if (!have[i] || d.block == world::kInvalidBlock)
+                continue;
+            const ItemStack drop = content.items.dropFor(d.block);
+            if (!drop.empty() && !have[drop.item])
+                have[drop.item] = changed = true;
+        }
+    }
+    std::unordered_set<world::BlockId> skip(content.unobtainable.begin(), content.unobtainable.end());
+    std::vector<world::BlockId> missing;
+    for (usize i = 1; i < blocks.size(); ++i) {
+        const auto id = static_cast<world::BlockId>(i);
+        if (fam(id) != id || skip.contains(id))
+            continue;
+        const ItemId item = content.items.itemForBlock(id);
+        if (item == kNoItem || !have[item])
+            missing.push_back(id);
+    }
+    return missing;
+}
+
+} // namespace dc::items

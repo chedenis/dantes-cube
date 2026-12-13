@@ -22,7 +22,15 @@ struct ViewData {
     vec4 fogColor;      // rgb, w = density
     vec4 grade;         // rgb = tint, w = contrast
     vec4 fogParams;     // x = fog start fraction
+    vec4 medium;        // under water / in lava: rgb linear, w = full-fog distance (0 = off)
 };
+
+// Dense fog while the camera is inside a fluid (applied after the depth fog).
+vec3 applyMedium(ViewData v, vec3 color, float dist) {
+    if (v.medium.w <= 0.0)
+        return color;
+    return mix(color, v.medium.rgb, clamp(dist / v.medium.w, 0.0, 1.0));
+}
 
 struct ChunkGpu {
     ivec4 origin;       // xyz = chunk origin in voxels, w = 1 when resident

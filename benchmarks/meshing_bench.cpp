@@ -1,20 +1,90 @@
-#include <benchmark/benchmark.h>
-
 #include "dc/meshing/mesher.hpp"
 #include "dc/world/world.hpp"
+#include "support/meshing_fixtures.hpp"
+
+#include <benchmark/benchmark.h>
 
 using namespace dc;
 
 // Budget (docs/performance-budgets.md): < 100 us per typical surface chunk, single thread.
+// CI enforces it with dc_meshing_budget (benchmarks/meshing_budget.cpp) on release builds.
+
+namespace {
+
+struct Blocks {
+    world::BlockRegistry reg;
+    world::CoreBlocks b = world::registerCoreBlocks(reg);
+};
+
+const Blocks& blocks() {
+    static const Blocks k;
+    return k;
+}
+
+void runMesher(benchmark::State& state, const world::ChunkNeighborhood& n, meshing::MeshOptions opt = {}) {
+    u64 quads = 0;
+    for (auto _ : state) {
+        auto m = meshing::meshChunk(n, blocks().reg, opt);
+        quads = m.quadCount();
+        benchmark::DoNotOptimize(m);
+    }
+    state.counters["quads"] = static_cast<double>(quads);
+}
+
+} // namespace
+
+// Flat layered surface (WS0 fixture): grass on top of stone.
 static void BM_MeshSurfaceChunk(benchmark::State& state) {
-    world::BlockRegistry r;
-    const auto b = world::registerCoreBlocks(r);
+    const auto& b = blocks().b;
     world::ChunkNeighborhood n;
     for (i32 y = -1; y < 16; ++y)
         for (i32 z = -1; z <= world::kChunkSize; ++z)
             for (i32 x = -1; x <= world::kChunkSize; ++x)
                 n.set(x, y, z, y == 15 ? b.grass : b.stone);
-    for (auto _ : state)
-        benchmark::DoNotOptimize(meshing::meshChunk(n, r));
+    runMesher(state, n);
 }
 BENCHMARK(BM_MeshSurfaceChunk);
+
+// Rolling hills with grass, dirt, sand, ore speckles and caves.
+static void BM_MeshTerrainSurface(benchmark::State& state) {
+    runMesher(state, fixtures::terrainNeighborhood(blocks().b, world::ChunkCoord(0, 0, 0)));
+}
+BENCHMARK(BM_MeshTerrainSurface);
+
+static void BM_MeshTerrainSurfaceNoAo(benchmark::State& state) {
+    runMesher(state, fixtures::terrainNeighborhood(blocks().b, world::ChunkCoord(0, 0, 0)), {true, false});
+}
+BENCHMARK(BM_MeshTerrainSurfaceNoAo);
+
+static void BM_MeshTerrainSurfaceNaive(benchmark::State& state) {
+    runMesher(state, fixtures::terrainNeighborhood(blocks().b, world::ChunkCoord(0, 0, 0)), {false, true});
+}
+BENCHMARK(BM_MeshTerrainSurfaceNaive);
+
+// Underground: stone with caves and ore.
+static void BM_MeshTerrainCaves(benchmark::State& state) {
+    runMesher(state, fixtures::terrainNeighborhood(blocks().b, world::ChunkCoord(0, -2, 0)));
+}
+BENCHMARK(BM_MeshTerrainCaves);
+
+// Sky and fully buried chunks hit the early-outs.
+static void BM_MeshEmptyChunk(benchmark::State& state) {
+    world::ChunkNeighborhood n;
+    runMesher(state, n);
+}
+BENCHMARK(BM_MeshEmptyChunk);
+
+static void BM_MeshBuriedChunk(benchmark::State& state) {
+    world::ChunkNeighborhood n;
+    std::fill(n.blocks.begin(), n.blocks.end(), blocks().b.stone);
+    runMesher(state, n);
+}
+BENCHMARK(BM_MeshBuriedChunk);
+
+// Random voxels at a given density (percent): worst cases for culling and merging.
+static void BM_MeshRandom(benchmark::State& state) {
+    const auto& b = blocks().b;
+    const world::BlockId ids[] = {world::kAir, b.stone, b.dirt, b.grass, b.sand};
+    runMesher(state, fixtures::randomNeighborhood(42, static_cast<f32>(state.range(0)) / 100.0f, ids, 5));
+}
+BENCHMARK(BM_MeshRandom)->Arg(10)->Arg(50)->Arg(90);

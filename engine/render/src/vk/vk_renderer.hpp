@@ -6,7 +6,8 @@
 //   2. clear colour + depth of the whole target
 //   3. per view: cull (early) -> draw -> build HiZ -> cull (late) -> draw
 //      (one vkCmdDrawIndexedIndirectCount per phase; draws come from the GPU)
-//   4. debug lines, crosshair, highlight box per view
+//   4. per view: fluid surfaces (CPU-culled, back to front, blended), then
+//      debug lines, crosshair, highlight box
 //   5. copy counters for stats, present (window) or keep (offscreen)
 
 #include <array>
@@ -47,6 +48,9 @@ public:
     bool loadBlockTextures(std::span<const std::string> names, const std::filesystem::path& dir) override;
     void upload(world::ChunkCoord coord, const meshing::MeshData& mesh) override;
     void remove(world::ChunkCoord coord) override;
+    void setEntityBoxes(std::span<const EntityBox> boxes) override;
+    ModelId addModel(const ModelMesh& mesh) override;
+    void setModelInstances(std::span<const ModelInstance> instances) override;
     void render(std::span<const View> views) override;
     void resize(u32 width, u32 height) override;
     RenderStats stats() const override;
@@ -78,6 +82,8 @@ private:
         Buffer views;    // GpuView[kMaxViews]
         Buffer staging;  // uploads
         Buffer lines;    // LineVertex[kMaxLineVertices]
+        Buffer entities; // EntityBox[RendererDesc::maxEntityBoxes]
+        Buffer models;   // ModelInstance[RendererDesc::maxModelInstances], sorted by model
         Buffer counters; // readback copy of the GPU counters
         VkDeviceSize stagingUsed = 0;
         bool submitted = false;
@@ -90,6 +96,20 @@ private:
         Image image;
         std::vector<VkImageView> mipViews;
         uvec2 size{0};
+    };
+
+    // A textured model (addModel); ids are index + 1.
+    struct GpuModel {
+        Buffer vertices; // ModelVertex[], storage buffer
+        Buffer indices;  // u32[]
+        Image texture;   // RGBA8 sRGB with mips
+        u32 indexCount = 0;
+        f32 footHeight = 0.0f;
+    };
+    struct ModelRange {
+        u32 model; // index into m_models
+        u32 first;
+        u32 count;
     };
 
     struct VertexCopy {
@@ -125,6 +145,11 @@ private:
     void recordCull(VkCommandBuffer cmd, Frame& f, u32 view, u32 phase);
     void recordChunkDraw(VkCommandBuffer cmd, Frame& f, u32 view, const PixelRect& rect, bool reverseZ, bool sky);
     void recordHiZ(VkCommandBuffer cmd, u32 view, const PixelRect& rect, bool reverseZ);
+    void recordEntities(VkCommandBuffer cmd, Frame& f, u32 view, bool reverseZ);
+    void recordModels(VkCommandBuffer cmd, Frame& f, u32 view, bool reverseZ);
+    bool uploadModelTexture(Image& out, std::span<const u8> rgba, u32 width, u32 height);
+    // Inside an active rendering pass for the view.
+    void recordFluids(VkCommandBuffer cmd, Frame& f, u32 view, const View& v);
 
     std::unique_ptr<Device> m_device;
     RendererDesc m_desc;
@@ -168,15 +193,22 @@ private:
     VkDescriptorSetLayout m_cullLayout = VK_NULL_HANDLE;
     VkDescriptorSetLayout m_hizLayout = VK_NULL_HANDLE;
     VkDescriptorSetLayout m_lineLayout = VK_NULL_HANDLE;
+    VkDescriptorSetLayout m_entityLayout = VK_NULL_HANDLE;
+    VkDescriptorSetLayout m_modelLayout = VK_NULL_HANDLE;
     VkPipelineLayout m_chunkPipeLayout = VK_NULL_HANDLE;
     VkPipelineLayout m_cullPipeLayout = VK_NULL_HANDLE;
     VkPipelineLayout m_hizPipeLayout = VK_NULL_HANDLE;
     VkPipelineLayout m_linePipeLayout = VK_NULL_HANDLE;
+    VkPipelineLayout m_entityPipeLayout = VK_NULL_HANDLE;
+    VkPipelineLayout m_modelPipeLayout = VK_NULL_HANDLE;
     VkPipeline m_chunkPipe = VK_NULL_HANDLE;
+    VkPipeline m_fluidPipe = VK_NULL_HANDLE;
     VkPipeline m_skyPipe = VK_NULL_HANDLE;
     VkPipeline m_cullPipe = VK_NULL_HANDLE;
     VkPipeline m_hizPipe = VK_NULL_HANDLE;
     VkPipeline m_linePipe = VK_NULL_HANDLE;
+    VkPipeline m_entityPipe = VK_NULL_HANDLE;
+    VkPipeline m_modelPipe = VK_NULL_HANDLE;
 
     // Frames
     std::vector<Frame> m_frames;
@@ -187,11 +219,22 @@ private:
     std::vector<u32> m_pendingCopyOfSlot; // index into m_vertexCopies or kNoSlot
     std::vector<u32> m_dirtySlots;
     std::vector<std::array<u32, world::kFaceCount>> m_slotFaces; // quads per face group, per slot
+    std::vector<u32> m_slotFluidQuads;   // translucent quads after the opaque ones, per slot
+    std::vector<u32> m_fluidSlots;       // slots with fluid quads (unordered)
+    std::vector<std::pair<f32, u32>> m_fluidDraws; // scratch: (distance, slot), drawn far to near
+    std::vector<meshing::PackedVertex> m_uploadScratch;
     std::vector<u8> m_slotDirty;
     std::vector<VkBufferCopy> m_copyScratch;
 
     std::vector<LineVertex> m_lines;     // world-space debug lines for the next frame
     std::vector<LineVertex> m_lineScratch;
+    std::vector<EntityBox> m_entityBoxes; // for the next frame
+    u32 m_frameEntityBoxes = 0;           // copied into the current frame's buffer
+
+    std::vector<GpuModel> m_models;
+    std::vector<ModelInstance> m_modelInstances; // for the next frame, sorted by model
+    std::vector<ModelRange> m_modelRanges;       // runs of m_modelInstances per model
+    u32 m_frameModelInstances = 0;
 
     RenderStats m_stats;
     CullStats m_cullStats;

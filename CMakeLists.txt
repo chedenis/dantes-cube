@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.25)
 project(DantesCube
     VERSION 0.1.0
     DESCRIPTION "First-person voxel crafting game: dig down into hell"
-    LANGUAGES CXX)
+    LANGUAGES C CXX) # C: imported vcpkg targets (GameNetworkingSockets) carry C compile features
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -33,14 +33,28 @@ include(DcModule)
 find_package(glm CONFIG REQUIRED)
 include(DcThirdParty) # enkiTS, Tracy, ImGui (WS6)
 
+# zstd for region files. vcpkg and newer upstream configs export zstd::libzstd;
+# older distro configs (Ubuntu 24.04) only export the _static/_shared targets.
+find_package(zstd CONFIG REQUIRED)
+if(TARGET zstd::libzstd)
+    set(DC_ZSTD_TARGET zstd::libzstd)
+elseif(TARGET zstd::libzstd_static)
+    set(DC_ZSTD_TARGET zstd::libzstd_static)
+else()
+    set(DC_ZSTD_TARGET zstd::libzstd_shared)
+endif()
+
 # ---- Engine modules (order follows the dependency graph) ------------------
 add_subdirectory(engine/core)
 add_subdirectory(engine/platform)
 add_subdirectory(engine/world)
+add_subdirectory(engine/items)
 add_subdirectory(engine/meshing)
 add_subdirectory(engine/worldgen)
 add_subdirectory(engine/net)
+add_subdirectory(engine/creatures)
 add_subdirectory(engine/sim)
+add_subdirectory(engine/assets)
 add_subdirectory(engine/render)
 add_subdirectory(engine/tools)
 add_subdirectory(engine/client)

@@ -40,6 +40,7 @@ layout(location = 1) in float inAo;
 layout(location = 2) in vec3 inRel;
 layout(location = 3) in vec2 inLight;
 layout(location = 4) flat in uint inFace;
+layout(location = 5) flat in uint inCutout;
 layout(location = 0) out vec4 outColor;
 
 // Face order: +X, -X, +Y, -Y, +Z, -Z (dc::world::Face).
@@ -79,7 +80,8 @@ void main() {
         }
     }
     vec4 albedo = textureGrad(blockTextures, vec3(uv, float(min(layer, pc.layerCount - 1u))), dx, dy);
-    if ((flags & kLayerCutout) != 0u && albedo.a < 0.5)
+    // Cutout layers (leaves) and cutout quads (ladders, plants): see-through texels are holes.
+    if (((flags & kLayerCutout) != 0u || inCutout != 0u) && albedo.a < 0.5)
         discard;
     if ((flags & kLayerTinted) != 0u) {
         vec3 tinted = albedo.rgb * texMeta.tints[min(meta.x >> 8, 15u)].rgb;
@@ -96,5 +98,6 @@ void main() {
     float dist = length(inRel);
     vec3 fogCol = skyColor(v, inRel / max(dist, 1e-4)); // sky-tinted haze up top, murk below
     color = mix(color, fogCol, fogAmount(v, dist));
+    color = applyMedium(v, color, dist);
     outColor = vec4(gradeColor(v, color, gl_FragCoord.xy), 1.0);
 }

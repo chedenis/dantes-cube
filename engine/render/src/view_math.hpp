@@ -36,8 +36,9 @@ struct GpuView {
     vec4 fogColor{0.0f};            // rgb, w = fog density per metre
     vec4 grade{0.0f};               // rgb = tint, w = contrast
     vec4 fogParams{0.0f};           // x = fog start (fraction of view distance)
+    vec4 medium{0.0f};              // under water / in lava: rgb, w = full-fog distance (0 = off)
 };
-static_assert(sizeof(GpuView) == 64 + 96 + 16 * 4 + 64 + 16 * 9, "GpuView layout must match the shaders");
+static_assert(sizeof(GpuView) == 64 + 96 + 16 * 4 + 64 + 16 * 10, "GpuView layout must match the shaders");
 
 struct AtmosphereBand;
 // Writes the atmosphere fields of a GPU view.
