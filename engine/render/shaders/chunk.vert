@@ -24,7 +24,9 @@ void main() {
     uvec2 pv = vertices[gl_VertexIndex];
 
     // PackedVertex layout: engine/meshing/include/dc/meshing/vertex.hpp
-    vec3 local = vec3(float(pv.x & 63u), float((pv.x >> 6) & 63u), float((pv.x >> 12) & 63u));
+    // Whole voxels plus eighths (bits 23..31: shaped blocks and fluid heights).
+    vec3 local = vec3(float(pv.x & 63u), float((pv.x >> 6) & 63u), float((pv.x >> 12) & 63u)) +
+                 vec3(float((pv.x >> 23) & 7u), float((pv.x >> 26) & 7u), float((pv.x >> 29) & 7u)) * 0.125;
     uint face = (pv.x >> 18) & 7u;
     uint ao = (pv.x >> 21) & 3u;
     uint layer = min(pv.y & 0xFFFFu, pc.layerCount - 1u);

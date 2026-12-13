@@ -6,7 +6,8 @@
 //   2. clear colour + depth of the whole target
 //   3. per view: cull (early) -> draw -> build HiZ -> cull (late) -> draw
 //      (one vkCmdDrawIndexedIndirectCount per phase; draws come from the GPU)
-//   4. debug lines, crosshair, highlight box per view
+//   4. per view: fluid surfaces (CPU-culled, back to front, blended), then
+//      debug lines, crosshair, highlight box
 //   5. copy counters for stats, present (window) or keep (offscreen)
 
 #include <array>
@@ -121,6 +122,9 @@ private:
     void recordCull(VkCommandBuffer cmd, Frame& f, u32 view, u32 phase);
     void recordChunkDraw(VkCommandBuffer cmd, Frame& f, u32 view, const PixelRect& rect, bool reverseZ);
     void recordHiZ(VkCommandBuffer cmd, u32 view, const PixelRect& rect, bool reverseZ);
+    // Inside an active rendering pass for the view.
+    void recordFluids(VkCommandBuffer cmd, Frame& f, u32 view, const View& v);
+    void recordFogClear(VkCommandBuffer cmd, const PixelRect& rect, const View& v);
 
     std::unique_ptr<Device> m_device;
     RendererDesc m_desc;
@@ -166,6 +170,7 @@ private:
     VkPipelineLayout m_hizPipeLayout = VK_NULL_HANDLE;
     VkPipelineLayout m_linePipeLayout = VK_NULL_HANDLE;
     VkPipeline m_chunkPipe = VK_NULL_HANDLE;
+    VkPipeline m_fluidPipe = VK_NULL_HANDLE;
     VkPipeline m_cullPipe = VK_NULL_HANDLE;
     VkPipeline m_hizPipe = VK_NULL_HANDLE;
     VkPipeline m_linePipe = VK_NULL_HANDLE;
@@ -179,6 +184,10 @@ private:
     std::vector<u32> m_pendingCopyOfSlot; // index into m_vertexCopies or kNoSlot
     std::vector<u32> m_dirtySlots;
     std::vector<std::array<u32, world::kFaceCount>> m_slotFaces; // quads per face group, per slot
+    std::vector<u32> m_slotFluidQuads;   // translucent quads after the opaque ones, per slot
+    std::vector<u32> m_fluidSlots;       // slots with fluid quads (unordered)
+    std::vector<std::pair<f32, u32>> m_fluidDraws; // scratch: (distance, slot), drawn far to near
+    std::vector<meshing::PackedVertex> m_uploadScratch;
     std::vector<u8> m_slotDirty;
     std::vector<VkBufferCopy> m_copyScratch;
 

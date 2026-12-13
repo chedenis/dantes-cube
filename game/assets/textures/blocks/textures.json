@@ -1,5 +1,5 @@
 {
-  "comment": "Block texture set. 'layers' is the texture array order and must match BlockRegistry::textureNames(): world::registerCoreBlocks, then game::registerSurfaceBlocks, then worldgen::registerWorldgenBlocks; textures no block uses yet (plant sprites) go at the end. 'blocks' gives each block's face textures in dc::world::Face order: +X, -X, +Y, -Y, +Z, -Z. tools/texgen/pack_block_textures.py checks both and builds the array.",
+  "comment": "Block texture set. 'layers' is the texture array order and must match BlockRegistry::textureNames(): world::registerCoreBlocks, then game::registerSurfaceBlocks, then worldgen::registerWorldgenBlocks (which adds the fluid levels, seaweed and coral); textures no block uses yet (plant sprites) go at the end. 'blocks' gives each block's face textures in dc::world::Face order: +X, -X, +Y, -Y, +Z, -Z. tools/texgen/pack_block_textures.py checks both and builds the array.",
   "size": 32,
   "layers": [
     "stone",
@@ -32,6 +32,16 @@
     "bone",
     "lava",
     "hellfire_ore",
+    "water",
+    "seaweed",
+    "coral_block_red",
+    "coral_block_yellow",
+    "coral_block_blue",
+    "coral_block_pink",
+    "coral_fan_red",
+    "coral_fan_yellow",
+    "coral_fan_blue",
+    "coral_fan_pink",
     "tall_grass",
     "flower_red",
     "flower_gold"
@@ -62,6 +72,28 @@
     "brimstone": ["brimstone", "brimstone", "brimstone", "brimstone", "brimstone", "brimstone"],
     "bone": ["bone", "bone", "bone", "bone", "bone", "bone"],
     "lava": ["lava", "lava", "lava", "lava", "lava", "lava"],
-    "hellfire_ore": ["hellfire_ore", "hellfire_ore", "hellfire_ore", "hellfire_ore", "hellfire_ore", "hellfire_ore"]
+    "hellfire_ore": ["hellfire_ore", "hellfire_ore", "hellfire_ore", "hellfire_ore", "hellfire_ore", "hellfire_ore"],
+    "water": ["water", "water", "water", "water", "water", "water"],
+    "water_falling": ["water", "water", "water", "water", "water", "water"],
+    "water_1": ["water", "water", "water", "water", "water", "water"],
+    "water_2": ["water", "water", "water", "water", "water", "water"],
+    "water_3": ["water", "water", "water", "water", "water", "water"],
+    "water_4": ["water", "water", "water", "water", "water", "water"],
+    "water_5": ["water", "water", "water", "water", "water", "water"],
+    "water_6": ["water", "water", "water", "water", "water", "water"],
+    "water_7": ["water", "water", "water", "water", "water", "water"],
+    "lava_falling": ["lava", "lava", "lava", "lava", "lava", "lava"],
+    "lava_1": ["lava", "lava", "lava", "lava", "lava", "lava"],
+    "lava_2": ["lava", "lava", "lava", "lava", "lava", "lava"],
+    "lava_3": ["lava", "lava", "lava", "lava", "lava", "lava"],
+    "seaweed": ["seaweed", "seaweed", "seaweed", "seaweed", "seaweed", "seaweed"],
+    "coral_block_red": ["coral_block_red", "coral_block_red", "coral_block_red", "coral_block_red", "coral_block_red", "coral_block_red"],
+    "coral_block_yellow": ["coral_block_yellow", "coral_block_yellow", "coral_block_yellow", "coral_block_yellow", "coral_block_yellow", "coral_block_yellow"],
+    "coral_block_blue": ["coral_block_blue", "coral_block_blue", "coral_block_blue", "coral_block_blue", "coral_block_blue", "coral_block_blue"],
+    "coral_block_pink": ["coral_block_pink", "coral_block_pink", "coral_block_pink", "coral_block_pink", "coral_block_pink", "coral_block_pink"],
+    "coral_fan_red": ["coral_fan_red", "coral_fan_red", "coral_fan_red", "coral_fan_red", "coral_fan_red", "coral_fan_red"],
+    "coral_fan_yellow": ["coral_fan_yellow", "coral_fan_yellow", "coral_fan_yellow", "coral_fan_yellow", "coral_fan_yellow", "coral_fan_yellow"],
+    "coral_fan_blue": ["coral_fan_blue", "coral_fan_blue", "coral_fan_blue", "coral_fan_blue", "coral_fan_blue", "coral_fan_blue"],
+    "coral_fan_pink": ["coral_fan_pink", "coral_fan_pink", "coral_fan_pink", "coral_fan_pink", "coral_fan_pink", "coral_fan_pink"]
   }
 }

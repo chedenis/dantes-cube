@@ -127,8 +127,10 @@ def put(img, x, y, c):
 
 
 def to_rgba(img):
-    """None marks a transparent texel (cutout blocks such as leaves)."""
-    return [[(0, 0, 0, 0) if c is None else (c[0], c[1], c[2], 255) for c in row] for row in img]
+    """None marks a transparent texel (cutout blocks such as leaves); a 4-tuple
+    keeps its own alpha (translucent water)."""
+    return [[(0, 0, 0, 0) if c is None else (c if len(c) == 4 else (c[0], c[1], c[2], 255)) for c in row]
+            for row in img]
 
 
 def mix(c1, c2, t):
@@ -716,6 +718,93 @@ def gen_flower(rng, petals, centre):
     return img
 
 
+# ------------------------------------------------------------ the sea ---
+
+WATER = hexpal("0d2a4a", "123a63", "184b7a", "21608f", "2f77a6", "4c93bf", "7db4d6")
+SEAWEED = hexpal("0d2410", "163a19", "1f5222", "2c6b2a", "3f8636", "5ca146")
+CORAL = {
+    "red": hexpal("4a0b12", "7c1420", "b02332", "d8434b", "f27a74", "ffb3a8"),
+    "yellow": hexpal("4d3a06", "80620c", "b38c14", "dcb52a", "f2d45a", "fff0a0"),
+    "blue": hexpal("08214d", "0f3a7a", "1958ad", "2b7bd6", "5aa2ec", "a3cff8"),
+    "pink": hexpal("4d0d33", "7d1755", "ad2a7b", "d4509e", "ee86c0", "ffbfe0"),
+}
+WATER_ALPHA = 200  # mostly opaque: the floor shows through in shallows; depth reads from the floor colours
+
+
+def gen_water(rng):
+    """Translucent ripples: two warped noise layers and bright caustic lines."""
+    a = value_noise(rng, 4)
+    b = value_noise(rng, 8)
+    f1, f2, _, _ = voronoi(rng, 10)
+    img = grid()
+    for y in range(N):
+        for x in range(N):
+            ripple = 0.55 * a[y][x] + 0.45 * b[(y + 3) % N][x]
+            edge = f2[y][x] - f1[y][x]
+            v = 0.25 + 0.5 * ripple + (0.25 if edge < 0.9 else 0.0)
+            img[y][x] = v
+    pal = paint(WATER, normalize(img), dither=0.4)
+    return [[(c[0], c[1], c[2], WATER_ALPHA + (20 if img[y][x] > 0.8 else 0)) for x, c in enumerate(row)]
+            for y, row in enumerate(pal)]
+
+
+def gen_seaweed(rng):
+    """Kelp ribbons swaying upward, cutout."""
+    img = [[TRANSPARENT] * N for _ in range(N)]
+    for k in range(5):
+        x0 = 3 + k * 6 + rng.randint(-1, 1)
+        phase = rng.uniform(0, 2 * math.pi)
+        width = rng.choice((2, 2, 3))
+        for y in range(N):
+            cx = x0 + 2.2 * math.sin(phase + y * 2 * math.pi / N)  # one full sway per tile: tiles vertically
+            for w in range(width):
+                xx = int(round(cx)) + w
+                tone = 2 + (1 if w == 0 else 0) + (1 if (y + k) % 7 == 0 else 0)
+                put(img, xx, y, SEAWEED[min(5, tone)])
+            if (y + k * 3) % 9 == 0:  # small leaf
+                put(img, int(round(cx)) - 1, y, SEAWEED[4])
+                put(img, int(round(cx)) + width, y + 1, SEAWEED[3])
+    return img
+
+
+def gen_coral_block(rng, pal):
+    """Porous coral: round polyp cells with dark pores."""
+    f1, f2, _, _ = voronoi(rng, 14)
+    shadeg = value_noise(rng, 4)
+    img = grid()
+    for y in range(N):
+        for x in range(N):
+            v = 0.25 + 0.35 * min(1.0, f1[y][x] / 4.0) + 0.3 * shadeg[y][x]
+            if f1[y][x] < 1.0:
+                v = 0.0  # pore
+            img[y][x] = v
+    g = normalize(img)
+    return paint(pal, [[0.1 + 0.75 * v for v in row] for row in g], dither=0.5)
+
+
+def gen_coral_fan(rng, pal):
+    """A branching fan on a short stem, cutout."""
+    img = [[TRANSPARENT] * N for _ in range(N)]
+
+    def branch(x, y, ang, length, depth):
+        for i in range(length):
+            xx = int(round(x + math.cos(ang) * i))
+            yy = int(round(y - math.sin(ang) * i))
+            for ox in (0, 1) if depth < 3 else (0,):
+                if 0 <= xx + ox < N and 0 <= yy < N:
+                    img[yy][xx + ox] = pal[min(5, 1 + depth + ox)]
+        ex = x + math.cos(ang) * length
+        ey = y - math.sin(ang) * length
+        if depth < 4:
+            for da in (-0.5, 0.5):
+                branch(ex, ey, ang + da + rng.uniform(-0.2, 0.2), max(3, length - 2), depth + 1)
+        else:  # polyp tip
+            put(img, int(round(ex)), int(round(ey)), pal[5])
+
+    branch(15.0, N - 1, math.pi / 2, 7, 0)
+    return img
+
+
 RED_PETALS = hexpal("5c0c12", "9a1620", "c92b32", "ec5a55")
 GOLD_PETALS = hexpal("7a5a08", "c08f12", "e8bc2a", "fbe270")
 
@@ -756,6 +845,11 @@ GENERATORS = {
     "tall_grass": gen_tall_grass,
     "flower_red": lambda rng: gen_flower(rng, RED_PETALS, (240, 210, 90)),
     "flower_gold": lambda rng: gen_flower(rng, GOLD_PETALS, (120, 70, 20)),
+    # The sea (worldgen::registerWorldgenBlocks, world::registerFluidBlocks).
+    "water": gen_water,
+    "seaweed": gen_seaweed,
+    **{f"coral_block_{c}": (lambda rng, p=p: gen_coral_block(rng, p)) for c, p in CORAL.items()},
+    **{f"coral_fan_{c}": (lambda rng, p=p: gen_coral_fan(rng, p)) for c, p in CORAL.items()},
 }
 
 

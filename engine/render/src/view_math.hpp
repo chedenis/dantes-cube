@@ -25,8 +25,9 @@ struct GpuView {
     vec4 camFrac{0.0f};             // xyz = camera - camVoxel, w = view distance (metres)
     vec4 viewportPx{0.0f};          // x, y, width, height in target pixels
     vec4 hiz{0.0f};                 // x, y = HiZ mip 0 size; z = mip count; w = 1 if reverse-Z
+    vec4 fog{0.0f};                 // xyz = medium fog colour, w = full-fog distance (0 = normal fog)
 };
-static_assert(sizeof(GpuView) == 64 + 96 + 16 * 4, "GpuView layout must match the shaders");
+static_assert(sizeof(GpuView) == 64 + 96 + 16 * 5, "GpuView layout must match the shaders");
 
 // True when depth decreases with distance (reverse-Z projection).
 bool isReverseZ(const mat4& proj);

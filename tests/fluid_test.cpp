@@ -1,0 +1,436 @@
+// Fluids: block ids (world/fluid.hpp), the server flow sim (sim/src/fluid_sim),
+// swimming (world/physics.hpp) and the fluid surface mesher.
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <map>
+#include <set>
+#include <tuple>
+#include <vector>
+
+#include "dc/meshing/mesher.hpp"
+#include "dc/world/fluid.hpp"
+#include "dc/world/physics.hpp"
+#include "dc/world/world.hpp"
+#include "dc/worldgen/generator.hpp"
+#include "fluid_sim.hpp"
+
+using namespace dc;
+using namespace dc::world;
+
+namespace {
+
+constexpr f32 kDt = 1.0f / 30.0f;
+
+struct Blocks {
+    BlockRegistry reg;
+    CoreBlocks core;
+    worldgen::WorldgenBlocks extra;
+    FluidBlocks fluid;
+    BlockId cobble = kInvalidBlock;
+    Blocks() {
+        core = registerCoreBlocks(reg);
+        cobble = reg.add(BlockDesc::uniform("cobblestone", "cobblestone"));
+        extra = worldgen::registerWorldgenBlocks(reg);
+        fluid = findFluidBlocks(reg);
+    }
+};
+
+// 4x4 chunks around the origin: stone below y = 0, air above.
+struct Flat {
+    Blocks b;
+    World w{b.reg};
+    sim::FluidSim sim{b.reg};
+    std::vector<net::BlockEdit> edits;
+    net::Tick tick = 0;
+    Flat() {
+        for (i32 z = -2; z < 2; ++z)
+            for (i32 x = -2; x < 2; ++x) {
+                w.insertChunk(ChunkCoord(x, -1, z), ChunkData(b.core.stone));
+                w.insertChunk(ChunkCoord(x, 0, z), ChunkData(kAir));
+                w.insertChunk(ChunkCoord(x, 1, z), ChunkData(kAir));
+            }
+    }
+    void put(ivec3 v, BlockId id) {
+        w.setBlock(v, id);
+        sim.onBlockChanged(w, v, tick);
+    }
+    u32 run(u32 ticks, u32 budget = 100000) {
+        u32 steps = 0;
+        for (u32 i = 0; i < ticks; ++i)
+            steps += sim.step(w, ++tick, budget, edits);
+        return steps;
+    }
+    const BlockInfo& at(ivec3 v) const { return b.reg.info(w.getBlock(v)); }
+};
+
+} // namespace
+
+TEST(Fluid, RegistersEveryLevelOnceAndReusesLava) {
+    Blocks b;
+    EXPECT_TRUE(b.fluid.valid());
+    EXPECT_EQ(b.fluid.lava.source, b.extra.lava);
+    EXPECT_EQ(b.fluid.water.source, b.extra.water);
+    for (u8 l = 1; l <= kWaterMaxFlow; ++l) {
+        const BlockInfo& i = b.reg.info(b.fluid.water.flowing[l]);
+        EXPECT_EQ(i.fluid, Fluid::Water);
+        EXPECT_EQ(i.fluidLevel, l);
+        EXPECT_FALSE(i.fluidSource);
+        EXPECT_FALSE(i.solid);
+        EXPECT_TRUE(isPureFluid(i));
+    }
+    EXPECT_EQ(b.fluid.lava.flowing[kLavaMaxFlow + 1], kInvalidBlock);
+    const BlockInfo& lava = b.reg.info(b.fluid.lava.source);
+    EXPECT_EQ(lava.fluid, Fluid::Lava);
+    EXPECT_TRUE(lava.fluidSource);
+    EXPECT_FALSE(lava.opaque);
+    // Registering again changes nothing.
+    const usize n = b.reg.size();
+    const FluidBlocks again = registerFluidBlocks(b.reg);
+    EXPECT_EQ(b.reg.size(), n);
+    EXPECT_EQ(again.water.falling, b.fluid.water.falling);
+    // Seaweed is waterlogged: water for physics, but not a pure fluid.
+    const BlockInfo& weed = b.reg.info(b.extra.seaweed);
+    EXPECT_EQ(weed.fluid, Fluid::Water);
+    EXPECT_FALSE(isPureFluid(weed));
+}
+
+TEST(Fluid, HeightsInEighths) {
+    Blocks b;
+    EXPECT_EQ(fluidHeight8(b.reg.info(b.fluid.water.source), false), 7);
+    EXPECT_EQ(fluidHeight8(b.reg.info(b.fluid.water.source), true), 8);
+    EXPECT_EQ(fluidHeight8(b.reg.info(b.fluid.water.flowing[7]), false), 6);
+    EXPECT_EQ(fluidHeight8(b.reg.info(b.fluid.water.flowing[1]), false), 2);
+    EXPECT_EQ(fluidHeight8(b.reg.info(b.core.stone), false), 0);
+    for (u8 l = 1; l < kWaterMaxFlow; ++l)
+        EXPECT_LE(fluidHeight8(b.reg.info(b.fluid.water.flowing[l]), false),
+                  fluidHeight8(b.reg.info(b.fluid.water.flowing[l + 1]), false));
+}
+
+TEST(FluidSim, WaterSpreadsSevenOnFlatGroundThenStops) {
+    Flat f;
+    f.put({0, 0, 0}, f.b.fluid.water.source);
+    f.run(200);
+    EXPECT_EQ(f.sim.pending(), 0u) << "settled";
+    // Level falls by one per voxel of Manhattan distance; nothing past 7.
+    for (i32 d = 1; d <= 9; ++d) {
+        const BlockInfo& i = f.at({d, 0, 0});
+        if (d <= 7) {
+            EXPECT_EQ(i.fluid, Fluid::Water) << d;
+            EXPECT_EQ(i.fluidLevel, 8 - d) << d;
+        } else {
+            EXPECT_EQ(i.fluid, Fluid::None) << d;
+        }
+    }
+    EXPECT_EQ(f.at({3, 0, 4}).fluidLevel, 1); // diagonal: Manhattan 7
+    EXPECT_EQ(f.at({4, 0, 4}).fluid, Fluid::None);
+    EXPECT_EQ(f.at({0, 1, 0}).fluid, Fluid::None); // never upward
+}
+
+TEST(FluidSim, RemovingTheSourceDrainsEverything) {
+    Flat f;
+    f.put({0, 0, 0}, f.b.fluid.water.source);
+    f.run(200);
+    f.put({0, 0, 0}, kAir);
+    f.run(300);
+    for (i32 x = -8; x <= 8; ++x)
+        for (i32 z = -8; z <= 8; ++z)
+            EXPECT_EQ(f.at({x, 0, z}).fluid, Fluid::None) << x << "," << z;
+    EXPECT_EQ(f.sim.pending(), 0u);
+}
+
+TEST(FluidSim, FallsDownAShaftAsAFullColumn) {
+    Flat f;
+    for (i32 y = -10; y < 0; ++y)
+        f.put({0, y, 0}, kAir); // shaft 10 deep
+    f.put({0, 0, 0}, f.b.fluid.water.source);
+    f.run(200);
+    for (i32 y = -9; y < 0; ++y)
+        EXPECT_EQ(f.w.getBlock({0, y, 0}), f.b.fluid.water.falling) << y;
+    EXPECT_EQ(f.w.getBlock({0, -10, 0}), f.b.fluid.water.falling); // lands on the shaft floor...
+    EXPECT_EQ(f.at({1, -10, 0}).fluid, Fluid::None);               // ...which is 1 wide: nowhere to spread
+}
+
+TEST(FluidSim, PrefersTheNearestDrop) {
+    Flat f;
+    f.put({3, -1, 0}, kAir); // a hole 3 voxels east
+    f.put({0, 0, 0}, f.b.fluid.water.source);
+    f.run(10); // the first spread step only
+    // The first step went only toward the hole.
+    EXPECT_EQ(f.at({1, 0, 0}).fluid, Fluid::Water);
+    EXPECT_EQ(f.at({-1, 0, 0}).fluid, Fluid::None);
+    EXPECT_EQ(f.at({0, 0, 1}).fluid, Fluid::None);
+}
+
+TEST(FluidSim, TwoSourcesMakeAThird) {
+    Flat f;
+    f.put({0, 0, 0}, f.b.fluid.water.source);
+    f.put({2, 0, 0}, f.b.fluid.water.source);
+    f.run(100);
+    EXPECT_EQ(f.w.getBlock({1, 0, 0}), f.b.fluid.water.source);
+    // Lava never does.
+    Flat g;
+    g.put({0, 0, 0}, g.b.fluid.lava.source);
+    g.put({2, 0, 0}, g.b.fluid.lava.source);
+    g.run(300);
+    EXPECT_NE(g.w.getBlock({1, 0, 0}), g.b.fluid.lava.source);
+    EXPECT_EQ(g.at({1, 0, 0}).fluid, Fluid::Lava);
+}
+
+TEST(FluidSim, LavaReachesThreeAndIsSlow) {
+    Flat f;
+    f.put({0, 0, 0}, f.b.fluid.lava.source);
+    f.run(kLavaFlowTicks - 1);
+    EXPECT_EQ(f.at({1, 0, 0}).fluid, Fluid::None) << "nothing before one lava step";
+    f.run(400);
+    EXPECT_EQ(f.at({3, 0, 0}).fluid, Fluid::Lava);
+    EXPECT_EQ(f.at({4, 0, 0}).fluid, Fluid::None);
+}
+
+TEST(FluidSim, LavaAndWaterHarden) {
+    {
+        // A lava source touched by flowing water becomes obsidian.
+        Flat f;
+        f.put({0, 0, 0}, f.b.fluid.lava.source);
+        f.put({2, 0, 0}, f.b.fluid.water.source);
+        f.run(100);
+        EXPECT_EQ(f.w.getBlock({0, 0, 0}), f.b.extra.obsidian);
+    }
+    {
+        // Flowing lava running into water becomes cobblestone.
+        Flat f;
+        f.put({0, 0, 0}, f.b.fluid.lava.source);
+        f.run(300); // lava out to x = 3
+        ASSERT_EQ(f.w.getBlock({3, 0, 0}), f.b.fluid.lava.flowing[1]);
+        f.put({5, 0, 0}, f.b.fluid.water.source);
+        f.run(100);
+        EXPECT_EQ(f.w.getBlock({3, 0, 0}), f.b.cobble);
+        EXPECT_EQ(f.w.getBlock({0, 0, 0}), f.b.fluid.lava.source); // the wall of cobble keeps the source
+    }
+    {
+        // Lava falling onto water turns the water to stone.
+        Flat f;
+        f.put({0, 0, 0}, f.b.fluid.water.source);
+        f.put({1, 0, 0}, f.b.core.stone); // a wall so the water stays put long enough
+        f.put({0, 1, 0}, f.b.fluid.lava.source);
+        f.run(100);
+        EXPECT_EQ(f.w.getBlock({0, 0, 0}), f.b.core.stone);
+    }
+}
+
+TEST(FluidSim, StepsAreBudgetedAndDeterministic) {
+    auto flood = [](u32 budget) {
+        Flat f;
+        for (i32 i = -6; i <= 6; i += 3)
+            f.put({i, 0, i}, f.b.fluid.water.source);
+        u32 maxPerTick = 0;
+        for (int t = 0; t < 400; ++t) {
+            const u32 s = f.sim.step(f.w, ++f.tick, budget, f.edits);
+            maxPerTick = std::max(maxPerTick, s);
+        }
+        EXPECT_LE(maxPerTick, budget);
+        std::map<std::tuple<i32, i32, i32>, BlockId> state;
+        for (i32 x = -20; x <= 20; ++x)
+            for (i32 z = -20; z <= 20; ++z)
+                state[{x, 0, z}] = f.w.getBlock({x, 0, z});
+        return std::make_pair(f.edits.size(), state);
+    };
+    const auto a = flood(100000);
+    const auto b = flood(100000);
+    EXPECT_EQ(a.first, b.first);
+    EXPECT_EQ(a.second, b.second) << "same edits, same result";
+    const auto slow = flood(16);
+    EXPECT_EQ(slow.second, a.second) << "a small budget only delays the same steady state";
+}
+
+TEST(FluidSim, NewChunksWakeFluidNextToOpenSpace) {
+    Blocks b;
+    World w(b.reg);
+    sim::FluidSim fs(b.reg);
+    // A chunk of water with an air chunk beside it: the face cells must flow.
+    w.insertChunk(ChunkCoord(0, 0, 0), ChunkData(b.fluid.water.source));
+    w.insertChunk(ChunkCoord(0, -1, 0), ChunkData(b.core.stone));
+    fs.onChunkLoaded(w, ChunkCoord(0, 0, 0), 0);
+    EXPECT_EQ(fs.pending(), 0u) << "nothing open around it yet (unloaded neighbours do not count)";
+    w.insertChunk(ChunkCoord(1, 0, 0), ChunkData(kAir));
+    fs.onChunkLoaded(w, ChunkCoord(1, 0, 0), 0);
+    EXPECT_EQ(fs.pending(), static_cast<usize>(kChunkArea)) << "the water chunk's +X face";
+    fs.onChunkUnloaded(ChunkCoord(0, 0, 0));
+    EXPECT_EQ(fs.pending(), 0u);
+}
+
+// ---- Swimming -----------------------------------------------------------------
+
+namespace {
+
+// Water fills y in [-8, -1] (surface at y = 0) over x < 0; land (stone up to
+// y = 0, top face at y = 1) for x >= 0. Floor of the pool at y = -9.
+struct Pool {
+    bool solid(ivec3 v) const { return v.y <= -9 || (v.x >= 0 && v.y <= 0); }
+    Fluid fluid(ivec3 v) const { return v.x < 0 && v.y >= -8 && v.y <= -1 ? fluidKind : Fluid::None; }
+    Fluid fluidKind = Fluid::Water;
+    SolidQuery sq() const {
+        return [this](ivec3 v) { return solid(v); };
+    }
+    FluidQuery fq() const {
+        return [this](ivec3 v) { return fluid(v); };
+    }
+};
+
+MoveState swim(const Pool& p, MoveState s, const MoveInput& in, int steps) {
+    for (int i = 0; i < steps; ++i)
+        s = stepMovement(s, in, p.sq(), p.fq(), kDt);
+    return s;
+}
+
+} // namespace
+
+TEST(Swimming, PlayersFloatUpAndBobAtTheSurface) {
+    Pool p;
+    MoveState s;
+    s.position = {-5.5f, -7.0f, 0.5f};
+    s = swim(p, s, {}, 150); // 5 s
+    // The waist (0.8 m) hovers around the surface at y = 0.
+    EXPECT_GT(s.position.y, -1.6f);
+    EXPECT_LT(s.position.y, 0.0f);
+    f32 lo = 1e9f, hi = -1e9f;
+    for (int i = 0; i < 90; ++i) {
+        s = swim(p, s, {}, 1);
+        lo = std::min(lo, s.position.y);
+        hi = std::max(hi, s.position.y);
+    }
+    EXPECT_LT(hi - lo, 0.6f) << "bobbing, not bouncing";
+    const Immersion imm = playerImmersion(s, p.fq());
+    EXPECT_FALSE(imm.eyes) << "head above water while floating";
+}
+
+TEST(Swimming, CrouchDivesAndJumpSwimsUp) {
+    Pool p;
+    MoveState s;
+    s.position = {-5.5f, -2.0f, 0.5f};
+    MoveInput dive;
+    dive.crouch = true;
+    s = swim(p, s, dive, 60);
+    EXPECT_LT(s.position.y, -6.0f);
+    EXPECT_TRUE(playerImmersion(s, p.fq()).eyes);
+    MoveInput up;
+    up.jump = true;
+    const MoveState u = swim(p, s, up, 30);
+    EXPECT_GT(u.position.y, s.position.y + 2.0f);
+}
+
+TEST(Swimming, SlowerThanWalkingAndLavaIsSlowerStill) {
+    MoveInput fwd;
+    fwd.move = {0.0f, 1.0f};
+    fwd.yaw = 1.5707964f; // look down -X, into the pool
+    Pool water;
+    MoveState s;
+    s.position = {-10.5f, -4.0f, 0.5f};
+    const MoveState w = swim(water, s, fwd, 30);
+    const f32 waterDist = s.position.x - w.position.x;
+    Pool lava;
+    lava.fluidKind = Fluid::Lava;
+    const MoveState l = swim(lava, s, fwd, 30);
+    const f32 lavaDist = s.position.x - l.position.x;
+    EXPECT_GT(waterDist, 1.5f);
+    EXPECT_LT(waterDist, MoveTuning{}.walkSpeed);
+    EXPECT_LT(lavaDist, waterDist * 0.6f);
+}
+
+TEST(Swimming, JumpingIntoALedgeClimbsOut) {
+    Pool p;
+    MoveState s;
+    s.position = {-1.5f, -1.0f, 0.5f}; // floating next to the shore (land top at y = 1)
+    MoveInput out;
+    out.move = {0.0f, 1.0f};
+    out.yaw = -1.5707964f; // look down +X, at the shore
+    out.jump = true;
+    s = swim(p, s, out, 90);
+    s = swim(p, s, {}, 30); // let go and land
+    EXPECT_GE(s.position.x, 0.0f);
+    EXPECT_NEAR(s.position.y, 1.0f, 1e-3f);
+    EXPECT_TRUE(s.onGround);
+}
+
+TEST(Swimming, WithoutFluidsMovementIsUnchanged) {
+    Pool p;
+    MoveState s;
+    s.position = {-5.5f, -2.0f, 0.5f};
+    MoveInput in;
+    in.move = {0.3f, 1.0f};
+    in.jump = true;
+    MoveState a = s, b = s;
+    for (int i = 0; i < 60; ++i) {
+        a = stepMovement(a, in, p.sq(), kDt);
+        b = stepMovement(b, in, p.sq(), FluidQuery{}, kDt);
+    }
+    EXPECT_EQ(a.position, b.position);
+    EXPECT_EQ(a.velocity, b.velocity);
+}
+
+// ---- Fluid surface mesh -----------------------------------------------------------
+
+TEST(FluidMesh, SourceTopSitsAtSevenEighthsAndInnerFacesAreCulled) {
+    Blocks b;
+    ChunkNeighborhood n;
+    n.coord = ChunkCoord(0, 0, 0);
+    // Two water sources side by side on stone.
+    for (i32 z = -1; z <= kChunkSize; ++z)
+        for (i32 x = -1; x <= kChunkSize; ++x)
+            n.set(x, 0, z, b.core.stone);
+    n.set(4, 1, 4, b.fluid.water.source);
+    n.set(5, 1, 4, b.fluid.water.source);
+    const meshing::MeshData m = meshing::meshChunk(n, b.reg);
+    ASSERT_EQ(m.translucentVertices.size() % 4, 0u);
+    // Tops (2) + sides (6: no face between the two cells, none toward the stone).
+    EXPECT_EQ(m.translucentQuadCount(), 8u);
+    u32 tops = 0;
+    for (usize q = 0; q < m.translucentVertices.size(); q += 4) {
+        const meshing::PackedVertex& v = m.translucentVertices[q];
+        if (v.face() != Face::PosY)
+            continue;
+        ++tops;
+        for (usize k = 0; k < 4; ++k)
+            EXPECT_EQ(m.translucentVertices[q + k].y8(), 2u * 8u - 1u); // y = 1 + 7/8
+    }
+    EXPECT_EQ(tops, 2u);
+}
+
+TEST(FluidMesh, ChunksWithoutFluidHaveNoTranslucentQuads) {
+    Blocks b;
+    ChunkNeighborhood n;
+    n.coord = ChunkCoord(0, 0, 0);
+    for (i32 x = 0; x < kChunkSize; ++x)
+        n.set(x, 3, 5, b.core.stone);
+    const meshing::MeshData m = meshing::meshChunk(n, b.reg);
+    EXPECT_TRUE(m.translucentVertices.empty());
+    EXPECT_FALSE(m.vertices.empty());
+}
+
+TEST(FluidMesh, FlowingWaterSlopesTowardItsEdge) {
+    Blocks b;
+    ChunkNeighborhood n;
+    n.coord = ChunkCoord(0, 0, 0);
+    for (i32 z = -1; z <= kChunkSize; ++z)
+        for (i32 x = -1; x <= kChunkSize; ++x)
+            n.set(x, 0, z, b.core.stone);
+    n.set(10, 1, 10, b.fluid.water.source);
+    n.set(11, 1, 10, b.fluid.water.flowing[7]);
+    n.set(12, 1, 10, b.fluid.water.flowing[6]);
+    const meshing::MeshData m = meshing::meshChunk(n, b.reg);
+    // The shared corner of two cells has one height: tops join without gaps.
+    std::map<std::pair<u32, u32>, std::set<u32>> heights; // (x8, z8) -> y8 of top corners
+    for (usize q = 0; q < m.translucentVertices.size(); q += 4)
+        if (m.translucentVertices[q].face() == Face::PosY)
+            for (usize k = 0; k < 4; ++k) {
+                const meshing::PackedVertex& v = m.translucentVertices[q + k];
+                heights[{v.x8(), v.z8()}].insert(v.y8());
+            }
+    for (const auto& [corner, ys] : heights)
+        EXPECT_EQ(ys.size(), 1u) << "corner " << corner.first << "," << corner.second;
+    // And the surface goes down toward the thin end.
+    const u32 nearSource = *heights[std::make_pair(11u * 8u, 10u * 8u)].begin();
+    const u32 thinEnd = *heights[std::make_pair(13u * 8u, 10u * 8u)].begin();
+    EXPECT_GT(nearSource, thinEnd);
+}

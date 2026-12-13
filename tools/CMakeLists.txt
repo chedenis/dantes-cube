@@ -28,3 +28,13 @@ dc_add_executable(dc_demo_capture
 target_include_directories(dc_demo_capture PRIVATE
     ${PROJECT_SOURCE_DIR}/engine/render/src ${PROJECT_SOURCE_DIR}/game/client ${PROJECT_SOURCE_DIR}/game/content)
 add_dependencies(dc_demo_capture block_textures)
+
+# Fluids viewer: generated oceans, reefs, lakes and lava rendered offscreen,
+# optionally after pouring fluid and running the server's flow sim.
+dc_add_executable(dc_fluid_shot
+    SOURCES fluid_shot/main.cpp ${PROJECT_SOURCE_DIR}/game/content/blocks.cpp
+            ${PROJECT_SOURCE_DIR}/game/content/surface_blocks.cpp
+    DEPS core world meshing worldgen net sim render)
+target_include_directories(dc_fluid_shot PRIVATE
+    ${PROJECT_SOURCE_DIR}/engine/render/src ${PROJECT_SOURCE_DIR}/engine/sim/src ${PROJECT_SOURCE_DIR}/game/content)
+add_dependencies(dc_fluid_shot block_textures)

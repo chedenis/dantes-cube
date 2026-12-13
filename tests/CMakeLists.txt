@@ -24,6 +24,7 @@ add_executable(dc_tests
     assets_test.cpp
     client_game_test.cpp
     vertex_test.cpp
+    fluid_test.cpp
     ${PROJECT_SOURCE_DIR}/game/content/surface_blocks.cpp)
 target_include_directories(dc_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(dc_tests PRIVATE
@@ -34,7 +35,8 @@ target_link_libraries(dc_tests PRIVATE
 # White-box tests of dc::platform's input router and the renderer (allocator,
 # culling maths, Vulkan offscreen) see the modules' private src/ headers.
 target_include_directories(dc_tests PRIVATE
-    ${PROJECT_SOURCE_DIR}/engine/platform/src ${PROJECT_SOURCE_DIR}/engine/render/src)
+    ${PROJECT_SOURCE_DIR}/engine/platform/src ${PROJECT_SOURCE_DIR}/engine/render/src
+    ${PROJECT_SOURCE_DIR}/engine/sim/src)
 if(DC_WITH_GNS)
     target_compile_definitions(dc_tests PRIVATE DC_WITH_GNS=1) # GNS tests must pass instead of skipping
 endif()

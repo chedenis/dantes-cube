@@ -21,8 +21,9 @@
 //     pair (rotating the vertex order, which keeps CCW winding), so the shared
 //     0,1,2 / 2,3,0 index buffer gives isotropic AO.
 //
-// Only opaque blocks produce geometry (MeshData holds the opaque pass).
-// Non-opaque blocks (glass, leaves, water) are treated as empty space here.
+// Only opaque blocks produce geometry here. Non-opaque blocks (glass, leaves,
+// water) are empty space to this pass; fluid surfaces come from
+// fluid_mesher.cpp into MeshData::translucentVertices.
 //
 // All scratch memory lives on the stack (about 45 KB), so the function is
 // pure, lock-free and safe on any worker thread. The only heap allocation is
@@ -31,6 +32,7 @@
 #include "dc/meshing/mesher.hpp"
 
 #include "dc/core/profile.hpp"
+#include "fluid_mesher.hpp"
 
 #if defined(_MSC_VER) && !defined(__clang__)
 #include <intrin.h>
@@ -346,9 +348,10 @@ template <Face F> u32 meshFaceGroup(const Context& cx) {
 
 } // namespace
 
-MeshData meshChunk(const world::ChunkNeighborhood& neighborhood, const world::BlockRegistry& registry,
-                   const MeshOptions& options) {
-    DC_PROFILE_ZONE();
+namespace {
+
+MeshData meshOpaque(const world::ChunkNeighborhood& neighborhood, const world::BlockRegistry& registry,
+                    const MeshOptions& options) {
     MeshData mesh;
     mesh.coord = neighborhood.coord;
     mesh.sourceRevision = neighborhood.centerRevision;
@@ -434,6 +437,17 @@ MeshData meshChunk(const world::ChunkNeighborhood& neighborhood, const world::Bl
     counts[3] = meshFaceGroup<Face::NegY>(cx);
     counts[4] = meshFaceGroup<Face::PosZ>(cx);
     counts[5] = meshFaceGroup<Face::NegZ>(cx);
+    return mesh;
+}
+
+} // namespace
+
+MeshData meshChunk(const world::ChunkNeighborhood& neighborhood, const world::BlockRegistry& registry,
+                   const MeshOptions& options) {
+    DC_PROFILE_ZONE();
+    MeshData mesh = meshOpaque(neighborhood, registry, options);
+    if (neighborhood.blocks.size() == ChunkNeighborhood::kVolume)
+        detail::meshFluids(neighborhood, registry, mesh.translucentVertices);
     return mesh;
 }
 

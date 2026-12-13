@@ -1,5 +1,6 @@
 #include "dc/sim/server.hpp"
 #include "dc/sim/sim.hpp"
+#include "dc/worldgen/generator.hpp"
 
 #include <gtest/gtest.h>
 
@@ -246,4 +247,58 @@ TEST(Sim, EditedChunksAreWrittenWhenUnloaded) {
         settle(sim, p, seq, {}, fly);
     ASSERT_TRUE(sim.world().hasChunk({0, 0, 0}));
     EXPECT_EQ(sim.world().getBlock({3, 0, 0}), b.stone);
+}
+
+// ---- Fluids: breath and drowning --------------------------------------------
+
+TEST(Sim, BreathRunsOutUnderwaterAndRefillsInAir) {
+    world::BlockRegistry r;
+    const world::CoreBlocks b = world::registerCoreBlocks(r);
+    const worldgen::WorldgenBlocks wg = worldgen::registerWorldgenBlocks(r);
+    SimConfig c;
+    c.viewRadiusChunks = 2;
+    c.generator.surfaceAmplitude = 0;
+    c.generator.caveDensity = 0.0f;
+    c.generator.lakeDensity = c.generator.lavaPoolDensity = 0.0f;
+    c.maxReach = 8.0f;
+    Sim sim(r, c);
+    const net::PlayerId p = sim.addPlayer("Dante");
+    const i32 y = sim.generator().surfaceHeight(0, 0);
+    u32 seq = 0;
+    auto send = [&](net::EditRequest e, world::MoveInput m) {
+        net::PlayerCommand cmd;
+        cmd.player = p;
+        cmd.sequence = ++seq;
+        cmd.move = m;
+        cmd.edit = e;
+        return sim.tick(std::span(&cmd, 1));
+    };
+    for (int i = 0; i < 20; ++i)
+        send({}, {});
+    // A 2x1 well four deep at x = 2..3, filled with water sources from the sides.
+    for (i32 x = 2; x <= 3; ++x)
+        for (i32 d = 0; d < 4; ++d)
+            ASSERT_EQ(send({net::EditKind::Break, {x, y - d, 0}, {}, {}}, {}).edits.size(), 1u);
+    for (i32 d = 3; d >= 0; --d) {
+        ASSERT_EQ(send({net::EditKind::Place, {1, y - d, 0}, {1, 0, 0}, wg.water}, {}).edits.size(), 1u) << d;
+        ASSERT_EQ(send({net::EditKind::Place, {4, y - d, 0}, {-1, 0, 0}, wg.water}, {}).edits.size(), 1u) << d;
+    }
+    EXPECT_EQ(sim.player(p)->breath, kMaxBreathTicks);
+    // Walk in and hold crouch at the bottom: breath runs down.
+    world::MoveInput walk;
+    walk.move = {1.0f, 0.0f}; // strafe right = +x at yaw 0
+    for (int i = 0; i < 14; ++i)
+        send({}, walk);
+    world::MoveInput dive;
+    dive.crouch = true;
+    for (int i = 0; i < 120; ++i)
+        send({}, dive);
+    const PlayerInfo* pi = sim.player(p);
+    EXPECT_LT(pi->move.position.y, static_cast<f32>(y - 1)) << "sank into the well, x " << pi->move.position.x;
+    EXPECT_LT(pi->breath, kMaxBreathTicks - 60);
+    // Let go: floats up with the head out, breath refills.
+    for (int i = 0; i < 150; ++i)
+        send({}, {});
+    EXPECT_EQ(sim.player(p)->breath, kMaxBreathTicks);
+    (void)b;
 }

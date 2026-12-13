@@ -11,7 +11,18 @@ struct ViewData {
     vec4 camFrac;       // xyz = camera - camVoxel, w = view distance
     vec4 viewportPx;    // x, y, w, h
     vec4 hiz;           // mip0 width, height, mip count, reverse-Z flag
+    vec4 fog;           // medium fog (under water, in lava): rgb linear, w = full-fog distance (0 = off)
 };
+
+const vec3 kFogColor = vec3(0.30, 0.22, 0.20); // linear; matches the clear colour
+
+// Distance fog, or the dense medium fog when the camera is under water / in lava.
+vec3 applyFog(vec3 color, float dist, ViewData v) {
+    if (v.fog.w > 0.0)
+        return mix(color, v.fog.rgb, clamp(dist / v.fog.w, 0.0, 1.0));
+    float far = v.camFrac.w;
+    return mix(color, kFogColor, smoothstep(far * 0.6, far, dist));
+}
 
 struct ChunkGpu {
     ivec4 origin;       // xyz = chunk origin in voxels, w = 1 when resident

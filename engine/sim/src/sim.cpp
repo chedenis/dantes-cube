@@ -13,6 +13,8 @@
 #include "dc/world/physics.hpp"
 #include "dc/world/region.hpp"
 
+#include "fluid_sim.hpp"
+
 #include <algorithm>
 #include <unordered_map>
 #include <unordered_set>
@@ -23,6 +25,15 @@ namespace {
 constexpr u32 kMaxGeneratePerTick = 64;  // chunk generation budget per tick
 constexpr u32 kUnloadIntervalTicks = 30; // how often far chunks are dropped
 constexpr i32 kUnloadMarginChunks = 1;   // hysteresis beyond the view radius
+constexpr u32 kFluidScansPerTick = 8;    // newly loaded chunks checked for exposed fluid per tick
+constexpr u32 kDrownIntervalTicks = 30;  // one drowning hit per second at zero breath
+constexpr u16 kDrownDamage = 1;
+constexpr u32 kLavaIntervalTicks = 15;   // lava burns twice a second
+constexpr u16 kLavaDamage = 2;
+constexpr u16 kBreathRefillPerTick = 10; // a full breath refills in one second
+constexpr u16 kDeathDamage = 20;         // until health lands: this much damage respawns the player
+
+enum class DamageCause : u8 { Generic, Drown, Lava };
 
 struct NearCache {
     world::ChunkCoord centre;
@@ -39,11 +50,16 @@ bool isAxisNormal(ivec3 n) {
 
 struct Sim::Impl {
     Impl(const world::BlockRegistry& r, const SimConfig& c)
-        : registry(r), world(r), generator(r, c.seed, c.generator) {}
+        : registry(r), world(r), generator(r, c.seed, c.generator), fluids(r) {}
 
     const world::BlockRegistry& registry;
     world::World world;
     worldgen::Generator generator;
+    FluidSim fluids;
+    world::FluidBlocks fluidIds = world::findFluidBlocks(registry);
+    std::vector<world::ChunkCoord> fluidScan; // loaded chunks waiting for FluidSim::onChunkLoaded
+    std::unordered_map<net::PlayerId, u16> damage; // TODO(health): replaced by PlayerInfo health
+    vec3 spawn{0.5f, 1.0f, 0.5f};
     std::vector<PlayerInfo> players;
     std::unordered_map<net::PlayerId, f32> yaw;
     std::unordered_map<net::PlayerId, NearCache> near;
@@ -82,6 +98,10 @@ struct Sim::Impl {
             return true;
         return registry.isSolid(world.getBlock(v));
     }
+    world::Fluid fluid(ivec3 v) const { return world::fluidAt(world, v); }
+
+    void damagePlayer(PlayerInfo& p, u16 amount, DamageCause cause);
+    void tickBreath(PlayerInfo& p, net::Tick now);
 
     bool applyEdit(const PlayerInfo& p, const net::EditRequest& e, f32 maxReach, net::BlockEdit& out);
     void streamChunks(i32 radius);
@@ -104,15 +124,21 @@ bool Sim::Impl::applyEdit(const PlayerInfo& p, const net::EditRequest& e, f32 ma
     if (e.kind == net::EditKind::Break) {
         if (targetBlock == world::kAir || registry.info(targetBlock).hardness < 0.0f)
             return false;
-        world.setBlock(e.target, world::kAir);
-        out = {e.target, world::kAir, p.id};
+        // Breaking a waterlogged plant (seaweed, coral fan) leaves its water behind.
+        const world::BlockId left = registry.info(targetBlock).fluid == world::Fluid::Water && fluidIds.valid()
+                                        ? fluidIds.water.source
+                                        : world::kAir;
+        world.setBlock(e.target, left);
+        out = {e.target, left, p.id};
     } else if (e.kind == net::EditKind::Place) {
         if (!isAxisNormal(e.normal) || targetBlock == world::kAir)
             return false;
         if (e.block == world::kAir || e.block >= registry.size())
             return false;
         const ivec3 at = e.target + e.normal;
-        if (!world.hasChunk(world::chunkOf(at)) || world.getBlock(at) != world::kAir)
+        const world::BlockId there = world.getBlock(at);
+        // Blocks go into air or replace water and lava.
+        if (!world.hasChunk(world::chunkOf(at)) || (there != world::kAir && !world::isPureFluid(registry.info(there))))
             return false;
         if (registry.isSolid(e.block))
             for (const PlayerInfo& other : players)
@@ -124,7 +150,36 @@ bool Sim::Impl::applyEdit(const PlayerInfo& p, const net::EditRequest& e, f32 ma
         return false;
     }
     editedChunks.insert(world::chunkOf(out.voxel));
+    fluids.onBlockChanged(world, out.voxel, tick);
     return true;
+}
+
+void Sim::Impl::damagePlayer(PlayerInfo& p, u16 amount, DamageCause cause) {
+    // TODO(health): the creatures thread's health system replaces this with
+    // PlayerInfo health and a respawn there; until then enough damage respawns.
+    u16& taken = damage[p.id];
+    taken = static_cast<u16>(taken + amount);
+    if (taken < kDeathDamage)
+        return;
+    DC_LOG_INFO("sim: player {} died ({})", p.id, cause == DamageCause::Drown ? "drowned" : "burned in lava");
+    taken = 0;
+    p.move = {};
+    p.move.position = spawn;
+    p.breath = kMaxBreathTicks;
+}
+
+void Sim::Impl::tickBreath(PlayerInfo& p, net::Tick now) {
+    const world::Immersion imm = world::playerImmersion(p.move, [this](ivec3 v) { return fluid(v); });
+    if (imm.eyes && imm.fluid == world::Fluid::Water) {
+        if (p.breath > 0)
+            --p.breath;
+        else if (now % kDrownIntervalTicks == 0)
+            damagePlayer(p, kDrownDamage, DamageCause::Drown);
+    } else {
+        p.breath = static_cast<u16>(std::min<u32>(kMaxBreathTicks, u32{p.breath} + kBreathRefillPerTick));
+    }
+    if (imm.feet && imm.fluid == world::Fluid::Lava && now % kLavaIntervalTicks == 0)
+        damagePlayer(p, kLavaDamage, DamageCause::Lava);
 }
 
 void Sim::Impl::streamChunks(i32 radius) {
@@ -143,6 +198,7 @@ void Sim::Impl::streamChunks(i32 radius) {
                 // Saved chunks (edited in an earlier session) win over generation.
                 std::optional<world::ChunkData> saved = store ? store->loadChunk(list[at]) : std::nullopt;
                 world.insertChunk(list[at], saved ? std::move(*saved) : generator.generate(list[at]));
+                fluidScan.push_back(list[at]);
                 --budget;
                 ++at;
                 progress = true;
@@ -167,6 +223,8 @@ void Sim::Impl::unloadFarChunks(i32 radius) {
     });
     for (const world::ChunkCoord& c : drop) {
         std::optional<world::ChunkData> data = world.removeChunk(c);
+        fluids.onChunkUnloaded(c);
+        std::erase(fluidScan, c);
         if (store && data && editedChunks.erase(c) > 0)
             store->saveChunk(c, *data);
     }
@@ -202,7 +260,10 @@ net::PlayerId Sim::addPlayer(std::string_view name) {
     p.id = m_impl->nextPlayer++;
     p.entity = m_impl->nextEntity++;
     p.name = std::string(name);
-    p.move.position = vec3(0.5f, static_cast<f32>(m_impl->generator.surfaceHeight(0, 0) + 1), 0.5f);
+    // Over the ocean the player starts at the water surface and floats.
+    const i32 ground = std::max(m_impl->generator.surfaceHeight(0, 0), m_impl->generator.params().seaLevel);
+    p.move.position = vec3(0.5f, static_cast<f32>(ground + 1), 0.5f);
+    m_impl->spawn = p.move.position;
     m_impl->players.push_back(std::move(p));
     return m_impl->players.back().id;
 }
@@ -212,6 +273,7 @@ void Sim::removePlayer(net::PlayerId id) {
         m_impl->pendingDespawn.push_back(p->entity);
     std::erase_if(m_impl->players, [&](const PlayerInfo& p) { return p.id == id; });
     m_impl->yaw.erase(id);
+    m_impl->damage.erase(id);
     m_impl->near.erase(id);
 }
 
@@ -229,6 +291,7 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
     TickResult r;
     const f32 dt = tickSeconds();
     const auto solid = [&s](ivec3 v) { return s.solid(v); };
+    const auto fluid = [&s](ivec3 v) { return s.fluid(v); };
 
     // Commands in (player, sequence) order so a batch replays exactly as the client predicted it.
     s.sorted.assign(commands.begin(), commands.end());
@@ -246,7 +309,7 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
         if (c.sequence <= p->lastSequence)
             continue;
         p->lastSequence = c.sequence;
-        p->move = world::stepMovement(p->move, c.move, solid, dt);
+        p->move = world::stepMovement(p->move, c.move, solid, fluid, dt);
         p->pitch = glm::clamp(c.pitch, -1.5707964f, 1.5707964f);
         s.yaw[p->id] = c.move.yaw;
         net::BlockEdit edit;
@@ -255,7 +318,20 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
     }
 
     r.tick = ++s.tick;
+    for (PlayerInfo& p : s.players)
+        s.tickBreath(p, s.tick);
     s.streamChunks(m_config.viewRadiusChunks);
+
+    // Fluids: newly loaded chunks first (a few per tick), then due flow steps.
+    const usize scans = std::min<usize>(s.fluidScan.size(), kFluidScansPerTick);
+    for (usize i = 0; i < scans; ++i)
+        s.fluids.onChunkLoaded(s.world, s.fluidScan[i], s.tick);
+    s.fluidScan.erase(s.fluidScan.begin(), s.fluidScan.begin() + static_cast<std::ptrdiff_t>(scans));
+    const usize firstFluidEdit = r.edits.size();
+    r.fluidUpdates = s.fluids.step(s.world, s.tick, m_config.fluidUpdatesPerTick, r.edits);
+    r.fluidPending = static_cast<u32>(s.fluids.pending());
+    for (usize i = firstFluidEdit; i < r.edits.size(); ++i)
+        s.editedChunks.insert(world::chunkOf(r.edits[i].voxel));
     if (s.tick % kUnloadIntervalTicks == 0)
         s.unloadFarChunks(m_config.viewRadiusChunks);
     s.world.drainDirty(s.dirty); // nothing consumes the server's dirty queue until saving lands

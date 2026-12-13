@@ -10,6 +10,7 @@
 #include "dc/core/profile.hpp"
 #include "dc/platform/window.hpp"
 
+#include "chunk_fluid_frag.spv.h"
 #include "chunk_frag.spv.h"
 #include "chunk_vert.spv.h"
 #include "cull_comp.spv.h"
@@ -133,6 +134,7 @@ struct GraphicsDesc {
     VkCullModeFlags cull;
     bool depthWrite;
     bool vertexInput; // LineVertex
+    bool blend = false; // premultiplied-free alpha blending (fluids)
 };
 
 VkPipeline makeGraphics(VkDevice dev, const GraphicsDesc& d) {
@@ -175,6 +177,15 @@ VkPipeline makeGraphics(VkDevice dev, const GraphicsDesc& d) {
     ds.depthWriteEnable = d.depthWrite ? VK_TRUE : VK_FALSE;
     ds.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
     VkPipelineColorBlendAttachmentState att{};
+    if (d.blend) {
+        att.blendEnable = VK_TRUE;
+        att.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+        att.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        att.colorBlendOp = VK_BLEND_OP_ADD;
+        att.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        att.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        att.alphaBlendOp = VK_BLEND_OP_ADD;
+    }
     att.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT |
                          VK_COLOR_COMPONENT_A_BIT;
     VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
@@ -374,6 +385,9 @@ bool VulkanRenderer::init(platform::Window* window, uvec2 offscreenSize) {
     m_pendingCopyOfSlot.assign(maxChunks, kNoSlot);
     m_slotDirty.assign(maxChunks, 0);
     m_slotFaces.assign(maxChunks, {});
+    m_slotFluidQuads.assign(maxChunks, 0);
+    m_fluidSlots.reserve(1024);
+    m_fluidDraws.reserve(1024);
     m_dirtySlots.reserve(maxChunks);
     m_lines.reserve(4096);
     m_lineScratch.reserve(kMaxLineVertices);
@@ -416,7 +430,7 @@ VulkanRenderer::~VulkanRenderer() {
         m_device->destroy(f.lines);
         m_device->destroy(f.counters);
     }
-    for (VkPipeline p : {m_chunkPipe, m_cullPipe, m_hizPipe, m_linePipe})
+    for (VkPipeline p : {m_chunkPipe, m_fluidPipe, m_cullPipe, m_hizPipe, m_linePipe})
         vkDestroyPipeline(dev, p, nullptr);
     for (VkPipelineLayout l : {m_chunkPipeLayout, m_cullPipeLayout, m_hizPipeLayout, m_linePipeLayout})
         vkDestroyPipelineLayout(dev, l, nullptr);
@@ -560,6 +574,7 @@ bool VulkanRenderer::createPipelines() {
 
     VkShaderModule chunkVert = makeShader(dev, k_chunk_vert);
     VkShaderModule chunkFrag = makeShader(dev, k_chunk_frag);
+    VkShaderModule fluidFrag = makeShader(dev, k_chunk_fluid_frag);
     VkShaderModule cull = makeShader(dev, k_cull_comp);
     VkShaderModule hiz = makeShader(dev, k_hiz_reduce_comp);
     VkShaderModule lineVert = makeShader(dev, k_lines_vert);
@@ -567,14 +582,16 @@ bool VulkanRenderer::createPipelines() {
 
     m_chunkPipe = makeGraphics(dev, {chunkVert, chunkFrag, m_chunkPipeLayout, m_colorFormat,
                                      VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, VK_CULL_MODE_BACK_BIT, true, false});
+    m_fluidPipe = makeGraphics(dev, {chunkVert, fluidFrag, m_chunkPipeLayout, m_colorFormat,
+                                     VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, VK_CULL_MODE_NONE, false, false, true});
     m_linePipe = makeGraphics(dev, {lineVert, lineFrag, m_linePipeLayout, m_colorFormat,
                                     VK_PRIMITIVE_TOPOLOGY_LINE_LIST, VK_CULL_MODE_NONE, false, true});
     m_cullPipe = makeCompute(dev, m_cullPipeLayout, cull);
     m_hizPipe = makeCompute(dev, m_hizPipeLayout, hiz);
 
-    for (VkShaderModule m : {chunkVert, chunkFrag, cull, hiz, lineVert, lineFrag})
+    for (VkShaderModule m : {chunkVert, chunkFrag, fluidFrag, cull, hiz, lineVert, lineFrag})
         vkDestroyShaderModule(dev, m, nullptr);
-    if (!m_chunkPipe || !m_linePipe || !m_cullPipe || !m_hizPipe) {
+    if (!m_chunkPipe || !m_fluidPipe || !m_linePipe || !m_cullPipe || !m_hizPipe) {
         DC_LOG_ERROR("render: pipeline creation failed");
         return false;
     }
@@ -662,10 +679,14 @@ void VulkanRenderer::upload(world::ChunkCoord coord, const meshing::MeshData& me
         remove(coord);
         return;
     }
-    const u32 quads = mesh.quadCount();
-    if (quads == 0 || mesh.vertices.size() != static_cast<usize>(quads) * 4) {
-        DC_LOG_WARN("render: chunk ({},{},{}) mesh has {} vertices for {} quads; ignored", coord.v.x, coord.v.y,
-                    coord.v.z, mesh.vertices.size(), quads);
+    const u32 opaqueQuads = mesh.quadCount();
+    const u32 fluidQuads = mesh.translucentQuadCount();
+    const u32 quads = opaqueQuads + fluidQuads;
+    if (quads == 0 || mesh.vertices.size() != static_cast<usize>(opaqueQuads) * 4 ||
+        mesh.translucentVertices.size() != static_cast<usize>(fluidQuads) * 4) {
+        DC_LOG_WARN("render: chunk ({},{},{}) mesh has {}+{} vertices for {}+{} quads; ignored", coord.v.x,
+                    coord.v.y, coord.v.z, mesh.vertices.size(), mesh.translucentVertices.size(), opaqueQuads,
+                    fluidQuads);
         return;
     }
     waitForFrame(currentFrame());
@@ -682,10 +703,24 @@ void VulkanRenderer::upload(world::ChunkCoord coord, const meshing::MeshData& me
         return;
     }
     const VkDeviceSize bytes = static_cast<VkDeviceSize>(quads) * kQuadBytes;
-    const VkDeviceSize src = stage(mesh.vertices.data(), bytes);
+    // Opaque face groups first (the cull shader draws them), fluid quads after.
+    const meshing::PackedVertex* data = mesh.vertices.data();
+    if (fluidQuads > 0) {
+        m_uploadScratch.assign(mesh.vertices.begin(), mesh.vertices.end());
+        m_uploadScratch.insert(m_uploadScratch.end(), mesh.translucentVertices.begin(), mesh.translucentVertices.end());
+        data = m_uploadScratch.data();
+    }
+    const VkDeviceSize src = stage(data, bytes);
     m_pendingCopyOfSlot[p.slot] = static_cast<u32>(m_vertexCopies.size());
     m_vertexCopies.push_back({{src, static_cast<VkDeviceSize>(p.firstQuad) * kQuadBytes, bytes}, p.slot});
     m_slotFaces[p.slot] = mesh.faceQuadCounts;
+    if ((m_slotFluidQuads[p.slot] == 0) != (fluidQuads == 0)) {
+        if (fluidQuads > 0)
+            m_fluidSlots.push_back(p.slot);
+        else
+            std::erase(m_fluidSlots, p.slot);
+    }
+    m_slotFluidQuads[p.slot] = fluidQuads;
     markDirty(p.slot);
 }
 
@@ -693,6 +728,10 @@ void VulkanRenderer::remove(world::ChunkCoord coord) {
     const u32 slot = m_table.remove(coord);
     if (slot == kNoSlot)
         return;
+    if (m_slotFluidQuads[slot] > 0) {
+        std::erase(m_fluidSlots, slot);
+        m_slotFluidQuads[slot] = 0;
+    }
     cancelPendingCopy(slot);
     markDirty(slot);
 }
@@ -730,7 +769,7 @@ void VulkanRenderer::recordUploads(VkCommandBuffer cmd) {
             g.origin = ivec4(cs.coord.origin(), 1);
             const auto& fq = m_slotFaces[s];
             g.a = uvec4(cs.range.offset, fq[0], fq[1], fq[2]);
-            g.b = uvec4(fq[3], fq[4], fq[5], cs.quadCount);
+            g.b = uvec4(fq[3], fq[4], fq[5], cs.quadCount - m_slotFluidQuads[s]); // opaque total
         }
         entries[i] = g;
         m_copyScratch.push_back({kStagingBytes + i * sizeof(GpuChunk), s * sizeof(GpuChunk), sizeof(GpuChunk)});
@@ -963,6 +1002,81 @@ void VulkanRenderer::recordChunkDraw(VkCommandBuffer cmd, Frame& f, u32 view, co
     vkCmdEndRendering(cmd);
 }
 
+void VulkanRenderer::recordFogClear(VkCommandBuffer cmd, const PixelRect& rect, const View& v) {
+    if (!(v.fogDistance > 0.0f))
+        return;
+    VkRenderingAttachmentInfo color{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    color.imageView = m_currentColorView;
+    color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    color.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+    color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
+    ri.renderArea = {{rect.x, rect.y}, {rect.width, rect.height}};
+    ri.layerCount = 1;
+    ri.colorAttachmentCount = 1;
+    ri.pColorAttachments = &color;
+    vkCmdBeginRendering(cmd, &ri);
+    VkClearAttachment clear{};
+    clear.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    clear.colorAttachment = 0;
+    clear.clearValue.color = {{v.fogColor.r, v.fogColor.g, v.fogColor.b, 1.0f}};
+    const VkClearRect cr{ri.renderArea, 0, 1};
+    vkCmdClearAttachments(cmd, 1, &clear, 1, &cr);
+    vkCmdEndRendering(cmd);
+}
+
+void VulkanRenderer::recordFluids(VkCommandBuffer cmd, Frame& f, u32 view, const View& v) {
+    if (m_fluidSlots.empty())
+        return;
+    // CPU culling: few chunks hold fluid, and they must be sorted for blending.
+    const GpuView g = makeGpuView(v, view, m_extent);
+    m_fluidDraws.clear();
+    const vec3 half(static_cast<f32>(world::kChunkSize) * 0.5f);
+    for (u32 s : m_fluidSlots) {
+        const ChunkSlot& cs = m_table.slot(s);
+        if (!cs.live || m_pendingCopyOfSlot[s] != kNoSlot || !chunkPassesFrustum(cs.coord, g))
+            continue;
+        const vec3 c = chunkRelativeMin(cs.coord, g) + half;
+        m_fluidDraws.emplace_back(glm::dot(c, c), s);
+    }
+    if (m_fluidDraws.empty())
+        return;
+    std::sort(m_fluidDraws.begin(), m_fluidDraws.end(),
+              [](const auto& a, const auto& b) { return a.first > b.first || (a.first == b.first && a.second < b.second); });
+
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_fluidPipe);
+    vkCmdSetDepthTestEnable(cmd, VK_TRUE);
+    vkCmdSetDepthCompareOp(cmd, isReverseZ(v.projMatrix) ? VK_COMPARE_OP_GREATER_OR_EQUAL : VK_COMPARE_OP_LESS_OR_EQUAL);
+    VkDescriptorBufferInfo viewsInfo = bufferInfo(f.views);
+    VkDescriptorBufferInfo chunks = bufferInfo(m_chunks);
+    VkDescriptorBufferInfo arena = bufferInfo(m_arena);
+    VkDescriptorImageInfo tex{m_textureSampler, m_textures.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    const VkWriteDescriptorSet writes[] = {
+        writeBuffer(0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, &viewsInfo),
+        writeBuffer(1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &chunks),
+        writeBuffer(2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &arena),
+        writeImage(3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &tex),
+    };
+    vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_chunkPipeLayout, 0,
+                              static_cast<u32>(std::size(writes)), writes);
+    const DrawPush push{view, m_textureLayers};
+    vkCmdPushConstants(cmd, m_chunkPipeLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+                       sizeof(push), &push);
+    vkCmdBindIndexBuffer(cmd, m_indices.buffer, 0, VK_INDEX_TYPE_UINT32);
+    for (const auto& [dist, s] : m_fluidDraws) {
+        const ChunkSlot& cs = m_table.slot(s);
+        u32 first = cs.range.offset + (cs.quadCount - m_slotFluidQuads[s]);
+        u32 left = m_slotFluidQuads[s];
+        while (left > 0) {
+            const u32 n = std::min(left, kMaxQuadsPerDraw);
+            vkCmdDrawIndexed(cmd, n * 6, 1, 0, static_cast<i32>(first * 4), s);
+            first += n;
+            left -= n;
+        }
+        m_stats.quadsDrawn += m_slotFluidQuads[s];
+    }
+}
+
 void VulkanRenderer::recordHiZ(VkCommandBuffer cmd, u32 view, const PixelRect& rect, bool reverseZ) {
     HiZ& h = m_hiz[view];
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_hizPipe);
@@ -1171,10 +1285,12 @@ void VulkanRenderer::recordFrame(VkCommandBuffer cmd, Frame& f, std::span<const 
         const PixelRect rect = viewportPixels(views[v].viewport, m_extent);
         const bool reverseZ = isReverseZ(views[v].projMatrix);
         if (!m_occlusion) {
+            recordFogClear(cmd, rect, views[v]);
             recordCull(cmd, f, v, 2);
             recordChunkDraw(cmd, f, v, rect, reverseZ);
             continue;
         }
+        recordFogClear(cmd, rect, views[v]);
         // Phase 0: what was visible last frame.
         recordCull(cmd, f, v, 0);
         recordChunkDraw(cmd, f, v, rect, reverseZ);
@@ -1226,6 +1342,7 @@ void VulkanRenderer::recordFrame(VkCommandBuffer cmd, Frame& f, std::span<const 
                             static_cast<f32>(rect.height), 0.0f, 1.0f};
         vkCmdSetViewport(cmd, 0, 1, &vp);
         vkCmdSetScissor(cmd, 0, 1, &ri.renderArea);
+        recordFluids(cmd, f, v, views[v]);
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_linePipe);
         VkDescriptorBufferInfo viewsInfo = bufferInfo(f.views);
         const VkWriteDescriptorSet w = writeBuffer(0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, &viewsInfo);

@@ -63,6 +63,7 @@ GpuView makeGpuView(const View& view, u32 index, uvec2 targetSize) {
     g.viewportPx = vec4(static_cast<f32>(r.x), static_cast<f32>(r.y), static_cast<f32>(r.width),
                         static_cast<f32>(r.height));
     g.hiz = vec4(0.0f, 0.0f, 0.0f, isReverseZ(view.projMatrix) ? 1.0f : 0.0f);
+    g.fog = view.fogDistance > 0.0f ? vec4(view.fogColor, view.fogDistance) : vec4(0.0f);
     return g;
 }
 
