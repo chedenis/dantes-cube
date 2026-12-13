@@ -13,6 +13,7 @@
 #include "dc/meshing/mesher.hpp"
 #include "dc/sim/sim.hpp"
 #include "dc/world/fluid.hpp"
+#include "dc/world/light.hpp"
 #include "dc/world/physics.hpp"
 #include "dc/world/world.hpp"
 #include "dc/worldgen/generator.hpp"
@@ -435,6 +436,47 @@ TEST(FluidMesh, SourceTopSitsAtSevenEighthsAndInnerFacesAreCulled) {
             EXPECT_EQ(m.translucentVertices[q + k].y8(), 2u * 8u - 1u); // y = 1 + 7/8
     }
     EXPECT_EQ(tops, 2u);
+}
+
+// Water in a cave or under a roof is as dark as its surroundings (it used to
+// draw at full sky light); without computed light it stays fully lit.
+TEST(FluidMesh, SurfacesCarryTheVoxelLight) {
+    Blocks b;
+    ChunkNeighborhood n;
+    n.coord = ChunkCoord(0, 0, 0);
+    for (i32 z = -1; z <= kChunkSize; ++z)
+        for (i32 x = -1; x <= kChunkSize; ++x)
+            n.set(x, 0, z, b.core.stone);
+    n.set(4, 1, 4, b.fluid.water.source);
+    n.set(9, 1, 9, b.fluid.lava.source);
+    {
+        const meshing::MeshData m = meshing::meshChunk(n, b.reg);
+        ASSERT_FALSE(m.translucentVertices.empty());
+        for (const meshing::PackedVertex& v : m.translucentVertices) {
+            EXPECT_EQ(v.skyLight(), 15u);
+            EXPECT_EQ(v.blockLight(), 0u);
+        }
+    }
+    n.light.assign(ChunkNeighborhood::kVolume, packLight(2, 0)); // a dim cave
+    n.light[ChunkNeighborhood::index(9, 1, 9)] = packLight(2, 15); // lava lights itself
+    n.light[ChunkNeighborhood::index(10, 1, 9)] = packLight(2, 14);
+    n.light[ChunkNeighborhood::index(4, 2, 4)] = packLight(5, 3); // a little more above the water
+    const meshing::MeshData m = meshing::meshChunk(n, b.reg);
+    ASSERT_FALSE(m.translucentVertices.empty());
+    for (usize q = 0; q < m.translucentVertices.size(); q += 4) {
+        const meshing::PackedVertex& v = m.translucentVertices[q];
+        const bool lava = v.x() >= 9;
+        if (lava) {
+            EXPECT_EQ(v.blockLight(), 15u);
+            EXPECT_EQ(v.skyLight(), 2u);
+        } else if (v.face() == Face::PosY) {
+            EXPECT_EQ(v.skyLight(), 5u) << "top takes the light above it";
+            EXPECT_EQ(v.blockLight(), 3u);
+        } else {
+            EXPECT_EQ(v.skyLight(), 2u);
+            EXPECT_EQ(v.blockLight(), 0u);
+        }
+    }
 }
 
 TEST(FluidMesh, ChunksWithoutFluidHaveNoTranslucentQuads) {
