@@ -385,6 +385,7 @@ std::shared_ptr<const Town> TownPass::Impl::plan(const TownPass& pass, const wor
                 hs.depth = hs.tavern ? 7 : rng.range(5, 7);
                 hs.floors = hs.tavern ? 2 : (rng.chance(style == TownStyle::Fortress ? 55 : 30) ? 2 : 1);
                 hs.chimney = rng.chance(50);
+                hs.altRoof = rng.chance(35); // shingles instead of thatch on about a third of timber houses (and the tavern sometimes)
                 hs.seed = rng.next();
                 const ivec2 door2 = D * (s + hs.width / 2) + Pp * (side * 2);
                 const ivec3 pos = C + ivec3(door2.x, 0, door2.y);
@@ -435,6 +436,7 @@ std::shared_ptr<const Town> TownPass::Impl::plan(const TownPass& pass, const wor
                     hs.depth = rng.range(5, 6);
                     hs.floors = rng.chance(style == TownStyle::Fortress ? 50 : 25) ? 2 : 1;
                     hs.chimney = rng.chance(50);
+                    hs.altRoof = rng.chance(35);
                     hs.seed = rng.next();
                     const usize ti = addTemplate(buildHouse(hs));
                     if (!tryPlace(ti, C + ivec3(lx, 0, lz), turnsToFace(face), houseR, false))
