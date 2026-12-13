@@ -136,7 +136,7 @@ void Server::Impl::handleHello(net::ConnectionId c, const net::ClientHello& hell
     net::ServerWelcome welcome;
     welcome.tick = sim.currentTick();
     welcome.tickRateHz = config.sim.tickRateHz;
-    welcome.worldSeed = config.sim.seed.value;
+    welcome.worldSeed = sim.config().seed.value; // a loaded world keeps its saved seed
     for (const std::string& name : hello.localPlayerNames) {
         const net::PlayerId p = sim.addPlayer(name);
         conn.players.push_back(p);

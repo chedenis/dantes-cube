@@ -3,6 +3,8 @@
 
 #include <gtest/gtest.h>
 
+#include <filesystem>
+
 using namespace dc;
 using namespace dc::sim;
 
@@ -152,4 +154,96 @@ TEST(Sim, UnloadsChunksNobodyIsNear) {
     for (int i = 0; i < 800; ++i) // ~150 m: beyond radius + unload margin from any spawn height
         f.send({}, fly);
     EXPECT_FALSE(f.sim.world().hasChunk(world::chunkOf({0, f.y, 0})));
+}
+
+// ---- Saving and loading ----------------------------------------------------
+
+namespace {
+// Flat, cave-free terrain with the top block at y = -1, so players spawn at y = 0.
+worldgen::GeneratorParams flatTerrain() {
+    worldgen::GeneratorParams g;
+    g.seaLevel = -1;
+    g.surfaceAmplitude = 0;
+    g.caveDensity = 0.0f;
+    g.oreDensity = 0.0f;
+    return g;
+}
+
+std::filesystem::path freshSaveDir(const char* name) {
+    const auto dir = std::filesystem::temp_directory_path() / "dc_sim_save_test" / name;
+    std::filesystem::remove_all(dir);
+    return dir;
+}
+
+SimConfig savingConfig(const std::filesystem::path& dir, u64 seed) {
+    SimConfig c;
+    c.viewRadiusChunks = 2;
+    c.generator = flatTerrain();
+    c.saveDir = dir;
+    c.seed.value = seed;
+    return c;
+}
+
+void settle(Sim& sim, net::PlayerId p, u32& seq, net::EditRequest edit = {}, world::MoveInput move = {}) {
+    net::PlayerCommand c;
+    c.player = p;
+    c.sequence = ++seq;
+    c.move = move;
+    c.edit = edit;
+    sim.tick(std::span(&c, 1));
+}
+} // namespace
+
+TEST(Sim, SavedEditsLoadBackInANewSession) {
+    const auto dir = freshSaveDir("reload");
+    world::BlockRegistry r;
+    const world::CoreBlocks b = world::registerCoreBlocks(r);
+    const ivec3 placed{3, 0, 0};
+    {
+        Sim sim(r, savingConfig(dir, 1234));
+        const net::PlayerId p = sim.addPlayer("Dante");
+        u32 seq = 0;
+        for (int i = 0; i < 20; ++i)
+            settle(sim, p, seq);
+        settle(sim, p, seq, {net::EditKind::Place, {3, -1, 0}, {0, 1, 0}, b.stone});
+        settle(sim, p, seq, {net::EditKind::Break, {2, -1, 0}, {}, {}});
+        ASSERT_EQ(sim.world().getBlock(placed), b.stone);
+        ASSERT_TRUE(sim.save());
+    }
+    // The second session asks for another seed: the saved world's seed wins.
+    Sim sim(r, savingConfig(dir, 999));
+    EXPECT_EQ(sim.config().seed.value, 1234u);
+    const net::PlayerId p = sim.addPlayer("Virgil");
+    u32 seq = 0;
+    for (int i = 0; i < 20; ++i)
+        settle(sim, p, seq);
+    EXPECT_EQ(sim.world().getBlock(placed), b.stone);
+    EXPECT_EQ(sim.world().getBlock({2, -1, 0}), world::kAir);
+    EXPECT_GT(sim.currentTick(), 20u); // the tick counter continues from the save
+}
+
+TEST(Sim, EditedChunksAreWrittenWhenUnloaded) {
+    const auto dir = freshSaveDir("unload");
+    world::BlockRegistry r;
+    const world::CoreBlocks b = world::registerCoreBlocks(r);
+    Sim sim(r, savingConfig(dir, 77));
+    const net::PlayerId p = sim.addPlayer("Dante");
+    u32 seq = 0;
+    for (int i = 0; i < 20; ++i)
+        settle(sim, p, seq);
+    settle(sim, p, seq, {net::EditKind::Place, {3, -1, 0}, {0, 1, 0}, b.stone});
+    // Fly away until the edited chunk unloads; it must be on disk without save().
+    world::MoveInput fly;
+    fly.fly = true;
+    fly.sprint = true;
+    fly.move = {0.0f, 1.0f};
+    for (int i = 0; i < 800; ++i) // ~150 m
+        settle(sim, p, seq, {}, fly);
+    ASSERT_FALSE(sim.world().hasChunk({0, 0, 0}));
+    // Walking back streams the chunk in from the save, edit included.
+    fly.move = {0.0f, -1.0f};
+    for (int i = 0; i < 800; ++i)
+        settle(sim, p, seq, {}, fly);
+    ASSERT_TRUE(sim.world().hasChunk({0, 0, 0}));
+    EXPECT_EQ(sim.world().getBlock({3, 0, 0}), b.stone);
 }

@@ -11,6 +11,7 @@
 #include "dc/core/log.hpp"
 #include "dc/core/profile.hpp"
 #include "dc/world/physics.hpp"
+#include "dc/world/region.hpp"
 
 #include <algorithm>
 #include <unordered_map>
@@ -47,8 +48,10 @@ struct Sim::Impl {
     std::unordered_map<net::PlayerId, f32> yaw;
     std::unordered_map<net::PlayerId, NearCache> near;
     std::vector<net::EntityId> pendingDespawn;
-    // Chunks changed by players. Kept loaded until saving exists (TODO(WS8): RegionStore).
+    // Chunks changed by players since they were last written. Without a save
+    // directory they stay loaded for the whole session so edits are never lost.
     std::unordered_set<world::ChunkCoord, world::ChunkCoordHash> editedChunks;
+    std::unique_ptr<world::RegionStore> store; // null when SimConfig::saveDir is empty
     std::vector<net::PlayerCommand> sorted; // scratch
     std::vector<world::ChunkCoord> dirty;   // scratch
     net::Tick tick = 0;
@@ -137,7 +140,9 @@ void Sim::Impl::streamChunks(i32 radius) {
             while (at < list.size() && world.hasChunk(list[at]))
                 ++at;
             if (at < list.size()) {
-                world.insertChunk(list[at], generator.generate(list[at]));
+                // Saved chunks (edited in an earlier session) win over generation.
+                std::optional<world::ChunkData> saved = store ? store->loadChunk(list[at]) : std::nullopt;
+                world.insertChunk(list[at], saved ? std::move(*saved) : generator.generate(list[at]));
                 --budget;
                 ++at;
                 progress = true;
@@ -151,8 +156,8 @@ void Sim::Impl::unloadFarChunks(i32 radius) {
     const i32 keep2 = keep * keep;
     std::vector<world::ChunkCoord> drop;
     world.forEachChunk([&](world::ChunkCoord c, const world::ChunkData&) {
-        if (editedChunks.contains(c))
-            return;
+        if (!store && editedChunks.contains(c))
+            return; // nowhere to write it: keep it
         for (const PlayerInfo& p : players) {
             const ivec3 d = c.v - world::chunkOf(world::voxelAt(p.move.position)).v;
             if (d.x * d.x + d.y * d.y + d.z * d.z <= keep2)
@@ -160,12 +165,36 @@ void Sim::Impl::unloadFarChunks(i32 radius) {
         }
         drop.push_back(c);
     });
-    for (const world::ChunkCoord& c : drop)
-        world.removeChunk(c);
+    for (const world::ChunkCoord& c : drop) {
+        std::optional<world::ChunkData> data = world.removeChunk(c);
+        if (store && data && editedChunks.erase(c) > 0)
+            store->saveChunk(c, *data);
+    }
 }
 
-Sim::Sim(const world::BlockRegistry& registry, const SimConfig& config)
-    : m_config(config), m_impl(std::make_unique<Impl>(registry, config)) {}
+Sim::Sim(const world::BlockRegistry& registry, const SimConfig& config) : m_config(config) {
+    std::unique_ptr<world::RegionStore> store;
+    net::Tick tick = 0;
+    if (!m_config.saveDir.empty()) {
+        store = world::RegionStore::open(m_config.saveDir);
+        if (!store) {
+            DC_LOG_ERROR("sim: cannot open save directory {}; this session will not be saved",
+                         m_config.saveDir.string());
+        } else if (std::optional<world::WorldMeta> meta = store->loadMeta()) {
+            // An existing world keeps its own seed, whatever the config asked for.
+            m_config.seed.value = meta->seed;
+            tick = static_cast<net::Tick>(meta->gameTick);
+            DC_LOG_INFO("sim: loaded world {} (seed {:#x}, tick {})", m_config.saveDir.string(), meta->seed, tick);
+        } else {
+            DC_LOG_INFO("sim: new world {} (seed {:#x})", m_config.saveDir.string(), m_config.seed.value);
+        }
+    }
+    m_impl = std::make_unique<Impl>(registry, m_config);
+    m_impl->store = std::move(store);
+    m_impl->tick = tick;
+    if (m_impl->store)
+        save(); // write the metadata now so the folder is a valid world from the start
+}
 Sim::~Sim() = default;
 
 net::PlayerId Sim::addPlayer(std::string_view name) {
@@ -271,11 +300,28 @@ net::Tick Sim::currentTick() const {
 }
 
 bool Sim::save() {
-    if (m_config.saveDir.empty())
-        return true;
-    DC_LOG_WARN("sim: saving is not implemented yet; {} edited chunks not written",
-                m_impl->editedChunks.size());
-    return false; // TODO(WS8): write editedChunks through world::RegionStore once WS2 lands it
+    Impl& s = *m_impl;
+    if (!s.store)
+        return m_config.saveDir.empty(); // nothing to save to is only an error if saving was asked for
+    DC_PROFILE_ZONE();
+    bool ok = true;
+    usize written = 0;
+    for (const world::ChunkCoord& c : s.editedChunks)
+        if (const world::ChunkData* data = s.world.findChunk(c)) {
+            ok &= s.store->saveChunk(c, *data);
+            ++written;
+        }
+    world::WorldMeta meta;
+    meta.seed = m_config.seed.value;
+    meta.gameTick = s.tick;
+    ok &= s.store->saveMeta(meta);
+    ok &= s.store->flush();
+    if (ok)
+        s.editedChunks.clear();
+    else
+        DC_LOG_ERROR("sim: saving {} failed", m_config.saveDir.string());
+    DC_LOG_INFO("sim: saved {} chunk(s) to {}", written, m_config.saveDir.string());
+    return ok;
 }
 
 std::vector<world::ChunkCoord> chunksInRadius(world::ChunkCoord centre, i32 radius) {

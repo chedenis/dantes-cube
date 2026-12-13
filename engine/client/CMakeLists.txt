@@ -4,6 +4,7 @@ dc_add_module(client
     SOURCES
         src/camera.cpp
         src/client.cpp
+        src/mesh_scheduler.cpp
     DEPS
         core
         platform

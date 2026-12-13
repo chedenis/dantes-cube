@@ -8,8 +8,8 @@ namespace dc::game {
 
 struct GameBlocks {
     world::CoreBlocks core;
+    SurfaceBlocks surface;             // trees, wood, gravel, clay, cobblestone
     worldgen::WorldgenBlocks worldgen; // ores, deep rock, hell materials, lava
-    SurfaceBlocks surface; // trees, wood, gravel, clay, cobblestone
 };
 
 GameBlocks registerGameBlocks(world::BlockRegistry& registry);

@@ -1,5 +1,6 @@
 # Standalone developer tools (executables). The engine-side debug UI lives in engine/tools.
 # WS5 adds the world-gen cross-section viewer here (e.g. tools/worldgen_slice/).
+add_subdirectory(camera_sandbox)
 
 # World-gen cross-section viewer (headless, writes a PNG).
 dc_add_executable(worldgen_slice
@@ -11,11 +12,19 @@ if(DC_BUILD_TESTS)
         COMMAND worldgen_slice --width 64 --depth 200 --out ${CMAKE_CURRENT_BINARY_DIR}/smoke_slice.png)
 endif()
 
-add_subdirectory(camera_sandbox)
-
 # Renderer demo: draws the 10,000-chunk test world offscreen and writes a PNG.
 # It uses renderer internals (offscreen target, test scene), so it sees render/src.
 dc_add_executable(dc_render_demo
     SOURCES render_demo/main.cpp
     DEPS core world meshing render)
 target_include_directories(dc_render_demo PRIVATE ${PROJECT_SOURCE_DIR}/engine/render/src)
+
+# Milestone 1 demo recorder: the whole game (server, client, autopilot) with the
+# renderer drawing offscreen, writing PNG frames. Uses renderer internals.
+dc_add_executable(dc_demo_capture
+    SOURCES demo_capture/main.cpp ${PROJECT_SOURCE_DIR}/game/client/autopilot.cpp ${PROJECT_SOURCE_DIR}/game/content/blocks.cpp
+            ${PROJECT_SOURCE_DIR}/game/content/surface_blocks.cpp
+    DEPS core platform world meshing worldgen net sim render client)
+target_include_directories(dc_demo_capture PRIVATE
+    ${PROJECT_SOURCE_DIR}/engine/render/src ${PROJECT_SOURCE_DIR}/game/client ${PROJECT_SOURCE_DIR}/game/content)
+add_dependencies(dc_demo_capture block_textures)

@@ -1,0 +1,217 @@
+// End-to-end client tests (WS7): an in-process authoritative server over
+// loopback, the real Client, and a renderer that records what it is given.
+// Covers chunk streaming into meshes, predicted movement that agrees with the
+// server, click to break and place (visible the same frame), split screen and
+// rollback of an edit the server rejects.
+
+#include <gtest/gtest.h>
+
+#include <unordered_map>
+
+#include "dc/client/client.hpp"
+#include "dc/core/jobs.hpp"
+#include "dc/net/transport.hpp"
+#include "dc/render/renderer.hpp"
+#include "dc/sim/server.hpp"
+#include "net_test_client.hpp"
+
+using namespace dc;
+
+namespace {
+
+class RecordingRenderer final : public render::Renderer {
+public:
+    bool loadBlockTextures(std::span<const std::string>, const std::filesystem::path&) override { return true; }
+    void upload(world::ChunkCoord c, const meshing::MeshData& mesh) override {
+        ++uploads;
+        if (mesh.empty())
+            meshes.erase(c);
+        else
+            meshes[c] = mesh.quadCount();
+    }
+    void remove(world::ChunkCoord c) override { meshes.erase(c); }
+    void render(std::span<const render::View>) override {}
+    void resize(u32, u32) override {}
+    render::RenderStats stats() const override { return {}; }
+    bool isNull() const override { return false; }
+
+    u64 uploads = 0;
+    std::unordered_map<world::ChunkCoord, u32, world::ChunkCoordHash> meshes; // coord -> quads
+};
+
+constexpr f32 kDt = 1.0f / 60.0f;
+
+struct Game {
+    world::BlockRegistry registry;
+    world::CoreBlocks blocks = world::registerCoreBlocks(registry);
+    net::LoopbackNetwork network;
+    std::unique_ptr<sim::Server> server;
+    RecordingRenderer renderer;
+    JobSystem jobs;
+    std::unique_ptr<client::Client> client;
+    std::vector<platform::InputSnapshot> inputs;
+
+    explicit Game(u32 players) {
+        sim::ServerConfig sc;
+        sc.sim.viewRadiusChunks = 2;
+        sc.sim.generator.seaLevel = -1; // flat, cave-free: top block at y = -1, spawn at y = 0
+        sc.sim.generator.surfaceAmplitude = 0;
+        sc.sim.generator.caveDensity = 0.0f;
+        server = std::make_unique<sim::Server>(registry, sc, network.createServer());
+        client::ClientConfig cc;
+        cc.localPlayerNames.clear();
+        for (u32 i = 0; i < players; ++i)
+            cc.localPlayerNames.push_back("P" + std::to_string(i + 1));
+        client = std::make_unique<client::Client>(
+            client::ClientDeps{&registry, &renderer, &jobs, network.connectClient()}, cc);
+        inputs.resize(players);
+        for (auto& in : inputs) {
+            in.connected = true;
+            in.device = platform::DeviceKind::KeyboardMouse;
+        }
+    }
+
+    std::vector<render::View> frame() {
+        server->update(kDt);
+        network.advanceTime(kDt);
+        auto v = client->frame(kDt, inputs, 16.0f / 9.0f);
+        for (auto& in : inputs) { // one-frame inputs
+            in.look = vec2(0.0f);
+            in.pressed.reset();
+        }
+        return {v.begin(), v.end()};
+    }
+    std::vector<render::View> run(int frames) {
+        std::vector<render::View> v;
+        for (int i = 0; i < frames; ++i)
+            v = frame();
+        return v;
+    }
+    const sim::PlayerInfo& serverPlayer(usize i) const { return server->sim().players()[i]; }
+    void press(u32 player, platform::Action a) {
+        inputs[player].pressed.set(static_cast<usize>(a));
+        inputs[player].down.set(static_cast<usize>(a));
+    }
+};
+
+} // namespace
+
+TEST(ClientGame, StreamsChunksIntoMeshesAndStandsOnGround) {
+    Game g(1);
+    const auto views = g.run(120); // 2 s
+    EXPECT_EQ(g.client->state(), client::ClientState::Connected);
+    EXPECT_GT(g.renderer.meshes.size(), 5u);
+    EXPECT_TRUE(g.renderer.meshes.contains(world::ChunkCoord(0, -1, 0))); // the ground under spawn
+    ASSERT_EQ(views.size(), 1u);
+    EXPECT_NEAR(views[0].position.y, 1.62f, 0.02f); // eyes above feet at y = 0
+    EXPECT_FLOAT_EQ(views[0].viewDistance, client::ClientConfig{}.viewDistanceSingle);
+}
+
+TEST(ClientGame, PredictedWalkingAgreesWithServer) {
+    Game g(1);
+    g.run(60);
+    g.inputs[0].move = {0.0f, 1.0f};
+    g.run(60); // walk forward (-Z) for 1 s
+    g.inputs[0].move = {0.0f, 0.0f};
+    const auto views = g.run(30); // stop and let the server catch up
+    const vec3 server = g.serverPlayer(0).move.position;
+    EXPECT_LT(server.z, -2.0f);
+    EXPECT_NEAR(views[0].position.x, server.x, 0.05f);
+    EXPECT_NEAR(views[0].position.z, server.z, 0.05f);
+}
+
+TEST(ClientGame, BreakAndPlaceShowTheSameFrameAndReachTheServer) {
+    Game g(1);
+    g.run(60);
+    g.inputs[0].look = {0.0f, -1.2f}; // look down at the ground in front
+    g.run(1);
+    auto views = g.frame();
+    ASSERT_TRUE(views[0].hasHighlight);
+    const ivec3 target = views[0].highlightVoxel;
+    EXPECT_EQ(target.y, -1);
+    const world::ChunkCoord chunk = world::chunkOf(target);
+    const u32 quadsBefore = g.renderer.meshes.at(chunk);
+
+    // Break: the chunk is re-meshed in the frame of the click.
+    g.press(0, platform::Action::Break);
+    const u64 uploadsBefore = g.renderer.uploads;
+    g.frame();
+    EXPECT_GT(g.renderer.uploads, uploadsBefore);
+    EXPECT_NE(g.renderer.meshes.at(chunk), quadsBefore); // the hole has walls
+    g.run(10);
+    EXPECT_EQ(g.server->sim().world().getBlock(target), world::kAir);
+
+    // Place into the hole again: aim at the block below it, top face.
+    views = g.frame();
+    ASSERT_TRUE(views[0].hasHighlight);
+    const ivec3 below = views[0].highlightVoxel;
+    EXPECT_EQ(below, target - ivec3(0, 1, 0));
+    g.press(0, platform::Action::Place);
+    g.frame();
+    g.run(10);
+    EXPECT_NE(g.server->sim().world().getBlock(target), world::kAir);
+    // The client's copy matches the server after confirmation (no rollback).
+    g.run(60);
+    EXPECT_NE(g.server->sim().world().getBlock(target), world::kAir);
+    views = g.frame();
+    EXPECT_EQ(views[0].highlightVoxel, target);
+}
+
+TEST(ClientGame, SplitScreenGivesEachPlayerAViewAndAServerPlayer) {
+    Game g(4);
+    const auto views = g.run(90);
+    ASSERT_EQ(views.size(), 4u);
+    EXPECT_EQ(g.server->sim().players().size(), 4u);
+    for (const render::View& v : views) {
+        EXPECT_FLOAT_EQ(v.viewport.width, 0.5f);
+        EXPECT_FLOAT_EQ(v.viewport.height, 0.5f);
+        EXPECT_NEAR(v.position.y, 1.62f, 0.02f);
+        EXPECT_FLOAT_EQ(v.viewDistance, client::ClientConfig{}.viewDistanceSplitScreen);
+    }
+    // Player 2 walks; player 1 stays put.
+    g.inputs[1].move = {0.0f, 1.0f};
+    const auto after = g.run(60);
+    EXPECT_NEAR(after[0].position.z, views[0].position.z, 0.01f);
+    EXPECT_LT(after[1].position.z, views[1].position.z - 2.0f);
+}
+
+// The server rejects a predicted edit: another client digs out the block we
+// place onto before our command arrives (100 ms latency each way). The client
+// shows the block at once, then rolls it back when the server never confirms it.
+TEST(ClientGame, RejectedEditRollsBack) {
+    Game g(1);
+    g.network.setConditions({.latencyMs = 100.0f});
+    test::NetTestClient bot(g.registry, g.network.connectClient(), {"Bot"});
+    auto both = [&](int frames) {
+        std::vector<render::View> v;
+        for (int i = 0; i < frames; ++i) {
+            bot.pump();
+            bot.tick();
+            v = g.frame();
+            bot.pump();
+        }
+        return v;
+    };
+    both(120);
+    ASSERT_TRUE(bot.welcomed());
+    g.inputs[0].look = {0.0f, -1.2f};
+    auto views = both(2);
+    ASSERT_TRUE(views[0].hasHighlight);
+    const ivec3 ground = views[0].highlightVoxel;
+    const ivec3 above = ground + ivec3(0, 1, 0);
+
+    bot.pump();
+    bot.tick({net::EditKind::Break, ground, {0, 1, 0}, world::kAir}); // reaches the server first
+    both(2);
+    g.press(0, platform::Action::Place);
+    both(1);
+    views = both(1);
+    EXPECT_EQ(views[0].highlightVoxel, above); // predicted: we now look at the new block
+
+    both(150); // ack + rollback timeout
+    EXPECT_EQ(g.server->sim().world().getBlock(above), world::kAir);
+    EXPECT_EQ(g.server->sim().world().getBlock(ground), world::kAir);
+    views = both(1);
+    EXPECT_NE(views[0].highlightVoxel, above); // rolled back
+    EXPECT_NE(views[0].highlightVoxel, ground); // and the bot's dig arrived
+}
