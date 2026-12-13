@@ -52,6 +52,8 @@ enum class Role : u8 {
     Window,
     Roof,
     RoofStair, // oriented: ascends toward its facing
+    RoofAlt,   // second roof material (shingles on some timber houses)
+    RoofAltStair,
     Gable,     // wall between the roof slopes
     Stair,     // oriented stone steps (cellar, church)
     Ladder,    // oriented: faces away from its wall
@@ -83,7 +85,7 @@ enum class Role : u8 {
 inline constexpr usize kRoleCount = static_cast<usize>(Role::Count);
 
 constexpr bool isOriented(Role r) {
-    return r == Role::RoofStair || r == Role::Stair || r == Role::Ladder || r == Role::Bench;
+    return r == Role::RoofStair || r == Role::RoofAltStair || r == Role::Stair || r == Role::Ladder || r == Role::Bench;
 }
 
 struct Cell {

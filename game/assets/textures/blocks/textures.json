@@ -83,6 +83,7 @@
     "door_top",
     "trapdoor",
     "vines",
+    "water_lagoon",
     "stone_v1",
     "stone_v2",
     "dirt_v1",
@@ -99,8 +100,7 @@
     "oak_leaves": "foliage",
     "pine_needles": "pine",
     "tall_grass": "grass",
-    "vines": "foliage",
-    "water": "water"
+    "vines": "foliage"
   },
   "tintMask": [
     "grass_side"
@@ -128,7 +128,8 @@
     "vines"
   ],
   "translucent": [
-    "water"
+    "water",
+    "water_lagoon"
   ],
   "rotate": [
     "lava"

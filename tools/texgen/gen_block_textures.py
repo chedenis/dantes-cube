@@ -1313,7 +1313,8 @@ def gen_trapdoor(rng):
 # ------------------------------------------------------------ the sea ---
 # Drawn for the fluids work (water, reefs): same style as the rest of the set.
 
-WATER = hexpal("0d2a4a", "123a63", "184b7a", "21608f", "2f77a6", "4c93bf", "7db4d6", shift=False)
+WATER = hexpal("1d4c9c", "2358ad", "4f86d4", "8cb6ea", shift=False)  # "Storybook" (Ches's pick)
+LAGOON = hexpal("1f7f95", "2690a5", "2fa0b4", "5cc4cf", "a6e6e4", "e4f7f2", shift=False)  # tropical "Lagoon"
 SEAWEED = hexpal("0d2410", "163a19", "1f5222", "2c6b2a", "3f8636", "5ca146")
 CORAL = {
     "red": hexpal("4a0b12", "7c1420", "b02332", "d8434b", "f27a74", "ffb3a8"),
@@ -1321,25 +1322,48 @@ CORAL = {
     "blue": hexpal("08214d", "0f3a7a", "1958ad", "2b7bd6", "5aa2ec", "a3cff8"),
     "pink": hexpal("4d0d33", "7d1755", "ad2a7b", "d4509e", "ee86c0", "ffbfe0"),
 }
-WATER_ALPHA = 200  # mostly opaque: the floor shows through in shallows
+WATER_ALPHA = 226  # near-opaque: the floor shows through only faintly in shallows
+LAGOON_ALPHA = 212  # clearer tropical water
+
+
+def _wave_crest(img, cx, cy, length, crest, lit):
+    """A wave crest: flat top, dropped ends, lit middle; wraps around the tile."""
+    for i in range(length):
+        x = (cx + i) % N
+        d = abs(i / (length - 1) - 0.45)
+        dy = 0 if d < 0.2 else (1 if d < 0.4 else 2)
+        img[(cy + dy) % N][x] = crest
+        if d < 0.12:
+            img[cy % N][x] = lit
+
+
+def _water(stem, bands, slope, crests, crest, lit, alpha, foam=()):
+    img = grid()
+    for y in range(N):
+        for x in range(N):
+            v = (math.sin(2 * math.pi * (y / N + x / N * slope)) * 0.5
+                 + math.sin(2 * math.pi * (x / N * 2 - y / N)) * 0.25)
+            img[y][x] = bands[0] if v < -0.35 else (bands[1] if v < 0.3 else bands[2])
+    for cx, cy, length in crests:
+        _wave_crest(img, cx, cy, length, crest, lit)
+    for fx, fy in foam:
+        img[fy % N][fx % N] = LAGOON[5]
+    ALPHA[stem] = {(x, y): alpha for y in range(N) for x in range(N)}
+    return img
 
 
 def gen_water(rng):
-    """Calm ripples with a few soft caustic lines; translucent."""
-    a = value_noise(rng, 4)
-    b = value_noise(rng, 8)
-    f1, f2, _, _ = voronoi(rng, 10)
-    g = grid()
-    for y in range(N):
-        for x in range(N):
-            ripple = 0.55 * a[y][x] + 0.45 * b[(y + 3) % N][x]
-            g[y][x] = 0.25 + 0.5 * ripple + (0.25 if f2[y][x] - f1[y][x] < 0.9 else 0.0)
-    g = normalize(g)
-    img = paint(WATER, g, dither=0.4)
-    for y in range(N):
-        for x in range(N):
-            ALPHA.setdefault("water", {})[(x, y)] = WATER_ALPHA + (20 if g[y][x] > 0.8 else 0)
-    return img
+    """Storybook (Ches's pick): saturated cobalt in calm bands with chunky,
+    staggered crest strokes. Tiles."""
+    return _water("water", (WATER[0], WATER[1], WATER[1]), 0, ((2, 4, 13), (18, 12, 13), (2, 20, 13), (18, 28, 13)),
+                  WATER[2], WATER[3], WATER_ALPHA)
+
+
+def gen_water_lagoon(rng):
+    """Lagoon, for tropical biomes: turquoise diagonal bands, pale crests and
+    a few foam flecks; clearer than open water."""
+    return _water("water_lagoon", LAGOON[0:3], 1, ((2, 5, 11), (18, 10, 9), (8, 19, 10), (23, 24, 9)),
+                  LAGOON[3], LAGOON[4], LAGOON_ALPHA, foam=((5, 4), (21, 8), (12, 17), (28, 21), (17, 27)))
 
 
 def gen_seaweed(rng):
@@ -1548,6 +1572,7 @@ GENERATORS = {
     "door_top": lambda rng: gen_door(rng_for("door_bottom"), True),
     "trapdoor": gen_trapdoor,
     "vines": gen_vines,
+    "water_lagoon": gen_water_lagoon,
 }
 
 
@@ -1567,10 +1592,13 @@ for _stem, (_base, _detail, _w) in VARIANTS.items():
 # Ores, flowers and functional blocks keep their deliberate sparkle.
 SPECIAL = {"coal_ore", "iron_ore", "gold_ore", "garnet_ore", "hellfire_ore", "flower_red", "flower_gold",
            "glass", "iron_bars", "lantern", "soul_lantern", "torch", "bell", "ladder", "door_bottom",
-           "door_top", "trapdoor", "bone", "lava", "crate", "barrel", "barrel_top"}
+           "door_top", "trapdoor", "bone", "lava", "crate", "barrel", "barrel_top", "water", "water_lagoon"}
 # Tinted layers -> tint name; the first stem named for a tint is its reference.
 TINTS = {"grass_top": "grass", "grass_side": "grass", "tall_grass": "grass", "grass_top_v1": "grass",
-         "oak_leaves": "foliage", "vines": "foliage", "pine_needles": "pine", "water": "water"}
+         "oak_leaves": "foliage", "vines": "foliage", "pine_needles": "pine"}
+# Water is painted in full colour (Ches picked exact looks: "Storybook" for open
+# water, "Lagoon" for tropical biomes). A multiply tint can't keep its pale
+# crests and foam, so biomes swap the layer instead of tinting it.
 TINT_MID = 153  # in game: out = texel * tint / TINT_MID
 SPECKLE = 0.11  # relative luminance gap that makes a lone pixel stand out
 

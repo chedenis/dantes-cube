@@ -247,3 +247,28 @@ TEST(Towns, ClearsWhatEarlierPassesStoodOnTheOldGround) {
     EXPECT_EQ(floating, 0u);
     EXPECT_GT(standing, 0u); // posts outside the town stand untouched
 }
+
+TEST(Towns, SomeTimberHousesGetShingleRoofs) {
+    Blocks b;
+    const world::BlockId thatch = b.registry.add(world::BlockDesc::uniform("thatch", "thatch"));
+    const world::BlockId shingles = b.registry.add(world::BlockDesc::uniform("wood_shingles", "wood_shingles"));
+    auto towns = std::make_shared<TownPass>(b.registry);
+    worldgen::Generator g(b.registry, worldgen::Seed{1});
+    g.addFeaturePass(towns);
+    const auto home = towns->townInCell(g, {0, 0});
+    ASSERT_TRUE(home.has_value());
+    usize nThatch = 0, nShingles = 0;
+    const world::ChunkCoord c = world::chunkOf(home->centre);
+    for (i32 cz = -1; cz <= 1; ++cz)
+        for (i32 cx = -1; cx <= 1; ++cx)
+            for (i32 cy = 0; cy <= 1; ++cy) {
+                const auto chunk = g.generate({c.v.x + cx, c.v.y + cy, c.v.z + cz});
+                for (u32 i = 0; i < world::kChunkVolume; ++i) {
+                    nThatch += chunk.get(i) == thatch;
+                    nShingles += chunk.get(i) == shingles;
+                }
+            }
+    EXPECT_GT(nThatch, 0u);
+    EXPECT_GT(nShingles, 0u);
+    EXPECT_GT(nThatch, nShingles); // thatch stays the main look
+}

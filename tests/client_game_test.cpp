@@ -4,6 +4,7 @@
 // server, click to break and place (visible the same frame), split screen and
 // rollback of an edit the server rejects.
 
+#include <set>
 #include <gtest/gtest.h>
 
 #include <unordered_map>
@@ -62,7 +63,8 @@ struct Game {
     std::unique_ptr<client::Client> client;
     std::vector<platform::InputSnapshot> inputs;
 
-    explicit Game(u32 players, std::filesystem::path avatar = {}, bool thirdPerson = false) {
+    explicit Game(u32 players, std::filesystem::path avatar = {}, bool thirdPerson = false,
+                  std::filesystem::path figures = {}) {
         sim::ServerConfig sc;
         sc.sim.viewRadiusChunks = 2;
         sc.sim.generator.seaLevel = -1; // flat, cave-free: top block at y = -1, spawn at y = 0
@@ -76,6 +78,7 @@ struct Game {
             cc.localPlayerNames.push_back("P" + std::to_string(i + 1));
         cc.avatarModel = avatar;
         cc.startInThirdPerson = thirdPerson;
+        cc.figureModels = figures;
         client = std::make_unique<client::Client>(
             client::ClientDeps{&registry, &renderer, &jobs, network.connectClient()}, cc);
         inputs.resize(players);
@@ -249,6 +252,51 @@ TEST(ClientGame, DrawsCreaturesButNotLocalPlayers) {
     cs.despawn(id);
     g.run(10);
     EXPECT_TRUE(g.renderer.entityBoxes.empty());
+}
+
+TEST(ClientGame, TownsfolkAndChickensAreDrawnAsModels) {
+    Game g(1, {}, false, DC_TOWNSFOLK_DIR);
+    g.run(30);
+    ASSERT_EQ(g.renderer.modelVertices.size(), 16u) << "fifteen townsfolk and the chicken are uploaded once";
+    creatures::CreatureSystem& cs = g.server->sim().creatureSystem();
+    cs.clear();
+    const creatures::Catalog& cat = cs.catalog();
+    const net::EntityId smith = cs.spawn(*cat.find("villager"), vec3(4.5f, 0.0f, 4.5f), 8);
+    const net::EntityId guard = cs.spawn(*cat.find("villager"), vec3(-4.5f, 0.0f, 4.5f), 3);
+    const net::EntityId hen = cs.spawn(*cat.find("chicken"), vec3(3.5f, 0.0f, -3.5f), 2);
+    const net::EntityId fawn = cs.spawn(*cat.find("fawn"), vec3(-3.5f, 0.0f, -3.5f));
+    ASSERT_NE(fawn, net::kInvalidEntity);
+    g.run(10);
+    ASSERT_EQ(g.renderer.modelInstances.size(), 3u);
+    std::set<render::ModelId> models;
+    for (const net::EntityId id : {smith, guard, hen}) {
+        const vec3 pos = cs.info(id)->state.position;
+        bool found = false;
+        for (const render::ModelInstance& m : g.renderer.modelInstances) {
+            if (glm::distance(m.position, pos) < 0.5f) {
+                found = true;
+                models.insert(m.model);
+                EXPECT_EQ(m.hiddenInViews, 0u);
+            }
+        }
+        EXPECT_TRUE(found) << "entity " << id;
+    }
+    EXPECT_EQ(models.size(), 3u) << "smith, guard and chicken are different models";
+    // The fawn has no model: it stays boxes, and only it.
+    const usize parts = cat.get(*cat.find("fawn")).model.parts.size();
+    EXPECT_EQ(g.renderer.entityBoxes.size(), parts);
+}
+
+TEST(ClientGame, CreaturesStayBoxesWithoutFigureModels) {
+    Game g(1, {}, false, "no/such/folder");
+    g.run(10);
+    EXPECT_TRUE(g.renderer.modelVertices.empty());
+    creatures::CreatureSystem& cs = g.server->sim().creatureSystem();
+    cs.clear();
+    cs.spawn(*cs.catalog().find("villager"), vec3(4.5f, 0.0f, 4.5f), 1);
+    g.run(10);
+    EXPECT_TRUE(g.renderer.modelInstances.empty());
+    EXPECT_FALSE(g.renderer.entityBoxes.empty());
 }
 
 TEST(ClientGame, AvatarModelDrawsSplitScreenPlayersButHidesYourOwnBody) {

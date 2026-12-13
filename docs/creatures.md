@@ -9,7 +9,7 @@ only see `net::EntityState` rows and draw them.
    sim tick after chunk streaming, passing one `Observer` per player.
 2. `CreatureSystem::tick` (EnTT registry inside):
    freeze far creatures / despawn beyond `despawnRadius` -> natural spawning
-   (`spawnAttemptsPerTick`, per-category caps per player) and settlement villagers
+   (`spawnAttemptsPerTick`, per-category caps per player) and settlement villagers (plus plaza chickens; townsfolk models in [townsfolk.md](townsfolk.md))
    every 40 ticks -> neighbour grid -> staggered "think" (each archetype has
    `thinkHz`) -> path requests within `pathNodeBudgetPerTick` -> movement,
    hazards, attacks, animation state.

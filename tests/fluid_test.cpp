@@ -504,7 +504,7 @@ TEST(FluidWorld, FishSpawnInGeneratedOceans) {
 
 // Ches's playtest: holding jump against a block edge let the player hop up
 // walls. The climb-out boost only lifts onto a ledge at most one block above
-// the water; a taller wall, or wading in shallow water, gives no boost.
+// the waterline; a taller wall gives no boost, in deep or shallow water.
 TEST(Swimming, TallWallsAndShallowWaterGiveNoClimbBoost) {
     MoveInput in;
     in.move = {0.0f, 1.0f};
@@ -525,9 +525,10 @@ TEST(Swimming, TallWallsAndShallowWaterGiveNoClimbBoost) {
         EXPECT_LT(top, 0.0f) << "no hopping up the wall";
     }
     {
-        // Ankle-deep water on flat ground, walking into a 2-high wall with jump held:
-        // only ordinary jumps (apex about jumpVelocity^2 / 2g = 1.14 m).
-        auto sq = [](ivec3 v) { return v.y <= -1 || (v.x >= 0 && v.y <= 1); };
+        // A block of water on flat ground, walking into a 3-high wall (two
+        // above the waterline) with jump held: only ordinary jumps (apex about
+        // jumpVelocity^2 / 2g = 1.14 m).
+        auto sq = [](ivec3 v) { return v.y <= -1 || (v.x >= 0 && v.y <= 2); };
         auto fq = [](ivec3 v) { return v.x < 0 && v.y == 0 ? Fluid::Water : Fluid::None; };
         MoveState s;
         s.position = {-2.5f, 0.0f, 0.5f};
@@ -587,8 +588,13 @@ TEST(Swimming, HoldingJumpAgainstAWallNeverClimbsIt) {
     WallScene shallow;
     shallow.waterDepth = 1;
     EXPECT_LT(peakAgainstWall(shallow.sq(), shallow.fq(), {0.5f, 0.0f, 0.5f}), 1.2f);
-    // A two-block wall out of shallow water stays out of reach.
+    // A two-block wall out of shallow water is a bank one block above the
+    // waterline: it climbs out onto it (Ches: always get back onto land), and
+    // no higher than an ordinary jump from its top.
     shallow.wallHeight = 2;
+    EXPECT_LT(peakAgainstWall(shallow.sq(), shallow.fq(), {0.5f, 0.0f, 0.5f}), 3.2f);
+    // Three blocks (two above the waterline) stay out of reach.
+    shallow.wallHeight = 3;
     EXPECT_LT(peakAgainstWall(shallow.sq(), shallow.fq(), {0.5f, 0.0f, 0.5f}), 2.0f);
     // Deep water against a wall two blocks above the surface: no way out.
     WallScene deep;

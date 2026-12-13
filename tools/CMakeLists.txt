@@ -24,7 +24,8 @@ target_include_directories(dc_render_demo PRIVATE ${PROJECT_SOURCE_DIR}/engine/r
 dc_add_executable(dc_demo_capture
     SOURCES demo_capture/main.cpp ${PROJECT_SOURCE_DIR}/game/client/autopilot.cpp ${PROJECT_SOURCE_DIR}/game/content/blocks.cpp
             ${PROJECT_SOURCE_DIR}/game/content/surface_blocks.cpp ${PROJECT_SOURCE_DIR}/game/content/town_blocks.cpp ${PROJECT_SOURCE_DIR}/game/content/crafting_blocks.cpp ${PROJECT_SOURCE_DIR}/game/content/shaped_blocks.cpp
-    DEPS core platform world meshing worldgen net sim render client)
+            ${PROJECT_SOURCE_DIR}/game/content/nature_features.cpp
+    DEPS core platform world meshing worldgen net sim render client game_towns)
 target_include_directories(dc_demo_capture PRIVATE
     ${PROJECT_SOURCE_DIR}/engine/render/src ${PROJECT_SOURCE_DIR}/game/client ${PROJECT_SOURCE_DIR}/game/content)
 add_dependencies(dc_demo_capture block_textures models)

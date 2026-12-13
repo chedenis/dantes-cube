@@ -16,6 +16,7 @@ add_executable(dc_tests
     sim_test.cpp
     light_test.cpp
     atmosphere_test.cpp
+    texture_pack_test.cpp
     render_test.cpp
     render_vk_test.cpp
     client_test.cpp
@@ -27,12 +28,15 @@ add_executable(dc_tests
     vertex_test.cpp
     gltf_test.cpp
     avatar_test.cpp
+    figures_test.cpp
     client_game_test.cpp
     shapes_test.cpp
+    mesh_scheduler_test.cpp
     fluid_test.cpp
     creatures_test.cpp
     items_test.cpp
     crafting_test.cpp
+    shore_test.cpp
     towns_test.cpp
     ${PROJECT_SOURCE_DIR}/game/content/surface_blocks.cpp
     ${PROJECT_SOURCE_DIR}/game/content/shaped_blocks.cpp
@@ -58,7 +62,8 @@ if(DC_WITH_GNS)
 endif()
 target_compile_definitions(dc_tests PRIVATE DC_BLOCK_TEXTURE_DIR="${DC_BLOCK_TEXTURE_DIR}"
     DC_CONTENT_FILE="${PROJECT_SOURCE_DIR}/game/assets/data/content.dcc"
-    DC_AVATAR_GLB="${PROJECT_SOURCE_DIR}/game/assets/models/my_dude.glb")
+    DC_AVATAR_GLB="${PROJECT_SOURCE_DIR}/game/assets/models/my_dude.glb"
+    DC_TOWNSFOLK_DIR="${PROJECT_SOURCE_DIR}/game/assets/models/townsfolk")
 add_dependencies(dc_tests block_textures models)
 target_include_directories(dc_tests PRIVATE ${PROJECT_SOURCE_DIR}/game/content)
 gtest_discover_tests(dc_tests DISCOVERY_TIMEOUT 60)
@@ -82,3 +87,8 @@ endforeach()
 add_library(dc_header_selfcontained OBJECT ${selfcontained_sources})
 target_link_libraries(dc_header_selfcontained PRIVATE
     dc::build_options dc::core dc::platform dc::world dc::items dc::meshing dc::worldgen dc::net dc::creatures dc::sim dc::assets dc::render dc::tools dc::client)
+
+# Painted texture set: build a -DDC_BLOCK_TEXTURE_SRC folder with Ches's painted layers and pack it.
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+add_test(NAME texgen.painted_source
+         COMMAND Python3::Interpreter -B ${PROJECT_SOURCE_DIR}/tools/texgen/test_texture_source.py)

@@ -40,6 +40,7 @@
 #include "item_content.hpp"
 #include "nature_features.hpp"
 #include "settlements.hpp"
+#include "town_ground.hpp"
 #include "dc/client/client.hpp"
 #include "dc/core/file.hpp"
 #include "dc/core/jobs.hpp"
@@ -197,11 +198,11 @@ int main(int argc, char** argv) {
     if (args.connect.empty()) {
         sim::ServerConfig sc;
         sc.sim.content = content;
-        sc.sim.featurePasses.push_back(game::makeNatureFeatures(blocks));
         if (args.seedSet)
             sc.sim.seed.value = args.seed;
-        { // towns after nature; their villagers live there
+        { // nature first (keeping off town ground), then towns; their villagers live there
             auto towns = std::make_shared<game::TownPass>(blocks);
+            sc.sim.featurePasses.push_back(game::makeNatureFeatures(blocks, game::townReservedGround(towns)));
             sc.sim.featurePasses.push_back(towns);
             sc.sim.settlements = game::makeTownSettlements(towns, blocks, sc.sim.seed, sc.sim.generator);
         }
@@ -238,6 +239,7 @@ int main(int argc, char** argv) {
     for (u32 i = 0; i < args.players; ++i)
         cc.localPlayerNames.push_back(std::format("Player {}", i + 1));
     cc.avatarModel = args.avatar.empty() ? fs::executableDir() / "assets" / "models" / "my_dude.glb" : args.avatar;
+    cc.figureModels = fs::executableDir() / "assets" / "models" / "townsfolk";
     cc.startInThirdPerson = args.thirdPerson;
     client::Client gameClient({&blocks, renderer.get(), &jobs, std::move(clientTransport), content.get()}, cc);
     std::unique_ptr<game::CraftingUi> craftingUi;
