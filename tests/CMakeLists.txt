@@ -25,6 +25,8 @@ add_executable(dc_tests
     client_game_test.cpp
     items_test.cpp
     crafting_test.cpp
+    inventory_ui_test.cpp
+    ${PROJECT_SOURCE_DIR}/game/client/inventory_ui.cpp
     ${PROJECT_SOURCE_DIR}/game/content/surface_blocks.cpp
     ${PROJECT_SOURCE_DIR}/game/content/blocks.cpp
     ${PROJECT_SOURCE_DIR}/game/content/crafting_blocks.cpp
@@ -46,7 +48,7 @@ endif()
 target_compile_definitions(dc_tests PRIVATE DC_BLOCK_TEXTURE_DIR="${DC_BLOCK_TEXTURE_DIR}"
     DC_CONTENT_FILE="${PROJECT_SOURCE_DIR}/game/assets/data/content.dcc")
 add_dependencies(dc_tests block_textures)
-target_include_directories(dc_tests PRIVATE ${PROJECT_SOURCE_DIR}/game/content)
+target_include_directories(dc_tests PRIVATE ${PROJECT_SOURCE_DIR}/game/content ${PROJECT_SOURCE_DIR}/game/client)
 gtest_discover_tests(dc_tests DISCOVERY_TIMEOUT 60)
 
 # Every public header must compile on its own (include what you use).

@@ -6,8 +6,9 @@
 //   2. clear colour + depth of the whole target
 //   3. per view: cull (early) -> draw -> build HiZ -> cull (late) -> draw
 //      (one vkCmdDrawIndexedIndirectCount per phase; draws come from the GPU)
-//   4. debug lines, crosshair, highlight box per view
-//   5. copy counters for stats, present (window) or keep (offscreen)
+//   4. world quads (item pickups), debug lines, crosshair, highlight box per view
+//   5. game UI quads over the whole target (dc/render/ui.hpp)
+//   6. copy counters for stats, present (window) or keep (offscreen)
 
 #include <array>
 #include <memory>
@@ -50,6 +51,8 @@ public:
     void resize(u32 width, u32 height) override;
     RenderStats stats() const override;
     bool isNull() const override { return false; }
+    void setUiQuads(std::span<const UiQuad> quads) override;
+    void setWorldQuads(std::span<const WorldQuad> quads) override;
 
     // RendererInternal
     void debugLine(vec3 a, vec3 b, u32 rgba) override;
@@ -65,6 +68,8 @@ private:
     static constexpr u32 kQuadBytes = 4 * 8; // 4 PackedVertex
     static constexpr u32 kMaxQuadsPerDraw = world::kChunkVolume; // one face group can never exceed this
     static constexpr u32 kCountersPerView = 16;
+    static constexpr u32 kMaxUiQuads = 16384;    // per frame; the quad index buffer covers kMaxQuadsPerDraw
+    static constexpr u32 kMaxWorldQuads = 8192;
     static constexpr u32 kDrawCmdBytes = 20; // VkDrawIndexedIndirectCommand
 
     struct Frame {
@@ -77,6 +82,10 @@ private:
         Buffer staging;  // uploads
         Buffer lines;    // LineVertex[kMaxLineVertices]
         Buffer counters; // readback copy of the GPU counters
+        Buffer ui;       // UiQuad[kMaxUiQuads]
+        Buffer worldQuads; // WorldQuad[kMaxWorldQuads]
+        u32 uiCount = 0;
+        u32 worldQuadCount = 0;
         VkDeviceSize stagingUsed = 0;
         bool submitted = false;
         bool waited = true;
@@ -103,6 +112,7 @@ private:
     bool ensureHiZ(u32 view, uvec2 size);
     void destroyHiZ(HiZ& h);
     bool createDefaultTextures();
+    bool createFontAtlas();
     bool uploadTextureArray(const std::vector<u8>& rgba, u32 width, u32 height, u32 layers);
 
     Frame& currentFrame() { return m_frames[m_frameIndex]; }
@@ -121,6 +131,8 @@ private:
     void recordCull(VkCommandBuffer cmd, Frame& f, u32 view, u32 phase);
     void recordChunkDraw(VkCommandBuffer cmd, Frame& f, u32 view, const PixelRect& rect, bool reverseZ);
     void recordHiZ(VkCommandBuffer cmd, u32 view, const PixelRect& rect, bool reverseZ);
+    void recordWorldQuads(VkCommandBuffer cmd, Frame& f, u32 view, bool reverseZ);
+    void recordUi(VkCommandBuffer cmd, Frame& f, VkImageView colorView);
 
     std::unique_ptr<Device> m_device;
     RendererDesc m_desc;
@@ -156,19 +168,26 @@ private:
     u32 m_textureLayers = 1;
     VkSampler m_textureSampler = VK_NULL_HANDLE;
     VkSampler m_pointSampler = VK_NULL_HANDLE;
+    Image m_font; // UI font atlas, white glyphs with alpha
 
     VkDescriptorSetLayout m_chunkLayout = VK_NULL_HANDLE;
     VkDescriptorSetLayout m_cullLayout = VK_NULL_HANDLE;
     VkDescriptorSetLayout m_hizLayout = VK_NULL_HANDLE;
     VkDescriptorSetLayout m_lineLayout = VK_NULL_HANDLE;
+    VkDescriptorSetLayout m_uiLayout = VK_NULL_HANDLE;
+    VkDescriptorSetLayout m_worldQuadLayout = VK_NULL_HANDLE;
     VkPipelineLayout m_chunkPipeLayout = VK_NULL_HANDLE;
     VkPipelineLayout m_cullPipeLayout = VK_NULL_HANDLE;
     VkPipelineLayout m_hizPipeLayout = VK_NULL_HANDLE;
     VkPipelineLayout m_linePipeLayout = VK_NULL_HANDLE;
+    VkPipelineLayout m_uiPipeLayout = VK_NULL_HANDLE;
+    VkPipelineLayout m_worldQuadPipeLayout = VK_NULL_HANDLE;
     VkPipeline m_chunkPipe = VK_NULL_HANDLE;
     VkPipeline m_cullPipe = VK_NULL_HANDLE;
     VkPipeline m_hizPipe = VK_NULL_HANDLE;
     VkPipeline m_linePipe = VK_NULL_HANDLE;
+    VkPipeline m_uiPipe = VK_NULL_HANDLE;
+    VkPipeline m_worldQuadPipe = VK_NULL_HANDLE;
 
     // Frames
     std::vector<Frame> m_frames;
@@ -184,6 +203,8 @@ private:
 
     std::vector<LineVertex> m_lines;     // world-space debug lines for the next frame
     std::vector<LineVertex> m_lineScratch;
+    std::vector<UiQuad> m_uiQuads;       // for the next frame
+    std::vector<WorldQuad> m_worldQuads;
 
     RenderStats m_stats;
     CullStats m_cullStats;

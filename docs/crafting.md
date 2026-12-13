@@ -165,7 +165,8 @@ their recipes activate as soon as those blocks are registered.
 * `engine/client`: places from the hotbar when the server runs inventories;
   `Client::requestCraft()`, `requestMoveSlot()`, `requestDrop()`, `inventory()`.
 * `game/content`: crafting stations, content loading, nature feature pass.
-* `game/client/crafting_ui.cpp`: crafting mode and ImGui panels.
+* `game/client/inventory_ui.cpp`: hotbar HUD, held block and the inventory/crafting screen (renderer UI quads).
+* `engine/client/src/item_quads.cpp`: item pickups and mining cracks drawn as world quads.
 
 ## Ready for Diablo-style items
 
