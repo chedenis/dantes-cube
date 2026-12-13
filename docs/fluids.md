@@ -39,6 +39,9 @@ fixed order; the rest wait. Results go out as ordinary `BlockEdit`s
 - Ocean: open terrain below `seaLevel` fills with water; sand, gravel and
   clay floors; no shallow caves under or beside the sea (they would drain it).
 - Lakes: natural bowls on an 80 m grid, filled to one below the lowest rim.
+  Higher ground in the bowl and 3 m round it is cut down to a bank one block
+  above the water (cave air under it filled), so every lake can be climbed
+  out of on any side.
 - Lava pools: small surface pools (never within 64 m of spawn) and cave
   floor pools between 20 m below sea level and the hell crust; hell keeps
   its own lava lakes.
@@ -56,10 +59,16 @@ fixed order; the rest wait. Results go out as ordinary `BlockEdit`s
   3 m/s per metre away from the float depth (1.15 m, head and shoulders out;
   0.85 m while holding jump). Entering, falling in or holding jump never
   bounces the player out of the water (test `EnteringTheWaterNeverHops`).
-- Jump while swimming at the surface into a ledge at most one block above
-  the water climbs out (one hop, just high enough). Taller walls and shallow
-  water give no boost.
-- Spawn: the nearest flat, dry spot above sea level to the origin.
+- Swimming or wading into a bank climbs out (one hop, just high enough), with
+  W alone or with jump, straight on or at an angle. The bank's top is
+  measured from the waterline: from a block under the surface (a lip below a
+  floating swimmer) to one block above it, checked across every column the
+  player's face touches. Taller walls give no boost, so holding jump never
+  climbs walls. `Shore.PlayersCanAlwaysLeaveGeneratedWater` sweeps generated
+  sea shores and lakes (about 18,000 walk-outs) and requires all of them to
+  reach dry land.
+- Spawn: the home town's plaza at the origin when it is dry and level, else
+  the nearest flat, dry spot above sea level.
 - Breath (`PlayerInfo::breath`, `kMaxBreathTicks` = 10 s) drains while the
   eyes are under water and refills in one second. At zero you take 1 damage
   a second; lava does 2 damage every half second.

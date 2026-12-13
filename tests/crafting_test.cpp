@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <unordered_map>
 
 using namespace dc;
@@ -189,6 +190,79 @@ TEST(NatureFeatures, TreesAreCappedRootedAndOnGentleGround) {
         trees += checkTrees(g, gen, 3);
     }
     EXPECT_GT(trees, 20u);
+}
+
+namespace {
+
+// Stands in for a town: after the trees, it cuts the ground in a disc down to
+// a flat plaza 6 m below the surface at its centre, clearing the terrain (but,
+// like the town pass, not what stands on it).
+struct FlattenPass final : worldgen::FeaturePass {
+    ivec3 disc; // x, z, radius
+    void apply(const worldgen::Generator& g, world::ChunkCoord coord, world::ChunkData& chunk) const override {
+        const ivec3 o = coord.origin();
+        const i32 plaza = g.surfaceHeight(disc.x, disc.y) - 6;
+        for (i32 z = 0; z < world::kChunkSize; ++z)
+            for (i32 x = 0; x < world::kChunkSize; ++x) {
+                const i32 dx = o.x + x - disc.x, dz = o.z + z - disc.y;
+                if (dx * dx + dz * dz > disc.z * disc.z)
+                    continue;
+                const i32 top = g.surfaceHeight(o.x + x, o.z + z);
+                for (i32 y = 0; y < world::kChunkSize; ++y)
+                    if (o.y + y > plaza && o.y + y <= top)
+                        chunk.set(ivec3(x, y, z), world::kAir);
+            }
+    }
+};
+
+u32 floatingLogs(const Game& g, const worldgen::Generator& gen, i32 r) {
+    const game::NatureBlocks n = game::NatureBlocks::find(g.r);
+    u32 floating = 0;
+    for (i32 cz = -r; cz < r; ++cz)
+        for (i32 cx = -r; cx < r; ++cx)
+            for (i32 cy = -2; cy < 2; ++cy) {
+                const world::ChunkData c = gen.generate(world::ChunkCoord(cx, cy, cz));
+                for (u32 i = 0; i < world::kChunkVolume; ++i) {
+                    const ivec3 l = world::localFromIndex(i);
+                    const world::BlockId b = c.get(i);
+                    if (l.y > 0 && (b == n.oakLog || b == n.pineLog || b == n.blackwoodLog) &&
+                        c.get(l - ivec3(0, 1, 0)) == world::kAir)
+                        ++floating;
+                }
+            }
+    return floating;
+}
+
+} // namespace
+
+// Ches's playtest: trees floated over the home town, whose plaza pass lowered
+// the hills after the trees were placed on them. Reserved ground keeps trees
+// off land another pass reshapes.
+TEST(NatureFeatures, NoTreesOnReservedGround) {
+    Game g;
+    const ivec3 disc(10, 5, 40);
+    const worldgen::Seed seed{0xDA17E5C0BEull};
+    auto flatten = std::make_shared<FlattenPass>();
+    flatten->disc = disc;
+    {
+        // Without the reservation the flattening strands trees in mid air.
+        worldgen::Generator gen(g.r, seed);
+        gen.addFeaturePass(game::makeNatureFeatures(g.r));
+        gen.addFeaturePass(flatten);
+        EXPECT_GT(floatingLogs(g, gen, 3), 0u);
+    }
+    u32 calls = 0;
+    worldgen::Generator gen(g.r, seed);
+    gen.addFeaturePass(game::makeNatureFeatures(g.r, [&](const worldgen::Generator&, ivec2 lo, ivec2 hi) {
+        ++calls;
+        EXPECT_LT(lo.x, hi.x);
+        EXPECT_LT(lo.y, hi.y);
+        return std::vector<ivec3>{disc};
+    }));
+    gen.addFeaturePass(flatten);
+    EXPECT_EQ(floatingLogs(g, gen, 3), 0u);
+    EXPECT_GT(checkTrees(g, gen, 3), 0u); // trees still grow outside the disc
+    EXPECT_GT(calls, 0u);
 }
 
 TEST(SurvivalSim, BreakingPicksUpTheDrop) {
@@ -521,4 +595,40 @@ TEST(SurvivalSim, InventoriesAndPositionsAreSavedWithTheWorld) {
     EXPECT_EQ(sim.player(v)->inventory.count(g.item("coal")), 2u);
     EXPECT_EQ(sim.player(d2)->inventory.count(g.item("iron_ingot")), 0u);
     std::filesystem::remove_all(dir);
+}
+// A playtest found a lone pine log hanging in the air: a trunk whose roots
+// grew down a hole under it stopped at the chunk border (or at the old 8 m
+// limit) while the hole went on below. Every log must rest on solid ground or
+// on another log, over a wide area of hilly, caved terrain.
+TEST(NatureFeatures, NoLogHangsOverAir) {
+    Game g;
+    const game::NatureBlocks n = game::NatureBlocks::find(g.r);
+    auto isLog = [&](world::BlockId b) { return b == n.oakLog || b == n.pineLog || b == n.blackwoodLog; };
+    u32 logs = 0;
+    for (u64 seed : {0xDA17E5C0BEull, 7ull, 99ull}) {
+        worldgen::Generator gen(g.r, worldgen::Seed{seed});
+        gen.addFeaturePass(game::makeNatureFeatures(g.r));
+        for (i32 cz = -8; cz < 8; ++cz)
+            for (i32 cx = -8; cx < 8; ++cx) {
+                std::optional<world::ChunkData> below;
+                for (i32 cy = -2; cy < 2; ++cy) {
+                    world::ChunkData c = gen.generate(world::ChunkCoord(cx, cy, cz));
+                    for (u32 i = 0; i < world::kChunkVolume; ++i) {
+                        const ivec3 l = world::localFromIndex(i);
+                        if (!isLog(c.get(i)))
+                            continue;
+                        ++logs;
+                        if (l.y == 0 && !below)
+                            continue; // bottom of the scanned range
+                        const world::BlockId u = l.y > 0 ? c.get(l - ivec3(0, 1, 0)) : below->get(ivec3(l.x, 31, l.z));
+                        EXPECT_TRUE(isLog(u) || (g.r.isSolid(u) && u != n.oakLeaves && u != n.pineNeedles &&
+                                                 u != n.blackwoodLeaves))
+                            << "log over " << g.r.info(u).name << " at " << cx * 32 + l.x << "," << cy * 32 + l.y << ","
+                            << cz * 32 + l.z << " seed " << seed;
+                    }
+                    below = std::move(c);
+                }
+            }
+    }
+    EXPECT_GT(logs, 5000u);
 }

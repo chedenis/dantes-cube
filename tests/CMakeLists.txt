@@ -16,6 +16,7 @@ add_executable(dc_tests
     sim_test.cpp
     light_test.cpp
     atmosphere_test.cpp
+    texture_pack_test.cpp
     render_test.cpp
     render_vk_test.cpp
     client_test.cpp
@@ -33,6 +34,7 @@ add_executable(dc_tests
     creatures_test.cpp
     items_test.cpp
     crafting_test.cpp
+    shore_test.cpp
     towns_test.cpp
     ${PROJECT_SOURCE_DIR}/game/content/surface_blocks.cpp
     ${PROJECT_SOURCE_DIR}/game/content/town_blocks.cpp
@@ -81,3 +83,8 @@ endforeach()
 add_library(dc_header_selfcontained OBJECT ${selfcontained_sources})
 target_link_libraries(dc_header_selfcontained PRIVATE
     dc::build_options dc::core dc::platform dc::world dc::items dc::meshing dc::worldgen dc::net dc::creatures dc::sim dc::assets dc::render dc::tools dc::client)
+
+# Painted texture set: build a -DDC_BLOCK_TEXTURE_SRC folder with Ches's painted layers and pack it.
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+add_test(NAME texgen.painted_source
+         COMMAND Python3::Interpreter -B ${PROJECT_SOURCE_DIR}/tools/texgen/test_texture_source.py)
