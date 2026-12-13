@@ -1,0 +1,230 @@
+// On-screen inventory (game/client/inventory_ui.cpp): navigation and requests
+// through a fake InventoryAccess, the quads it builds, and (with a Vulkan
+// device) what the renderer makes of them.
+#include <gtest/gtest.h>
+
+#include <filesystem>
+
+#include "blocks.hpp"
+#include "dc/items/inventory.hpp"
+#include "inventory_ui.hpp"
+#include "item_content.hpp"
+#include "render_internal.hpp"
+
+using namespace dc;
+using platform::Action;
+
+namespace {
+
+struct FakeAccess final : game::InventoryAccess {
+    net::InventorySnapshot inv;
+    u32 selected = 0;
+    struct Call {
+        char op;
+        u32 a, b;
+    };
+    std::vector<Call> calls;
+    const net::InventorySnapshot* inventory(u32) const override { return &inv; }
+    u32 selectedSlot(u32) const override { return selected; }
+    void requestCraft(u32, items::RecipeId r, u8 times) override { calls.push_back({'c', r, times}); }
+    void requestMoveSlot(u32, u8 from, u8 to) override { calls.push_back({'m', from, to}); }
+    void requestDrop(u32, u8 slot, u8 count) override { calls.push_back({'d', slot, count}); }
+};
+
+struct Fixture {
+    world::BlockRegistry r;
+    game::GameBlocks b = game::registerGameBlocks(r);
+    std::shared_ptr<const items::Content> content = game::loadGameContent(r, DC_CONTENT_FILE);
+    FakeAccess access;
+    game::InventoryUi ui{access, *content, r, 1};
+
+    Fixture() { access.inv.slots.resize(items::kInventorySlots); }
+    items::ItemId item(const char* n) const { return content->items.find(n).value_or(items::kNoItem); }
+    void put(u32 slot, const char* n, u16 count) { access.inv.slots[slot] = {item(n), count, 0}; }
+
+    platform::InputSnapshot press(Action a) {
+        platform::InputSnapshot in;
+        in.connected = true;
+        in.device = platform::DeviceKind::KeyboardMouse;
+        in.pressed[static_cast<usize>(a)] = true;
+        in.down[static_cast<usize>(a)] = true;
+        return in;
+    }
+    platform::InputSnapshot step(vec2 move) {
+        platform::InputSnapshot in;
+        in.connected = true;
+        in.move = move;
+        return in;
+    }
+    void send(platform::InputSnapshot in, f32 dt = 0.016f) { ui.handleInput(0, in, dt); }
+    void tap(vec2 move) {
+        send(step(move));
+        send(step(vec2(0.0f)));
+    }
+};
+
+} // namespace
+
+TEST(InventoryUi, OpensClosesAndSwallowsInput) {
+    Fixture f;
+    f.access.selected = 4;
+    platform::InputSnapshot in = f.press(Action::Inventory);
+    f.ui.handleInput(0, in, 0.016f);
+    ASSERT_TRUE(f.ui.isOpen(0));
+    EXPECT_FALSE(in.wasPressed(Action::Inventory)) << "the open press is consumed";
+    EXPECT_EQ(f.ui.cursor(0).slot, 4u) << "starts on the selected hotbar slot";
+    // While open, movement and clicks never reach the world.
+    platform::InputSnapshot walk = f.step({0.0f, 1.0f});
+    walk.look = vec2(0.3f);
+    walk.pressed[static_cast<usize>(Action::Break)] = true;
+    f.ui.handleInput(0, walk, 0.016f);
+    EXPECT_EQ(walk.move, vec2(0.0f));
+    EXPECT_EQ(walk.look, vec2(0.0f));
+    EXPECT_FALSE(walk.pressed.any());
+    f.send(f.press(Action::Inventory));
+    EXPECT_FALSE(f.ui.isOpen(0));
+    // Closed: input passes through untouched.
+    platform::InputSnapshot pass = f.step({0.0f, 1.0f});
+    f.ui.handleInput(0, pass, 0.016f);
+    EXPECT_EQ(pass.move, vec2(0.0f, 1.0f));
+}
+
+TEST(InventoryUi, NavigatesSlotsAndRecipesWithRepeat) {
+    Fixture f;
+    f.send(f.press(Action::Inventory));
+    // Hotbar slot 0; up goes to the bottom backpack row (slot 27), wrapping from the top.
+    f.tap({0.0f, 1.0f});
+    EXPECT_EQ(f.ui.cursor(0).slot, 27u);
+    f.tap({1.0f, 0.0f});
+    EXPECT_EQ(f.ui.cursor(0).slot, 28u);
+    // Holding right repeats after a delay, stops at the last column, then enters the recipes.
+    f.send(f.step({1.0f, 0.0f}), 0.016f); // 29
+    for (int i = 0; i < 20; ++i)
+        f.send(f.step({1.0f, 0.0f}), 0.1f);
+    EXPECT_TRUE(f.ui.cursor(0).inRecipes);
+    f.send(f.step({0.0f, 0.0f}));
+    f.tap({0.0f, -1.0f}); // down
+    EXPECT_EQ(f.ui.cursor(0).recipe, 1u);
+    f.tap({-1.0f, 0.0f});
+    EXPECT_FALSE(f.ui.cursor(0).inRecipes);
+    EXPECT_EQ(f.ui.cursor(0).slot, 35u);
+}
+
+TEST(InventoryUi, TakesPutsDropsAndCrafts) {
+    Fixture f;
+    f.put(0, "oak_log", 3);
+    f.send(f.press(Action::Inventory));
+    // Take slot 0, move to slot 2, put it down: one move request.
+    f.send(f.press(Action::Jump));
+    EXPECT_EQ(f.ui.cursor(0).picked, 0);
+    f.tap({1.0f, 0.0f});
+    f.tap({1.0f, 0.0f});
+    f.send(f.press(Action::Place));
+    ASSERT_EQ(f.access.calls.size(), 1u);
+    EXPECT_EQ(f.access.calls[0].op, 'm');
+    EXPECT_EQ(f.access.calls[0].a, 0u);
+    EXPECT_EQ(f.access.calls[0].b, 2u);
+    EXPECT_EQ(f.ui.cursor(0).picked, -1);
+    // Taking an empty slot does nothing; Crouch drops one from a full slot.
+    f.send(f.press(Action::Jump));
+    EXPECT_EQ(f.ui.cursor(0).picked, -1);
+    f.put(2, "oak_log", 3);
+    f.send(f.press(Action::Crouch));
+    ASSERT_EQ(f.access.calls.size(), 2u);
+    EXPECT_EQ(f.access.calls[1].op, 'd');
+    EXPECT_EQ(f.access.calls[1].a, 2u);
+    // Into the recipes: Jump crafts one, Crouch crafts 8.
+    for (int i = 0; i < 7; ++i)
+        f.tap({1.0f, 0.0f});
+    ASSERT_TRUE(f.ui.cursor(0).inRecipes);
+    f.send(f.press(Action::Jump));
+    f.send(f.press(Action::Crouch));
+    ASSERT_EQ(f.access.calls.size(), 4u);
+    EXPECT_EQ(f.access.calls[2].op, 'c');
+    EXPECT_EQ(f.access.calls[2].b, 1u);
+    EXPECT_EQ(f.access.calls[3].b, 8u);
+}
+
+TEST(InventoryUi, BuildsHudInsideEachViewport) {
+    Fixture f;
+    f.put(0, "oak_log", 12);
+    f.put(1, "stick", 1);
+    std::vector<render::UiQuad> quads;
+    f.ui.build({1600, 900}, 0.016f, quads);
+    ASSERT_FALSE(quads.empty());
+    // HUD only: everything inside the window, the hotbar along the bottom.
+    f32 minY = 1e9f;
+    for (const render::UiQuad& q : quads)
+        for (const vec2& p : q.pos) {
+            EXPECT_GE(p.x, 0.0f);
+            EXPECT_LE(p.x, 1600.0f);
+            EXPECT_GE(p.y, 0.0f);
+            EXPECT_LE(p.y, 900.0f);
+            minY = std::min(minY, p.y);
+        }
+    EXPECT_GT(minY, 600.0f) << "closed: only the bottom of the screen has HUD";
+    const usize hud = quads.size();
+    // Open: the screen adds the panel, every slot and the recipe list.
+    f.send(f.press(Action::Inventory));
+    quads.clear();
+    f.ui.build({1600, 900}, 0.016f, quads);
+    EXPECT_GT(quads.size(), hud + 36);
+    // Two players: each HUD stays in its own half (top/bottom).
+    game::InventoryUi two{f.access, *f.content, f.r, 2};
+    quads.clear();
+    two.build({1600, 900}, 0.016f, quads);
+    u32 top = 0, bottom = 0;
+    for (const render::UiQuad& q : quads)
+        (q.pos[0].y < 450.0f ? top : bottom)++;
+    EXPECT_GT(top, 0u);
+    EXPECT_EQ(top, bottom);
+}
+
+// With a Vulkan device: draw the HUD and the open screen over the real block
+// textures and check pixels land where the layout says. Writes the frames as
+// PNGs to the temp folder for a look.
+TEST(InventoryUi, RendersOnTheGpu) {
+    Fixture f;
+    render::OffscreenDesc d;
+    d.width = 1280;
+    d.height = 720;
+    auto r = render::createOffscreenRenderer(d);
+    if (!r)
+        GTEST_SKIP() << "no Vulkan 1.3 device";
+    r->loadBlockTextures(f.r.textureNames(), DC_BLOCK_TEXTURE_DIR);
+    for (const auto& [slot, name, count] : std::vector<std::tuple<u32, const char*, u16>>{
+             {0, "oak_log", 12}, {1, "cobblestone", 64}, {2, "stick", 4}, {3, "grass", 1}, {4, "oak_planks", 7},
+             {9, "coal", 3}, {20, "iron_ore", 2}, {30, "workbench", 1}})
+        if (f.item(name) != items::kNoItem)
+            f.put(slot, name, count);
+    render::View v;
+    v.drawCrosshair = false;
+    const auto dir = std::filesystem::temp_directory_path() / "dc_inventory_ui";
+    std::filesystem::create_directories(dir);
+    auto shot = [&](const char* name) {
+        std::vector<render::UiQuad> quads;
+        f.ui.build({d.width, d.height}, 0.016f, quads);
+        r->setUiQuads(quads);
+        r->render(std::span(&v, 1));
+        std::vector<u8> px;
+        uvec2 size;
+        EXPECT_TRUE(r->readback(px, size));
+        render::writePng(dir / name, size.x, size.y, px);
+        return px;
+    };
+    const std::vector<u8> hud = shot("hud.png");
+    auto at = [&](const std::vector<u8>& px, u32 x, u32 y) {
+        const u8* p = &px[(static_cast<usize>(y) * d.width + x) * 4];
+        return glm::u8vec4(p[0], p[1], p[2], p[3]);
+    };
+    const glm::u8vec4 clear = at(hud, 2, 2);
+    // u = 3: hotbar slots are 60 px, bottom 12 px margin; slot 0's centre.
+    const u32 slot = 60, barW = 9 * slot + 8 * 6;
+    const u32 x0 = (1280 - barW) / 2, y0 = 720 - slot - 12;
+    EXPECT_NE(at(hud, x0 + slot / 2, y0 + slot / 2), clear);
+    EXPECT_EQ(at(hud, 640, 300), clear) << "nothing mid-screen while closed";
+    f.send(f.press(Action::Inventory));
+    const std::vector<u8> open = shot("inventory.png");
+    EXPECT_NE(at(open, 640, 300), clear) << "the open screen covers the middle";
+    EXPECT_EQ(r->validationMessageCount(), 0u);
+}

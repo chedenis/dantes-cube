@@ -72,12 +72,23 @@ int main() {
                 flat.set(x, y, z, y == 15 ? b.grass : b.stone);
 
     // Budgets: 100 us for a typical surface chunk (docs/performance-budgets.md).
-    // The busy hillside (~3.4k quads, 1.6x typical) and the cave chunk get 1.5x.
+    // The busy hillside (~3.4k quads, 1.6x typical), the cave chunk and lit
+    // chunks (smooth light adds per-face work and splits some merges) get 1.5x.
     // The village (typical terrain with ~200 stairs, slabs, fences, ladders and
     // plants, 1.7x typical quads) gets 2x; shaped voxels are meshed one by one.
+    // The same typical chunk with light, as the game meshes it.
+    world::ChunkNeighborhood lit = fixtures::terrainNeighborhood(b, world::ChunkCoord(0, 0, 0));
+    lit.light.resize(world::ChunkNeighborhood::kVolume);
+    for (i32 y = -1; y <= world::kChunkSize; ++y)
+        for (i32 z = -1; z <= world::kChunkSize; ++z)
+            for (i32 x = -1; x <= world::kChunkSize; ++x)
+                lit.light[world::ChunkNeighborhood::index(x, y, z)] =
+                    static_cast<u8>((std::clamp(y - 4, 0, 15) << 4) | ((x * 7 + z) % 11 == 0 ? 12 : 0));
+
     const Case cases[] = {
         {"flat surface", flat, 100.0},
         {"typical surface", fixtures::terrainNeighborhood(b, world::ChunkCoord(0, 0, 0)), 100.0},
+        {"typical, lit", lit, 150.0},
         {"busy hillside", fixtures::terrainNeighborhood(b, world::ChunkCoord(3, 0, -2)), 150.0},
         {"caves", fixtures::terrainNeighborhood(b, world::ChunkCoord(0, -2, 0)), 150.0},
         {"typical + shape ids", fixtures::terrainNeighborhood(b, world::ChunkCoord(0, 0, 0)), 100.0, &shapedReg},

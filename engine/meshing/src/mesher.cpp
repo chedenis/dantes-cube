@@ -12,8 +12,11 @@
 //  3. Per visible face: texture layer and AO. The AO of all 4 corners comes
 //     from a 512-entry table indexed by the 3x3 opacity window in front of the
 //     face, which is three shifted loads from the rows of the front slice.
+//     With ChunkNeighborhood::light present, each corner also gets smooth sky
+//     and block light: the rounded average over the open voxels of the same
+//     window (see faceLight). Without it, vertices carry full sky light.
 //  4. Greedy merge per slice plane. Faces merge when the texture matches and
-//     the merged quad still reproduces every unit face's AO exactly: uniform
+//     the merged quad still reproduces every unit face's AO and light exactly: uniform
 //     AO merges both ways, AO constant along u merges along u only, constant
 //     along v merges along v only, anything else stays 1x1. This avoids the
 //     usual greedy+AO interpolation artifacts.
@@ -129,6 +132,65 @@ constexpr bool mergesAlongV(u32 ao) {
     return aoCorner(ao, 0) == aoCorner(ao, 3) && aoCorner(ao, 1) == aoCorner(ao, 2);
 }
 
+// Per-corner light word: corner k in bits 8k..8k+7, packed (sky << 4) | block.
+constexpr u32 kLightNone = 0xF0F0F0F0u; // full sky, no block light, all corners
+constexpr u32 lightCorner(u32 lw, u32 k) {
+    return (lw >> (8 * k)) & 0xFFu;
+}
+constexpr bool lightMergesAlongU(u32 lw) {
+    return lightCorner(lw, 0) == lightCorner(lw, 1) && lightCorner(lw, 3) == lightCorner(lw, 2);
+}
+constexpr bool lightMergesAlongV(u32 lw) {
+    return lightCorner(lw, 0) == lightCorner(lw, 3) && lightCorner(lw, 1) == lightCorner(lw, 2);
+}
+
+// word0 light bits for each packed light value, taken from PackedVertex::make
+// so the mesher follows whatever bit layout vertex.hpp defines.
+constexpr std::array<u32, 256> makeLightBits() {
+    std::array<u32, 256> t{};
+    for (u32 l = 0; l < 256; ++l)
+        t[l] = PackedVertex::make(0, 0, 0, Face::PosX, 0, 0, 0, 0, l >> 4, l & 15u).word0;
+    return t;
+}
+constexpr std::array<u32, 256> kLightBits = makeLightBits();
+
+// Smooth light at the 4 corners of a face: each corner averages, per channel
+// and rounded, the voxel in front of the face and those of its two side and
+// one diagonal neighbours (in the front layer) that are not opaque. The
+// diagonal counts only if a side is open, so light never leaks through a
+// solid corner. `win` is the 3x3 opacity window (see kAoTable); `light` holds
+// the same 3x3 voxels' packed light, row-major from (u-1, v-1).
+// kRoundAvg[n - 1][sum] = round-half-up(sum / n) for 1..4 samples of 0..15.
+constexpr std::array<std::array<u8, 61>, 4> makeRoundAvg() {
+    std::array<std::array<u8, 61>, 4> t{};
+    for (u32 n = 1; n <= 4; ++n)
+        for (u32 sum = 0; sum <= 60; ++sum)
+            t[n - 1][sum] = static_cast<u8>((2 * sum + n) / (2 * n));
+    return t;
+}
+constexpr std::array<std::array<u8, 61>, 4> kRoundAvg = makeRoundAvg();
+
+inline u32 faceLight(u32 win, const u8 (&light)[9]) {
+    // Both channels summed at once: sky in bits 8..15, block in bits 0..7.
+    u32 spread[9];
+    for (u32 i = 0; i < 9; ++i)
+        spread[i] = (u32{light[i] & 0xF0u} << 4) | (light[i] & 15u);
+    const u32 opaque = win;
+    // Window indices of (side1, side2, diagonal) per corner.
+    static constexpr u32 kN3[4][3] = {{3, 1, 0}, {5, 1, 2}, {5, 7, 8}, {3, 7, 6}};
+    u32 out = 0;
+    for (u32 k = 0; k < 4; ++k) {
+        const u32 o1 = ((opaque >> kN3[k][0]) & 1u) ^ 1u;
+        const u32 o2 = ((opaque >> kN3[k][1]) & 1u) ^ 1u;
+        const u32 oc = (((opaque >> kN3[k][2]) & 1u) ^ 1u) & (o1 | o2);
+        const u32 sum = spread[4] + (spread[kN3[k][0]] & (0u - o1)) + (spread[kN3[k][1]] & (0u - o2)) +
+                        (spread[kN3[k][2]] & (0u - oc));
+        const auto& avg = kRoundAvg[o1 + o2 + oc];
+        out |= ((u32{avg[sum >> 8]} << 4) | avg[sum & 0xFFu]) << (8 * k);
+    }
+    return out;
+}
+
 constexpr u32 spanMask(i32 u, i32 w) {
     return (w >= 32 ? ~0u : ((1u << w) - 1u)) << u;
 }
@@ -160,7 +222,12 @@ template <Face F> struct FaceTraits {
             return rowsX[static_cast<usize>(v + 1)][static_cast<usize>(c + 1)]; // [y][z]
     }
 
-    // Neighbourhood index of local voxel (c, u, v), all in 0..31.
+    // Neighbourhood index steps along the plane's u and v axes.
+    static constexpr i32 kAxisStride[3] = {1, kS* kS, kS};
+    static constexpr i32 kStrideU = kAxisStride[kU];
+    static constexpr i32 kStrideV = kAxisStride[kV];
+
+    // Neighbourhood index of local voxel (c, u, v), each in [-1, 32].
     static constexpr u32 voxelIndex(i32 c, i32 u, i32 v) {
         i32 p[3] = {0, 0, 0};
         p[D] = c;
@@ -194,28 +261,29 @@ template <Face F> struct FaceTraits {
     // One corner of the quad, K = AO corner index: 0 = (0,0), 1 = (1,0),
     // 2 = (1,1), 3 = (0,1) in (du, dv). Fully resolved at compile time so
     // every compiler emits straight-line code.
-    template <u32 K> static PackedVertex corner(u32 base0, u32 u0, u32 v0, u32 w, u32 h, u32 tex, u32 ao) {
+    template <u32 K>
+    static PackedVertex corner(u32 base0, u32 u0, u32 v0, u32 w, u32 h, u32 tex, u32 ao, u32 lw) {
         constexpr u32 du = (K == 1 || K == 2) ? 1u : 0u;
         constexpr u32 dv = K >= 2 ? 1u : 0u;
         u32 tu = 0, tv = 0;
         texCoord(du, dv, w, h, tu, tv);
         PackedVertex p;
-        p.word0 =
-            base0 | ((u0 + du * w) << kShift[kU]) | ((v0 + dv * h) << kShift[kV]) | (aoCorner(ao, K) << 21);
+        p.word0 = base0 | ((u0 + du * w) << kShift[kU]) | ((v0 + dv * h) << kShift[kV]) |
+                  (aoCorner(ao, K) << 21) | kLightBits[lightCorner(lw, K)];
         p.word1 = tex | (tu << 16) | (tv << 22);
         return p;
     }
 
     // Writes the quad covering [u0, u0+w) x [v0, v0+h) of slice c.
-    static void emit(PackedVertex* out, i32 c, i32 u0, i32 v0, i32 w, i32 h, u32 tex, u32 ao) {
+    static void emit(PackedVertex* out, i32 c, i32 u0, i32 v0, i32 w, i32 h, u32 tex, u32 ao, u32 lw) {
         const u32 plane = static_cast<u32>(kPos ? c + 1 : c);
         const u32 base0 = (plane << kShift[D]) | (static_cast<u32>(F) << 18);
         const u32 uu = static_cast<u32>(u0), vv = static_cast<u32>(v0), uw = static_cast<u32>(w),
                   vh = static_cast<u32>(h);
-        const PackedVertex c0 = corner<0>(base0, uu, vv, uw, vh, tex, ao);
-        const PackedVertex c1 = corner<1>(base0, uu, vv, uw, vh, tex, ao);
-        const PackedVertex c2 = corner<2>(base0, uu, vv, uw, vh, tex, ao);
-        const PackedVertex c3 = corner<3>(base0, uu, vv, uw, vh, tex, ao);
+        const PackedVertex c0 = corner<0>(base0, uu, vv, uw, vh, tex, ao, lw);
+        const PackedVertex c1 = corner<1>(base0, uu, vv, uw, vh, tex, ao, lw);
+        const PackedVertex c2 = corner<2>(base0, uu, vv, uw, vh, tex, ao, lw);
+        const PackedVertex c3 = corner<3>(base0, uu, vv, uw, vh, tex, ao, lw);
         // CCW seen from outside: 0,1,2,3 or, for mirrored planes, 0,3,2,1.
         const PackedVertex e1 = kReverse ? c3 : c1;
         const PackedVertex e3 = kReverse ? c1 : c3;
@@ -245,6 +313,7 @@ struct Context {
     const MeshOptions& options;
     const BitMatrix& rowsX;
     const BitMatrix& rowsZ;
+    const u8* light; // packed light per neighbourhood voxel, or null (full sky)
     MeshData& mesh;
 };
 
@@ -253,11 +322,14 @@ template <Face F> u32 meshFaceGroup(const Context& cx) {
     using T = FaceTraits<F>;
     const BlockId* ids = cx.n.blocks.data();
     const bool useAo = cx.options.ambientOcclusion;
+    const u8* light = cx.light;
+    const bool needWindow = useAo || light != nullptr;
     const bool greedy = cx.options.greedy;
     constexpr i32 kStep = T::kPos ? 1 : -1;
 
     Plane rows;
-    std::array<std::array<u32, kN>, kN> keys; // keys[v][u] = tex | ao << 16, valid where visible
+    // keys[v][u] = tex | ao << 16 | light word << 32, valid where visible.
+    std::array<std::array<u64, kN>, kN> keys;
     u32 quads = 0;
 
     for (i32 c = 0; c < kN; ++c) {
@@ -280,7 +352,7 @@ template <Face F> u32 meshFaceGroup(const Context& cx) {
             if (!bits)
                 continue;
             u64 r0 = 0, r1 = 0, r2 = 0;
-            if (useAo) {
+            if (needWindow) {
                 r0 = T::row(cx.rowsX, cx.rowsZ, front, v - 1);
                 r1 = T::row(cx.rowsX, cx.rowsZ, front, v);
                 r2 = T::row(cx.rowsX, cx.rowsZ, front, v + 1);
@@ -293,13 +365,22 @@ template <Face F> u32 meshFaceGroup(const Context& cx) {
                 const u32 tex =
                     cx.faceTex[std::min<u32>(id, cx.maxId) * world::kFaceCount + static_cast<u32>(F)];
                 u32 ao = kAoNone;
-                if (useAo) {
+                u32 lw = kLightNone;
+                if (needWindow) {
                     const u32 win = static_cast<u32>((r0 >> u) & 7u) |
                                     static_cast<u32>(((r1 >> u) & 7u) << 3) |
                                     static_cast<u32>(((r2 >> u) & 7u) << 6);
-                    ao = kAoTable[win];
+                    if (useAo)
+                        ao = kAoTable[win];
+                    if (light) {
+                        const u8* l = light + T::voxelIndex(front, u, v);
+                        constexpr i32 su = T::kStrideU, sv = T::kStrideV;
+                        const u8 l9[9] = {l[-su - sv], l[-sv],     l[su - sv], l[-su],    l[0],
+                                          l[su],       l[sv - su], l[sv],      l[su + sv]};
+                        lw = faceLight(win, l9);
+                    }
                 }
-                keyRow[static_cast<usize>(u)] = tex | (ao << 16);
+                keyRow[static_cast<usize>(u)] = u64{tex | (ao << 16)} | (u64{lw} << 32);
             }
         }
 
@@ -316,17 +397,18 @@ template <Face F> u32 meshFaceGroup(const Context& cx) {
             u32& row = rows[static_cast<usize>(v)];
             while (row) {
                 const i32 u = lowestBit(row);
-                const u32 key = keys[static_cast<usize>(v)][static_cast<usize>(u)];
-                const u32 ao = key >> 16;
+                const u64 key = keys[static_cast<usize>(v)][static_cast<usize>(u)];
+                const u32 ao = static_cast<u32>(key >> 16) & 0xFFu;
+                const u32 lw = static_cast<u32>(key >> 32);
                 i32 w = 1, h = 1;
                 if (greedy) {
-                    if (mergesAlongU(ao)) {
+                    if (mergesAlongU(ao) && lightMergesAlongU(lw)) {
                         const auto& keyRow = keys[static_cast<usize>(v)];
                         while (u + w < kN && ((row >> (u + w)) & 1u) &&
                                keyRow[static_cast<usize>(u + w)] == key)
                             ++w;
                     }
-                    if (mergesAlongV(ao)) {
+                    if (mergesAlongV(ao) && lightMergesAlongV(lw)) {
                         const u32 span = spanMask(u, w);
                         while (v + h < kN) {
                             u32& next = rows[static_cast<usize>(v + h)];
@@ -344,7 +426,7 @@ template <Face F> u32 meshFaceGroup(const Context& cx) {
                     }
                 }
                 row &= ~spanMask(u, w);
-                T::emit(dst, c, u, v, w, h, key & 0xFFFFu, ao);
+                T::emit(dst, c, u, v, w, h, static_cast<u32>(key & 0xFFFFu), ao, lw);
                 dst += 4;
             }
         }
@@ -612,7 +694,9 @@ MeshData meshOpaque(const world::ChunkNeighborhood& neighborhood, const world::B
     }
 
     mesh.vertices.reserve(8192);
-    const Context cx{neighborhood, registry, faceTex, maxId, options, rowsX, rowsZ, mesh};
+    const u8* light =
+        neighborhood.light.size() == ChunkNeighborhood::kVolume ? neighborhood.light.data() : nullptr;
+    const Context cx{neighborhood, registry, faceTex, maxId, options, rowsX, rowsZ, light, mesh};
     auto& counts = mesh.faceQuadCounts;
     std::vector<ShapedVoxel> shapedVoxels; // heap only for chunks that have shapes
     if (anyShaped) {
