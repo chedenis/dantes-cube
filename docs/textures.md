@@ -70,3 +70,26 @@ transparent texels (alpha 0). Leaf blocks are registered `opaque = false` so
 their neighbours keep their faces; the renderer should alpha-test them (discard
 below 0.5). `tall_grass`, `flower_red` and `flower_gold` are cross-sprite
 textures with no block yet, since the mesher only emits cube faces today.
+
+## Painted textures (Ches's art)
+
+`game/assets/textures/painted/` holds full-colour painted layers at 128x128,
+made by Ches with Midjourney: `pine_log` (bark), `pine_log_top` (end grain,
+square-cropped with a bark border), `pine_planks`, `gravel` and
+`pine_needles` (cutout: the dark gaps between needle clusters are see-through).
+`tools/texgen/prepare_painted.py` made them from the 1024px originals (kept in
+the project files, `textures/painted-src/`): wrap-around resizing so the tiles
+still meet at their edges, the log-end crop and the needle cutout.
+
+They are not in the default build. To play with them, build a texture folder
+and point the build at it (`DC_BLOCK_TEXTURE_SRC`, PR 28):
+
+```
+python3 tools/texgen/make_texture_source.py --out ../dantes-cube-local-textures/painted
+cmake -B build -DDC_BLOCK_TEXTURE_SRC=../dantes-cube-local-textures/painted
+```
+
+The folder is the repo set scaled up to 128px (nearest neighbour), with the
+painted layers in place of their pixel-art ones; painted layers are never
+tinted. Pass `--painted DIR` again to stack another painted folder on top
+(later folders win). `ctest -R texgen.painted_source` checks the result.
