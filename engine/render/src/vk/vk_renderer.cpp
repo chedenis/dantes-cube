@@ -433,6 +433,8 @@ VulkanRenderer::~VulkanRenderer() {
     vkDestroySampler(dev, m_textureSampler, nullptr);
     vkDestroySampler(dev, m_pointSampler, nullptr);
     m_device->destroy(m_textures);
+    m_device->destroy(m_textureMeta);
+    m_device->destroy(m_textureVariants);
     for (Buffer* b : {&m_arena, &m_chunks, &m_indices, &m_visibility, &m_draws, &m_counters})
         m_device->destroy(*b);
 }
@@ -541,6 +543,8 @@ bool VulkanRenderer::createPipelines() {
         {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr},
         {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr},
         {3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+        {4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+        {5, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
     };
     const VkDescriptorSetLayoutBinding cullBindings[] = {
         {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, cs, nullptr},
@@ -957,11 +961,15 @@ void VulkanRenderer::recordChunkDraw(VkCommandBuffer cmd, Frame& f, u32 view, co
     VkDescriptorBufferInfo chunks = bufferInfo(m_chunks);
     VkDescriptorBufferInfo arena = bufferInfo(m_arena);
     VkDescriptorImageInfo tex{m_textureSampler, m_textures.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    VkDescriptorBufferInfo texMeta = bufferInfo(m_textureMeta);
+    VkDescriptorBufferInfo texVariants = bufferInfo(m_textureVariants);
     const VkWriteDescriptorSet writes[] = {
         writeBuffer(0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, &views),
         writeBuffer(1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &chunks),
         writeBuffer(2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &arena),
         writeImage(3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &tex),
+        writeBuffer(4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &texMeta),
+        writeBuffer(5, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &texVariants),
     };
     vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_chunkPipeLayout, 0,
                               static_cast<u32>(std::size(writes)), writes);

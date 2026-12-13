@@ -14,6 +14,7 @@ add_executable(dc_tests
     sim_test.cpp
     light_test.cpp
     atmosphere_test.cpp
+    texture_pack_test.cpp
     render_test.cpp
     render_vk_test.cpp
     client_test.cpp

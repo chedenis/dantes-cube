@@ -1,4 +1,5 @@
-// Block texture array: one layer per BlockRegistry texture, loaded from PNG.
+// Block texture array: one layer per BlockRegistry texture, from block_textures.dcta
+// (with per-layer metadata) or from PNGs.
 
 #include <algorithm>
 #include <bit>
@@ -79,11 +80,51 @@ Decoded decodePng(const std::filesystem::path& path) {
 bool VulkanRenderer::createDefaultTextures() {
     std::vector<u8> px(16 * 16 * 4);
     fillMissing(px.data(), 16, 16);
-    return uploadTextureArray(px, 16, 16, 1);
+    return uploadTextureArray(px, 16, 16, 1) && uploadTextureMeta(nullptr, 1);
 }
+
+bool VulkanRenderer::uploadTextureMeta(const TexturePack* pack, u32 layers) {
+    Device& dev = *m_device;
+    vkDeviceWaitIdle(dev.device());
+    dev.destroy(m_textureMeta);
+    dev.destroy(m_textureVariants);
+    const GpuTextureMeta meta = buildTextureMeta(pack, layers);
+    const usize tintBytes = sizeof(meta.tints);
+    const usize layerBytes = meta.layers.size() * sizeof(glm::uvec4);
+    const usize variantBytes = meta.variants.size() * sizeof(glm::uvec2);
+    if (!dev.createBuffer(m_textureMeta, tintBytes + layerBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemoryUse::Upload,
+                          "texture meta") ||
+        !dev.createBuffer(m_textureVariants, variantBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemoryUse::Upload,
+                          "texture variants"))
+        return false;
+    auto* dst = static_cast<u8*>(m_textureMeta.mapped);
+    std::memcpy(dst, meta.tints.data(), tintBytes);
+    std::memcpy(dst + tintBytes, meta.layers.data(), layerBytes);
+    std::memcpy(m_textureVariants.mapped, meta.variants.data(), variantBytes);
+    vmaFlushAllocation(dev.allocator(), m_textureMeta.allocation, 0, VK_WHOLE_SIZE);
+    vmaFlushAllocation(dev.allocator(), m_textureVariants.allocation, 0, VK_WHOLE_SIZE);
+    return true;
+}
+
+
 
 bool VulkanRenderer::loadBlockTextures(std::span<const std::string> names, const std::filesystem::path& dir) {
     const u32 maxLayers = m_device->properties().limits.maxImageArrayLayers;
+
+    // Packed textures with metadata (tint, cutout, variants) when the build step wrote them.
+    if (auto file = readDcta(dir / "block_textures.dcta")) {
+        auto pack = reorderPack(*file, names);
+        if (pack && pack->layerCount() <= maxLayers) {
+            const u32 n = pack->layerCount();
+            if (!uploadTextureArray(pack->pixels, pack->width, pack->height, n, pack->mipCount))
+                return false;
+            DC_LOG_INFO("render: {} block texture layers ({} variants, {} tints) from block_textures.dcta", n,
+                        pack->variants.size(), pack->tints.size());
+            return uploadTextureMeta(&*pack, n);
+        }
+        DC_LOG_WARN("render: block_textures.dcta lacks some of the registry's textures; loading PNGs");
+    }
+
     const u32 layers = std::clamp<u32>(static_cast<u32>(names.size()), 1u, maxLayers);
     if (names.size() > maxLayers)
         DC_LOG_WARN("render: {} block textures, device limit is {} layers", names.size(), maxLayers);
@@ -121,15 +162,17 @@ bool VulkanRenderer::loadBlockTextures(std::span<const std::string> names, const
     }
     if (missing > 0)
         DC_LOG_WARN("render: {} of {} block textures missing in {}", missing, names.size(), dir.string());
-    return uploadTextureArray(all, w, h, layers);
+    return uploadTextureArray(all, w, h, layers) && uploadTextureMeta(nullptr, layers);
 }
 
-bool VulkanRenderer::uploadTextureArray(const std::vector<u8>& rgba, u32 width, u32 height, u32 layers) {
+bool VulkanRenderer::uploadTextureArray(const std::vector<u8>& rgba, u32 width, u32 height, u32 layers,
+                                        u32 providedMips) {
     Device& dev = *m_device;
     vkDeviceWaitIdle(dev.device()); // the old array may be in use by in-flight frames
     dev.destroy(m_textures);
 
-    const u32 mips = static_cast<u32>(std::bit_width(std::max(width, height)));
+    const u32 fullChain = static_cast<u32>(std::bit_width(std::max(width, height)));
+    const u32 mips = providedMips > 1 ? std::min(providedMips, fullChain) : fullChain;
     VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     ci.imageType = VK_IMAGE_TYPE_2D;
     ci.format = VK_FORMAT_R8G8B8A8_SRGB;
@@ -178,14 +221,27 @@ bool VulkanRenderer::uploadTextureArray(const std::vector<u8>& rgba, u32 width, 
         for (u32 m = 0; m < mips; ++m)
             barrier(m, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_NONE, 0,
                     VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
-        VkBufferImageCopy region{};
-        region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, layers};
-        region.imageExtent = {width, height, 1};
-        vkCmdCopyBufferToImage(cmd, staging.buffer, m_textures.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1,
-                               &region);
-        // Mip chain by successive linear blits.
+        const u32 copied = providedMips > 1 ? mips : 1u;
+        std::vector<VkBufferImageCopy> regions(copied);
+        VkDeviceSize offset = 0;
+        for (u32 m = 0; m < copied; ++m) {
+            const u32 mw = std::max(1u, width >> m), mh = std::max(1u, height >> m);
+            regions[m].bufferOffset = offset;
+            regions[m].imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, m, 0, layers};
+            regions[m].imageExtent = {mw, mh, 1};
+            offset += static_cast<VkDeviceSize>(mw) * mh * 4 * layers;
+        }
+        vkCmdCopyBufferToImage(cmd, staging.buffer, m_textures.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, copied,
+                               regions.data());
+        if (copied > 1) {
+            for (u32 m = 0; m + 1 < mips; ++m)
+                barrier(m, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                        VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        }
+        // Otherwise the mip chain by successive linear blits.
         i32 w = static_cast<i32>(width), h = static_cast<i32>(height);
-        for (u32 m = 1; m < mips; ++m) {
+        for (u32 m = 1; m < mips && copied == 1; ++m) {
             barrier(m - 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                     VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_TRANSFER_BIT,
                     VK_ACCESS_2_TRANSFER_READ_BIT);
