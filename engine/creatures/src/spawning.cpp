@@ -87,6 +87,11 @@ bool ruleMatches(const Env& w, const worldgen::Generator* gen, const SpawnRule& 
     }
     if (c.depth < r.minDepth)
         return false;
+    if (!r.biomes.empty() && gen) {
+        const worldgen::Biome b = gen->biomeAt(c.floor.x, c.floor.z, c.floor.y);
+        if (std::find(r.biomes.begin(), r.biomes.end(), b) == r.biomes.end())
+            return false;
+    }
     if (!r.groundBlocks.empty() &&
         !nameMatches(w.world.registry().info(w.world.getBlock(c.floor)).name, r.groundBlocks))
         return false;

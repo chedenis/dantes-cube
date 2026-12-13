@@ -2,6 +2,7 @@
 #extension GL_GOOGLE_include_directive : require
 #include "common.glsl"
 #include "ui_common.glsl"
+#include "climate.glsl"
 
 layout(std140, set = 0, binding = 0) uniform Views { ViewData views[kMaxViews]; };
 layout(set = 0, binding = 2) uniform sampler2DArray blockTextures;
@@ -9,6 +10,7 @@ layout(set = 0, binding = 3) uniform sampler2D fontAtlas;
 // Per-layer texture metadata, as in chunk.frag: greyscale grass and leaves get their tint.
 layout(std430, set = 0, binding = 4) readonly buffer TextureMeta {
     vec4 tints[16];
+    ClimateGpu climate; // biome colours (chunk.frag); pieces keep the default tint
     uvec4 layers[];
 } texMeta;
 const uint kLayerTinted = 1u, kLayerTintMask = 2u;

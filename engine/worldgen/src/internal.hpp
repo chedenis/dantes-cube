@@ -19,6 +19,8 @@ struct Palette {
     BlockId obsidian = 0, hellrock = 0, ash = 0, brimstone = 0, bone = 0, lava = 0, hellfireOre = 0;
     BlockId water = world::kAir, seaweed = world::kAir, gravel = 0, clay = 0;
     std::array<BlockId, 4> coralBlock{}, coralFan{};
+    BlockId snow = 0, snowyGrass = 0, podzol = 0, mud = 0, sandstone = 0, redSand = 0;
+    std::array<BlockId, 4> terracotta{};
 };
 
 Palette makePalette(const world::CoreBlocks& core, const WorldgenBlocks& extra);

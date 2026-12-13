@@ -30,6 +30,9 @@ neighbouring chunks, so any worker thread can generate any chunk in any order.
    See `FeaturePassesStampWholeStructuresAcrossChunks` in
    `tests/worldgen_test.cpp` for a worked example.
 
+Surface biomes (climate, terrain shaping, biome soils) are described in
+[biomes.md](biomes.md).
+
 ## Determinism
 
 * FastNoise2 is fetched at v1.1.1 with `FASTNOISE2_STRICT_FP=ON`. Its output

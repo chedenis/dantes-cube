@@ -79,7 +79,7 @@ struct Town {
 };
 
 struct TownPass::Impl {
-    std::array<TownPalette, 3> palettes;
+    std::array<TownPalette, kTownStyleCount> palettes;
     mutable std::mutex mutex;
     mutable std::unordered_map<u64, std::shared_ptr<const Town>> cache; // null = no town in the cell
 
@@ -214,7 +214,16 @@ std::shared_ptr<const Town> TownPass::Impl::plan(const TownPass& pass, const wor
     const i32 dist = static_cast<i32>(std::sqrt(static_cast<f64>(c2.x) * c2.x + static_cast<f64>(c2.y) * c2.y));
     TownStyle style = TownStyle::Timber;
     TownSize size = TownSize::Village;
-    if (!home) {
+    // The biome under the plaza picks desert and alpine styles (docs/biomes.md).
+    const worldgen::Biome biome = g.biomeAt(c2.x, c2.y, base);
+    const bool dry = biome == worldgen::Biome::Desert || biome == worldgen::Biome::Badlands ||
+                     biome == worldgen::Biome::Savanna;
+    const bool cold = biome == worldgen::Biome::SnowyPlains || biome == worldgen::Biome::Taiga ||
+                      biome == worldgen::Biome::SnowyPeaks;
+    if (!home && (dry || cold)) {
+        style = dry ? TownStyle::Desert : TownStyle::Alpine;
+        size = roll < 30 ? TownSize::Hamlet : roll < 75 ? TownSize::Village : TownSize::Town;
+    } else if (!home) {
         if (dist >= P.gloomyDistance && roll < 25) {
             style = TownStyle::Blackwood;
             size = TownSize::Hamlet;
@@ -641,6 +650,8 @@ const char* toString(TownStyle s) {
     switch (s) {
     case TownStyle::Timber: return "timber";
     case TownStyle::Fortress: return "fortress";
+    case TownStyle::Desert: return "desert";
+    case TownStyle::Alpine: return "alpine";
     default: return "blackwood";
     }
 }

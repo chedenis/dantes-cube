@@ -1,12 +1,14 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
 #include "common.glsl"
+#include "climate.glsl"
 
 layout(std140, set = 0, binding = 0) uniform Views { ViewData views[kMaxViews]; };
 layout(set = 0, binding = 3) uniform sampler2DArray blockTextures;
 // Per-layer texture metadata (render/src/texture_pack.hpp, docs/textures.md).
 layout(std430, set = 0, binding = 4) readonly buffer TextureMeta {
     vec4 tints[16];  // linear rgb multiplier (tint / mid)
+    ClimateGpu climate; // biome colours (Renderer::setClimateTint)
     uvec4 layers[];  // x = flags | tint << 8, y = first variant, z = variant count, w = total weight
 } texMeta;
 layout(std430, set = 0, binding = 5) readonly buffer TextureVariants { uvec2 variants[]; }; // layer, weight
@@ -84,7 +86,10 @@ void main() {
     if (((flags & kLayerCutout) != 0u || inCutout != 0u) && albedo.a < 0.5)
         discard;
     if ((flags & kLayerTinted) != 0u) {
-        vec3 tinted = albedo.rgb * texMeta.tints[min(meta.x >> 8, 15u)].rgb;
+        vec3 tint = texMeta.tints[min(meta.x >> 8, 15u)].rgb;
+        vec2 worldXZ = vec2(v.camVoxel.xz) + v.camFrac.xz + inRel.xz;
+        tint *= climateTint(texMeta.climate, worldXZ, false);
+        vec3 tinted = albedo.rgb * tint;
         albedo.rgb = (flags & kLayerTintMask) != 0u ? mix(albedo.rgb, tinted, albedo.a) : tinted;
     }
 

@@ -1,7 +1,7 @@
 #pragma once
 // Natural raw materials the terrain generator does not place by itself:
-// oak, pine and blackwood trees, tall grass and flowers on grass, gravel
-// pockets in the soil and clay in beach sand. Every crafting chain starts
+// trees, plants and cactus chosen by the column's biome (docs/biomes.md),
+// gravel pockets in the soil and clay in beach sand. Every crafting chain starts
 // from these (see game/assets/data/content.dcc). Pure and deterministic like
 // worldgen::Generator::generate(): structures that cross chunk borders are
 // decided from the seed and column alone, so neighbouring chunks agree.
@@ -24,6 +24,20 @@ struct NatureBlocks {
     world::BlockId gravel = world::kInvalidBlock, clay = world::kInvalidBlock;
     world::BlockId tallGrass = world::kInvalidBlock, flowerRed = world::kInvalidBlock,
                    flowerGold = world::kInvalidBlock;
+    // Biome blocks (game::registerBiomeBlocks).
+    world::BlockId podzol = world::kInvalidBlock, snowyGrass = world::kInvalidBlock, redSand = world::kInvalidBlock,
+                   mud = world::kInvalidBlock;
+    world::BlockId birchLog = world::kInvalidBlock, birchLeaves = world::kInvalidBlock;
+    world::BlockId jungleLog = world::kInvalidBlock, jungleLeaves = world::kInvalidBlock;
+    world::BlockId acaciaLog = world::kInvalidBlock, acaciaLeaves = world::kInvalidBlock;
+    world::BlockId darkOakLog = world::kInvalidBlock, darkOakLeaves = world::kInvalidBlock;
+    world::BlockId cherryLog = world::kInvalidBlock, cherryLeaves = world::kInvalidBlock;
+    world::BlockId cactus = world::kInvalidBlock, deadBush = world::kInvalidBlock, dryGrass = world::kInvalidBlock,
+                   fern = world::kInvalidBlock, pinkPetals = world::kInvalidBlock, allium = world::kInvalidBlock,
+                   cornflower = world::kInvalidBlock, bamboo = world::kInvalidBlock;
+    // Cross plants are only placed once the mesher draws them (the shaped-blocks
+    // work registers tall_grass with them); until then they would be invisible.
+    bool crossPlants = false;
 
     // Looks every block up by name; anything not registered is simply not placed.
     static NatureBlocks find(const world::BlockRegistry& registry);
@@ -47,13 +61,15 @@ public:
 
     // Tree grid: one candidate per kCell x kCell columns.
     static constexpr i32 kCell = 6;
-    // Crown radius plus a margin: how far a tree reaches from its trunk.
-    static constexpr i32 kReachXZ = 3;
+    // Crown radius plus a margin: how far a tree reaches from its trunk
+    // (acacia canopies lean two metres off the trunk).
+    static constexpr i32 kReachXZ = 6;
 
 private:
     void trees(const worldgen::Generator& g, world::ChunkCoord coord, world::ChunkData& chunk) const;
     void plants(const worldgen::Generator& g, world::ChunkCoord coord, world::ChunkData& chunk) const;
     void pockets(const worldgen::Generator& g, world::ChunkCoord coord, world::ChunkData& chunk) const;
+    bool isFoliage(world::BlockId b) const;
 
     // Terrain only (no feature passes) for a seed, built once and shared.
     const worldgen::Generator& terrainOnly(const worldgen::Generator& g) const;

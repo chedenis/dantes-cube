@@ -78,6 +78,21 @@ TEST(Generator, MatchesGoldenHash) {
                                 world::ChunkCoord(2, -3, -2), world::ChunkCoord(1, -8, 1), world::ChunkCoord(-3, -17, 4),
                                 world::ChunkCoord(7, -30, -7), world::ChunkCoord(-1000, -200, 1000)})
         h = fnv1a(denseBytes(g.generate(c)), h);
+    EXPECT_EQ(h, 0x6dcd3b6642a8ee3cull) << std::hex << "actual 0x" << h;
+}
+
+// With biomes off, generation is exactly the single grassland of before the
+// biomes PR (its golden value), so a biome bug can't hide in shared code.
+TEST(Generator, BiomesOffMatchesPreBiomeGoldenHash) {
+    Blocks b;
+    GeneratorParams p;
+    p.biomes = false;
+    Generator g(b.registry, Seed{0xD47E5C0BEull}, p);
+    u64 h = 0xcbf29ce484222325ull;
+    for (world::ChunkCoord c : {world::ChunkCoord(0, 0, 0), world::ChunkCoord(0, -1, 0), world::ChunkCoord(-5, -1, 9),
+                                world::ChunkCoord(2, -3, -2), world::ChunkCoord(1, -8, 1), world::ChunkCoord(-3, -17, 4),
+                                world::ChunkCoord(7, -30, -7), world::ChunkCoord(-1000, -200, 1000)})
+        h = fnv1a(denseBytes(g.generate(c)), h);
     EXPECT_EQ(h, 0xbcdcf6aac9a8f54cull) << std::hex << "actual 0x" << h;
 }
 
