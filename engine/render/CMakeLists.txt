@@ -29,11 +29,12 @@ if(DC_WITH_VULKAN)
         src/vk/vk_device.cpp
         src/vk/vk_renderer.cpp
         src/vk/vk_textures.cpp
+        src/vk/vk_models.cpp
         src/vk/vk_memory.cpp
         src/image_io.cpp)
     if(NOT MSVC)
         # Vulkan's `VkFooCreateInfo info{VK_STRUCTURE_TYPE_...}` idiom zero-initialises the rest on purpose.
-        set_source_files_properties(src/vk/vk_device.cpp src/vk/vk_renderer.cpp src/vk/vk_textures.cpp
+        set_source_files_properties(src/vk/vk_device.cpp src/vk/vk_renderer.cpp src/vk/vk_textures.cpp src/vk/vk_models.cpp
             PROPERTIES COMPILE_OPTIONS "-Wno-missing-field-initializers")
     endif()
     target_link_libraries(dc_render PRIVATE
@@ -57,7 +58,7 @@ if(DC_WITH_VULKAN)
     message(STATUS "render: shader compiler ${DC_GLSLANG}")
     set(shader_dir ${CMAKE_CURRENT_SOURCE_DIR}/shaders)
     set(shader_out ${CMAKE_CURRENT_BINARY_DIR}/shaders)
-    set(shaders chunk.vert chunk.frag sky.vert sky.frag cull.comp hiz_reduce.comp lines.vert lines.frag entity.vert entity.frag)
+    set(shaders chunk.vert chunk.frag sky.vert sky.frag cull.comp hiz_reduce.comp lines.vert lines.frag entity.vert entity.frag model.vert model.frag)
     file(GLOB shader_includes CONFIGURE_DEPENDS ${shader_dir}/*.glsl)
     set(shader_headers)
     foreach(shader IN LISTS shaders)

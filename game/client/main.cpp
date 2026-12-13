@@ -4,6 +4,7 @@
 //   dantes_cube [--players N] [--frames N] [--connect host:port | --host [port]]
 //               [--world DIR] [--seed N] [--no-save] [--size WxH]
 //               [--autopilot] [--fixed-dt] [--overlay] [--stress-jobs] [--creative]
+//               [--avatar FILE.glb] [--third-person]
 //     --players N    local split-screen players (1-4)
 //     --connect A    join a dedicated or player-hosted server at host:port
 //     --host [port]  host an online game others can --connect to (default port 27020)
@@ -16,9 +17,11 @@
 //     --overlay      show the ImGui debug overlay from the first frame
 //     --stress-jobs  run a parallel dummy workload every frame (profiler demo)
 //     --creative     no inventory: place any block from a palette (implied by --autopilot)
+//     --avatar F     player model (default assets/models/my_dude.glb next to the exe)
+//     --third-person start with the camera behind your avatar (F5 toggles)
 //
 // Controls: mouse look, WASD move, Space jump, Ctrl crouch, Shift sprint,
-// left click break, right click place, wheel picks the hotbar slot, Esc frees the mouse.
+// left click break, right click place, wheel picks the hotbar slot, F5 third person, Esc frees the mouse.
 // Broken blocks go into your inventory; E opens crafting (wheel picks a recipe,
 // right click crafts, E or left click closes). See docs/crafting.md.
 
@@ -71,6 +74,8 @@ struct Args {
     bool overlay = false;
     bool stressJobs = false;
     bool creative = false;
+    bool thirdPerson = false;
+    std::filesystem::path avatar;
 };
 
 bool parseU64(std::string_view s, dc::u64& out) {
@@ -123,6 +128,10 @@ bool parseArgs(int argc, char** argv, Args& a) {
             a.stressJobs = true;
         else if (k == "--creative")
             a.creative = true;
+        else if (k == "--third-person")
+            a.thirdPerson = true;
+        else if (k == "--avatar" && i + 1 < argc)
+            a.avatar = argv[++i];
         else {
             DC_LOG_ERROR("unknown or invalid argument '{}'", k);
             return false;
@@ -222,6 +231,8 @@ int main(int argc, char** argv) {
     cc.localPlayerNames.clear();
     for (u32 i = 0; i < args.players; ++i)
         cc.localPlayerNames.push_back(std::format("Player {}", i + 1));
+    cc.avatarModel = args.avatar.empty() ? fs::executableDir() / "assets" / "models" / "my_dude.glb" : args.avatar;
+    cc.startInThirdPerson = args.thirdPerson;
     client::Client gameClient({&blocks, renderer.get(), &jobs, std::move(clientTransport), content.get()}, cc);
     std::unique_ptr<game::CraftingUi> craftingUi;
     if (content)

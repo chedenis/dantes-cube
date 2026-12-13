@@ -25,6 +25,7 @@
 #include "dc/net/client_world.hpp"
 #include "dc/tools/debug_ui.hpp"
 #include "dc/world/physics.hpp"
+#include "avatar.hpp"
 #include "entity_view.hpp"
 #include "mesh_scheduler.hpp"
 
@@ -32,6 +33,7 @@
 #include <cmath>
 #include <deque>
 #include <format>
+#include <numbers>
 #include <optional>
 
 namespace dc::client {
@@ -73,7 +75,15 @@ struct LocalPlayer {
     u32 slot = 0;                // index into Impl::hotbar, or hotbar slot 0..8 with inventories
     std::optional<world::RayHit> target;
     platform::InputSnapshot input; // latest snapshot (for movement at tick time)
+    bool thirdPerson = false;    // camera behind the avatar (Action::ToggleCamera)
+    vec3 feet{0.0f};             // drawn feet position this frame (smoothed prediction)
+    vec3 lastFeet{0.0f};
+    bool hasLastFeet = false;
+    f32 walkPhase = 0.0f;        // radians, for the avatar's steps
 };
+
+constexpr f32 kWalkPhasePerMetre = 7.0f; // same cadence as creatures::EntityInterpolator
+constexpr f32 kCameraWallGap = 0.25f;    // third-person camera keeps this far from walls
 
 } // namespace
 
@@ -91,6 +101,9 @@ struct Client::Impl {
     EntityView entityView{deps.registry, deps.content}; // creatures, remote players and items, as boxes
     std::vector<net::PlayerId> localIds;
     std::vector<vec3> cameraPositions;
+    Avatar avatar;                                   // ClientConfig::avatarModel, if it loaded
+    std::vector<render::ModelInstance> avatarInstances;
+    f32 avatarTime = 0.0f;
     ClientState state = ClientState::Connecting;
     f64 tickAccum = 0.0;
     f32 tickSeconds = 1.0f / 30.0f;
@@ -98,6 +111,87 @@ struct Client::Impl {
     bool survival = false; // server runs inventories: place from the hotbar slot's item
 
     explicit Impl(ClientDeps d, const ClientConfig& c) : deps(std::move(d)), config(c), world(*deps.registry) {}
+
+    // Camera behind the eye along the look direction, pulled in where a wall
+    // or the ground would come between it and the player.
+    FirstPersonCamera thirdPersonCamera(const LocalPlayer& p) const {
+        FirstPersonCamera c = p.camera;
+        const vec3 back = -p.camera.forward();
+        f32 distance = std::max(config.thirdPersonDistance, 0.5f);
+        if (const auto hit = world.world().raycast(dc::world::Ray{p.camera.position, back}, distance + kCameraWallGap))
+            distance = std::max(0.3f, hit->distance - kCameraWallGap);
+        c.position = p.camera.position + back * distance;
+        return c;
+    }
+
+    // Views whose camera is inside (or touching) an avatar standing at feet:
+    // players who overlap, e.g. at spawn, would otherwise fill each other's
+    // screen with the inside of a head. `self` is the owner's own view.
+    u32 insideMask(vec3 feet, usize self) const {
+        u32 mask = 0;
+        for (usize j = 0; j < views.size(); ++j) {
+            if (j == self)
+                continue;
+            const vec3 c = views[j].position;
+            const vec2 d = vec2(c.x - feet.x, c.z - feet.z);
+            if (glm::dot(d, d) < 0.45f * 0.45f && c.y > feet.y - 0.2f && c.y < feet.y + avatar.height() + 0.2f)
+                mask |= 1u << j;
+        }
+        return mask;
+    }
+
+    // Avatar model instances: every local player (hidden in its own view in
+    // first person) from its smoothed prediction, every other player from
+    // the replicated, interpolated entity.
+    void buildAvatars(f32 dt, f32 maxDistance) {
+        avatarInstances.clear();
+        if (!avatar.loaded()) {
+            deps.renderer->setModelInstances({});
+            return;
+        }
+        avatarTime = std::fmod(avatarTime + std::max(dt, 0.0f), 3600.0f);
+        const std::span<const PlayerSighting> seen = entityView.players();
+        for (usize i = 0; i < players.size(); ++i) {
+            const LocalPlayer& p = players[i];
+            if (!p.hasState)
+                continue;
+            AvatarPose pose;
+            pose.feet = p.feet;
+            pose.yaw = p.camera.yaw;
+            pose.horizontalSpeed = glm::length(vec2(p.state.velocity.x, p.state.velocity.z));
+            pose.walkPhase = p.walkPhase;
+            pose.airborne = !p.state.onGround;
+            pose.crouching = p.state.crouching;
+            pose.time = avatarTime + static_cast<f32>(i) * 1.3f;
+            for (const PlayerSighting& e : seen)
+                if (e.owner == p.id)
+                    pose.hurt = e.hurt;
+            const u32 hidden = (p.thirdPerson ? 0u : (1u << i)) | insideMask(p.feet, i);
+            avatarInstances.push_back(poseAvatar(avatar.model(), pose, avatar.height(), hidden));
+        }
+        const f32 max2 = maxDistance * maxDistance;
+        for (const PlayerSighting& e : seen) {
+            if (e.local)
+                continue;
+            bool visible = false;
+            for (const vec3& c : cameraPositions) {
+                const vec3 d = e.position - c;
+                visible |= glm::dot(d, d) < max2;
+            }
+            if (!visible)
+                continue;
+            AvatarPose pose;
+            pose.feet = e.position;
+            pose.yaw = e.yaw;
+            pose.horizontalSpeed = glm::length(vec2(e.velocity.x, e.velocity.z));
+            pose.walkPhase = e.walkPhase;
+            pose.airborne = std::abs(e.velocity.y) > 1.5f;
+            pose.hurt = e.hurt;
+            pose.time = avatarTime + static_cast<f32>(e.owner % 17u) * 0.7f;
+            avatarInstances.push_back(poseAvatar(avatar.model(), pose, avatar.height(), insideMask(e.position, ~0u)));
+        }
+        deps.renderer->setModelInstances(avatarInstances);
+    }
 
     void send(net::Channel ch, const net::Message& m) {
         if (!deps.transport)
@@ -438,7 +532,11 @@ Client::Client(ClientDeps deps, const ClientConfig& config)
         s.players[i].name = i < config.localPlayerNames.size() ? config.localPlayerNames[i]
                                                               : std::format("Player {}", i + 1);
         s.players[i].camera.position = vec3(0.5f, 64.0f, 0.5f);
+        s.players[i].thirdPerson = config.startInThirdPerson;
     }
+    if (!config.avatarModel.empty())
+        s.avatar.load(*s.deps.renderer, config.avatarModel, config.avatarHeight, config.avatarYawDegrees);
+    s.entityView.setPlayerBoxes(!s.avatar.loaded());
     for (world::BlockId id = 1; id < s.deps.registry->size(); ++id) {
         const world::BlockInfo& info = s.deps.registry->info(id);
         if (info.solid && info.hardness >= 0.0f)
@@ -473,10 +571,21 @@ std::span<const render::View> Client::frame(f32 dt, std::span<const platform::In
         p.input = i < inputs.size() ? inputs[i] : platform::InputSnapshot{};
         if (p.input.connected)
             p.camera.addLook(p.input.look);
+        if (p.input.wasPressed(platform::Action::ToggleCamera))
+            p.thirdPerson = !p.thirdPerson;
         p.correction *= std::exp(-kSmoothRate * std::max(dt, 0.0f));
         if (p.hasState) {
             const vec3 feet = glm::mix(p.previous.position, p.state.position, alpha) + p.correction;
             p.camera.position = feet + vec3(0.0f, eyeHeight(p.state), 0.0f);
+            p.feet = feet;
+            if (p.hasLastFeet) {
+                const vec3 d = feet - p.lastFeet;
+                const f32 dist = std::sqrt(d.x * d.x + d.z * d.z);
+                if (dist < kSnapDistance) // teleports and respawns don't spin the feet
+                    p.walkPhase = std::fmod(p.walkPhase + dist * kWalkPhasePerMetre, 2.0f * std::numbers::pi_v<f32> * 64.0f);
+            }
+            p.lastFeet = feet;
+            p.hasLastFeet = true;
         }
         p.target = p.hasState ? w.raycast(p.camera.crosshairRay(), kReach) : std::nullopt;
         if (s.state == ClientState::Connected)
@@ -526,13 +635,15 @@ std::span<const render::View> Client::frame(f32 dt, std::span<const platform::In
         const LocalPlayer& p = s.players[i];
         const render::Viewport& vp = layout[i];
         const f32 vpAspect = aspect * (vp.width / vp.height);
-        render::View v = p.camera.makeView(vp, vpAspect, dist);
+        render::View v = p.thirdPerson ? s.thirdPersonCamera(p).makeView(vp, vpAspect, dist)
+                                       : p.camera.makeView(vp, vpAspect, dist);
         if (p.target) {
             v.hasHighlight = true;
             v.highlightVoxel = p.target->block;
         }
         s.views.push_back(v);
     }
+    s.buildAvatars(dt, entityDistance); // after the views: hiding uses the real camera positions
 
     tools::FrameStats stats = tools::latestFrameStats();
     const MeshSchedulerStats ms = s.mesher->stats();

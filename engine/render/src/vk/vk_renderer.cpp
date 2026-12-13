@@ -16,6 +16,8 @@
 #include "hiz_reduce_comp.spv.h"
 #include "entity_frag.spv.h"
 #include "entity_vert.spv.h"
+#include "model_frag.spv.h"
+#include "model_vert.spv.h"
 #include "lines_frag.spv.h"
 #include "lines_vert.spv.h"
 #include "sky_frag.spv.h"
@@ -375,6 +377,8 @@ bool VulkanRenderer::init(platform::Window* window, uvec2 offscreenSize) {
                               MemoryUse::Upload, "debug lines") ||
             !dev.createBuffer(f.entities, sizeof(EntityBox) * std::max<VkDeviceSize>(1, m_desc.maxEntityBoxes),
                               VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemoryUse::Upload, "entity boxes") ||
+            !dev.createBuffer(f.models, sizeof(ModelInstance) * std::max<VkDeviceSize>(1, m_desc.maxModelInstances),
+                              VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemoryUse::Upload, "model instances") ||
             !dev.createBuffer(f.counters, kMaxViews * kCountersPerView * sizeof(u32), VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                               MemoryUse::Readback, "counter readback"))
             return false;
@@ -390,6 +394,7 @@ bool VulkanRenderer::init(platform::Window* window, uvec2 offscreenSize) {
     m_lines.reserve(4096);
     m_lineScratch.reserve(kMaxLineVertices);
     m_entityBoxes.reserve(m_desc.maxEntityBoxes);
+    m_modelInstances.reserve(m_desc.maxModelInstances);
 
     // Samplers.
     VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
@@ -428,13 +433,20 @@ VulkanRenderer::~VulkanRenderer() {
         m_device->destroy(f.staging);
         m_device->destroy(f.lines);
         m_device->destroy(f.entities);
+        m_device->destroy(f.models);
         m_device->destroy(f.counters);
     }
-    for (VkPipeline p : {m_chunkPipe, m_skyPipe, m_cullPipe, m_hizPipe, m_linePipe, m_entityPipe})
+    for (GpuModel& m : m_models) {
+        m_device->destroy(m.vertices);
+        m_device->destroy(m.indices);
+        m_device->destroy(m.texture);
+    }
+    for (VkPipeline p : {m_chunkPipe, m_skyPipe, m_cullPipe, m_hizPipe, m_linePipe, m_entityPipe, m_modelPipe})
         vkDestroyPipeline(dev, p, nullptr);
-    for (VkPipelineLayout l : {m_chunkPipeLayout, m_cullPipeLayout, m_hizPipeLayout, m_linePipeLayout, m_entityPipeLayout})
+    for (VkPipelineLayout l : {m_chunkPipeLayout, m_cullPipeLayout, m_hizPipeLayout, m_linePipeLayout, m_entityPipeLayout,
+                                 m_modelPipeLayout})
         vkDestroyPipelineLayout(dev, l, nullptr);
-    for (VkDescriptorSetLayout l : {m_chunkLayout, m_cullLayout, m_hizLayout, m_lineLayout, m_entityLayout})
+    for (VkDescriptorSetLayout l : {m_chunkLayout, m_cullLayout, m_hizLayout, m_lineLayout, m_entityLayout, m_modelLayout})
         vkDestroyDescriptorSetLayout(dev, l, nullptr);
     vkDestroySampler(dev, m_textureSampler, nullptr);
     vkDestroySampler(dev, m_pointSampler, nullptr);
@@ -573,6 +585,14 @@ bool VulkanRenderer::createPipelines() {
     };
     m_entityLayout = makePushLayout(dev, entityBindings);
     m_entityPipeLayout = makePipeLayout(dev, m_entityLayout, sizeof(DrawPush), vf);
+    const VkDescriptorSetLayoutBinding modelBindings[] = {
+        {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, vf, nullptr},
+        {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr},
+        {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr},
+        {3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+    };
+    m_modelLayout = makePushLayout(dev, modelBindings);
+    m_modelPipeLayout = makePipeLayout(dev, m_modelLayout, sizeof(DrawPush), vf);
     m_chunkPipeLayout = makePipeLayout(dev, m_chunkLayout, sizeof(DrawPush), vf);
     m_cullPipeLayout = makePipeLayout(dev, m_cullLayout, sizeof(CullPush), cs);
     m_hizPipeLayout = makePipeLayout(dev, m_hizLayout, sizeof(HizPush), cs);
@@ -586,6 +606,8 @@ bool VulkanRenderer::createPipelines() {
     VkShaderModule lineFrag = makeShader(dev, k_lines_frag);
     VkShaderModule entityVert = makeShader(dev, k_entity_vert);
     VkShaderModule entityFrag = makeShader(dev, k_entity_frag);
+    VkShaderModule modelVert = makeShader(dev, k_model_vert);
+    VkShaderModule modelFrag = makeShader(dev, k_model_frag);
     VkShaderModule skyVert = makeShader(dev, k_sky_vert);
     VkShaderModule skyFrag = makeShader(dev, k_sky_frag);
 
@@ -598,12 +620,17 @@ bool VulkanRenderer::createPipelines() {
                                     VK_PRIMITIVE_TOPOLOGY_LINE_LIST, VK_CULL_MODE_NONE, false, true});
     m_entityPipe = makeGraphics(dev, {entityVert, entityFrag, m_entityPipeLayout, m_colorFormat,
                                       VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, VK_CULL_MODE_BACK_BIT, true, false});
+    // Models are often double-sided (Tripo, Blockbench): no culling; the
+    // fragment shader flips back-face normals.
+    m_modelPipe = makeGraphics(dev, {modelVert, modelFrag, m_modelPipeLayout, m_colorFormat,
+                                     VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, VK_CULL_MODE_NONE, true, false});
     m_cullPipe = makeCompute(dev, m_cullPipeLayout, cull);
     m_hizPipe = makeCompute(dev, m_hizPipeLayout, hiz);
 
-    for (VkShaderModule m : {chunkVert, chunkFrag, cull, hiz, lineVert, lineFrag, skyVert, skyFrag, entityVert, entityFrag})
+    for (VkShaderModule m : {chunkVert, chunkFrag, cull, hiz, lineVert, lineFrag, skyVert, skyFrag, entityVert, entityFrag,
+                           modelVert, modelFrag})
         vkDestroyShaderModule(dev, m, nullptr);
-    if (!m_chunkPipe || !m_skyPipe || !m_linePipe || !m_cullPipe || !m_hizPipe || !m_entityPipe) {
+    if (!m_chunkPipe || !m_skyPipe || !m_linePipe || !m_cullPipe || !m_hizPipe || !m_entityPipe || !m_modelPipe) {
         DC_LOG_ERROR("render: pipeline creation failed");
         return false;
     }
@@ -816,6 +843,52 @@ void VulkanRenderer::recordEntities(VkCommandBuffer cmd, Frame& f, u32 view, boo
     vkCmdDraw(cmd, 36, m_frameEntityBoxes, 0, 0);
 }
 
+void VulkanRenderer::setModelInstances(std::span<const ModelInstance> instances) {
+    m_modelInstances.clear();
+    for (const ModelInstance& i : instances) {
+        if (m_modelInstances.size() >= m_desc.maxModelInstances)
+            break;
+        if (i.model != kNoModel && i.model <= m_models.size())
+            m_modelInstances.push_back(i);
+    }
+    // One draw per model: keep each model's instances contiguous (stable, so
+    // callers that already group by model pay nothing).
+    std::stable_sort(m_modelInstances.begin(), m_modelInstances.end(),
+                     [](const ModelInstance& a, const ModelInstance& b) { return a.model < b.model; });
+    m_modelRanges.clear();
+    for (u32 i = 0; i < m_modelInstances.size(); ++i) {
+        const u32 model = m_modelInstances[i].model - 1;
+        if (m_modelRanges.empty() || m_modelRanges.back().model != model)
+            m_modelRanges.push_back({model, i, 0});
+        ++m_modelRanges.back().count;
+    }
+}
+
+void VulkanRenderer::recordModels(VkCommandBuffer cmd, Frame& f, u32 view, bool reverseZ) {
+    if (m_frameModelInstances == 0)
+        return;
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_modelPipe);
+    vkCmdSetDepthCompareOp(cmd, reverseZ ? VK_COMPARE_OP_GREATER_OR_EQUAL : VK_COMPARE_OP_LESS_OR_EQUAL);
+    vkCmdSetDepthTestEnable(cmd, VK_TRUE);
+    for (const ModelRange& r : m_modelRanges) {
+        const GpuModel& m = m_models[r.model];
+        VkDescriptorBufferInfo viewsInfo = bufferInfo(f.views);
+        VkDescriptorBufferInfo instInfo = bufferInfo(f.models);
+        VkDescriptorBufferInfo vertInfo = bufferInfo(m.vertices);
+        VkDescriptorImageInfo tex{m_textureSampler, m.texture.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        const VkWriteDescriptorSet writes[] = {writeBuffer(0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, &viewsInfo),
+                                               writeBuffer(1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &instInfo),
+                                               writeBuffer(2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &vertInfo),
+                                               writeImage(3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &tex)};
+        vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_modelPipeLayout, 0, 4, writes);
+        const DrawPush push{view, std::bit_cast<u32>(m.footHeight)};
+        vkCmdPushConstants(cmd, m_modelPipeLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+                           sizeof(push), &push);
+        vkCmdBindIndexBuffer(cmd, m.indices.buffer, 0, VK_INDEX_TYPE_UINT32);
+        vkCmdDrawIndexed(cmd, m.indexCount, r.count, 0, 0, r.first);
+    }
+}
+
 void VulkanRenderer::resize(u32 width, u32 height) {
     if (width == 0 || height == 0)
         return;
@@ -848,6 +921,7 @@ void VulkanRenderer::harvest(Frame& f) {
     m_stats.quadsDrawn = quads;
     m_stats.cpuFrameMs = f.cpuMs;
     m_stats.entityBoxes = m_frameEntityBoxes;
+    m_stats.modelInstances = m_frameModelInstances;
     u64 ts[2] = {0, 0};
     if (vkGetQueryPoolResults(m_device->device(), f.timestamps, 0, 2, sizeof(ts), ts, sizeof(u64),
                               VK_QUERY_RESULT_64_BIT) == VK_SUCCESS &&
@@ -1199,6 +1273,11 @@ void VulkanRenderer::recordFrame(VkCommandBuffer cmd, Frame& f, std::span<const 
         std::memcpy(f.entities.mapped, m_entityBoxes.data(), m_frameEntityBoxes * sizeof(EntityBox));
         vmaFlushAllocation(m_device->allocator(), f.entities.allocation, 0, VK_WHOLE_SIZE);
     }
+    m_frameModelInstances = static_cast<u32>(m_modelInstances.size());
+    if (m_frameModelInstances > 0) {
+        std::memcpy(f.models.mapped, m_modelInstances.data(), m_frameModelInstances * sizeof(ModelInstance));
+        vmaFlushAllocation(m_device->allocator(), f.models.allocation, 0, VK_WHOLE_SIZE);
+    }
     const bool reverseZ0 = !views.empty() && isReverseZ(views[0].projMatrix);
 
     // Earlier work (previous frames, uploads) is done with every buffer we overwrite below.
@@ -1293,6 +1372,7 @@ void VulkanRenderer::recordFrame(VkCommandBuffer cmd, Frame& f, std::span<const 
         vkCmdSetViewport(cmd, 0, 1, &vp);
         vkCmdSetScissor(cmd, 0, 1, &ri.renderArea);
         recordEntities(cmd, f, v, isReverseZ(views[v].projMatrix));
+        recordModels(cmd, f, v, isReverseZ(views[v].projMatrix));
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_linePipe);
         VkDescriptorBufferInfo viewsInfo = bufferInfo(f.views);
         const VkWriteDescriptorSet w = writeBuffer(0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, &viewsInfo);

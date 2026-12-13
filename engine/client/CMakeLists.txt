@@ -3,6 +3,7 @@
 dc_add_module(client
     SOURCES
         src/camera.cpp
+        src/avatar.cpp
         src/client.cpp
         src/entity_view.cpp
         src/mesh_scheduler.cpp
@@ -14,5 +15,6 @@ dc_add_module(client
         meshing
         net
         creatures
+        assets
         render
         tools)

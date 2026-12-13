@@ -18,6 +18,8 @@
     "BM_CreatureTick200": { "budget_ns": 1000000 },
     "BM_PathfindOpenField": { "budget_ns": 100000 },
     "BM_PathfindMaze": { "budget_ns": 2000000 },
-    "BM_PoseCreatures200": { "budget_ns": 300000 }
+    "BM_PoseCreatures200": { "budget_ns": 300000 },
+    "BM_PoseAvatars64": { "budget_ns": 50000 },
+    "BM_LoadAvatarGlb": { "budget_ns": 20000000, "max_regression": 0.5 }
   }
 }
