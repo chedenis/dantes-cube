@@ -33,6 +33,7 @@ add_executable(dc_tests
     creatures_test.cpp
     items_test.cpp
     crafting_test.cpp
+    shore_test.cpp
     towns_test.cpp
     ${PROJECT_SOURCE_DIR}/game/content/surface_blocks.cpp
     ${PROJECT_SOURCE_DIR}/game/content/town_blocks.cpp
