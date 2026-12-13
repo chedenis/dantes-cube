@@ -20,7 +20,7 @@ constexpr worldgen::Biome kTable[5][5] = {
      worldgen::Biome::Desert},
     {worldgen::Biome::SnowyPlains, worldgen::Biome::Taiga, worldgen::Biome::Forest, worldgen::Biome::Savanna,
      worldgen::Biome::Savanna},
-    {worldgen::Biome::SnowyPlains, worldgen::Biome::Taiga, worldgen::Biome::Forest, worldgen::Biome::Jungle,
+    {worldgen::Biome::SnowyPlains, worldgen::Biome::Taiga, worldgen::Biome::DarkForest, worldgen::Biome::Jungle,
      worldgen::Biome::Jungle},
     {worldgen::Biome::SnowyPlains, worldgen::Biome::Taiga, worldgen::Biome::Swamp, worldgen::Biome::Jungle,
      worldgen::Biome::Jungle},
@@ -40,8 +40,16 @@ render::ClimateTint makeClimateTint(const worldgen::ClimateField& f) {
     for (usize row = 0; row < 5; ++row)
         for (usize col = 0; col < 5; ++col) {
             const worldgen::BiomeColors c = worldgen::biomeColors(kTable[row][col]);
-            t.plants[row * 5 + col] = linear(c.grass) / g0;
-            t.water[row * 5 + col] = linear(c.water) / w0;
+            // Gentle multipliers: a channel the meadow barely has (blue in grass)
+            // would otherwise be amplified many times over.
+            t.plants[row * 5 + col] = glm::clamp(linear(c.grass) / g0, vec3(0.5f), vec3(1.7f));
+            // Hot climates (Ches, 2026-12-13): the painted lagoon water layer
+            // (fluids option C) instead of the storybook cobalt (option D).
+            // Its colour is painted, so tinted water there stays neutral.
+            const bool tropical = col >= 3;
+            t.lagoon[row * 5 + col] = tropical ? 1.0f : 0.0f;
+            t.water[row * 5 + col] =
+                tropical ? vec3(1.0f) : glm::clamp(linear(c.water) / w0, vec3(0.5f), vec3(1.7f));
         }
     return t;
 }

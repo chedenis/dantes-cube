@@ -31,9 +31,16 @@ const float kBlockFace[6] = float[6](0.90, 0.90, 1.00, 0.80, 0.95, 0.85);
 void main() {
     ViewData v = views[pc.viewIndex];
     vec4 albedo = texture(blockTextures, inUvLayer);
-    uvec4 meta = texMeta.layers[uint(inUvLayer.z + 0.5)];
+    uint layer = uint(inUvLayer.z + 0.5);
+    uvec4 meta = texMeta.layers[layer];
+    vec2 worldXZ = vec2(v.camVoxel.xz) + v.camFrac.xz + inRel.xz;
+    // Tropical seas: blend in the painted lagoon water (its own layer, untinted).
+    if (texMeta.climate.seedsB.w != 0u && layer + 1u == texMeta.climate.seedsB.z) {
+        float lagoon = climateLagoon(texMeta.climate, worldXZ);
+        if (lagoon > 0.0)
+            albedo = mix(albedo, texture(blockTextures, vec3(inUvLayer.xy, float(texMeta.climate.seedsB.w - 1u))), lagoon);
+    }
     if ((meta.x & 1u) != 0u) { // tinted (water): default tint times the climate's water colour
-        vec2 worldXZ = vec2(v.camVoxel.xz) + v.camFrac.xz + inRel.xz;
         albedo.rgb *= texMeta.tints[min((meta.x >> 8) & 0xFFu, 15u)].rgb * climateTint(texMeta.climate, worldXZ, true);
     }
 

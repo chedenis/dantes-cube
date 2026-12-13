@@ -163,6 +163,32 @@ ChunkData Generator::generate(ChunkCoord coord) const {
     if (o.y > maxSurfaceHeight())
         return finish(ChunkData(kAir));
 
+    // ---- Climate: an 8 m lattice over the chunk, interpolated per column -----
+    // Chunks far below the surface skip it: every row there is buried rock
+    // whatever the surface shape (shaping never lowers a column below the
+    // lower of its hill height and sea level), and the deepest soil band
+    // (badlands terracotta, 28 m) ends above it.
+    constexpr i32 kLat = kChunkSize / detail::kClimateStep + 1;
+    const bool biomes = P.biomes && o.y + kChunkSize > P.seaLevel - P.surfaceAmplitude - 40;
+    std::array<Climate, kLat * kLat> lattice{};
+    if (biomes)
+        for (i32 j = 0; j < kLat; ++j)
+            for (i32 i = 0; i < kLat; ++i)
+                lattice[static_cast<usize>(j * kLat + i)] = detail::cachedClimate(
+                    m_climate, o.x + i * detail::kClimateStep, o.z + j * detail::kClimateStep);
+
+    // Above the hills, the chunk's own mountain strength bounds its surface
+    // (the interpolated value never exceeds the lattice's largest).
+    if (biomes && o.y > P.seaLevel + P.surfaceAmplitude) {
+        f32 mMax = 0.0f;
+        for (const Climate& c : lattice)
+            mMax = std::max(mMax, c.mountains);
+        const i32 top = P.seaLevel + P.surfaceAmplitude + floorToInt(mMax * mMax * static_cast<f32>(P.mountainHeight)) + 14;
+        if (o.y > top)
+            return finish(ChunkData(kAir));
+    }
+
+
     const Noise& N = *m_noise;
     const auto fx = static_cast<f32>(o.x), fy = static_cast<f32>(o.y), fz = static_cast<f32>(o.z);
 
@@ -196,24 +222,16 @@ ChunkData Generator::generate(ChunkCoord coord) const {
     const f32 hellThr = 0.20f / std::sqrt(density);
     const i32 T = std::max(1, P.hellCircleThickness);
 
-    // ---- Climate: an 8 m lattice over the chunk, interpolated per column -----
-    // Chunks far below the surface skip it: every row there is buried rock
-    // whatever the surface shape (shaping never lowers a column below the
-    // lower of its hill height and sea level).
-    constexpr i32 kLat = kChunkSize / detail::kClimateStep + 1;
-    const bool biomes = P.biomes && o.y + kChunkSize > P.seaLevel - P.surfaceAmplitude - 64;
-    std::array<Climate, kLat * kLat> lattice{};
-    if (biomes)
-        for (i32 j = 0; j < kLat; ++j)
-            for (i32 i = 0; i < kLat; ++i)
-                lattice[static_cast<usize>(j * kLat + i)] = detail::cachedClimate(
-                    m_climate, o.x + i * detail::kClimateStep, o.z + j * detail::kClimateStep);
-
     // Per-column terrain values (structure of arrays so the row loops vectorize).
-    std::array<i32, kChunkArea> colH, colDeepY, colHellY, colSoil, colFloor, colLava;
-    std::array<i32, kChunkArea> colTop, colSub; // surface block and the soil under it
-    std::array<i32, kChunkArea> colSub2, colSoil2, colBand; // a second soil band (sandstone, mesa terracotta)
-    std::array<i32, kChunkArea> colWet;         // 1: shallow carving would open into the sea, keep it solid
+    // Each array is padded by one cache line: twelve 4 KiB arrays read in lockstep
+    // would otherwise all map to the same L1 sets and evict each other.
+    using ColArray = std::array<i32, kChunkArea + 16>;
+    // Surface layers are packed so the surface row loop streams four arrays:
+    //   colBlocks  = top | sub << 16          (surface block, soil under it)
+    //   colBlocks2 = sub2 | band << 16        (second soil band; band 1 = row's mesa terracotta)
+    //   colSoils   = soil | soil2 << 8 | wet << 16 (band depths; wet 1 = keep shallow rock by the sea)
+    ColArray colH, colDeepY, colHellY, colFloor, colLava;
+    ColArray colBlocks, colBlocks2, colSoils;
     const i32 sea = P.seaLevel;
     const BlockId seaFill = pal.water;          // what open space at or below sea level holds
     i32 minH = INT32_MAX, maxH = INT32_MIN, minDeepY = INT32_MAX, maxDeepY = INT32_MIN;
@@ -233,15 +251,16 @@ ChunkData Generator::generate(ChunkCoord coord) const {
         colH[i] = h;
         colDeepY[i] = P.deepStart + floorToInt(j * 6.0f);
         colHellY[i] = P.hellStart + floorToInt(j * 4.0f);
-        const detail::SurfaceLayers L = detail::surfaceLayers(
-            biomes ? detail::classify(c, h, P) : Biome::Meadow, c, h, j, P, pal, seaFill != kAir);
-        colSoil[i] = L.soil;
-        colTop[i] = L.top;
-        colSub[i] = L.sub;
-        colSub2[i] = L.sub2;
-        colSoil2[i] = L.soil2;
-        colBand[i] = L.band;
-        colWet[i] = seaFill != kAir && h < sea + 3 ? 1 : 0;
+        // Deep chunks of a biome world never reach a column's soil: plain stone layers.
+        const detail::SurfaceLayers L =
+            P.biomes && !biomes
+                ? detail::SurfaceLayers{pal.stone, pal.stone, pal.stone, 1, 1, 0}
+                : detail::surfaceLayers(biomes ? detail::classify(c, h, P) : Biome::Meadow, c, h, j, P, pal,
+                                        seaFill != kAir);
+        const i32 wet = seaFill != kAir && h < sea + 3 ? 1 : 0;
+        colBlocks[i] = L.top | (L.sub << 16);
+        colBlocks2[i] = L.sub2 | (L.band << 16);
+        colSoils[i] = std::min(L.soil, 255) | (std::min(L.soil2, 255) << 8) | (wet << 16);
         colFloor[i] = T - (2 + (j > 0.3f ? 1 : 0));                        // obsidian floor between circles
         colLava[i] = T - T / 5 + floorToInt(j * 3.0f);  // lava in each circle's lowest fifth
         minH = std::min(minH, h);
@@ -318,19 +337,21 @@ ChunkData Generator::generate(ChunkCoord coord) const {
             for (u32 i = 0; i < kChunkArea; ++i) {
                 const i32 depth = colH[i] - y;
                 // Flat selects (no nested ?:) so GCC if-converts and vectorizes.
-                const i32 top = colTop[i];
-                const i32 sub = colSub[i];
-                const i32 sub2 = colSub2[i] + colBand[i] * (band - colSub2[i]);
+                const i32 blocks = colBlocks[i], blocks2 = colBlocks2[i], soils = colSoils[i];
+                const i32 top = blocks & 0xFFFF;
+                const i32 sub = blocks >> 16;
+                const i32 ownSub2 = blocks2 & 0xFFFF;
+                const i32 sub2 = ownSub2 + (blocks2 >> 16) * (band - ownSub2);
                 const i32 isTop = depth == 0;
-                const i32 isSoil = depth <= colSoil[i];
-                const i32 isSoil2 = depth <= colSoil2[i];
+                const i32 isSoil = depth <= (soils & 0xFF);
+                const i32 isSoil2 = depth <= ((soils >> 8) & 0xFF);
                 const i32 m = stone + isSoil2 * (sub2 - stone) + isSoil * (sub - sub2) + isTop * (top - sub);
                 const f32 a = lerpY(a0, a1, i), b = lerpY(b0, b1, i);
                 const i32 fadeSteps = kSoilFade - depth;
                 const f32 fade = static_cast<f32>(fadeSteps > 0 ? fadeSteps : 0) * 0.06f;
                 const i32 tunnel = a * a + b * b < r2;
                 const i32 cavern = (depth > 2) & (lerpY(c0, c1, i) > thr + fade);
-                const i32 keep = colWet[i] & (depth < kSoilFade); // no shallow caves under or beside the sea
+                const i32 keep = (soils >> 16) & (depth < kSoilFade); // no shallow caves under or beside the sea
                 const i32 carved = (tunnel | cavern) & (1 - keep);
                 const i32 isAbove = depth < 0;
                 const i32 solidOrCave = carved ? 0 : m;
@@ -353,9 +374,10 @@ ChunkData Generator::generate(ChunkCoord coord) const {
             i32 zone;
             if (y >= colDeepY[i]) {
                 zone = 0;
-                m = static_cast<BlockId>(depth == 0              ? colTop[i]
-                                         : depth <= colSoil[i]  ? colSub[i]
-                                         : depth <= colSoil2[i] ? (colBand[i] ? rowBand : colSub2[i])
+                const i32 soils = colSoils[i];
+                m = static_cast<BlockId>(depth == 0                       ? colBlocks[i] & 0xFFFF
+                                         : depth <= (soils & 0xFF)         ? colBlocks[i] >> 16
+                                         : depth <= ((soils >> 8) & 0xFF)  ? ((colBlocks2[i] >> 16) ? rowBand : colBlocks2[i] & 0xFFFF)
                                                                 : pal.stone);
             } else if (y >= colHellY[i]) {
                 zone = 1;
@@ -367,8 +389,8 @@ ChunkData Generator::generate(ChunkCoord coord) const {
 
             // Carving: worm tunnels anywhere, caverns below the soil fade.
             const f32 a = lerpY(a0, a1, i), b = lerpY(b0, b1, i);
-            bool open = a * a + b * b < tunnelR2[zone] && !(zone == 0 && colWet[i] != 0 && depth < kSoilFade);
-            if (!open && depth > 2 && !(zone == 0 && colWet[i] != 0 && depth < kSoilFade)) {
+            bool open = a * a + b * b < tunnelR2[zone] && !(zone == 0 && (colSoils[i] >> 16) != 0 && depth < kSoilFade);
+            if (!open && depth > 2 && !(zone == 0 && (colSoils[i] >> 16) != 0 && depth < kSoilFade)) {
                 if (zone == 2) {
                     open = depth >= kSoilFade && lerpY(h0, h1, i) > hellThr;
                 } else {

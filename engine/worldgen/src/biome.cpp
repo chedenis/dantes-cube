@@ -251,26 +251,28 @@ Climate sampleClimate(const ClimateField& f, f32 x, f32 z) {
 
 BiomeColors biomeColors(Biome biome) {
     // grass, foliage, water (RGB8). Meadow is the texture pack's default look.
+    // Water (Ches, 2026-12-13): the Storybook cobalt (fluids option D) almost
+    // everywhere, the Lagoon turquoise (option C) in hot, tropical climates.
     switch (biome) {
-    case Biome::Ocean: return {0x74a83e, 0x5f9a36, 0x2a6fa8};
-    case Biome::Beach: return {0x7fb045, 0x669e38, 0x3a8cc0};
-    case Biome::Meadow: return {0x74a83e, 0x5f9a36, 0x3279b0};
-    case Biome::FlowerField: return {0x7cb848, 0x66a23a, 0x3279b0};
-    case Biome::Forest: return {0x5f9a36, 0x4e8a2c, 0x2f72a6};
-    case Biome::BirchForest: return {0x76a84a, 0x6a9e40, 0x3279b0};
-    case Biome::DarkForest: return {0x4c7c2c, 0x3c6c24, 0x2c5f88};
-    case Biome::CherryGrove: return {0x88b85a, 0x78aa4a, 0x4a92c8};
-    case Biome::Taiga: return {0x6a9a5c, 0x5a8a52, 0x2c5f98};
-    case Biome::SnowyPlains: return {0x80a490, 0x6e9484, 0x3a64a0};
-    case Biome::SnowyPeaks: return {0x88a898, 0x76988a, 0x4070b0};
-    case Biome::Desert: return {0xb0b05a, 0xa0a04e, 0x3a92b0};
-    case Biome::Badlands: return {0xa89a5a, 0x98924e, 0x4a8aa0};
-    case Biome::Savanna: return {0xb0b048, 0x98a03c, 0x3a88a8};
-    case Biome::Jungle: return {0x4fae2e, 0x3fa024, 0x2a88a0};
-    case Biome::Swamp: return {0x6a7a3a, 0x5a6a30, 0x4a6a40};
+    case Biome::Ocean: return {0x74a83e, 0x5f9a36, 0x2458ab};
+    case Biome::Beach: return {0x7fb045, 0x669e38, 0x2a62b5};
+    case Biome::Meadow: return {0x74a83e, 0x5f9a36, 0x2458ab};
+    case Biome::FlowerField: return {0x7cb848, 0x66a23a, 0x2458ab};
+    case Biome::Forest: return {0x5f9a36, 0x4e8a2c, 0x22529f};
+    case Biome::BirchForest: return {0x76a84a, 0x6a9e40, 0x2458ab};
+    case Biome::DarkForest: return {0x4c7c2c, 0x3c6c24, 0x1f4a8e};
+    case Biome::CherryGrove: return {0x88b85a, 0x78aa4a, 0x2a62b5};
+    case Biome::Taiga: return {0x6a9a5c, 0x5a8a52, 0x204c98};
+    case Biome::SnowyPlains: return {0x80a490, 0x6e9484, 0x2a5aa6};
+    case Biome::SnowyPeaks: return {0x88a898, 0x76988a, 0x2e62ae};
+    case Biome::Desert: return {0xb0b05a, 0xa0a04e, 0x2a93a7};
+    case Biome::Badlands: return {0xa89a5a, 0x98924e, 0x2c8ea0};
+    case Biome::Savanna: return {0xb0b048, 0x98a03c, 0x2a90a6};
+    case Biome::Jungle: return {0x4fae2e, 0x3fa024, 0x2a93a7};
+    case Biome::Swamp: return {0x6a7a3a, 0x5a6a30, 0x3a5a48};
     case Biome::Count: break;
     }
-    return {0x74a83e, 0x5f9a36, 0x3279b0};
+    return {0x74a83e, 0x5f9a36, 0x2458ab};
 }
 
 ClimateField climateFieldFor(Seed seed, const GeneratorParams& params) { return makeClimateField(seed.value, params); }

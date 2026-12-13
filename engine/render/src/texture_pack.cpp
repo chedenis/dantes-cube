@@ -250,17 +250,31 @@ GpuTextureMeta buildTextureMeta(const TexturePack* pack, u32 layerCount) {
     return m;
 }
 
-GpuClimate gpuClimate(const ClimateTint& t) {
+glm::uvec2 waterLayersOf(const TexturePack* pack) {
+    glm::uvec2 r(0);
+    if (!pack)
+        return r;
+    for (u32 i = 0; i < pack->layerCount(); ++i) {
+        if (pack->stems[i] == "water" && r.x == 0)
+            r.x = i + 1;
+        if (pack->stems[i] == "water_lagoon" && r.y == 0)
+            r.y = i + 1;
+    }
+    return r;
+}
+
+GpuClimate gpuClimate(const ClimateTint& t, glm::uvec2 waterLayers) {
     GpuClimate g;
     if (!t.enabled)
         return g;
     g.seedsA = glm::uvec4(t.seeds[0], t.seeds[1], t.seeds[2], t.seeds[3]);
-    g.seedsB = glm::uvec4(t.seeds[4], 1u, 0u, 0u);
+    const bool lagoon = waterLayers.x != 0 && waterLayers.y != 0;
+    g.seedsB = glm::uvec4(t.seeds[4], 1u, lagoon ? waterLayers.x : 0u, lagoon ? waterLayers.y : 0u);
     g.cellA = vec4(t.cellSize[0], t.cellSize[1], t.cellSize[2], t.cellSize[3]);
     g.cellB = vec4(t.cellSize[4], t.warp, t.spawnRadius, 0.0f);
     for (usize i = 0; i < 25; ++i) {
         g.plants[i] = vec4(t.plants[i], 1.0f);
-        g.water[i] = vec4(t.water[i], 1.0f);
+        g.water[i] = vec4(t.water[i], t.lagoon[i]);
     }
     return g;
 }

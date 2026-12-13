@@ -297,3 +297,22 @@ TEST(TexturePack, ReordersToTheRegistryAndRemapsVariants) {
     const std::vector<std::string> missing = {"zzz"};
     EXPECT_FALSE(reorderPack(p, missing).has_value());
 }
+
+TEST(TexturePack, LagoonWaterLayerFoundByStem) {
+    render::TexturePack pack;
+    pack.stems = {"stone", "water", "grass", "water_lagoon"};
+    pack.layers.resize(pack.stems.size());
+    const glm::uvec2 w = render::waterLayersOf(&pack);
+    EXPECT_EQ(w, glm::uvec2(2, 4));
+    render::ClimateTint tint;
+    tint.enabled = true;
+    tint.lagoon[7] = 1.0f;
+    const render::GpuClimate g = render::gpuClimate(tint, w);
+    EXPECT_EQ(g.seedsB.z, 2u);
+    EXPECT_EQ(g.seedsB.w, 4u);
+    EXPECT_EQ(g.water[7].w, 1.0f);
+    EXPECT_EQ(g.water[6].w, 0.0f);
+    // A pack without the lagoon layer turns the swap off.
+    pack.stems[3] = "sand";
+    EXPECT_EQ(render::gpuClimate(tint, render::waterLayersOf(&pack)).seedsB.w, 0u);
+}

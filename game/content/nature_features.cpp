@@ -1,5 +1,6 @@
 #include "nature_features.hpp"
 
+#include <array>
 #include <algorithm>
 #include <initializer_list>
 #include <utility>
@@ -318,6 +319,12 @@ void NatureFeatures::plants(const worldgen::Generator& g, world::ChunkCoord coor
     const ivec3 o = coord.origin();
     const bool biomes = g.params().biomes;
     const bool cross = m_b.crossPlants;
+    if (chunk.isUniform())
+        return; // all air, all stone or all water: nowhere to plant
+    // One dense copy for the column scans (ChunkData::get per voxel is slower).
+    static thread_local std::array<BlockId, world::kChunkVolume> dense;
+    chunk.copyTo(dense);
+    const auto at = [&](i32 x, i32 y, i32 z) { return dense[world::localIndex(x, y, z)]; };
     const auto soil = [&](BlockId b) {
         return b != kAir && (b == m_b.grass || b == m_b.podzol || b == m_b.snowyGrass || b == m_b.sand ||
                              b == m_b.redSand || b == m_b.mud);
@@ -328,13 +335,18 @@ void NatureFeatures::plants(const worldgen::Generator& g, world::ChunkCoord coor
             const u32 roll = static_cast<u32>(h % 1000);
             if (roll >= 400)
                 continue; // no table plants more than 40% of its columns
+            // Highest block that is not air or foliage; only soil there gets a plant.
             i32 y = world::kChunkSize - 2;
-            for (; y >= 0; --y)
-                if (soil(chunk.get(ivec3(x, y, z))))
+            BlockId ground = kAir;
+            for (; y >= 0; --y) {
+                ground = at(x, y, z);
+                if (ground != kAir && !isFoliage(ground))
                     break;
-            if (y < 0 || chunk.get(ivec3(x, y + 1, z)) != kAir)
+            }
+            if (y < 0 || !soil(ground) || at(x, y + 1, z) != kAir)
                 continue;
-            const BlockId ground = chunk.get(ivec3(x, y, z));
+            if (!cross && ground != m_b.sand && ground != m_b.redSand)
+                continue; // only cactus can stand until cross plants are meshed
             const Biome biome = biomes ? g.biomeAt(o.x + x, o.z + z, o.y + y) : Biome::Meadow;
             const bool sandy = ground == m_b.sand || ground == m_b.redSand;
             BlockId plant = kAir;
@@ -390,7 +402,7 @@ void NatureFeatures::plants(const worldgen::Generator& g, world::ChunkCoord coor
             if (y + tall >= world::kChunkSize)
                 continue; // keep tall plants whole inside this chunk
             for (i32 k = 1; k <= tall; ++k)
-                if (chunk.get(ivec3(x, y + k, z)) != kAir)
+                if (at(x, y + k, z) != kAir)
                     tall = k - 1;
             for (i32 k = 1; k <= tall; ++k)
                 chunk.set(ivec3(x, y + k, z), plant);

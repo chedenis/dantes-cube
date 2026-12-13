@@ -63,11 +63,11 @@ inline constexpr u32 kMaxTints = 16;
 // ClimateGpu in shaders/climate.glsl.
 struct GpuClimate {
     glm::uvec4 seedsA{0};  // temperature, humidity, variety, mountains
-    glm::uvec4 seedsB{0};  // x = warp seed, y = enabled
+    glm::uvec4 seedsB{0};  // x = warp seed, y = enabled, z/w = water / water_lagoon layer + 1 (0 = none)
     vec4 cellA{1.0f};
     vec4 cellB{1.0f, 0.0f, 0.0f, 0.0f}; // warp cell, warp amplitude, spawn radius
     std::array<vec4, 25> plants{};
-    std::array<vec4, 25> water{};
+    std::array<vec4, 25> water{};  // rgb = multiplier, a = lagoon weight
 };
 static_assert(sizeof(GpuClimate) == 4 * 16 + 50 * 16);
 
@@ -83,6 +83,9 @@ GpuTextureMeta buildTextureMeta(const TexturePack* pack, u32 layerCount);
 
 // The GPU form of a ClimateTint (colours to linear multipliers).
 struct ClimateTint;
-GpuClimate gpuClimate(const ClimateTint& tint);
+// `waterLayers` = layer indices of "water" and "water_lagoon" + 1 (0 = absent).
+GpuClimate gpuClimate(const ClimateTint& tint, glm::uvec2 waterLayers = glm::uvec2(0));
+// waterLayers for gpuClimate, found by stem.
+glm::uvec2 waterLayersOf(const TexturePack* pack);
 
 } // namespace dc::render

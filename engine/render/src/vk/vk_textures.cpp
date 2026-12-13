@@ -90,7 +90,8 @@ bool VulkanRenderer::uploadTextureMeta(const TexturePack* pack, u32 layers) {
     dev.destroy(m_textureMeta);
     dev.destroy(m_textureVariants);
     GpuTextureMeta meta = buildTextureMeta(pack, layers);
-    meta.climate = gpuClimate(m_climateTint);
+    m_waterLayers = waterLayersOf(pack);
+    meta.climate = gpuClimate(m_climateTint, m_waterLayers);
     const usize tintBytes = sizeof(meta.tints) + sizeof(meta.climate);
     const usize layerBytes = meta.layers.size() * sizeof(glm::uvec4);
     const usize variantBytes = meta.variants.size() * sizeof(glm::uvec2);
@@ -116,7 +117,7 @@ void VulkanRenderer::setClimateTint(const ClimateTint& tint) {
     if (!m_textureMeta.mapped)
         return; // applied when the texture metadata is uploaded
     vkDeviceWaitIdle(m_device->device());
-    const GpuClimate g = gpuClimate(tint);
+    const GpuClimate g = gpuClimate(tint, m_waterLayers);
     std::memcpy(static_cast<u8*>(m_textureMeta.mapped) + sizeof(GpuTextureMeta::tints), &g, sizeof(g));
     vmaFlushAllocation(m_device->allocator(), m_textureMeta.allocation, 0, VK_WHOLE_SIZE);
 }

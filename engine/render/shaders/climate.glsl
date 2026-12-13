@@ -10,7 +10,7 @@ struct ClimateGpu {
     vec4 cellA;    // cell sizes, same order as seedsA
     vec4 cellB;    // x = warp cell size, y = warp amplitude, z = spawn radius
     vec4 plants[25]; // multipliers over (humidity row, temperature column), 5x5
-    vec4 water[25];
+    vec4 water[25];  // rgb = multiplier, a = lagoon weight
 };
 
 uint climateHash(int x, int z, uint seed) {
@@ -66,4 +66,15 @@ vec3 climateTint(ClimateGpu c, vec2 p, bool water) {
     vec3 a = water ? c.water[k].rgb : c.plants[k].rgb, b = water ? c.water[k + 1].rgb : c.plants[k + 1].rgb;
     vec3 d = water ? c.water[k + 5].rgb : c.plants[k + 5].rgb, e = water ? c.water[k + 6].rgb : c.plants[k + 6].rgb;
     return mix(mix(a, b, f.x), mix(d, e, f.x), f.y);
+}
+
+// 0..1: how much tropical lagoon water replaces the default water at `p`.
+float climateLagoon(ClimateGpu c, vec2 p) {
+    if (c.seedsB.y == 0u || c.seedsB.w == 0u)
+        return 0.0;
+    vec2 g = clamp((sampleClimate(c, p) + 1.0) * 2.0, 0.0, 3.999);
+    ivec2 i = ivec2(g);
+    vec2 f = g - vec2(i);
+    int k = i.y * 5 + i.x;
+    return mix(mix(c.water[k].a, c.water[k + 1].a, f.x), mix(c.water[k + 5].a, c.water[k + 6].a, f.x), f.y);
 }

@@ -155,6 +155,7 @@ private:
     std::unique_ptr<Device> m_device;
     RendererDesc m_desc;
     ClimateTint m_climateTint;
+    glm::uvec2 m_waterLayers{0}; // "water" / "water_lagoon" layer + 1 in the loaded pack
     ChunkTable m_table;
     bool m_occlusion = true;
     std::vector<AtmosphereBand> m_bands;
