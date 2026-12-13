@@ -48,6 +48,9 @@ struct ClimateTint {
     f32 spawnRadius = 0.0f;
     std::array<vec3, 25> plants{};  // 5x5 multipliers, index = humidity * 5 + temperature
     std::array<vec3, 25> water{};
+    // 0..1: how much the "water_lagoon" layer replaces "water" (tropical seas).
+    // Ignored when the texture pack has no water_lagoon layer.
+    std::array<f32, 25> lagoon{};
 };
 
 struct RenderStats {

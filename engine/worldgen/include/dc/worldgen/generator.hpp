@@ -162,4 +162,8 @@ private:
 
 std::string_view toString(Stratum s);
 
+// The climate field a Generator with this seed and these params uses, without
+// building one (the client colours biomes from the seed in ServerWelcome).
+ClimateField climateFieldFor(Seed seed, const GeneratorParams& params = {});
+
 } // namespace dc::worldgen

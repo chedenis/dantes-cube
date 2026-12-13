@@ -50,3 +50,9 @@ Biome Generator::biomeAt(i32, i32, i32 surfaceY) const {
 }
 
 } // namespace dc::worldgen
+
+namespace dc::worldgen {
+
+ClimateField climateFieldFor(Seed, const GeneratorParams&) { return {}; }
+
+} // namespace dc::worldgen
