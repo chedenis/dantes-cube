@@ -48,7 +48,7 @@ jobs:
       - name: Linux packages for SDL3 (X11, udev) and its autotools-built ports
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update -q
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get update -q
           sudo apt-get install -y -q autoconf automake autoconf-archive libtool pkg-config \
             libx11-dev libxext-dev libxcursor-dev libxi-dev libxfixes-dev libxrandr-dev \
             libxrender-dev libxtst-dev libudev-dev
@@ -57,7 +57,7 @@ jobs:
       # run on Linux runners. Windows runners have no Vulkan driver: those tests skip.
       - name: Vulkan runtime (lavapipe)
         if: runner.os == 'Linux'
-        run: sudo apt-get update -q && sudo apt-get install -y -q libvulkan1 mesa-vulkan-drivers vulkan-validationlayers
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get update -q && sudo apt-get install -y -q libvulkan1 mesa-vulkan-drivers vulkan-validationlayers
 
       - name: MSVC developer environment
         if: runner.os == 'Windows'
@@ -117,7 +117,7 @@ jobs:
       - name: Install dependencies
         # vk-bootstrap has no Ubuntu package; CMake fetches the tag matching the Vulkan headers.
         run: >
-          sudo apt-get update -q && sudo apt-get install -y -q ninja-build libglm-dev libgtest-dev libbenchmark-dev libzstd-dev
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get update -q && sudo apt-get install -y -q ninja-build libglm-dev libgtest-dev libbenchmark-dev libzstd-dev
           libvulkan-dev libvulkan-volk-dev libvulkan-memory-allocator-dev glslang-tools libstb-dev
           mesa-vulkan-drivers vulkan-validationlayers
       - name: Configure
@@ -143,10 +143,9 @@ jobs:
           fetch-depth: 0
       - name: Install dependencies
         # Vulkan packages: the renderer builds by default; lavapipe runs the render benchmarks.
-        run: >
-          sudo apt-get update -q && sudo apt-get install -y -q ninja-build libglm-dev libgtest-dev libbenchmark-dev
-          libzstd-dev libvulkan-dev libvulkan-volk-dev libvulkan-memory-allocator-dev glslang-tools libstb-dev
-          mesa-vulkan-drivers
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get update -q && sudo apt-get install -y -q ninja-build libglm-dev libgtest-dev libbenchmark-dev libzstd-dev \
+            libvulkan-dev libvulkan-volk-dev libvulkan-memory-allocator-dev glslang-tools libstb-dev mesa-vulkan-drivers
       - name: Build this change (Release)
         run: |
           cmake --preset system-deps-release -DDC_BUILD_TESTS=OFF -DCMAKE_CXX_FLAGS="$BENCH_CXX_FLAGS"
