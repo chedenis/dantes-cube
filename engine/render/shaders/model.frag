@@ -17,9 +17,10 @@ const vec3 kHurt = vec3(0.95, 0.12, 0.10);
 
 void main() {
     ViewData v = views[pc.viewIndex];
+    // Models are opaque (alpha ignored). No discard: glslang 15+ turns it into
+    // OpDemoteToHelperInvocation under vulkan1.3, which needs a device feature
+    // the renderer does not enable.
     vec4 tex = texture(baseColor, inUv);
-    if (tex.a < 0.5)
-        discard;
     vec3 n = normalize(gl_FrontFacing ? inNormal : -inNormal);
     // Lit like entity boxes (entity.frag): the camera depth band's ambient
     // plus daylight, tops brightest; a little softer so smooth normals read.
