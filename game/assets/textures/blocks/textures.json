@@ -1,5 +1,5 @@
 {
-  "comment": "Block texture set. 'layers' is the texture array order and must match BlockRegistry::textureNames(): world::registerCoreBlocks, then game::registerSurfaceBlocks, then worldgen::registerWorldgenBlocks; textures no block uses yet (face variants, plant sprites) go at the end. 'blocks' gives each block's face textures in dc::world::Face order: +X, -X, +Y, -Y, +Z, -Z. tools/texgen/pack_block_textures.py checks both and builds the array.",
+  "comment": "Block texture set. 'layers' is the texture array order and must match BlockRegistry::textureNames(): world::registerCoreBlocks, then game::registerSurfaceBlocks, then worldgen::registerWorldgenBlocks; textures no block uses yet (plant sprites) go at the end. 'blocks' gives each block's face textures in dc::world::Face order: +X, -X, +Y, -Y, +Z, -Z. tools/texgen/pack_block_textures.py checks both and builds the array.",
   "size": 32,
   "layers": [
     "stone",
@@ -21,6 +21,7 @@
     "cobblestone",
     "mossy_cobblestone",
     "deepstone",
+    "deepstone_top",
     "coal_ore",
     "iron_ore",
     "gold_ore",
@@ -31,7 +32,6 @@
     "bone",
     "lava",
     "hellfire_ore",
-    "deepstone_top",
     "tall_grass",
     "flower_red",
     "flower_gold"
@@ -52,7 +52,7 @@
     "clay": ["clay", "clay", "clay", "clay", "clay", "clay"],
     "cobblestone": ["cobblestone", "cobblestone", "cobblestone", "cobblestone", "cobblestone", "cobblestone"],
     "mossy_cobblestone": ["mossy_cobblestone", "mossy_cobblestone", "mossy_cobblestone", "mossy_cobblestone", "mossy_cobblestone", "mossy_cobblestone"],
-    "deepstone": ["deepstone", "deepstone", "deepstone", "deepstone", "deepstone", "deepstone"],
+    "deepstone": ["deepstone", "deepstone", "deepstone_top", "deepstone_top", "deepstone", "deepstone"],
     "coal_ore": ["coal_ore", "coal_ore", "coal_ore", "coal_ore", "coal_ore", "coal_ore"],
     "iron_ore": ["iron_ore", "iron_ore", "iron_ore", "iron_ore", "iron_ore", "iron_ore"],
     "gold_ore": ["gold_ore", "gold_ore", "gold_ore", "gold_ore", "gold_ore", "gold_ore"],

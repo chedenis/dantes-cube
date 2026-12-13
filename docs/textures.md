@@ -47,14 +47,13 @@ interns stems in registration order: `world::registerCoreBlocks()`, then
 `game::registerSurfaceBlocks()` (`game/content/surface_blocks.cpp`: logs,
 planks, leaves, gravel, clay, cobblestone), then
 `worldgen::registerWorldgenBlocks()`. Then `TextureId` i is layer i and the mesher's
-per-vertex layer needs no remapping. `tests/assets_test.cpp` checks this. Extra
-variants that no block uses yet go at the end.
+per-vertex layer needs no remapping. `tests/assets_test.cpp` checks this. Textures
+that no block uses yet (plant sprites) go at the end.
 
 Per-face variants: logs use bark on the sides and end grain (`*_log_top`) on
-the top and bottom. `grass` uses `grass_side`/`grass_top`/`dirt`. `deepstone_top`
-is deepstone without the horizontal strata, for top and bottom faces, so
-stacked deepstone doesn't show stripes on its tops; it becomes live once the
-worldgen block registration names it for the +Y and -Y faces.
+the top and bottom. `grass` uses `grass_side`/`grass_top`/`dirt`. `deepstone`
+uses `deepstone_top` (no horizontal strata) on its top and bottom faces, so
+stacked deepstone doesn't show stripes (worldgen registers it that way in #7).
 
 ## Adding or changing a texture
 

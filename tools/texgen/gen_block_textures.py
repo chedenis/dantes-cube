@@ -729,6 +729,7 @@ GENERATORS = {
     "sand": gen_sand,
     "hellrock": gen_hellrock,
     "deepstone": gen_deepstone,
+    "deepstone_top": lambda rng: gen_deepstone(rng_for("deepstone"), banded=False),  # +Y/-Y faces
     "coal_ore": gen_coal_ore,
     "iron_ore": gen_iron_ore,
     "gold_ore": gen_gold_ore,
@@ -755,8 +756,6 @@ GENERATORS = {
     "tall_grass": gen_tall_grass,
     "flower_red": lambda rng: gen_flower(rng, RED_PETALS, (240, 210, 90)),
     "flower_gold": lambda rng: gen_flower(rng, GOLD_PETALS, (120, 70, 20)),
-    # Per-face variants not yet referenced by the registry.
-    "deepstone_top": lambda rng: gen_deepstone(rng_for("deepstone"), banded=False),
 }
 
 
