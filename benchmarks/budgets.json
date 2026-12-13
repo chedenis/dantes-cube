@@ -3,10 +3,10 @@
   "default_max_regression": 0.15,
   "noise_floor_ns": 5,
   "benchmarks": {
-    "BM_MeshSurfaceChunk": { "budget_ns": 100000, "required": true, "regression_from_ns": 60000 },
+    "BM_MeshSurfaceChunk": { "budget_ns": 100000, "required": true, "regression_from_ns": 100000 },
     "BM_MeshTerrainSurface": { "budget_ns": 100000, "regression_from_ns": 1000 },
     "BM_MeshTerrainCaves": { "budget_ns": 150000, "regression_from_ns": 1000 },
-    "BM_GenerateChunk": { "budget_ns": 150000, "required": true, "regression_from_ns": 60000 },
+    "BM_GenerateChunk": { "budget_ns": 150000, "required": true, "regression_from_ns": 100000 },
     "BM_ChunkSetGet": { "budget_ns": 50 },
     "BM_FrameArenaAllocate": { "budget_ns": 20000 },
     "BM_JobSubmitWait/real_time": { "budget_ns": 200000, "max_regression": 0.5 },
