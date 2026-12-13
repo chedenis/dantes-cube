@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 
 namespace dc::world {
 namespace {
@@ -182,32 +183,52 @@ MoveState stepMovement(const MoveState& state, const MoveInput& input, const Sol
             s.velocity[axis] = 0.0f;
         }
     }
-    // Swimming at the surface into a ledge climbs out of the water, with jump
-    // held or just pushing toward it: only a real swim (not wading), only near
-    // the surface, at any water depth below, only once per climb (not while
-    // already rising), and only onto a real ledge: its top at the waterline
-    // or one block above, with room to stand. Anything else (a taller wall,
-    // an underwater step) gives no boost, so holding jump can't hop up walls.
+    // In water or lava, swimming or wading into a ledge climbs out, with jump
+    // held or just pushing toward it. The ledge is the first spot in front
+    // with room to stand, at most three blocks above the feet, and its top must
+    // sit between a block below the surface (a lip under a floating swimmer)
+    // and a block above it. Once per climb (not while already rising), near
+    // the surface only. A taller wall or a deep underwater step gives no
+    // boost, so holding jump can't hop up walls or bounce along the bottom.
     const bool pushing = wallDir != ivec3(0) && glm::dot(vec2(wish.x, wish.z), vec2(wallDir.x, wallDir.z)) > 0.3f * speed;
-    if (swim == detail::SwimMode::Swimming && hitWall && (input.jump || pushing) && vyBefore < 1.0f &&
-        depth < detail::kClimbOutDepth && fluidBelow) {
-        const i32 airY = static_cast<i32>(std::floor(surfaceY + 0.01f)); // first voxel above the fluid
+    if (swim != detail::SwimMode::None && depth > 0.0f && hitWall && (input.jump || pushing) && vyBefore < 1.0f &&
+        depth < detail::kClimbOutDepth) {
+        // Every voxel column the box's blocked face touches (one or two along
+        // the face): the ledge is high enough for all of them.
         const Aabb box = playerBounds(s, shape);
         const f32 probe = 0.05f;
-        const f32 ax = wallDir.x > 0 ? box.max.x + probe : (wallDir.x < 0 ? box.min.x - probe : s.position.x);
-        const f32 az = wallDir.z > 0 ? box.max.z + probe : (wallDir.z < 0 ? box.min.z - probe : s.position.z);
-        const i32 vx = static_cast<i32>(std::floor(ax));
-        const i32 vz = static_cast<i32>(std::floor(az));
-        const bool roomOnTop = !isSolid({vx, airY + 1, vz}) && !isSolid({vx, airY + 2, vz});
-        const bool ledge = isSolid({vx, airY, vz}) || isSolid({vx, airY - 1, vz}); // not an underwater step
-        if (roomOnTop && ledge) {
-            // Just enough to clear the ledge top (flush with the surface or one block up).
-            const f32 ledgeTop = static_cast<f32>(airY + (isSolid({vx, airY, vz}) ? 1 : 0));
-            const f32 rise = std::max(ledgeTop - s.position.y, 0.0f) + 0.4f; // margin: discrete steps lose a little
-            // At least fluidExitVelocity; more when floating low (rise is at most ~2.3 m:
-            // feet within kClimbOutDepth of the surface, ledge at most a block above it).
-            const f32 v = std::max(std::sqrt(2.0f * tuning.gravity * std::min(rise, 2.6f)),
-                                   tuning.fluidExitVelocity * (imm.fluid == Fluid::Lava ? 0.85f : 1.0f));
+        const int axis = wallDir.x != 0 ? 0 : 2;
+        const int side = 2 - axis;
+        const f32 at = wallDir[axis] > 0 ? box.max[axis] + probe : box.min[axis] - probe;
+        const i32 lo = static_cast<i32>(std::floor(box.min[side] + kEps));
+        const i32 hi = static_cast<i32>(std::ceil(box.max[side] - kEps)) - 1;
+        const i32 feetY = static_cast<i32>(std::floor(s.position.y + kEps));
+        std::optional<i32> top; // first free voxel above solid ground in front, with head room
+        for (i32 c = lo; c <= hi; ++c) {
+            ivec3 v(0);
+            v[axis] = static_cast<i32>(std::floor(at));
+            v[side] = c;
+            std::optional<i32> colTop;
+            for (i32 y = feetY; y <= feetY + 3 && !colTop; ++y) {
+                v.y = y;
+                if (!isSolid(v) && !isSolid(v + ivec3(0, 1, 0)) && (y == feetY || isSolid(v - ivec3(0, 1, 0))))
+                    colTop = y;
+            }
+            if (!colTop) {
+                top.reset();
+                break;
+            }
+            top = top ? std::max(*top, *colTop) : *colTop;
+        }
+        // Measured from the waterline, which is what the player sees as the
+        // floor: a bank one block above the water climbs out even from
+        // shallow water where it is two blocks above the bottom.
+        if (top && static_cast<f32>(*top) >= surfaceY - 1.0f && static_cast<f32>(*top) <= surfaceY + 1.01f) {
+            const f32 rise = std::max(static_cast<f32>(*top) - s.position.y, 0.0f) + 0.4f; // margin: discrete steps lose a little
+            const f32 exitV = swim == detail::SwimMode::Swimming
+                                  ? tuning.fluidExitVelocity * (imm.fluid == Fluid::Lava ? 0.85f : 1.0f)
+                                  : 0.0f;
+            const f32 v = std::max(std::sqrt(2.0f * tuning.gravity * std::min(rise, 2.6f)), exitV);
             s.velocity.y = std::max(s.velocity.y, v);
         }
     }

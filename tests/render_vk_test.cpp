@@ -596,6 +596,113 @@ TEST(VulkanRenderer, DebugLinesAndHighlightDraw) {
     EXPECT_EQ(r->validationMessageCount(), 0u);
 }
 
+namespace {
+
+render::UiQuad rectQuad(vec2 lo, vec2 hi, u32 color, render::UiTexture tex = render::UiTexture::Solid,
+                        vec4 uv = {0, 0, 1, 1}) {
+    render::UiQuad q;
+    q.pos = {vec2(lo.x, lo.y), vec2(hi.x, lo.y), vec2(hi.x, hi.y), vec2(lo.x, hi.y)};
+    q.uv = {vec2(uv.x, uv.y), vec2(uv.z, uv.y), vec2(uv.z, uv.w), vec2(uv.x, uv.w)};
+    q.color = color;
+    q.texture = tex;
+    return q;
+}
+
+} // namespace
+
+// The game UI pass: solid and font quads land at their pixel rectangles, on
+// top of the world, blended, in list order.
+TEST(VulkanRenderer, UiQuadsDrawInScreenPixels) {
+    auto r = makeRenderer();
+    REQUIRE_VULKAN(r);
+    View v = testView({0, 0, 0}, {0, 0, -1}, {kW, kH});
+    v.drawCrosshair = false;
+    const render::UiQuad quads[] = {
+        rectQuad({10, 20}, {50, 60}, 0xFF0000FFu),                        // opaque red
+        rectQuad({30, 40}, {70, 80}, 0xFFFF0000u),                        // blue on top, overlapping
+        rectQuad({100, 100}, {140, 140}, 0x80FFFFFFu),                    // half-transparent white
+        rectQuad({200, 50}, {264, 114}, 0xFFFFFFFFu, render::UiTexture::Font, render::fontGlyphUv('#')),
+    };
+    r->setUiQuads(quads);
+    r->render(std::span(&v, 1));
+    const Image img = grab(*r);
+    EXPECT_EQ(img.at(15, 25), glm::u8vec4(255, 0, 0, 255));
+    EXPECT_EQ(img.at(45, 55), glm::u8vec4(0, 0, 255, 255)) << "later quads draw on top";
+    EXPECT_EQ(img.at(65, 75), glm::u8vec4(0, 0, 255, 255));
+    EXPECT_TRUE(img.isClear(5, 25));
+    EXPECT_TRUE(img.isClear(75, 85));
+    const glm::u8vec4 half = img.at(120, 120);
+    EXPECT_GT(half.r, img.clear().r);
+    EXPECT_LT(half.r, 255);
+    // '#': 8x8 glyph scaled 8x; some cells lit, some not.
+    u32 lit = 0, unlit = 0;
+    for (u32 y = 50; y < 114; y += 8)
+        for (u32 x = 200; x < 264; x += 8)
+            (img.at(x + 4, y + 4) == glm::u8vec4(255, 255, 255, 255) ? lit : unlit)++;
+    EXPECT_GT(lit, 10u);
+    EXPECT_GT(unlit, 10u);
+    // Cleared again: nothing drawn.
+    r->setUiQuads({});
+    r->render(std::span(&v, 1));
+    EXPECT_TRUE(grab(*r).isClear(15, 25));
+    EXPECT_EQ(r->validationMessageCount(), 0u);
+}
+
+// World quads are depth tested in world space and only drawn in the views
+// their mask selects.
+TEST(VulkanRenderer, WorldQuadsRespectViewMaskAndDepth) {
+    auto r = makeRenderer();
+    REQUIRE_VULKAN(r);
+    // A red square facing +Z, 5 m in front of a camera looking down -Z.
+    render::WorldQuad q;
+    q.pos = {vec3(-1, -1, -5), vec3(1, -1, -5), vec3(1, 1, -5), vec3(-1, 1, -5)};
+    q.uv = {vec2(0, 1), vec2(1, 1), vec2(1, 0), vec2(0, 0)};
+    q.texture = render::UiTexture::Solid;
+    q.color = 0xFF0000FFu;
+    View v = testView({0, 0, 0}, {0, 0, -1}, {kW, kH});
+    v.drawCrosshair = false;
+    r->setWorldQuads(std::span(&q, 1));
+    r->render(std::span(&v, 1));
+    Image img = grab(*r);
+    const glm::u8vec4 c = img.at(kW / 2, kH / 2);
+    EXPECT_GT(c.r, 100);
+    EXPECT_LT(c.g, 30);
+    EXPECT_TRUE(img.isClear(2, 2));
+    // Masked out of view 0.
+    q.viewMask = 0b10;
+    r->setWorldQuads(std::span(&q, 1));
+    r->render(std::span(&v, 1));
+    EXPECT_TRUE(grab(*r).isClear(kW / 2, kH / 2));
+    // Behind a voxel: hidden by depth. The voxel fills (8..9, 8..9, 8..9); a
+    // smaller quad sits just behind it, seen from outside the chunk.
+    q.viewMask = ~0u;
+    q.pos = {vec3(8.2f, 8.2f, 7.5f), vec3(8.8f, 8.2f, 7.5f), vec3(8.8f, 8.8f, 7.5f), vec3(8.2f, 8.8f, 7.5f)};
+    r->upload(ChunkCoord(0, 0, 0), singleVoxel(ChunkCoord(0, 0, 0)));
+    View v2 = testView({8.5f, 8.5f, 34.0f}, {8.5f, 8.5f, 0.0f}, {kW, kH});
+    v2.drawCrosshair = false;
+    q.color = 0xFF00FF00u; // green: the voxel shows the magenta "missing texture"
+    auto greenPixels = [&](const Image& im) {
+        u32 n = 0;
+        for (u32 y = 0; y < kH; ++y)
+            for (u32 x = 0; x < kW; ++x)
+                n += im.at(x, y).g > 100 && im.at(x, y).r < 30 ? 1u : 0u;
+        return n;
+    };
+    r->setWorldQuads(std::span(&q, 1));
+    for (int i = 0; i < 2; ++i)
+        r->render(std::span(&v2, 1));
+    img = grab(*r);
+    EXPECT_FALSE(img.isClear(kW / 2, kH / 2)) << "the voxel is drawn";
+    EXPECT_EQ(greenPixels(img), 0u) << "the quad behind the voxel is hidden";
+    // Move the quad in front of the voxel: now it shows.
+    for (vec3& p : q.pos)
+        p.z = 9.5f;
+    r->setWorldQuads(std::span(&q, 1));
+    r->render(std::span(&v2, 1));
+    EXPECT_GT(greenPixels(grab(*r)), 0u);
+    EXPECT_EQ(r->validationMessageCount(), 0u);
+}
+
 TEST(VulkanRenderer, DrawsRotatedEntityBoxesUpright) {
     auto r = makeRenderer();
     REQUIRE_VULKAN(r);
@@ -649,7 +756,7 @@ struct CubeModel {
     std::vector<u32> indices;
     std::vector<u8> rgba;
 };
-CubeModel cubeModel(u8 r, u8 g, u8 b) {
+CubeModel cubeModel(u8 r, u8 g, u8 b, u8 a = 255) {
     CubeModel m;
     const vec3 n[6] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
     for (const vec3& nn : n) {
@@ -670,7 +777,7 @@ CubeModel cubeModel(u8 r, u8 g, u8 b) {
             m.indices.push_back(base + i);
     }
     for (int i = 0; i < 4; ++i)
-        m.rgba.insert(m.rgba.end(), {r, g, b, 255});
+        m.rgba.insert(m.rgba.end(), {r, g, b, a});
     return m;
 }
 } // namespace
@@ -738,6 +845,42 @@ TEST(VulkanRenderer, DrawsTexturedModelsAndHidesThemPerView) {
     EXPECT_EQ(r->validationMessageCount(), 0u);
 }
 
+
+TEST(VulkanRenderer, RecoloursSkinAndHairTexelsPerInstance) {
+    auto r = makeRenderer(kW, kH);
+    REQUIRE_VULKAN(r);
+    // A red cube whose texels are all marked as skin at shade 1.0.
+    const CubeModel cube = cubeModel(200, 30, 30, static_cast<u8>(kModelSkinAlpha + 32));
+    ModelMesh mesh;
+    mesh.vertices = cube.vertices;
+    mesh.indices = cube.indices;
+    mesh.rgba = cube.rgba;
+    mesh.width = mesh.height = 2;
+    const ModelId id = r->addModel(mesh);
+    View v = makeLookAtView({0, 1.5f, 4}, {0, 0.5f, 0}, {}, {kW, kH}, 64.0f);
+    v.drawCrosshair = false;
+    auto count = [&](bool green) {
+        const Image img = grab(*r);
+        u32 n = 0;
+        for (u32 y = 0; y < kH; ++y)
+            for (u32 x = 0; x < kW; ++x) {
+                const auto p = img.at(x, y);
+                n += green ? (p.g > 90 && p.r < 70 && p.b < 70) : (p.r > 90 && p.g < 70 && p.b < 70);
+            }
+        return n;
+    };
+    ModelInstance inst;
+    inst.model = id;
+    r->setModelInstances(std::span(&inst, 1));
+    r->render(std::span(&v, 1));
+    EXPECT_GT(count(false), 200u) << "recolor 0 keeps the texture's own colour";
+    inst.recolor = packRgb565(30, 200, 30) | (packRgb565(30, 30, 200) << 16); // green skin, blue hair
+    r->setModelInstances(std::span(&inst, 1));
+    r->render(std::span(&v, 1));
+    EXPECT_GT(count(true), 200u) << "skin texels take the instance's skin colour";
+    EXPECT_EQ(count(false), 0u);
+    EXPECT_EQ(r->validationMessageCount(), 0u);
+}
 TEST(VulkanRenderer, LoadsThePlayerModelWithItsJpegTexture) {
     auto r = makeRenderer(kW, kH);
     REQUIRE_VULKAN(r);

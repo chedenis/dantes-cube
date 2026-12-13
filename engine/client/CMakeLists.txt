@@ -4,8 +4,10 @@ dc_add_module(client
     SOURCES
         src/camera.cpp
         src/avatar.cpp
+        src/figures.cpp
         src/client.cpp
         src/entity_view.cpp
+        src/item_quads.cpp
         src/mesh_scheduler.cpp
     DEPS
         core

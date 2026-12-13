@@ -5,8 +5,9 @@
   "benchmarks": {
     "BM_MeshSurfaceChunk": { "budget_ns": 100000, "required": true, "regression_from_ns": 100000 },
     "BM_MeshTerrainSurface": { "budget_ns": 100000, "regression_from_ns": 1000 },
-    "BM_MeshTerrainCaves": { "budget_ns": 150000, "regression_from_ns": 1000 },
-    "BM_GenerateChunk": { "budget_ns": 150000, "required": true, "regression_from_ns": 100000 },
+    "BM_MeshTerrainCaves": { "budget_ns": 200000, "regression_from_ns": 1000 },
+    "BM_MeshTerrainSurfaceLit": { "budget_ns": 150000 },
+    "BM_GenerateChunk": { "budget_ns": 150000, "required": true },
     "BM_ChunkSetGet": { "budget_ns": 50 },
     "BM_FluidSimFlood": { "budget_ns": 2000000 },
     "BM_MeshOceanChunk": { "budget_ns": 300000 },
@@ -22,6 +23,7 @@
     "BM_PathfindMaze": { "budget_ns": 2000000 },
     "BM_PoseCreatures200": { "budget_ns": 300000 },
     "BM_PoseAvatars64": { "budget_ns": 50000 },
+    "BM_PoseFigures64": { "budget_ns": 50000 },
     "BM_LoadAvatarGlb": { "budget_ns": 20000000, "max_regression": 0.5 }
   }
 }

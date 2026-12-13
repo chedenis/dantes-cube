@@ -11,15 +11,28 @@ layout(location = 1) in vec3 inNormal;
 layout(location = 2) in vec3 inRel;
 layout(location = 3) in vec4 inTint;
 layout(location = 4) in float inEmissive;
+layout(location = 5) flat in uint inRecolor;
 layout(location = 0) out vec4 outColor;
 
 const vec3 kHurt = vec3(0.95, 0.12, 0.10);
 
 void main() {
     ViewData v = views[pc.viewIndex];
+    // Models are opaque (alpha ignored). No discard: glslang 15+ turns it into
+    // OpDemoteToHelperInvocation under vulkan1.3, which needs a device feature
+    // the renderer does not enable.
     vec4 tex = texture(baseColor, inUv);
-    if (tex.a < 0.5)
-        discard;
+    // Skin and hair recolouring (render/model.hpp: kModelSkinAlpha,
+    // kModelHairAlpha). The mark is read from the top mip so distant mips
+    // that blend alpha across voxels can't misclassify a texel.
+    uint a = uint(textureLod(baseColor, inUv, 0.0).a * 255.0 + 0.5);
+    if (a >= 64u && a < 192u) {
+        uint c = a < 128u ? (inRecolor & 0xFFFFu) : (inRecolor >> 16);
+        if (c != 0u) {
+            vec3 srgb = vec3(float(c >> 11), float((c >> 5) & 63u), float(c & 31u)) / vec3(31.0, 63.0, 31.0);
+            tex.rgb = pow(srgb, vec3(2.2)) * (0.5 + float(a & 63u) / 63.0);
+        }
+    }
     vec3 n = normalize(gl_FrontFacing ? inNormal : -inNormal);
     // Lit like entity boxes (entity.frag): the camera depth band's ambient
     // plus daylight, tops brightest; a little softer so smooth normals read.

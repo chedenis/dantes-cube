@@ -1,5 +1,5 @@
 {
-  "comment": "Block texture set. 'layers' is the texture array order and must match BlockRegistry::textureNames(): world::registerCoreBlocks, game::registerSurfaceBlocks, game::registerTownBlocks, worldgen::registerWorldgenBlocks (which adds the fluid levels, seaweed and coral), then game::registerShapedBlocks (plants, then ladder); textures no block uses yet (door, trapdoor) go at the end. 'blocks' gives each block's face textures in dc::world::Face order: +X, -X, +Y, -Y, +Z, -Z. tools/texgen/pack_block_textures.py checks both and builds the array.",
+  "comment": "Block texture set (32x32). 'layers' is the texture array order: world::registerCoreBlocks, game::registerSurfaceBlocks, game::registerTownBlocks, worldgen::registerWorldgenBlocks, the sea (water, seaweed, coral), then game::registerShapedBlocks (plants, then ladder); textures no block uses yet (door, trapdoor, vines) and the variant layers go at the end. The renderer matches layers by stem name. 'blocks' gives each block's face textures in dc::world::Face order: +X, -X, +Y, -Y, +Z, -Z. See docs/textures.md for tint, tintMask, cutout, translucent, rotate and variants. tools/texgen/pack_block_textures.py checks it all and builds the array.",
   "size": 32,
   "layers": [
     "stone",
@@ -81,86 +81,759 @@
     "ladder",
     "door_bottom",
     "door_top",
-    "trapdoor"
+    "trapdoor",
+    "vines",
+    "water_lagoon",
+    "stone_v1",
+    "stone_v2",
+    "dirt_v1",
+    "grass_top_v1",
+    "sand_v1",
+    "deepstone_v1",
+    "hellrock_v1",
+    "ash_v1"
   ],
+  "tint": {
+    "grass_top": "grass",
+    "grass_top_v1": "grass",
+    "grass_side": "grass",
+    "oak_leaves": "foliage",
+    "pine_needles": "pine",
+    "tall_grass": "grass",
+    "vines": "foliage"
+  },
+  "tintMask": [
+    "grass_side"
+  ],
+  "cutout": [
+    "oak_leaves",
+    "pine_needles",
+    "glass",
+    "iron_bars",
+    "lantern",
+    "soul_lantern",
+    "torch",
+    "bell",
+    "seaweed",
+    "coral_fan_red",
+    "coral_fan_yellow",
+    "coral_fan_blue",
+    "coral_fan_pink",
+    "tall_grass",
+    "flower_red",
+    "flower_gold",
+    "ladder",
+    "door_top",
+    "trapdoor",
+    "vines"
+  ],
+  "translucent": [
+    "water",
+    "water_lagoon"
+  ],
+  "rotate": [
+    "lava"
+  ],
+  "variants": {
+    "stone": [
+      {
+        "stem": "stone",
+        "weight": 4
+      },
+      {
+        "stem": "stone_v1",
+        "weight": 1
+      },
+      {
+        "stem": "stone_v2",
+        "weight": 1
+      }
+    ],
+    "dirt": [
+      {
+        "stem": "dirt",
+        "weight": 3
+      },
+      {
+        "stem": "dirt_v1",
+        "weight": 1
+      }
+    ],
+    "grass_top": [
+      {
+        "stem": "grass_top",
+        "weight": 3
+      },
+      {
+        "stem": "grass_top_v1",
+        "weight": 1
+      }
+    ],
+    "sand": [
+      {
+        "stem": "sand",
+        "weight": 3
+      },
+      {
+        "stem": "sand_v1",
+        "weight": 1
+      }
+    ],
+    "deepstone": [
+      {
+        "stem": "deepstone",
+        "weight": 3
+      },
+      {
+        "stem": "deepstone_v1",
+        "weight": 1
+      }
+    ],
+    "hellrock": [
+      {
+        "stem": "hellrock",
+        "weight": 3
+      },
+      {
+        "stem": "hellrock_v1",
+        "weight": 1
+      }
+    ],
+    "ash": [
+      {
+        "stem": "ash",
+        "weight": 3
+      },
+      {
+        "stem": "ash_v1",
+        "weight": 1
+      }
+    ]
+  },
   "blocks": {
-    "stone": ["stone", "stone", "stone", "stone", "stone", "stone"],
-    "dirt": ["dirt", "dirt", "dirt", "dirt", "dirt", "dirt"],
-    "grass": ["grass_side", "grass_side", "grass_top", "dirt", "grass_side", "grass_side"],
-    "sand": ["sand", "sand", "sand", "sand", "sand", "sand"],
-    "hellrock": ["hellrock", "hellrock", "hellrock", "hellrock", "hellrock", "hellrock"],
-    "oak_log": ["oak_log", "oak_log", "oak_log_top", "oak_log_top", "oak_log", "oak_log"],
-    "oak_planks": ["oak_planks", "oak_planks", "oak_planks", "oak_planks", "oak_planks", "oak_planks"],
-    "oak_leaves": ["oak_leaves", "oak_leaves", "oak_leaves", "oak_leaves", "oak_leaves", "oak_leaves"],
-    "pine_log": ["pine_log", "pine_log", "pine_log_top", "pine_log_top", "pine_log", "pine_log"],
-    "pine_planks": ["pine_planks", "pine_planks", "pine_planks", "pine_planks", "pine_planks", "pine_planks"],
-    "pine_needles": ["pine_needles", "pine_needles", "pine_needles", "pine_needles", "pine_needles", "pine_needles"],
-    "gravel": ["gravel", "gravel", "gravel", "gravel", "gravel", "gravel"],
-    "clay": ["clay", "clay", "clay", "clay", "clay", "clay"],
-    "cobblestone": ["cobblestone", "cobblestone", "cobblestone", "cobblestone", "cobblestone", "cobblestone"],
-    "mossy_cobblestone": ["mossy_cobblestone", "mossy_cobblestone", "mossy_cobblestone", "mossy_cobblestone", "mossy_cobblestone", "mossy_cobblestone"],
-    "stone_bricks": ["stone_bricks", "stone_bricks", "stone_bricks", "stone_bricks", "stone_bricks", "stone_bricks"],
-    "mossy_stone_bricks": ["mossy_stone_bricks", "mossy_stone_bricks", "mossy_stone_bricks", "mossy_stone_bricks", "mossy_stone_bricks", "mossy_stone_bricks"],
-    "cracked_stone_bricks": ["cracked_stone_bricks", "cracked_stone_bricks", "cracked_stone_bricks", "cracked_stone_bricks", "cracked_stone_bricks", "cracked_stone_bricks"],
-    "sandstone": ["sandstone", "sandstone", "sandstone", "sandstone", "sandstone", "sandstone"],
-    "plaster": ["plaster", "plaster", "plaster", "plaster", "plaster", "plaster"],
-    "timber_frame": ["timber_frame", "timber_frame", "timber_frame", "timber_frame", "timber_frame", "timber_frame"],
-    "timber_frame_cross": ["timber_frame_cross", "timber_frame_cross", "timber_frame_cross", "timber_frame_cross", "timber_frame_cross", "timber_frame_cross"],
-    "flagstones": ["flagstones", "flagstones", "flagstones", "flagstones", "flagstones", "flagstones"],
-    "cobbled_road": ["cobbled_road", "cobbled_road", "cobbled_road", "cobbled_road", "cobbled_road", "cobbled_road"],
-    "dirt_path": ["dirt", "dirt", "dirt_path_top", "dirt", "dirt", "dirt"],
-    "farmland": ["dirt", "dirt", "farmland_top", "dirt", "dirt", "dirt"],
-    "thatch": ["thatch", "thatch", "thatch", "thatch", "thatch", "thatch"],
-    "clay_tiles": ["clay_tiles", "clay_tiles", "clay_tiles", "clay_tiles", "clay_tiles", "clay_tiles"],
-    "wood_shingles": ["wood_shingles", "wood_shingles", "wood_shingles", "wood_shingles", "wood_shingles", "wood_shingles"],
-    "slate_tiles": ["slate_tiles", "slate_tiles", "slate_tiles", "slate_tiles", "slate_tiles", "slate_tiles"],
-    "blackwood_log": ["blackwood_log", "blackwood_log", "blackwood_log_top", "blackwood_log_top", "blackwood_log", "blackwood_log"],
-    "blackwood_planks": ["blackwood_planks", "blackwood_planks", "blackwood_planks", "blackwood_planks", "blackwood_planks", "blackwood_planks"],
-    "stained_planks": ["stained_planks", "stained_planks", "stained_planks", "stained_planks", "stained_planks", "stained_planks"],
-    "glass": ["glass", "glass", "glass", "glass", "glass", "glass"],
-    "iron_bars": ["iron_bars", "iron_bars", "iron_bars", "iron_bars", "iron_bars", "iron_bars"],
-    "lantern": ["lantern", "lantern", "lantern", "lantern", "lantern", "lantern"],
-    "soul_lantern": ["soul_lantern", "soul_lantern", "soul_lantern", "soul_lantern", "soul_lantern", "soul_lantern"],
-    "torch": ["torch", "torch", "torch", "torch", "torch", "torch"],
-    "hay_bale": ["hay_bale", "hay_bale", "hay_bale_top", "hay_bale_top", "hay_bale", "hay_bale"],
-    "barrel": ["barrel", "barrel", "barrel_top", "barrel_top", "barrel", "barrel"],
-    "crate": ["crate", "crate", "crate", "crate", "crate", "crate"],
-    "bell": ["bell", "bell", "bell", "bell", "bell", "bell"],
-    "cloth_red": ["cloth_red", "cloth_red", "cloth_red", "cloth_red", "cloth_red", "cloth_red"],
-    "cloth_blue": ["cloth_blue", "cloth_blue", "cloth_blue", "cloth_blue", "cloth_blue", "cloth_blue"],
-    "cloth_white": ["cloth_white", "cloth_white", "cloth_white", "cloth_white", "cloth_white", "cloth_white"],
-    "deepstone": ["deepstone", "deepstone", "deepstone_top", "deepstone_top", "deepstone", "deepstone"],
-    "coal_ore": ["coal_ore", "coal_ore", "coal_ore", "coal_ore", "coal_ore", "coal_ore"],
-    "iron_ore": ["iron_ore", "iron_ore", "iron_ore", "iron_ore", "iron_ore", "iron_ore"],
-    "gold_ore": ["gold_ore", "gold_ore", "gold_ore", "gold_ore", "gold_ore", "gold_ore"],
-    "garnet_ore": ["garnet_ore", "garnet_ore", "garnet_ore", "garnet_ore", "garnet_ore", "garnet_ore"],
-    "obsidian": ["obsidian", "obsidian", "obsidian", "obsidian", "obsidian", "obsidian"],
-    "ash": ["ash", "ash", "ash", "ash", "ash", "ash"],
-    "brimstone": ["brimstone", "brimstone", "brimstone", "brimstone", "brimstone", "brimstone"],
-    "bone": ["bone", "bone", "bone", "bone", "bone", "bone"],
-    "lava": ["lava", "lava", "lava", "lava", "lava", "lava"],
-    "hellfire_ore": ["hellfire_ore", "hellfire_ore", "hellfire_ore", "hellfire_ore", "hellfire_ore", "hellfire_ore"],
-    "water": ["water", "water", "water", "water", "water", "water"],
-    "water_falling": ["water", "water", "water", "water", "water", "water"],
-    "water_1": ["water", "water", "water", "water", "water", "water"],
-    "water_2": ["water", "water", "water", "water", "water", "water"],
-    "water_3": ["water", "water", "water", "water", "water", "water"],
-    "water_4": ["water", "water", "water", "water", "water", "water"],
-    "water_5": ["water", "water", "water", "water", "water", "water"],
-    "water_6": ["water", "water", "water", "water", "water", "water"],
-    "water_7": ["water", "water", "water", "water", "water", "water"],
-    "lava_falling": ["lava", "lava", "lava", "lava", "lava", "lava"],
-    "lava_1": ["lava", "lava", "lava", "lava", "lava", "lava"],
-    "lava_2": ["lava", "lava", "lava", "lava", "lava", "lava"],
-    "lava_3": ["lava", "lava", "lava", "lava", "lava", "lava"],
-    "seaweed": ["seaweed", "seaweed", "seaweed", "seaweed", "seaweed", "seaweed"],
-    "coral_block_red": ["coral_block_red", "coral_block_red", "coral_block_red", "coral_block_red", "coral_block_red", "coral_block_red"],
-    "coral_block_yellow": ["coral_block_yellow", "coral_block_yellow", "coral_block_yellow", "coral_block_yellow", "coral_block_yellow", "coral_block_yellow"],
-    "coral_block_blue": ["coral_block_blue", "coral_block_blue", "coral_block_blue", "coral_block_blue", "coral_block_blue", "coral_block_blue"],
-    "coral_block_pink": ["coral_block_pink", "coral_block_pink", "coral_block_pink", "coral_block_pink", "coral_block_pink", "coral_block_pink"],
-    "coral_fan_red": ["coral_fan_red", "coral_fan_red", "coral_fan_red", "coral_fan_red", "coral_fan_red", "coral_fan_red"],
-    "coral_fan_yellow": ["coral_fan_yellow", "coral_fan_yellow", "coral_fan_yellow", "coral_fan_yellow", "coral_fan_yellow", "coral_fan_yellow"],
-    "coral_fan_blue": ["coral_fan_blue", "coral_fan_blue", "coral_fan_blue", "coral_fan_blue", "coral_fan_blue", "coral_fan_blue"],
-    "coral_fan_pink": ["coral_fan_pink", "coral_fan_pink", "coral_fan_pink", "coral_fan_pink", "coral_fan_pink", "coral_fan_pink"]
+    "stone": [
+      "stone",
+      "stone",
+      "stone",
+      "stone",
+      "stone",
+      "stone"
+    ],
+    "dirt": [
+      "dirt",
+      "dirt",
+      "dirt",
+      "dirt",
+      "dirt",
+      "dirt"
+    ],
+    "grass": [
+      "grass_side",
+      "grass_side",
+      "grass_top",
+      "dirt",
+      "grass_side",
+      "grass_side"
+    ],
+    "sand": [
+      "sand",
+      "sand",
+      "sand",
+      "sand",
+      "sand",
+      "sand"
+    ],
+    "hellrock": [
+      "hellrock",
+      "hellrock",
+      "hellrock",
+      "hellrock",
+      "hellrock",
+      "hellrock"
+    ],
+    "oak_log": [
+      "oak_log",
+      "oak_log",
+      "oak_log_top",
+      "oak_log_top",
+      "oak_log",
+      "oak_log"
+    ],
+    "oak_planks": [
+      "oak_planks",
+      "oak_planks",
+      "oak_planks",
+      "oak_planks",
+      "oak_planks",
+      "oak_planks"
+    ],
+    "oak_leaves": [
+      "oak_leaves",
+      "oak_leaves",
+      "oak_leaves",
+      "oak_leaves",
+      "oak_leaves",
+      "oak_leaves"
+    ],
+    "pine_log": [
+      "pine_log",
+      "pine_log",
+      "pine_log_top",
+      "pine_log_top",
+      "pine_log",
+      "pine_log"
+    ],
+    "pine_planks": [
+      "pine_planks",
+      "pine_planks",
+      "pine_planks",
+      "pine_planks",
+      "pine_planks",
+      "pine_planks"
+    ],
+    "pine_needles": [
+      "pine_needles",
+      "pine_needles",
+      "pine_needles",
+      "pine_needles",
+      "pine_needles",
+      "pine_needles"
+    ],
+    "gravel": [
+      "gravel",
+      "gravel",
+      "gravel",
+      "gravel",
+      "gravel",
+      "gravel"
+    ],
+    "clay": [
+      "clay",
+      "clay",
+      "clay",
+      "clay",
+      "clay",
+      "clay"
+    ],
+    "cobblestone": [
+      "cobblestone",
+      "cobblestone",
+      "cobblestone",
+      "cobblestone",
+      "cobblestone",
+      "cobblestone"
+    ],
+    "mossy_cobblestone": [
+      "mossy_cobblestone",
+      "mossy_cobblestone",
+      "mossy_cobblestone",
+      "mossy_cobblestone",
+      "mossy_cobblestone",
+      "mossy_cobblestone"
+    ],
+    "stone_bricks": [
+      "stone_bricks",
+      "stone_bricks",
+      "stone_bricks",
+      "stone_bricks",
+      "stone_bricks",
+      "stone_bricks"
+    ],
+    "mossy_stone_bricks": [
+      "mossy_stone_bricks",
+      "mossy_stone_bricks",
+      "mossy_stone_bricks",
+      "mossy_stone_bricks",
+      "mossy_stone_bricks",
+      "mossy_stone_bricks"
+    ],
+    "cracked_stone_bricks": [
+      "cracked_stone_bricks",
+      "cracked_stone_bricks",
+      "cracked_stone_bricks",
+      "cracked_stone_bricks",
+      "cracked_stone_bricks",
+      "cracked_stone_bricks"
+    ],
+    "sandstone": [
+      "sandstone",
+      "sandstone",
+      "sandstone",
+      "sandstone",
+      "sandstone",
+      "sandstone"
+    ],
+    "plaster": [
+      "plaster",
+      "plaster",
+      "plaster",
+      "plaster",
+      "plaster",
+      "plaster"
+    ],
+    "timber_frame": [
+      "timber_frame",
+      "timber_frame",
+      "timber_frame",
+      "timber_frame",
+      "timber_frame",
+      "timber_frame"
+    ],
+    "timber_frame_cross": [
+      "timber_frame_cross",
+      "timber_frame_cross",
+      "timber_frame_cross",
+      "timber_frame_cross",
+      "timber_frame_cross",
+      "timber_frame_cross"
+    ],
+    "flagstones": [
+      "flagstones",
+      "flagstones",
+      "flagstones",
+      "flagstones",
+      "flagstones",
+      "flagstones"
+    ],
+    "cobbled_road": [
+      "cobbled_road",
+      "cobbled_road",
+      "cobbled_road",
+      "cobbled_road",
+      "cobbled_road",
+      "cobbled_road"
+    ],
+    "dirt_path": [
+      "dirt",
+      "dirt",
+      "dirt_path_top",
+      "dirt",
+      "dirt",
+      "dirt"
+    ],
+    "farmland": [
+      "dirt",
+      "dirt",
+      "farmland_top",
+      "dirt",
+      "dirt",
+      "dirt"
+    ],
+    "thatch": [
+      "thatch",
+      "thatch",
+      "thatch",
+      "thatch",
+      "thatch",
+      "thatch"
+    ],
+    "clay_tiles": [
+      "clay_tiles",
+      "clay_tiles",
+      "clay_tiles",
+      "clay_tiles",
+      "clay_tiles",
+      "clay_tiles"
+    ],
+    "wood_shingles": [
+      "wood_shingles",
+      "wood_shingles",
+      "wood_shingles",
+      "wood_shingles",
+      "wood_shingles",
+      "wood_shingles"
+    ],
+    "slate_tiles": [
+      "slate_tiles",
+      "slate_tiles",
+      "slate_tiles",
+      "slate_tiles",
+      "slate_tiles",
+      "slate_tiles"
+    ],
+    "blackwood_log": [
+      "blackwood_log",
+      "blackwood_log",
+      "blackwood_log_top",
+      "blackwood_log_top",
+      "blackwood_log",
+      "blackwood_log"
+    ],
+    "blackwood_planks": [
+      "blackwood_planks",
+      "blackwood_planks",
+      "blackwood_planks",
+      "blackwood_planks",
+      "blackwood_planks",
+      "blackwood_planks"
+    ],
+    "stained_planks": [
+      "stained_planks",
+      "stained_planks",
+      "stained_planks",
+      "stained_planks",
+      "stained_planks",
+      "stained_planks"
+    ],
+    "glass": [
+      "glass",
+      "glass",
+      "glass",
+      "glass",
+      "glass",
+      "glass"
+    ],
+    "iron_bars": [
+      "iron_bars",
+      "iron_bars",
+      "iron_bars",
+      "iron_bars",
+      "iron_bars",
+      "iron_bars"
+    ],
+    "lantern": [
+      "lantern",
+      "lantern",
+      "lantern",
+      "lantern",
+      "lantern",
+      "lantern"
+    ],
+    "soul_lantern": [
+      "soul_lantern",
+      "soul_lantern",
+      "soul_lantern",
+      "soul_lantern",
+      "soul_lantern",
+      "soul_lantern"
+    ],
+    "torch": [
+      "torch",
+      "torch",
+      "torch",
+      "torch",
+      "torch",
+      "torch"
+    ],
+    "hay_bale": [
+      "hay_bale",
+      "hay_bale",
+      "hay_bale_top",
+      "hay_bale_top",
+      "hay_bale",
+      "hay_bale"
+    ],
+    "barrel": [
+      "barrel",
+      "barrel",
+      "barrel_top",
+      "barrel_top",
+      "barrel",
+      "barrel"
+    ],
+    "crate": [
+      "crate",
+      "crate",
+      "crate",
+      "crate",
+      "crate",
+      "crate"
+    ],
+    "bell": [
+      "bell",
+      "bell",
+      "bell",
+      "bell",
+      "bell",
+      "bell"
+    ],
+    "cloth_red": [
+      "cloth_red",
+      "cloth_red",
+      "cloth_red",
+      "cloth_red",
+      "cloth_red",
+      "cloth_red"
+    ],
+    "cloth_blue": [
+      "cloth_blue",
+      "cloth_blue",
+      "cloth_blue",
+      "cloth_blue",
+      "cloth_blue",
+      "cloth_blue"
+    ],
+    "cloth_white": [
+      "cloth_white",
+      "cloth_white",
+      "cloth_white",
+      "cloth_white",
+      "cloth_white",
+      "cloth_white"
+    ],
+    "deepstone": [
+      "deepstone",
+      "deepstone",
+      "deepstone_top",
+      "deepstone_top",
+      "deepstone",
+      "deepstone"
+    ],
+    "coal_ore": [
+      "coal_ore",
+      "coal_ore",
+      "coal_ore",
+      "coal_ore",
+      "coal_ore",
+      "coal_ore"
+    ],
+    "iron_ore": [
+      "iron_ore",
+      "iron_ore",
+      "iron_ore",
+      "iron_ore",
+      "iron_ore",
+      "iron_ore"
+    ],
+    "gold_ore": [
+      "gold_ore",
+      "gold_ore",
+      "gold_ore",
+      "gold_ore",
+      "gold_ore",
+      "gold_ore"
+    ],
+    "garnet_ore": [
+      "garnet_ore",
+      "garnet_ore",
+      "garnet_ore",
+      "garnet_ore",
+      "garnet_ore",
+      "garnet_ore"
+    ],
+    "obsidian": [
+      "obsidian",
+      "obsidian",
+      "obsidian",
+      "obsidian",
+      "obsidian",
+      "obsidian"
+    ],
+    "ash": [
+      "ash",
+      "ash",
+      "ash",
+      "ash",
+      "ash",
+      "ash"
+    ],
+    "brimstone": [
+      "brimstone",
+      "brimstone",
+      "brimstone",
+      "brimstone",
+      "brimstone",
+      "brimstone"
+    ],
+    "bone": [
+      "bone",
+      "bone",
+      "bone",
+      "bone",
+      "bone",
+      "bone"
+    ],
+    "lava": [
+      "lava",
+      "lava",
+      "lava",
+      "lava",
+      "lava",
+      "lava"
+    ],
+    "hellfire_ore": [
+      "hellfire_ore",
+      "hellfire_ore",
+      "hellfire_ore",
+      "hellfire_ore",
+      "hellfire_ore",
+      "hellfire_ore"
+    ],
+    "water": [
+      "water",
+      "water",
+      "water",
+      "water",
+      "water",
+      "water"
+    ],
+    "seaweed": [
+      "seaweed",
+      "seaweed",
+      "seaweed",
+      "seaweed",
+      "seaweed",
+      "seaweed"
+    ],
+    "coral_block_red": [
+      "coral_block_red",
+      "coral_block_red",
+      "coral_block_red",
+      "coral_block_red",
+      "coral_block_red",
+      "coral_block_red"
+    ],
+    "coral_block_yellow": [
+      "coral_block_yellow",
+      "coral_block_yellow",
+      "coral_block_yellow",
+      "coral_block_yellow",
+      "coral_block_yellow",
+      "coral_block_yellow"
+    ],
+    "coral_block_blue": [
+      "coral_block_blue",
+      "coral_block_blue",
+      "coral_block_blue",
+      "coral_block_blue",
+      "coral_block_blue",
+      "coral_block_blue"
+    ],
+    "coral_block_pink": [
+      "coral_block_pink",
+      "coral_block_pink",
+      "coral_block_pink",
+      "coral_block_pink",
+      "coral_block_pink",
+      "coral_block_pink"
+    ],
+    "coral_fan_red": [
+      "coral_fan_red",
+      "coral_fan_red",
+      "coral_fan_red",
+      "coral_fan_red",
+      "coral_fan_red",
+      "coral_fan_red"
+    ],
+    "coral_fan_yellow": [
+      "coral_fan_yellow",
+      "coral_fan_yellow",
+      "coral_fan_yellow",
+      "coral_fan_yellow",
+      "coral_fan_yellow",
+      "coral_fan_yellow"
+    ],
+    "coral_fan_blue": [
+      "coral_fan_blue",
+      "coral_fan_blue",
+      "coral_fan_blue",
+      "coral_fan_blue",
+      "coral_fan_blue",
+      "coral_fan_blue"
+    ],
+    "coral_fan_pink": [
+      "coral_fan_pink",
+      "coral_fan_pink",
+      "coral_fan_pink",
+      "coral_fan_pink",
+      "coral_fan_pink",
+      "coral_fan_pink"
+    ],
+    "water_falling": [
+      "water",
+      "water",
+      "water",
+      "water",
+      "water",
+      "water"
+    ],
+    "water_1": [
+      "water",
+      "water",
+      "water",
+      "water",
+      "water",
+      "water"
+    ],
+    "water_2": [
+      "water",
+      "water",
+      "water",
+      "water",
+      "water",
+      "water"
+    ],
+    "water_3": [
+      "water",
+      "water",
+      "water",
+      "water",
+      "water",
+      "water"
+    ],
+    "water_4": [
+      "water",
+      "water",
+      "water",
+      "water",
+      "water",
+      "water"
+    ],
+    "water_5": [
+      "water",
+      "water",
+      "water",
+      "water",
+      "water",
+      "water"
+    ],
+    "water_6": [
+      "water",
+      "water",
+      "water",
+      "water",
+      "water",
+      "water"
+    ],
+    "water_7": [
+      "water",
+      "water",
+      "water",
+      "water",
+      "water",
+      "water"
+    ],
+    "lava_falling": [
+      "lava",
+      "lava",
+      "lava",
+      "lava",
+      "lava",
+      "lava"
+    ],
+    "lava_1": [
+      "lava",
+      "lava",
+      "lava",
+      "lava",
+      "lava",
+      "lava"
+    ],
+    "lava_2": [
+      "lava",
+      "lava",
+      "lava",
+      "lava",
+      "lava",
+      "lava"
+    ],
+    "lava_3": [
+      "lava",
+      "lava",
+      "lava",
+      "lava",
+      "lava",
+      "lava"
+    ]
   }
 }

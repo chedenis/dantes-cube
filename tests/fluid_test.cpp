@@ -13,6 +13,7 @@
 #include "dc/meshing/mesher.hpp"
 #include "dc/sim/sim.hpp"
 #include "dc/world/fluid.hpp"
+#include "dc/world/light.hpp"
 #include "dc/world/physics.hpp"
 #include "dc/world/world.hpp"
 #include "dc/worldgen/generator.hpp"
@@ -437,6 +438,47 @@ TEST(FluidMesh, SourceTopSitsAtSevenEighthsAndInnerFacesAreCulled) {
     EXPECT_EQ(tops, 2u);
 }
 
+// Water in a cave or under a roof is as dark as its surroundings (it used to
+// draw at full sky light); without computed light it stays fully lit.
+TEST(FluidMesh, SurfacesCarryTheVoxelLight) {
+    Blocks b;
+    ChunkNeighborhood n;
+    n.coord = ChunkCoord(0, 0, 0);
+    for (i32 z = -1; z <= kChunkSize; ++z)
+        for (i32 x = -1; x <= kChunkSize; ++x)
+            n.set(x, 0, z, b.core.stone);
+    n.set(4, 1, 4, b.fluid.water.source);
+    n.set(9, 1, 9, b.fluid.lava.source);
+    {
+        const meshing::MeshData m = meshing::meshChunk(n, b.reg);
+        ASSERT_FALSE(m.translucentVertices.empty());
+        for (const meshing::PackedVertex& v : m.translucentVertices) {
+            EXPECT_EQ(v.skyLight(), 15u);
+            EXPECT_EQ(v.blockLight(), 0u);
+        }
+    }
+    n.light.assign(ChunkNeighborhood::kVolume, packLight(2, 0)); // a dim cave
+    n.light[ChunkNeighborhood::index(9, 1, 9)] = packLight(2, 15); // lava lights itself
+    n.light[ChunkNeighborhood::index(10, 1, 9)] = packLight(2, 14);
+    n.light[ChunkNeighborhood::index(4, 2, 4)] = packLight(5, 3); // a little more above the water
+    const meshing::MeshData m = meshing::meshChunk(n, b.reg);
+    ASSERT_FALSE(m.translucentVertices.empty());
+    for (usize q = 0; q < m.translucentVertices.size(); q += 4) {
+        const meshing::PackedVertex& v = m.translucentVertices[q];
+        const bool lava = v.x() >= 9;
+        if (lava) {
+            EXPECT_EQ(v.blockLight(), 15u);
+            EXPECT_EQ(v.skyLight(), 2u);
+        } else if (v.face() == Face::PosY) {
+            EXPECT_EQ(v.skyLight(), 5u) << "top takes the light above it";
+            EXPECT_EQ(v.blockLight(), 3u);
+        } else {
+            EXPECT_EQ(v.skyLight(), 2u);
+            EXPECT_EQ(v.blockLight(), 0u);
+        }
+    }
+}
+
 TEST(FluidMesh, ChunksWithoutFluidHaveNoTranslucentQuads) {
     Blocks b;
     ChunkNeighborhood n;
@@ -504,7 +546,7 @@ TEST(FluidWorld, FishSpawnInGeneratedOceans) {
 
 // Ches's playtest: holding jump against a block edge let the player hop up
 // walls. The climb-out boost only lifts onto a ledge at most one block above
-// the water; a taller wall, or wading in shallow water, gives no boost.
+// the waterline; a taller wall gives no boost, in deep or shallow water.
 TEST(Swimming, TallWallsAndShallowWaterGiveNoClimbBoost) {
     MoveInput in;
     in.move = {0.0f, 1.0f};
@@ -525,9 +567,10 @@ TEST(Swimming, TallWallsAndShallowWaterGiveNoClimbBoost) {
         EXPECT_LT(top, 0.0f) << "no hopping up the wall";
     }
     {
-        // Ankle-deep water on flat ground, walking into a 2-high wall with jump held:
-        // only ordinary jumps (apex about jumpVelocity^2 / 2g = 1.14 m).
-        auto sq = [](ivec3 v) { return v.y <= -1 || (v.x >= 0 && v.y <= 1); };
+        // A block of water on flat ground, walking into a 3-high wall (two
+        // above the waterline) with jump held: only ordinary jumps (apex about
+        // jumpVelocity^2 / 2g = 1.14 m).
+        auto sq = [](ivec3 v) { return v.y <= -1 || (v.x >= 0 && v.y <= 2); };
         auto fq = [](ivec3 v) { return v.x < 0 && v.y == 0 ? Fluid::Water : Fluid::None; };
         MoveState s;
         s.position = {-2.5f, 0.0f, 0.5f};
@@ -587,8 +630,13 @@ TEST(Swimming, HoldingJumpAgainstAWallNeverClimbsIt) {
     WallScene shallow;
     shallow.waterDepth = 1;
     EXPECT_LT(peakAgainstWall(shallow.sq(), shallow.fq(), {0.5f, 0.0f, 0.5f}), 1.2f);
-    // A two-block wall out of shallow water stays out of reach.
+    // A two-block wall out of shallow water is a bank one block above the
+    // waterline: it climbs out onto it (Ches: always get back onto land), and
+    // no higher than an ordinary jump from its top.
     shallow.wallHeight = 2;
+    EXPECT_LT(peakAgainstWall(shallow.sq(), shallow.fq(), {0.5f, 0.0f, 0.5f}), 3.2f);
+    // Three blocks (two above the waterline) stay out of reach.
+    shallow.wallHeight = 3;
     EXPECT_LT(peakAgainstWall(shallow.sq(), shallow.fq(), {0.5f, 0.0f, 0.5f}), 2.0f);
     // Deep water against a wall two blocks above the surface: no way out.
     WallScene deep;

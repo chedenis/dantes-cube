@@ -44,10 +44,11 @@
 #include "agent_input.hpp"
 #include "autopilot.hpp"
 #include "blocks.hpp"
-#include "crafting_ui.hpp"
+#include "inventory_ui.hpp"
 #include "item_content.hpp"
 #include "nature_features.hpp"
 #include "settlements.hpp"
+#include "town_ground.hpp"
 #include "dc/client/client.hpp"
 #include "dc/core/file.hpp"
 #include "dc/core/jobs.hpp"
@@ -218,11 +219,11 @@ int main(int argc, char** argv) {
     if (args.connect.empty()) {
         sim::ServerConfig sc;
         sc.sim.content = content;
-        sc.sim.featurePasses.push_back(game::makeNatureFeatures(blocks));
         if (args.seedSet)
             sc.sim.seed.value = args.seed;
-        { // towns after nature; their villagers live there
+        { // nature first (keeping off town ground), then towns; their villagers live there
             auto towns = std::make_shared<game::TownPass>(blocks);
+            sc.sim.featurePasses.push_back(game::makeNatureFeatures(blocks, game::townReservedGround(towns)));
             sc.sim.featurePasses.push_back(towns);
             sc.sim.settlements = game::makeTownSettlements(towns, blocks, sc.sim.seed, sc.sim.generator);
         }
@@ -259,11 +260,14 @@ int main(int argc, char** argv) {
     for (u32 i = 0; i < args.players; ++i)
         cc.localPlayerNames.push_back(std::format("Player {}", i + 1));
     cc.avatarModel = args.avatar.empty() ? fs::executableDir() / "assets" / "models" / "my_dude.glb" : args.avatar;
+    cc.figureModels = fs::executableDir() / "assets" / "models" / "townsfolk";
     cc.startInThirdPerson = args.thirdPerson;
     client::Client gameClient({&blocks, renderer.get(), &jobs, std::move(clientTransport), content.get()}, cc);
-    std::unique_ptr<game::CraftingUi> craftingUi;
+    game::ClientInventoryAccess inventoryAccess(gameClient);
+    std::unique_ptr<game::InventoryUi> inventoryUi;
     if (content)
-        craftingUi = std::make_unique<game::CraftingUi>(gameClient, *content, args.players);
+        inventoryUi = std::make_unique<game::InventoryUi>(inventoryAccess, *content, blocks, args.players);
+    std::vector<render::UiQuad> uiQuads;
 
     // A headless build (null window) has no way to close, so cap it.
     if (window->isHeadless() && args.frames == 0)
@@ -352,9 +356,9 @@ int main(int argc, char** argv) {
             }
         }
 
-        if (craftingUi)
+        if (inventoryUi)
             for (u32 i = 0; i < args.players; ++i)
-                craftingUi->handleInput(i, inputs[i]);
+                inventoryUi->handleInput(i, inputs[i], static_cast<f32>(dt));
 
         const uvec2 fb = window->framebufferSize();
         const f32 aspect = fb.y > 0 ? static_cast<f32>(fb.x) / static_cast<f32>(fb.y) : 1.0f;
@@ -384,6 +388,10 @@ int main(int argc, char** argv) {
                                                agentInput && i == 0 ? &agentInput->agent() : nullptr,
                                                hudModes[i] == HudMode::Detailed);
         }
+        uiQuads.clear();
+        if (inventoryUi)
+            inventoryUi->build(fb, static_cast<f32>(dt), uiQuads);
+        renderer->setUiQuads(uiQuads);
         renderer->render(hudViews);
 
         tools::FrameStats stats = tools::latestFrameStats();

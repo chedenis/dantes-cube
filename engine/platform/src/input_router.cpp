@@ -36,6 +36,8 @@ Bindings Bindings::defaults() {
     b.keys[hid::Escape] = Action::Pause;
     b.keys[hid::F3] = Action::ToggleDebugOverlay;
     b.keys[hid::F5] = Action::ToggleCamera;
+    for (u16 i = 0; i < 9; ++i)
+        b.keys[hid::Digit1 + i] = static_cast<Action>(static_cast<u8>(Action::Hotbar1) + i);
 
     b.mouse[idx(MouseButton::Left)] = Action::Break;
     b.mouse[idx(MouseButton::Right)] = Action::Place;

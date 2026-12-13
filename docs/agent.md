@@ -117,4 +117,4 @@ the nearest lake or sea and back to spawn, diving to the bottom and coming
 back out, a steep bank (water next to a 2-block wall), digging into a 3-deep
 hole and climbing out (with and without pillaring), and a trip into the
 nearest cave. It prints every stuck event and exits 1 if a scenario fails.
-`trials.dc_agent` runs seed 3 in ctest.
+ctest runs one cheap course (`trials.dc_agent.hole`, seed 3) plus `smoke.dc_agent` and `smoke.client.agent`.

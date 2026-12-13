@@ -1,11 +1,13 @@
 #include "dc/meshing/mesher.hpp"
 #include "dc/meshing/vertex.hpp"
+#include "dc/world/light.hpp"
 #include "support/meshing_fixtures.hpp"
 
 #include <algorithm>
 #include <gtest/gtest.h>
 #include <map>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 using namespace dc;
@@ -91,9 +93,42 @@ u32 referenceAo(const ChunkNeighborhood& n, const world::BlockRegistry& r, ivec3
     return 3u - static_cast<u32>(a) - static_cast<u32>(b) - static_cast<u32>(cc);
 }
 
+// Reference smooth light at a face corner: average (rounded, per channel) of the
+// voxel in front of the face and of the open ones among the two side voxels and,
+// if a side is open, the diagonal voxel, all in the front layer.
+std::pair<u32, u32> referenceLight(const ChunkNeighborhood& n, const world::BlockRegistry& r, ivec3 voxel,
+                                   Face f, ivec3 corner) {
+    const ivec3 front = voxel + world::faceNormal(f);
+    const i32 d = static_cast<i32>(f) / 2;
+    const i32 t1 = (d + 1) % 3, t2 = (d + 2) % 3;
+    ivec3 s1 = front, s2 = front;
+    s1[t1] += corner[t1] > voxel[t1] ? 1 : -1;
+    s2[t2] += corner[t2] > voxel[t2] ? 1 : -1;
+    ivec3 c = s1;
+    c[t2] = s2[t2];
+    auto open = [&](ivec3 p) { return !r.isOpaque(n.at(p.x, p.y, p.z)); };
+    u32 sky = 0, blk = 0, cnt = 0;
+    auto add = [&](ivec3 p) {
+        const u8 l = n.lightAt(p.x, p.y, p.z);
+        sky += world::skyLightOf(l);
+        blk += world::blockLightOf(l);
+        ++cnt;
+    };
+    add(front);
+    if (open(s1))
+        add(s1);
+    if (open(s2))
+        add(s2);
+    if ((open(s1) || open(s2)) && open(c))
+        add(c);
+    return {(2 * sky + cnt) / (2 * cnt), (2 * blk + cnt) / (2 * cnt)};
+}
+
 struct UnitFace {
     world::TextureId tex;
     std::array<u32, 4> ao; // at the 4 corners, keyed by cornerKey order
+    std::array<u32, 4> sky{};
+    std::array<u32, 4> block{};
 };
 
 using FaceKey = std::tuple<int, int, int, int>; // face, x, y, z (voxel)
@@ -113,7 +148,7 @@ std::map<FaceKey, UnitFace> referenceFaces(const ChunkNeighborhood& n, const wor
                     const ivec3 nb = ivec3(x, y, z) + world::faceNormal(f);
                     if (r.isOpaque(n.at(nb.x, nb.y, nb.z)))
                         continue;
-                    UnitFace uf{r.texture(id, f), {}};
+                    UnitFace uf{r.texture(id, f), {}, {}, {}};
                     const i32 d = normalAxis(f);
                     const i32 t1 = (d + 1) % 3, t2 = (d + 2) % 3;
                     for (u32 k = 0; k < 4; ++k) {
@@ -121,6 +156,7 @@ std::map<FaceKey, UnitFace> referenceFaces(const ChunkNeighborhood& n, const wor
                         corner[t1] += (k & 1u) ? 1 : 0;
                         corner[t2] += (k & 2u) ? 1 : 0;
                         uf.ao[k] = ao ? referenceAo(n, r, {x, y, z}, f, corner) : 3u;
+                        std::tie(uf.sky[k], uf.block[k]) = referenceLight(n, r, {x, y, z}, f, corner);
                     }
                     out.emplace(FaceKey{static_cast<int>(fi), x, y, z}, uf);
                 }
@@ -168,23 +204,29 @@ void expectMatchesReference(const MeshData& m, const ChunkNeighborhood& n, const
         // Diagonal 0-2 joins the brighter corner pair.
         EXPECT_GE(v[0].ao() + v[2].ao(), v[1].ao() + v[3].ao()) << "quad " << q;
 
-        // Quad AO at its corners (axis-plane lo/hi).
-        auto quadAo = [&](i32 a, i32 b) -> f32 {
-            for (int k = 0; k < 4; ++k) {
-                const ivec3 p = pos(v[k]);
-                if (p[t1] == a && p[t2] == b)
-                    return static_cast<f32>(v[k].ao());
-            }
-            ADD_FAILURE() << "missing corner";
-            return 0.0f;
+        // A per-vertex value at the quad corners (axis-plane lo/hi), bilinearly
+        // interpolated at (a, b).
+        auto interpOf = [&](auto field) {
+            auto at = [&](i32 a, i32 b) -> f32 {
+                for (int k = 0; k < 4; ++k) {
+                    const ivec3 p = pos(v[k]);
+                    if (p[t1] == a && p[t2] == b)
+                        return static_cast<f32>(field(v[k]));
+                }
+                ADD_FAILURE() << "missing corner";
+                return 0.0f;
+            };
+            const f32 a00 = at(lo[t1], lo[t2]), a10 = at(hi[t1], lo[t2]);
+            const f32 a01 = at(lo[t1], hi[t2]), a11 = at(hi[t1], hi[t2]);
+            return [=, lo = lo, hi = hi](i32 a, i32 b) {
+                const f32 s = static_cast<f32>(a - lo[t1]) / static_cast<f32>(hi[t1] - lo[t1]);
+                const f32 t = static_cast<f32>(b - lo[t2]) / static_cast<f32>(hi[t2] - lo[t2]);
+                return (a00 * (1 - s) + a10 * s) * (1 - t) + (a01 * (1 - s) + a11 * s) * t;
+            };
         };
-        const f32 a00 = quadAo(lo[t1], lo[t2]), a10 = quadAo(hi[t1], lo[t2]);
-        const f32 a01 = quadAo(lo[t1], hi[t2]), a11 = quadAo(hi[t1], hi[t2]);
-        auto interp = [&](i32 a, i32 b) {
-            const f32 s = static_cast<f32>(a - lo[t1]) / static_cast<f32>(hi[t1] - lo[t1]);
-            const f32 t = static_cast<f32>(b - lo[t2]) / static_cast<f32>(hi[t2] - lo[t2]);
-            return (a00 * (1 - s) + a10 * s) * (1 - t) + (a01 * (1 - s) + a11 * s) * t;
-        };
+        const auto interp = interpOf([](const PackedVertex& x) { return x.ao(); });
+        const auto interpSky = interpOf([](const PackedVertex& x) { return x.skyLight(); });
+        const auto interpBlock = interpOf([](const PackedVertex& x) { return x.blockLight(); });
 
         const bool positive = (static_cast<u32>(f) & 1u) == 0;
         for (i32 a = lo[t1]; a < hi[t1]; ++a)
@@ -203,6 +245,10 @@ void expectMatchesReference(const MeshData& m, const ChunkNeighborhood& n, const
                     EXPECT_FLOAT_EQ(interp(ca, cb), static_cast<f32>(it->second.ao[k]))
                         << "AO mismatch at voxel " << voxel.x << "," << voxel.y << "," << voxel.z << " face "
                         << static_cast<int>(f) << " corner " << k;
+                    EXPECT_FLOAT_EQ(interpSky(ca, cb), static_cast<f32>(it->second.sky[k]))
+                        << "sky light mismatch at voxel " << voxel.x << "," << voxel.y << "," << voxel.z;
+                    EXPECT_FLOAT_EQ(interpBlock(ca, cb), static_cast<f32>(it->second.block[k]))
+                        << "block light mismatch at voxel " << voxel.x << "," << voxel.y << "," << voxel.z;
                 }
                 ref.erase(it); // second cover of the same face fails ASSERT_NE above
                 ++covered;
@@ -439,4 +485,77 @@ TEST(Mesher, IsDeterministic) {
     const MeshData a = meshOne(fx, n), b = meshOne(fx, n);
     EXPECT_EQ(a.vertices, b.vertices);
     EXPECT_EQ(a.faceQuadCounts, b.faceQuadCounts);
+}
+
+TEST(MesherLight, WithoutLightEveryVertexIsFullSky) {
+    Fixture fx;
+    const ChunkNeighborhood n = fixtures::terrainNeighborhood(fx.b, world::ChunkCoord(0, 0, 0));
+    for (const auto& v : meshOne(fx, n).vertices) {
+        EXPECT_EQ(v.skyLight(), 15u);
+        EXPECT_EQ(v.blockLight(), 0u);
+    }
+}
+
+TEST(MesherLight, TorchLightsNearbyFloorSmoothly) {
+    Fixture fx;
+    ChunkNeighborhood n;
+    for (i32 z = 0; z < 8; ++z)
+        for (i32 x = 0; x < 8; ++x)
+            n.set(x, 0, z, fx.b.stone);
+    n.light.assign(ChunkNeighborhood::kVolume, world::packLight(0, 0)); // dark cave
+    // A light level falling off by distance from (3, 1, 3), like a torch of 14.
+    for (i32 y = 1; y < 6; ++y)
+        for (i32 z = -1; z <= kN; ++z)
+            for (i32 x = -1; x <= kN; ++x) {
+                const i32 dist = std::abs(x - 3) + std::abs(y - 1) + std::abs(z - 3);
+                n.light[ChunkNeighborhood::index(x, y, z)] =
+                    world::packLight(0, static_cast<u32>(std::max(0, 14 - dist)));
+            }
+    const MeshData m = meshOne(fx, n);
+    expectMatchesReference(m, n, fx.reg, true);
+    u32 brightest = 0;
+    for (u32 q = m.faceFirstQuad(Face::PosY); q < m.faceFirstQuad(Face::PosY) + m.faceQuadCounts[2]; ++q)
+        for (int k = 0; k < 4; ++k) {
+            const PackedVertex& v = m.vertices[q * 4 + k];
+            EXPECT_EQ(v.skyLight(), 0u);
+            brightest = std::max(brightest, v.blockLight());
+        }
+    EXPECT_GE(brightest, 13u); // corners next to the torch, averaged with neighbours
+}
+
+class MesherLightRandom : public ::testing::TestWithParam<u32> {};
+
+TEST_P(MesherLightRandom, MatchesReference) {
+    Fixture fx;
+    const u32 seed = GetParam();
+    const BlockId ids[] = {world::kAir, fx.b.stone, fx.b.dirt, fx.glass};
+    ChunkNeighborhood n = fixtures::randomNeighborhood(seed, 0.4f, ids, 4);
+    n.light.resize(ChunkNeighborhood::kVolume);
+    for (u32 i = 0; i < ChunkNeighborhood::kVolume; ++i) {
+        // Smooth-ish fields so merges still happen, with noise to stress rounding.
+        const u32 h = fixtures::hash3(static_cast<i32>(i), 0, 0, seed);
+        n.light[i] = world::packLight((h >> 4) & 15u, (h >> 12) % 3 == 0 ? h & 15u : 0u);
+    }
+    expectMatchesReference(meshOne(fx, n), n, fx.reg, true);
+    expectMatchesReference(meshOne(fx, n, true, false), n, fx.reg, false);
+    // Uniform light merges exactly like no light.
+    std::fill(n.light.begin(), n.light.end(), world::packLight(15, 0));
+    ChunkNeighborhood noLight = n;
+    noLight.light.clear();
+    EXPECT_EQ(meshOne(fx, n).vertices, meshOne(fx, noLight).vertices);
+}
+
+INSTANTIATE_TEST_SUITE_P(Seeds, MesherLightRandom, ::testing::Values(11u, 12u, 13u));
+
+TEST(MesherLight, TerrainWithLightMatchesReference) {
+    Fixture fx;
+    ChunkNeighborhood n = fixtures::terrainNeighborhood(fx.b, world::ChunkCoord(0, 0, 0));
+    n.light.resize(ChunkNeighborhood::kVolume);
+    for (i32 y = -1; y <= kN; ++y)
+        for (i32 z = -1; z <= kN; ++z)
+            for (i32 x = -1; x <= kN; ++x)
+                n.light[ChunkNeighborhood::index(x, y, z)] =
+                    world::packLight(static_cast<u32>(std::clamp(y - 4, 0, 15)),
+                                     static_cast<u32>((x * 7 + z) % 5 == 0 ? 9 : 0));
+    expectMatchesReference(meshOne(fx, n), n, fx.reg, true);
 }

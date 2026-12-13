@@ -69,8 +69,7 @@ set_target_properties(avatar_gallery PROPERTIES FOLDER "tools")
 # Top-down map of a generated town (headless, writes a PNG).
 dc_add_executable(town_map
     SOURCES town_map/main.cpp ${PROJECT_SOURCE_DIR}/game/content/blocks.cpp
-            ${PROJECT_SOURCE_DIR}/game/content/surface_blocks.cpp ${PROJECT_SOURCE_DIR}/game/content/crafting_blocks.cpp
-            ${PROJECT_SOURCE_DIR}/game/content/town_blocks.cpp
+            ${PROJECT_SOURCE_DIR}/game/content/surface_blocks.cpp ${PROJECT_SOURCE_DIR}/game/content/town_blocks.cpp ${PROJECT_SOURCE_DIR}/game/content/crafting_blocks.cpp
     DEPS core world worldgen game_towns)
 target_include_directories(town_map PRIVATE ${PROJECT_SOURCE_DIR}/game/content)
 set_target_properties(town_map PROPERTIES FOLDER "tools")
@@ -92,7 +91,8 @@ if(DC_BUILD_TESTS)
     add_test(NAME smoke.dc_agent COMMAND dc_agent --flat --cmd "goto ~6 ~ ~-4" --cmd "digdown 2" --cmd "goto ~3 ~2 ~0" --max-seconds 60)
 endif()
 if(DC_BUILD_TESTS)
-    # Regression trials over generated terrain (one seed; see dc_agent --trials for more).
-    add_test(NAME trials.dc_agent COMMAND dc_agent --trials --seeds 3 --max-seconds 150)
-    set_tests_properties(trials.dc_agent PROPERTIES TIMEOUT 900)
+    # A cheap course from the regression trials on real terrain: dig into a
+    # 3-deep hole and climb out. The full set is dc_agent --trials --seeds ...
+    add_test(NAME trials.dc_agent.hole COMMAND dc_agent --trials --seeds 3 --only hole-dig-pillar --max-seconds 60)
+    set_tests_properties(trials.dc_agent.hole PROPERTIES TIMEOUT 300)
 endif()

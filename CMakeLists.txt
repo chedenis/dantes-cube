@@ -45,6 +45,12 @@ else()
 endif()
 
 # ---- Engine modules (order follows the dependency graph) ------------------
+# Before any add_subdirectory, so the smoke tests that game/ and tools/
+# register (add_test) are part of ctest, not silently dropped.
+if(DC_BUILD_TESTS)
+    enable_testing()
+endif()
+
 add_subdirectory(engine/core)
 add_subdirectory(engine/platform)
 add_subdirectory(engine/world)
@@ -64,7 +70,6 @@ add_subdirectory(game)
 add_subdirectory(tools)
 
 if(DC_BUILD_TESTS)
-    enable_testing()
     add_subdirectory(tests)
 endif()
 
