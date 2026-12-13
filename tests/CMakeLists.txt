@@ -17,7 +17,9 @@ add_executable(dc_tests
     tools_test.cpp
     platform_test.cpp
     input_router_test.cpp
-    camera_sandbox_test.cpp)
+    camera_sandbox_test.cpp
+    assets_test.cpp
+    ${PROJECT_SOURCE_DIR}/game/content/surface_blocks.cpp)
 target_link_libraries(dc_tests PRIVATE
     dc::build_options
     dc::core dc::platform dc::world dc::meshing dc::worldgen dc::net dc::sim dc::render dc::tools dc::client
@@ -25,6 +27,9 @@ target_link_libraries(dc_tests PRIVATE
     GTest::gtest)
 # White-box tests of dc::platform's backend-agnostic input router (private header).
 target_include_directories(dc_tests PRIVATE ${PROJECT_SOURCE_DIR}/engine/platform/src)
+target_compile_definitions(dc_tests PRIVATE DC_BLOCK_TEXTURE_DIR="${DC_BLOCK_TEXTURE_DIR}")
+add_dependencies(dc_tests block_textures)
+target_include_directories(dc_tests PRIVATE ${PROJECT_SOURCE_DIR}/game/content)
 gtest_discover_tests(dc_tests DISCOVERY_TIMEOUT 60)
 
 # Every public header must compile on its own (include what you use).
