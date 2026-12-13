@@ -54,7 +54,7 @@ def main():
                 check(stem in spec["cutout"], f"{stem} is listed as cutout")
             else:
                 check(alphas == {255}, f"{stem} is opaque")
-            if stem != "pine_log_top":  # the log end has a border and is not meant to tile
+            if not stem.endswith("_log_top"):  # log ends have a border and are not meant to tile
                 r = edge_ratio(px)
                 check(r < 1.5, f"{stem} tiles seamlessly (edge/inner step ratio {r:.2f})")
         check(os.path.getsize(os.path.join(out, "block_textures.dcta")) > 0, "pack written")

@@ -7,14 +7,15 @@ files as painted-src/). Output: game/assets/textures/painted/<stem>.png at
 
   * Tileable textures are resized with wrap-around (tile 3x3, resize, crop
     the middle), so the edges still meet after filtering.
-  * The log end is square-cropped: the ragged rim is cut off and replaced by
+  * Log ends are square-cropped: the ragged rim is cut off and replaced by
     a clean bark border taken from the bark texture.
   * Some tiles are rolled first (ROLL) so the wrap edge is not on a grout line.
-  * Pine needles get a cutout: the dark gaps between needle clusters become
+  * Pine needles and oak leaves get a cutout: the dark gaps between needle clusters become
     alpha 0 (alpha is 0 or 255 only), small holes and specks are cleaned up.
 
 Needs Pillow. Run once when the source art changes:
     python3 tools/texgen/prepare_painted.py --src <folder with the originals>
+Add --only STEM... to redo some layers when you have only their originals.
 """
 
 import argparse
@@ -37,11 +38,29 @@ SOURCES = {  # stem -> source file name in --src
     "clay_tiles": "clay_tiles.png",
     "wood_shingles": "wood_shingles.png",
     "plaster": "plaster.png",
+    # third set: common surface blocks and the descent (source file = <stem>.png)
+    "stone": "stone.png",
+    "cobblestone": "cobblestone.png",
+    "mossy_cobblestone": "mossy_cobblestone.png",
+    "dirt": "dirt.png",
+    "sand": "sand.png",
+    "grass_top": "grass_top.png",
+    "oak_log": "oak_log.png",
+    "oak_log_top": "oak_log_top.png",
+    "oak_planks": "oak_planks.png",
+    "oak_leaves": "oak_leaves.png",
+    "stone_bricks": "stone_bricks.png",
+    "deepstone": "deepstone.png",
+    "obsidian": "obsidian.png",
+    "ash": "ash.png",
+    "hellrock": "hellrock.png",
+    "brimstone": "brimstone.png",
 }
-CUTOUT = {"pine_needles"}
+CUTOUT = {"pine_needles", "oak_leaves"}
+LOG_ENDS = {"pine_log_top": "pine_log", "oak_log_top": "oak_log"}  # end grain -> its bark layer
 # (dx, dy) source pixels to shift a tile by before resizing, so its wrap edge
 # falls mid-tile instead of on a dark grout line (still tiles: it's a roll)
-ROLL = {"slate_tiles": (0, 368)}
+ROLL = {"slate_tiles": (0, 368), "oak_planks": (0, 855)}
 NEEDLE_HOLES = 0.16  # share of the tile that becomes see-through between clusters
 LOG_RIM_CUT = 0.055  # share of each side cut off the log end (its ragged painted rim)
 LOG_BARK_PX = 4      # bark border width at 128 px
@@ -76,7 +95,7 @@ def log_end(src, bark, size):
     return out
 
 
-def needles(src, size):
+def cutout(src, size):
     rgb = wrap_resize(src.convert("RGB"), size)
     lum = rgb.convert("L")
     hist = lum.histogram()
@@ -104,17 +123,20 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--src", required=True)
     ap.add_argument("--size", type=int, default=128)
+    ap.add_argument("--only", nargs="+", metavar="STEM", help="redo just these layers (the rest are kept as they are)")
     args = ap.parse_args()
     os.makedirs(OUT, exist_ok=True)
     load = lambda name: Image.open(os.path.join(args.src, name)).convert("RGB")  # noqa: E731
     for stem, name in SOURCES.items():
+        if args.only and stem not in args.only:
+            continue
         src = load(name)
         if stem in ROLL:
             src = ImageChops.offset(src, *ROLL[stem])
-        if stem == "pine_log_top":
-            img = log_end(src, load(SOURCES["pine_log"]), args.size)
-        elif stem == "pine_needles":
-            img = needles(src, args.size)
+        if stem in LOG_ENDS:
+            img = log_end(src, load(SOURCES[LOG_ENDS[stem]]), args.size)
+        elif stem in CUTOUT:
+            img = cutout(src, args.size)
         else:
             img = wrap_resize(src, args.size)
         img.save(os.path.join(OUT, stem + ".png"), optimize=True)
