@@ -12,6 +12,7 @@ add_executable(dc_tests
     worldgen_test.cpp
     net_test.cpp
     sim_test.cpp
+    light_test.cpp
     render_test.cpp
     client_test.cpp
     tools_test.cpp
