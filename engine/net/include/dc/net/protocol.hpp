@@ -18,7 +18,7 @@
 
 namespace dc::net {
 
-inline constexpr u32 kProtocolVersion = 2;
+inline constexpr u32 kProtocolVersion = 3; // 2: items in EntityState, 3: creature fields and health
 inline constexpr u16 kDefaultPort = 27020;
 
 using PlayerId = u32;       // stable for a session; 0 = invalid
@@ -89,7 +89,9 @@ struct ServerWelcome {
     std::vector<PlayerId> players; // one per ClientHello name, same order
 };
 
-enum class EntityKind : u8 { Player = 0, Item, Monster };
+// Player: a connected player. Creature: animals and fish (passive or skittish).
+// Npc: villagers and other friendly people. Monster: hostile.
+enum class EntityKind : u8 { Player = 0, Item, Monster, Creature, Npc };
 
 struct EntityState {
     EntityId id = kInvalidEntity;
@@ -101,6 +103,15 @@ struct EntityState {
     f32 pitch = 0.0f;
     bool onGround = false;
     bool crouching = false;
+    // Creatures (kind Creature, Npc, Monster): which archetype in the shared
+    // creature catalog (dc/creatures/catalog.hpp), its colour variant and its
+    // animation (creatures::Anim). Players leave these 0.
+    u16 archetype = 0;
+    u8 variant = 0;
+    u8 anim = 0;
+    u16 health = 0;     // whole points; players have 20
+    u16 maxHealth = 0;
+    u8 breath = 255;    // air left underwater, 255 = full (players)
     u16 item = 0;           // EntityKind::Item: what is lying there (items::ItemId) and how many
     u16 count = 0;
 };

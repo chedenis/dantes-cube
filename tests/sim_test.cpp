@@ -52,6 +52,7 @@ struct SimFixture {
     Sim sim{r, [] {
                 SimConfig c;
                 c.viewRadiusChunks = 2;
+                c.spawnCreatures = false; // these tests count player entities only
                 c.generator.surfaceAmplitude = 0; // flat, cave-free terrain
                 c.generator.caveDensity = 0.0f;
                 return c;

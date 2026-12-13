@@ -31,3 +31,13 @@ add_dependencies(dc_demo_capture block_textures)
 # --scene depths loads the block PNGs straight from the source tree.
 target_compile_definitions(dc_render_demo PRIVATE
     DC_SOURCE_BLOCK_TEXTURES="${PROJECT_SOURCE_DIR}/game/assets/textures/blocks")
+
+# Creature gallery: every creature model on a grass stage, rendered offscreen to PNGs.
+dc_add_executable(creature_gallery
+    SOURCES creature_gallery/main.cpp ${PROJECT_SOURCE_DIR}/game/content/blocks.cpp
+            ${PROJECT_SOURCE_DIR}/game/content/surface_blocks.cpp ${PROJECT_SOURCE_DIR}/game/content/town_blocks.cpp ${PROJECT_SOURCE_DIR}/game/content/crafting_blocks.cpp
+    DEPS core world meshing worldgen creatures render)
+target_include_directories(creature_gallery PRIVATE
+    ${PROJECT_SOURCE_DIR}/engine/render/src ${PROJECT_SOURCE_DIR}/game/content)
+add_dependencies(creature_gallery block_textures)
+set_target_properties(creature_gallery PROPERTIES FOLDER "tools")

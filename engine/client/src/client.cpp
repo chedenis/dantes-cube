@@ -25,6 +25,7 @@
 #include "dc/net/client_world.hpp"
 #include "dc/tools/debug_ui.hpp"
 #include "dc/world/physics.hpp"
+#include "entity_view.hpp"
 #include "mesh_scheduler.hpp"
 
 #include <algorithm>
@@ -87,6 +88,9 @@ struct Client::Impl {
     std::vector<render::View> views;
     std::vector<net::TransportEvent> events;
     std::vector<ivec3> playerVoxels;
+    EntityView entityView{deps.registry, deps.content}; // creatures, remote players and items, as boxes
+    std::vector<net::PlayerId> localIds;
+    std::vector<vec3> cameraPositions;
     ClientState state = ClientState::Connecting;
     f64 tickAccum = 0.0;
     f32 tickSeconds = 1.0f / 30.0f;
@@ -193,6 +197,7 @@ void Client::Impl::applyUpdate(const net::ServerUpdate& u) {
     for (const world::ChunkCoord& c : u.unloadChunks)
         mesher->chunkRemoved(c);
     world.apply(u);
+    entityView.push(u);
     // Players we have not placed yet take their position from their entity.
     for (const net::EntityState& e : u.entities)
         if (LocalPlayer* p = findPlayer(e.owner); p && !p->hasState && e.kind == net::EntityKind::Player) {
@@ -501,8 +506,19 @@ std::span<const render::View> Client::frame(f32 dt, std::span<const platform::In
         s.playerVoxels.push_back(world::voxelAt(p.camera.position));
     s.mesher->update(s.playerVoxels, s.config.maxMeshJobsPerFrame, s.config.maxUploadsPerFrame);
 
-    // One view per local player.
+    // Creatures and other players, interpolated and posed as boxes.
     const auto n = static_cast<u32>(s.players.size());
+    s.localIds.clear();
+    s.cameraPositions.clear();
+    for (const LocalPlayer& p : s.players) {
+        s.localIds.push_back(p.id);
+        s.cameraPositions.push_back(p.camera.position);
+    }
+    const f32 entityDistance = n > 1 ? 96.0f : 128.0f;
+    s.deps.renderer->setEntityBoxes(
+        s.entityView.build(dt, 1.0f / s.tickSeconds, s.localIds, s.cameraPositions, entityDistance));
+
+    // One view per local player.
     const std::vector<render::Viewport> layout = render::splitScreenLayout(n);
     const f32 dist = n > 1 ? s.config.viewDistanceSplitScreen : s.config.viewDistanceSingle;
     s.views.clear();

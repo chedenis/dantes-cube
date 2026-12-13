@@ -14,6 +14,8 @@
 #include "chunk_vert.spv.h"
 #include "cull_comp.spv.h"
 #include "hiz_reduce_comp.spv.h"
+#include "entity_frag.spv.h"
+#include "entity_vert.spv.h"
 #include "lines_frag.spv.h"
 #include "lines_vert.spv.h"
 #include "sky_frag.spv.h"
@@ -371,6 +373,8 @@ bool VulkanRenderer::init(platform::Window* window, uvec2 offscreenSize) {
                               VK_BUFFER_USAGE_TRANSFER_SRC_BIT, MemoryUse::Upload, "staging") ||
             !dev.createBuffer(f.lines, sizeof(LineVertex) * kMaxLineVertices, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
                               MemoryUse::Upload, "debug lines") ||
+            !dev.createBuffer(f.entities, sizeof(EntityBox) * std::max<VkDeviceSize>(1, m_desc.maxEntityBoxes),
+                              VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemoryUse::Upload, "entity boxes") ||
             !dev.createBuffer(f.counters, kMaxViews * kCountersPerView * sizeof(u32), VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                               MemoryUse::Readback, "counter readback"))
             return false;
@@ -385,6 +389,7 @@ bool VulkanRenderer::init(platform::Window* window, uvec2 offscreenSize) {
     m_dirtySlots.reserve(maxChunks);
     m_lines.reserve(4096);
     m_lineScratch.reserve(kMaxLineVertices);
+    m_entityBoxes.reserve(m_desc.maxEntityBoxes);
 
     // Samplers.
     VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
@@ -422,13 +427,14 @@ VulkanRenderer::~VulkanRenderer() {
         m_device->destroy(f.views);
         m_device->destroy(f.staging);
         m_device->destroy(f.lines);
+        m_device->destroy(f.entities);
         m_device->destroy(f.counters);
     }
-    for (VkPipeline p : {m_chunkPipe, m_skyPipe, m_cullPipe, m_hizPipe, m_linePipe})
+    for (VkPipeline p : {m_chunkPipe, m_skyPipe, m_cullPipe, m_hizPipe, m_linePipe, m_entityPipe})
         vkDestroyPipeline(dev, p, nullptr);
-    for (VkPipelineLayout l : {m_chunkPipeLayout, m_cullPipeLayout, m_hizPipeLayout, m_linePipeLayout})
+    for (VkPipelineLayout l : {m_chunkPipeLayout, m_cullPipeLayout, m_hizPipeLayout, m_linePipeLayout, m_entityPipeLayout})
         vkDestroyPipelineLayout(dev, l, nullptr);
-    for (VkDescriptorSetLayout l : {m_chunkLayout, m_cullLayout, m_hizLayout, m_lineLayout})
+    for (VkDescriptorSetLayout l : {m_chunkLayout, m_cullLayout, m_hizLayout, m_lineLayout, m_entityLayout})
         vkDestroyDescriptorSetLayout(dev, l, nullptr);
     vkDestroySampler(dev, m_textureSampler, nullptr);
     vkDestroySampler(dev, m_pointSampler, nullptr);
@@ -561,6 +567,12 @@ bool VulkanRenderer::createPipelines() {
     m_cullLayout = makePushLayout(dev, cullBindings);
     m_hizLayout = makePushLayout(dev, hizBindings);
     m_lineLayout = makePushLayout(dev, lineBindings);
+    const VkDescriptorSetLayoutBinding entityBindings[] = {
+        {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, vf, nullptr},
+        {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr},
+    };
+    m_entityLayout = makePushLayout(dev, entityBindings);
+    m_entityPipeLayout = makePipeLayout(dev, m_entityLayout, sizeof(DrawPush), vf);
     m_chunkPipeLayout = makePipeLayout(dev, m_chunkLayout, sizeof(DrawPush), vf);
     m_cullPipeLayout = makePipeLayout(dev, m_cullLayout, sizeof(CullPush), cs);
     m_hizPipeLayout = makePipeLayout(dev, m_hizLayout, sizeof(HizPush), cs);
@@ -572,6 +584,8 @@ bool VulkanRenderer::createPipelines() {
     VkShaderModule hiz = makeShader(dev, k_hiz_reduce_comp);
     VkShaderModule lineVert = makeShader(dev, k_lines_vert);
     VkShaderModule lineFrag = makeShader(dev, k_lines_frag);
+    VkShaderModule entityVert = makeShader(dev, k_entity_vert);
+    VkShaderModule entityFrag = makeShader(dev, k_entity_frag);
     VkShaderModule skyVert = makeShader(dev, k_sky_vert);
     VkShaderModule skyFrag = makeShader(dev, k_sky_frag);
 
@@ -582,12 +596,14 @@ bool VulkanRenderer::createPipelines() {
                                    VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, VK_CULL_MODE_NONE, false, false});
     m_linePipe = makeGraphics(dev, {lineVert, lineFrag, m_linePipeLayout, m_colorFormat,
                                     VK_PRIMITIVE_TOPOLOGY_LINE_LIST, VK_CULL_MODE_NONE, false, true});
+    m_entityPipe = makeGraphics(dev, {entityVert, entityFrag, m_entityPipeLayout, m_colorFormat,
+                                      VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, VK_CULL_MODE_BACK_BIT, true, false});
     m_cullPipe = makeCompute(dev, m_cullPipeLayout, cull);
     m_hizPipe = makeCompute(dev, m_hizPipeLayout, hiz);
 
-    for (VkShaderModule m : {chunkVert, chunkFrag, cull, hiz, lineVert, lineFrag, skyVert, skyFrag})
+    for (VkShaderModule m : {chunkVert, chunkFrag, cull, hiz, lineVert, lineFrag, skyVert, skyFrag, entityVert, entityFrag})
         vkDestroyShaderModule(dev, m, nullptr);
-    if (!m_chunkPipe || !m_skyPipe || !m_linePipe || !m_cullPipe || !m_hizPipe) {
+    if (!m_chunkPipe || !m_skyPipe || !m_linePipe || !m_cullPipe || !m_hizPipe || !m_entityPipe) {
         DC_LOG_ERROR("render: pipeline creation failed");
         return false;
     }
@@ -778,6 +794,28 @@ void VulkanRenderer::debugLine(vec3 a, vec3 b, u32 rgba) {
     m_lines.push_back({b, rgba});
 }
 
+void VulkanRenderer::setEntityBoxes(std::span<const EntityBox> boxes) {
+    const usize n = std::min<usize>(boxes.size(), m_desc.maxEntityBoxes);
+    m_entityBoxes.assign(boxes.begin(), boxes.begin() + static_cast<std::ptrdiff_t>(n));
+}
+
+void VulkanRenderer::recordEntities(VkCommandBuffer cmd, Frame& f, u32 view, bool reverseZ) {
+    if (m_frameEntityBoxes == 0)
+        return;
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_entityPipe);
+    VkDescriptorBufferInfo viewsInfo = bufferInfo(f.views);
+    VkDescriptorBufferInfo boxesInfo = bufferInfo(f.entities);
+    const VkWriteDescriptorSet writes[] = {writeBuffer(0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, &viewsInfo),
+                                           writeBuffer(1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &boxesInfo)};
+    vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_entityPipeLayout, 0, 2, writes);
+    vkCmdSetDepthCompareOp(cmd, reverseZ ? VK_COMPARE_OP_GREATER_OR_EQUAL : VK_COMPARE_OP_LESS_OR_EQUAL);
+    vkCmdSetDepthTestEnable(cmd, VK_TRUE);
+    const DrawPush push{view, 0};
+    vkCmdPushConstants(cmd, m_entityPipeLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+                       sizeof(push), &push);
+    vkCmdDraw(cmd, 36, m_frameEntityBoxes, 0, 0);
+}
+
 void VulkanRenderer::resize(u32 width, u32 height) {
     if (width == 0 || height == 0)
         return;
@@ -809,6 +847,7 @@ void VulkanRenderer::harvest(Frame& f) {
     m_stats.chunksDrawn = chunks;
     m_stats.quadsDrawn = quads;
     m_stats.cpuFrameMs = f.cpuMs;
+    m_stats.entityBoxes = m_frameEntityBoxes;
     u64 ts[2] = {0, 0};
     if (vkGetQueryPoolResults(m_device->device(), f.timestamps, 0, 2, sizeof(ts), ts, sizeof(u64),
                               VK_QUERY_RESULT_64_BIT) == VK_SUCCESS &&
@@ -1155,6 +1194,11 @@ void VulkanRenderer::recordFrame(VkCommandBuffer cmd, Frame& f, std::span<const 
                                  VkImageView colorView) {
     std::array<u32, kMaxViews + 1> lineRanges{};
     buildLines(views, f, lineRanges);
+    m_frameEntityBoxes = static_cast<u32>(std::min<usize>(m_entityBoxes.size(), m_desc.maxEntityBoxes));
+    if (m_frameEntityBoxes > 0) {
+        std::memcpy(f.entities.mapped, m_entityBoxes.data(), m_frameEntityBoxes * sizeof(EntityBox));
+        vmaFlushAllocation(m_device->allocator(), f.entities.allocation, 0, VK_WHOLE_SIZE);
+    }
     const bool reverseZ0 = !views.empty() && isReverseZ(views[0].projMatrix);
 
     // Earlier work (previous frames, uploads) is done with every buffer we overwrite below.
@@ -1248,6 +1292,7 @@ void VulkanRenderer::recordFrame(VkCommandBuffer cmd, Frame& f, std::span<const 
                             static_cast<f32>(rect.height), 0.0f, 1.0f};
         vkCmdSetViewport(cmd, 0, 1, &vp);
         vkCmdSetScissor(cmd, 0, 1, &ri.renderArea);
+        recordEntities(cmd, f, v, isReverseZ(views[v].projMatrix));
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_linePipe);
         VkDescriptorBufferInfo viewsInfo = bufferInfo(f.views);
         const VkWriteDescriptorSet w = writeBuffer(0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, &viewsInfo);
