@@ -17,7 +17,10 @@ WorldgenBlocks registerWorldgenBlocks(world::BlockRegistry& r) {
     };
 
     WorldgenBlocks b;
-    b.deepstone = add(rock("deepstone", 2.0f));
+    // Own top texture so stacked deepstone does not show stripes (game/assets/textures/blocks).
+    BlockDesc deep = rock("deepstone", 2.0f);
+    deep.faceTextures[static_cast<usize>(world::Face::PosY)] = "deepstone_top";
+    b.deepstone = add(deep);
     b.coalOre = add(rock("coal_ore", 1.5f));
     b.ironOre = add(rock("iron_ore", 2.0f));
     b.goldOre = add(rock("gold_ore", 2.5f));

@@ -161,6 +161,14 @@ TEST(Generator, CoreOnlyRegistryNeverWritesInvalidIds) {
     }
 }
 
+TEST(Generator, DeepstoneHasItsOwnTopTexture) {
+    Blocks b;
+    const auto top = b.registry.texture(b.extra.deepstone, world::Face::PosY);
+    EXPECT_EQ(b.registry.textureNames()[top], "deepstone_top");
+    for (world::Face f : {world::Face::PosX, world::Face::NegX, world::Face::NegY, world::Face::PosZ, world::Face::NegZ})
+        EXPECT_EQ(b.registry.textureNames()[b.registry.texture(b.extra.deepstone, f)], "deepstone");
+}
+
 TEST(Generator, HellCircles) {
     Blocks b;
     GeneratorParams p;
