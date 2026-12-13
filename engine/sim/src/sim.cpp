@@ -39,7 +39,24 @@ bool isAxisNormal(ivec3 n) {
 
 struct Sim::Impl {
     Impl(const world::BlockRegistry& r, const SimConfig& c)
-        : registry(r), world(r), generator(r, c.seed, c.generator) {}
+        : registry(r), world(r), generator(r, c.seed, c.generator) {
+        creatures::CreatureConfig cc = c.creatures;
+        if (!c.spawnCreatures) { // creatures still live and think; only natural spawning is off
+            cc.capPerPlayer.fill(0);
+            cc.maxVillagersPerSettlement = 0;
+        }
+        creatures::CreatureEnv env;
+        env.world = &world;
+        env.generator = &generator;
+        env.allocateId = [this] { return nextEntity++; };
+        env.damagePlayer = [this](net::PlayerId id, u16 amount, creatures::DamageCause cause) {
+            if (PlayerInfo* p = findPlayer(id))
+                damagePlayer(*p, amount, cause);
+        };
+        env.settlements = c.spawnCreatures ? c.settlements.get() : nullptr;
+        env.seed = c.seed.value;
+        creatureSystem = std::make_unique<creatures::CreatureSystem>(std::move(env), cc);
+    }
 
     const world::BlockRegistry& registry;
     world::World world;
@@ -57,6 +74,28 @@ struct Sim::Impl {
     net::Tick tick = 0;
     net::PlayerId nextPlayer = 1;
     net::EntityId nextEntity = 1;
+    std::unique_ptr<creatures::CreatureSystem> creatureSystem; // after the world it reads
+    std::vector<creatures::Observer> observers;               // scratch
+
+    vec3 spawnPoint() const {
+        return vec3(0.5f, static_cast<f32>(generator.surfaceHeight(0, 0) + 1), 0.5f);
+    }
+
+    // The one damage path for players (creatures, fluids, falls). Death respawns
+    // at the world spawn with full health; the client snaps to it through its ack.
+    void damagePlayer(PlayerInfo& p, u16 amount, creatures::DamageCause cause) {
+        if (amount == 0)
+            return;
+        if (amount < p.health) {
+            p.health = static_cast<u16>(p.health - amount);
+            return;
+        }
+        ++p.deaths;
+        DC_LOG_INFO("sim: player {} died (cause {})", p.id, static_cast<int>(cause));
+        p.health = p.maxHealth;
+        p.move = world::MoveState{};
+        p.move.position = spawnPoint();
+    }
 
     PlayerInfo* findPlayer(net::PlayerId id) {
         for (PlayerInfo& p : players)
@@ -202,7 +241,7 @@ net::PlayerId Sim::addPlayer(std::string_view name) {
     p.id = m_impl->nextPlayer++;
     p.entity = m_impl->nextEntity++;
     p.name = std::string(name);
-    p.move.position = vec3(0.5f, static_cast<f32>(m_impl->generator.surfaceHeight(0, 0) + 1), 0.5f);
+    p.move.position = m_impl->spawnPoint();
     m_impl->players.push_back(std::move(p));
     return m_impl->players.back().id;
 }
@@ -261,6 +300,12 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
     s.world.drainDirty(s.dirty); // nothing consumes the server's dirty queue until saving lands
     s.dirty.clear();
 
+    // Creatures see every player, then think and move.
+    s.observers.clear();
+    for (const PlayerInfo& p : s.players)
+        s.observers.push_back({p.id, p.entity, p.move.position});
+    s.creatureSystem->tick(s.tick, dt, s.observers);
+
     for (const PlayerInfo& p : s.players) {
         net::EntityState e;
         e.id = p.entity;
@@ -273,12 +318,16 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
         e.pitch = p.pitch;
         e.onGround = p.move.onGround;
         e.crouching = p.move.crouching;
+        e.health = p.health;
+        e.maxHealth = p.maxHealth;
         r.entities.push_back(e);
         if (std::find(commanded.begin(), commanded.end(), p.id) != commanded.end())
             r.acks.push_back({p.id, p.lastSequence, p.move});
     }
+    s.creatureSystem->appendStates(r.entities);
     r.despawned = std::move(s.pendingDespawn);
     s.pendingDespawn.clear();
+    s.creatureSystem->drainDespawned(r.despawned);
     return r;
 }
 
@@ -295,6 +344,18 @@ const world::World& Sim::world() const {
 const worldgen::Generator& Sim::generator() const {
     return m_impl->generator;
 }
+creatures::CreatureSystem& Sim::creatureSystem() {
+    return *m_impl->creatureSystem;
+}
+const creatures::CreatureSystem& Sim::creatureSystem() const {
+    return *m_impl->creatureSystem;
+}
+
+void Sim::damagePlayer(net::PlayerId id, u16 amount, creatures::DamageCause cause) {
+    if (PlayerInfo* p = m_impl->findPlayer(id))
+        m_impl->damagePlayer(*p, amount, cause);
+}
+
 net::Tick Sim::currentTick() const {
     return m_impl->tick;
 }

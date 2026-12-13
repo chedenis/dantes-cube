@@ -11,6 +11,7 @@
 #include <random>
 
 #include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/quaternion.hpp>
 
 #include "chunk_table.hpp"
 #include "dc/world/block.hpp"
@@ -588,4 +589,49 @@ TEST(VulkanRenderer, DebugLinesAndHighlightDraw) {
         }
     EXPECT_EQ(redNext, 0u);
     EXPECT_EQ(r->validationMessageCount(), 0u);
+}
+
+TEST(VulkanRenderer, DrawsRotatedEntityBoxesUpright) {
+    auto r = makeRenderer();
+    REQUIRE_VULKAN(r);
+    View v = testView({0, 0, 5}, {0, 0, 0}, {kW, kH});
+    v.drawCrosshair = false;
+    // A tilted green box above the centre, and a red one far away below it.
+    EntityBox green;
+    green.center = vec3(0.0f, 1.0f, 0.0f);
+    green.halfExtents = vec3(0.4f);
+    green.color = 0xFF20D020u;
+    const glm::quat q = glm::angleAxis(0.6f, glm::normalize(vec3(1, 1, 0)));
+    green.rotation = vec4(q.x, q.y, q.z, q.w);
+    EntityBox red = green;
+    red.center = vec3(0.0f, -1.0f, -40.0f);
+    red.color = 0xFF2020F0u;
+    red.rotation = vec4(0, 0, 0, 1);
+    const EntityBox boxes[] = {green, red};
+    r->setEntityBoxes(boxes);
+    r->render(std::span(&v, 1));
+    const Image img = grab(*r);
+    u32 greenTop = 0, greenBottom = 0, redPx = 0;
+    for (u32 y = 0; y < kH; ++y)
+        for (u32 x = 0; x < kW; ++x) {
+            const auto p = img.at(x, y);
+            if (p.g > 120 && p.r < 90 && p.b < 90)
+                (y < kH / 2 ? greenTop : greenBottom)++;
+            if (p.r > 120 && p.g < 90 && p.b < 90)
+                ++redPx;
+        }
+    EXPECT_GT(greenTop, 50u) << "+Y is up: the box above the camera shows in the top half";
+    EXPECT_EQ(greenBottom, 0u);
+    EXPECT_GT(redPx, 0u) << "the far box is visible with nothing in front";
+    EXPECT_EQ(r->stats().entityBoxes, 2u);
+    EXPECT_EQ(r->validationMessageCount(), 0u);
+    // Boxes last until replaced.
+    r->setEntityBoxes({});
+    r->render(std::span(&v, 1));
+    const Image next = grab(*r);
+    u32 any = 0;
+    for (u32 y = 0; y < kH; ++y)
+        for (u32 x = 0; x < kW; ++x)
+            any += !next.isClear(x, y);
+    EXPECT_EQ(any, 0u);
 }

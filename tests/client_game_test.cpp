@@ -30,12 +30,14 @@ public:
             meshes[c] = mesh.quadCount();
     }
     void remove(world::ChunkCoord c) override { meshes.erase(c); }
+    void setEntityBoxes(std::span<const render::EntityBox> boxes) override { entityBoxes.assign(boxes.begin(), boxes.end()); }
     void render(std::span<const render::View>) override {}
     void resize(u32, u32) override {}
     render::RenderStats stats() const override { return {}; }
     bool isNull() const override { return false; }
 
     u64 uploads = 0;
+    std::vector<render::EntityBox> entityBoxes; // last frame's
     std::unordered_map<world::ChunkCoord, u32, world::ChunkCoordHash> meshes; // coord -> quads
 };
 
@@ -57,6 +59,7 @@ struct Game {
         sc.sim.generator.seaLevel = -1; // flat, cave-free: top block at y = -1, spawn at y = 0
         sc.sim.generator.surfaceAmplitude = 0;
         sc.sim.generator.caveDensity = 0.0f;
+        sc.sim.spawnCreatures = false; // tests spawn the creatures they need
         server = std::make_unique<sim::Server>(registry, sc, network.createServer());
         client::ClientConfig cc;
         cc.localPlayerNames.clear();
@@ -214,4 +217,25 @@ TEST(ClientGame, RejectedEditRollsBack) {
     views = both(1);
     EXPECT_NE(views[0].highlightVoxel, above); // rolled back
     EXPECT_NE(views[0].highlightVoxel, ground); // and the bot's dig arrived
+}
+
+TEST(ClientGame, DrawsCreaturesButNotLocalPlayers) {
+    Game g(2);
+    g.run(60);
+    EXPECT_TRUE(g.renderer.entityBoxes.empty()) << "split-screen players must not draw themselves";
+    creatures::CreatureSystem& cs = g.server->sim().creatureSystem();
+    cs.clear();
+    const creatures::ArchetypeId fawn = *cs.catalog().find("fawn");
+    const net::EntityId id = cs.spawn(fawn, vec3(4.5f, 0.0f, 4.5f));
+    ASSERT_NE(id, net::kInvalidEntity);
+    g.run(10);
+    const usize parts = cs.catalog().get(fawn).model.parts.size();
+    ASSERT_GE(g.renderer.entityBoxes.size(), parts);
+    // The boxes are near the creature.
+    const vec3 pos = cs.info(id)->state.position;
+    for (const render::EntityBox& b : g.renderer.entityBoxes)
+        EXPECT_LT(glm::distance(b.center, pos), 3.0f);
+    cs.despawn(id);
+    g.run(10);
+    EXPECT_TRUE(g.renderer.entityBoxes.empty());
 }

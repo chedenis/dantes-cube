@@ -1,0 +1,109 @@
+#include "entity_view.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+#include "dc/core/profile.hpp"
+#include "dc/core/hash.hpp"
+#include "dc/creatures/catalog.hpp"
+
+#include <glm/gtc/quaternion.hpp>
+#include <string_view>
+
+namespace dc::client {
+
+u32 EntityView::blockColor(const world::BlockRegistry& registry, world::BlockId block) {
+    using creatures::rgba;
+    if (block == world::kInvalidBlock || block >= registry.size())
+        return rgba(214, 196, 160); // non-block items: a neutral parcel
+    const std::string_view name = registry.info(block).name;
+    struct Known {
+        std::string_view key;
+        u32 color;
+    };
+    static constexpr Known kKnown[] = {
+        {"grass", rgba(112, 176, 72)},  {"dirt", rgba(134, 96, 64)},     {"sand", rgba(226, 210, 150)},
+        {"stone", rgba(128, 128, 132)}, {"cobble", rgba(112, 112, 116)}, {"log", rgba(120, 88, 52)},
+        {"planks", rgba(186, 146, 92)}, {"leaves", rgba(80, 150, 60)},   {"needles", rgba(56, 110, 70)},
+        {"gravel", rgba(140, 132, 128)}, {"clay", rgba(160, 166, 180)},  {"coal", rgba(50, 50, 54)},
+        {"iron", rgba(200, 170, 150)},  {"gold", rgba(240, 200, 70)},    {"garnet", rgba(170, 40, 60)},
+        {"obsidian", rgba(40, 28, 60)}, {"ash", rgba(90, 84, 84)},       {"brimstone", rgba(200, 170, 40)},
+        {"bone", rgba(230, 224, 200)},  {"hell", rgba(120, 40, 36)},     {"lava", rgba(255, 120, 30)},
+        {"water", rgba(60, 110, 220)},  {"coral", rgba(240, 110, 140)},  {"deepstone", rgba(70, 70, 82)},
+    };
+    for (const Known& k : kKnown)
+        if (name.find(k.key) != std::string_view::npos)
+            return k.color;
+    const u64 h = mix64(static_cast<u64>(block) * 0x9E37ull);
+    return rgba(96 + static_cast<u32>(h & 127u), 96 + static_cast<u32>((h >> 8) & 127u), 96 + static_cast<u32>((h >> 16) & 127u));
+}
+
+void EntityView::addItem(const creatures::SmoothedEntity& s) {
+    // Dropped items: a small block that spins and bobs. The crafting system's
+    // EntityState::item names the item; until that field lands in this branch
+    // every item draws as a neutral parcel (see blockColor).
+    const net::EntityState& e = s.state;
+    const f32 t = m_time + static_cast<f32>(e.id % 61) * 0.5f;
+    const quat spin = glm::angleAxis(t * 1.8f, vec3(0.0f, 1.0f, 0.0f));
+    creatures::PosedBox b;
+    b.rotation = vec4(spin.x, spin.y, spin.z, spin.w);
+    b.halfExtents = vec3(0.125f);
+    b.center = e.position + vec3(0.0f, 0.2f + 0.06f * std::sin(t * 2.5f), 0.0f);
+    b.color = m_registry ? blockColor(*m_registry, world::kInvalidBlock) : creatures::rgba(214, 196, 160);
+    m_posed.push_back(b);
+}
+
+void EntityView::push(const net::ServerUpdate& u) { m_interp.push(u.tick, u.entities, u.despawned); }
+
+std::span<const render::EntityBox> EntityView::build(f32 dt, f32 tickRateHz, std::span<const net::PlayerId> localPlayers,
+                                                     std::span<const vec3> cameras, f32 maxDistance) {
+    DC_PROFILE_ZONE();
+    m_time = std::fmod(m_time + std::max(dt, 0.0f), 3600.0f);
+    m_interp.update(dt, tickRateHz, m_smoothed);
+    m_posed.clear();
+    const creatures::Catalog& catalog = creatures::defaultCatalog();
+    const f32 max2 = maxDistance * maxDistance;
+    for (const creatures::SmoothedEntity& s : m_smoothed) {
+        const net::EntityState& e = s.state;
+        if (e.kind == net::EntityKind::Player &&
+            std::find(localPlayers.begin(), localPlayers.end(), e.owner) != localPlayers.end())
+            continue;
+        bool visible = cameras.empty();
+        for (const vec3& c : cameras) {
+            const vec3 d = e.position - c;
+            visible |= glm::dot(d, d) < max2;
+        }
+        if (!visible)
+            continue;
+        if (e.kind == net::EntityKind::Item) {
+            addItem(s);
+            continue;
+        }
+        creatures::PoseInput pose;
+        pose.position = e.position;
+        pose.yaw = e.yaw;
+        pose.pitch = e.pitch;
+        pose.variant = e.variant;
+        pose.time = m_time + static_cast<f32>(e.id % 97) * 0.37f; // desynchronise idle loops
+        pose.walkPhase = s.walkPhase;
+        pose.hurt = s.hurt;
+        if (e.kind == net::EntityKind::Player) {
+            const f32 speed = glm::length(vec2(e.velocity.x, e.velocity.z));
+            pose.anim = speed > 5.0f ? creatures::Anim::Run : speed > 0.3f ? creatures::Anim::Walk : creatures::Anim::Idle;
+            creatures::poseModel(creatures::playerModel(), pose, m_posed);
+            continue;
+        }
+        if (e.archetype == creatures::kNoArchetype || e.archetype >= catalog.size())
+            continue;
+        pose.anim = static_cast<creatures::Anim>(std::min<u8>(e.anim, static_cast<u8>(creatures::Anim::Count) - 1));
+        creatures::poseModel(catalog.get(e.archetype).model, pose, m_posed);
+    }
+    m_boxes.resize(m_posed.size());
+    for (usize i = 0; i < m_posed.size(); ++i) {
+        const creatures::PosedBox& p = m_posed[i];
+        m_boxes[i] = {p.rotation, p.center, p.color, p.halfExtents, p.emissive};
+    }
+    return m_boxes;
+}
+
+} // namespace dc::client

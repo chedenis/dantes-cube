@@ -23,11 +23,12 @@ add_executable(dc_tests
     camera_sandbox_test.cpp
     assets_test.cpp
     client_game_test.cpp
+    creatures_test.cpp
     ${PROJECT_SOURCE_DIR}/game/content/surface_blocks.cpp)
 target_include_directories(dc_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(dc_tests PRIVATE
     dc::build_options
-    dc::core dc::platform dc::world dc::meshing dc::worldgen dc::net dc::sim dc::render dc::tools dc::client
+    dc::core dc::platform dc::world dc::meshing dc::worldgen dc::net dc::creatures dc::sim dc::render dc::tools dc::client
     dc_camera_sandbox_lib
     GTest::gtest)
 # White-box tests of dc::platform's input router and the renderer (allocator,
@@ -60,4 +61,4 @@ foreach(header IN LISTS DC_PUBLIC_HEADERS)
 endforeach()
 add_library(dc_header_selfcontained OBJECT ${selfcontained_sources})
 target_link_libraries(dc_header_selfcontained PRIVATE
-    dc::build_options dc::core dc::platform dc::world dc::meshing dc::worldgen dc::net dc::sim dc::render dc::tools dc::client)
+    dc::build_options dc::core dc::platform dc::world dc::meshing dc::worldgen dc::net dc::creatures dc::sim dc::render dc::tools dc::client)

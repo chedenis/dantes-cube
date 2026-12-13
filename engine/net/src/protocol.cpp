@@ -261,11 +261,17 @@ void write(Writer& w, const EntityState& e) {
     w.f32v(e.yaw);
     w.f32v(e.pitch);
     w.u8v(static_cast<u8>((e.onGround ? 1u : 0u) | (e.crouching ? 2u : 0u)));
+    w.u16v(e.archetype);
+    w.u8v(e.variant);
+    w.u8v(e.anim);
+    w.u16v(e.health);
+    w.u16v(e.maxHealth);
+    w.u8v(e.breath);
 }
-constexpr usize kEntityStateBytes = 4 + 1 + 4 + 12 + 12 + 4 + 4 + 1;
+constexpr usize kEntityStateBytes = 4 + 1 + 4 + 12 + 12 + 4 + 4 + 1 + 2 + 1 + 1 + 2 + 2 + 1;
 void read(Reader& r, EntityState& e) {
     e.id = r.u32v();
-    e.kind = r.enumv<EntityKind>(static_cast<u8>(EntityKind::Monster));
+    e.kind = r.enumv<EntityKind>(static_cast<u8>(EntityKind::Npc));
     e.owner = r.u32v();
     e.position = r.vec3v();
     e.velocity = r.vec3v();
@@ -276,6 +282,12 @@ void read(Reader& r, EntityState& e) {
         r.fail();
     e.onGround = (flags & 1u) != 0;
     e.crouching = (flags & 2u) != 0;
+    e.archetype = r.u16v();
+    e.variant = r.u8v();
+    e.anim = r.u8v();
+    e.health = r.u16v();
+    e.maxHealth = r.u16v();
+    e.breath = r.u8v();
 }
 
 void write(Writer& w, const BlockEdit& e) {

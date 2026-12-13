@@ -32,6 +32,7 @@ struct Fixture {
         c.sim.viewRadiusChunks = 2;           // keeps the tests fast
         c.sim.generator.surfaceAmplitude = 0; // flat, cave-free terrain
         c.sim.generator.caveDensity = 0.0f;
+        c.sim.spawnCreatures = false;         // these tests count player entities
         return c;
     }
 

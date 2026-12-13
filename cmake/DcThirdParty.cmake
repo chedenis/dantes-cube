@@ -78,3 +78,16 @@ if(DC_WITH_IMGUI)
         add_library(imgui::imgui ALIAS dc_imgui)
     endif()
 endif()
+
+# ---- EnTT (entity storage for creatures; header-only, always on) -------------
+set(DC_ENTT_TAG v3.14.0)
+find_package(EnTT CONFIG QUIET)
+if(NOT TARGET EnTT::EnTT)
+    dc_require_fetch(EnTT)
+    FetchContent_Declare(entt
+        GIT_REPOSITORY https://github.com/skypjack/entt.git
+        GIT_TAG ${DC_ENTT_TAG}
+        GIT_SHALLOW TRUE
+        SYSTEM)
+    FetchContent_MakeAvailable(entt)
+endif()

@@ -18,17 +18,20 @@ public:
             m_quads[c] = mesh.quadCount();
     }
     void remove(world::ChunkCoord c) override { m_quads.erase(c); }
+    void setEntityBoxes(std::span<const EntityBox> boxes) override { m_boxes = static_cast<u32>(boxes.size()); }
     void render(std::span<const View>) override {}
     void resize(u32, u32) override {}
     RenderStats stats() const override {
         RenderStats s;
         s.chunksResident = static_cast<u32>(m_quads.size());
+        s.entityBoxes = m_boxes;
         return s;
     }
     bool isNull() const override { return true; }
 
 private:
     std::unordered_map<world::ChunkCoord, u32, world::ChunkCoordHash> m_quads;
+    u32 m_boxes = 0;
 };
 
 } // namespace

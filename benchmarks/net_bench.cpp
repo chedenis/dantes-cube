@@ -77,6 +77,7 @@ static void BM_SimTickFourPlayers(benchmark::State& state) {
     world::registerCoreBlocks(r);
     sim::SimConfig cfg;
     cfg.viewRadiusChunks = 4;
+    cfg.spawnCreatures = false; // creatures have their own benchmarks (creatures_bench.cpp)
     sim::Sim s(r, cfg);
     std::vector<net::PlayerCommand> cmds(4);
     for (u32 i = 0; i < 4; ++i)

@@ -29,3 +29,6 @@ Run it locally:
 | Heap allocations per frame in steady state | 0 on hot paths | allocation counter (WS6, next) |
 | Job round trip (submit + wait, 3 workers) | < 200 us, measured ~15 us | `BM_JobSubmitWait` |
 | 32k-item `parallelFor`, 3 workers | < 500 us, measured ~10 us | `BM_JobParallelFor32k` |
+| Creature tick, 200 creatures (AI, paths, movement) | < 1 ms, measured ~165 us | `BM_CreatureTick200` |
+| One A* path, open field / maze (768-node cap) | < 100 us / < 2 ms, measured ~13 / ~470 us | `BM_PathfindOpenField`, `BM_PathfindMaze` |
+| Pose 200 creature models into boxes (client) | < 300 us, measured ~46 us | `BM_PoseCreatures200` |

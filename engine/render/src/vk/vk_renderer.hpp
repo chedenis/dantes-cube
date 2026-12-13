@@ -46,6 +46,7 @@ public:
     bool loadBlockTextures(std::span<const std::string> names, const std::filesystem::path& dir) override;
     void upload(world::ChunkCoord coord, const meshing::MeshData& mesh) override;
     void remove(world::ChunkCoord coord) override;
+    void setEntityBoxes(std::span<const EntityBox> boxes) override;
     void render(std::span<const View> views) override;
     void resize(u32 width, u32 height) override;
     RenderStats stats() const override;
@@ -76,6 +77,7 @@ private:
         Buffer views;    // GpuView[kMaxViews]
         Buffer staging;  // uploads
         Buffer lines;    // LineVertex[kMaxLineVertices]
+        Buffer entities; // EntityBox[RendererDesc::maxEntityBoxes]
         Buffer counters; // readback copy of the GPU counters
         VkDeviceSize stagingUsed = 0;
         bool submitted = false;
@@ -121,6 +123,7 @@ private:
     void recordCull(VkCommandBuffer cmd, Frame& f, u32 view, u32 phase);
     void recordChunkDraw(VkCommandBuffer cmd, Frame& f, u32 view, const PixelRect& rect, bool reverseZ);
     void recordHiZ(VkCommandBuffer cmd, u32 view, const PixelRect& rect, bool reverseZ);
+    void recordEntities(VkCommandBuffer cmd, Frame& f, u32 view, bool reverseZ);
 
     std::unique_ptr<Device> m_device;
     RendererDesc m_desc;
@@ -161,14 +164,17 @@ private:
     VkDescriptorSetLayout m_cullLayout = VK_NULL_HANDLE;
     VkDescriptorSetLayout m_hizLayout = VK_NULL_HANDLE;
     VkDescriptorSetLayout m_lineLayout = VK_NULL_HANDLE;
+    VkDescriptorSetLayout m_entityLayout = VK_NULL_HANDLE;
     VkPipelineLayout m_chunkPipeLayout = VK_NULL_HANDLE;
     VkPipelineLayout m_cullPipeLayout = VK_NULL_HANDLE;
     VkPipelineLayout m_hizPipeLayout = VK_NULL_HANDLE;
     VkPipelineLayout m_linePipeLayout = VK_NULL_HANDLE;
+    VkPipelineLayout m_entityPipeLayout = VK_NULL_HANDLE;
     VkPipeline m_chunkPipe = VK_NULL_HANDLE;
     VkPipeline m_cullPipe = VK_NULL_HANDLE;
     VkPipeline m_hizPipe = VK_NULL_HANDLE;
     VkPipeline m_linePipe = VK_NULL_HANDLE;
+    VkPipeline m_entityPipe = VK_NULL_HANDLE;
 
     // Frames
     std::vector<Frame> m_frames;
@@ -184,6 +190,8 @@ private:
 
     std::vector<LineVertex> m_lines;     // world-space debug lines for the next frame
     std::vector<LineVertex> m_lineScratch;
+    std::vector<EntityBox> m_entityBoxes; // for the next frame
+    u32 m_frameEntityBoxes = 0;           // copied into the current frame's buffer
 
     RenderStats m_stats;
     CullStats m_cullStats;
