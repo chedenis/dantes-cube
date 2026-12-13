@@ -72,6 +72,14 @@ class BenchGateTest(unittest.TestCase):
         base = [("BM_Tiny", 2), ("BM_Req", 10)]
         self.assertEqual(self.gate([("BM_Tiny", 4), ("BM_Req", 10)], base), 0)
 
+    def test_regression_from_skips_a_stub_baseline(self):
+        self.budgets["benchmarks"]["BM_Stub"] = {"budget_ns": 100000, "regression_from_ns": 1000}
+        stub_base = [("BM_Stub", 2), ("BM_Req", 10)]
+        self.assertEqual(self.gate([("BM_Stub", 18000), ("BM_Req", 10)], stub_base), 0)  # replaces the stub
+        self.assertEqual(self.gate([("BM_Stub", 200000), ("BM_Req", 10)], stub_base), 1)  # budget still holds
+        real_base = [("BM_Stub", 18000), ("BM_Req", 10)]
+        self.assertEqual(self.gate([("BM_Stub", 25000), ("BM_Req", 10)], real_base), 1)  # +39% vs a real base
+
     def test_missing_required_benchmark_fails(self):
         self.assertEqual(self.gate([("BM_A", 10)]), 1)
 

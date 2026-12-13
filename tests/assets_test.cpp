@@ -14,6 +14,7 @@
 #include "dc/core/types.hpp"
 #include "dc/world/block.hpp"
 #include "surface_blocks.hpp"
+#include "town_blocks.hpp"
 
 using namespace dc;
 
@@ -21,9 +22,19 @@ namespace {
 
 const std::filesystem::path kTextureDir = DC_BLOCK_TEXTURE_DIR;
 
+struct LayerInfo {
+    u8 flags = 0; // 1 tinted, 2 tint mask in alpha, 4 cutout, 8 may rotate
+    u8 tint = 0;
+    u8 variantCount = 0;
+    u32 firstVariant = 0;
+};
+
 struct Pack {
     u32 version = 0, width = 0, height = 0, layers = 0, mips = 0, format = 0;
     std::vector<std::string> names;
+    std::vector<LayerInfo> info;
+    u32 tintCount = 0;
+    std::vector<std::pair<u16, u16>> variants; // layer, weight
     usize pixelBytes = 0;
     usize fileBytes = 0;
 };
@@ -56,7 +67,25 @@ Pack readPack() {
         at += len;
     }
     at = (at + 3) & ~usize{3};
-    p.pixelBytes = b.size() - at;
+    for (u32 i = 0; i < p.layers && at + 8 <= b.size(); ++i, at += 8) {
+        LayerInfo li;
+        li.flags = static_cast<u8>(b[at]);
+        li.tint = static_cast<u8>(b[at + 1]);
+        li.variantCount = static_cast<u8>(b[at + 2]);
+        li.firstVariant = readU32(b, at + 4);
+        p.info.push_back(li);
+    }
+    p.tintCount = readU32(b, at);
+    at += 4 + usize{p.tintCount} * 4;
+    const u32 variantCount = readU32(b, at);
+    at += 4;
+    for (u32 i = 0; i < variantCount; ++i, at += 4) {
+        u16 layer = 0, weight = 0;
+        std::memcpy(&layer, b.data() + at, 2);
+        std::memcpy(&weight, b.data() + at + 2, 2);
+        p.variants.emplace_back(layer, weight);
+    }
+    p.pixelBytes = at <= b.size() ? b.size() - at : 0;
     return p;
 }
 
@@ -65,11 +94,13 @@ Pack readPack() {
 TEST(BlockTextures, PackHeaderAndSize) {
     const Pack p = readPack();
     ASSERT_GT(p.fileBytes, 0u) << "missing " << (kTextureDir / "block_textures.dcta");
-    EXPECT_EQ(p.version, 1u);
+    EXPECT_EQ(p.version, 2u);
+    EXPECT_EQ(p.width, 32u); // one resolution for the whole pack
     EXPECT_EQ(p.format, 1u); // RGBA8 sRGB
     EXPECT_EQ(p.width, p.height);
     EXPECT_EQ(p.width & (p.width - 1), 0u) << "power of two";
     ASSERT_EQ(p.names.size(), p.layers);
+    ASSERT_EQ(p.info.size(), p.layers);
 
     usize expected = 0;
     u32 levels = 0;
@@ -83,6 +114,7 @@ TEST(BlockTextures, CoverRegistryInLayerOrder) {
     world::BlockRegistry registry;
     world::registerCoreBlocks(registry);
     game::registerSurfaceBlocks(registry);
+    game::registerTownBlocks(registry);
     // TODO(textures): also call worldgen::registerWorldgenBlocks once WS5 lands on the base branch.
 
     const Pack p = readPack();
@@ -104,7 +136,62 @@ TEST(BlockTextures, SurfaceBlocksUseBarkAndEndGrain) {
     EXPECT_EQ(stem(b.oakLog, world::Face::PosY), "oak_log_top");
     EXPECT_EQ(stem(b.oakLog, world::Face::NegY), "oak_log_top");
     EXPECT_EQ(stem(b.pineLog, world::Face::NegZ), "pine_log");
-    EXPECT_FALSE(registry.isOpaque(b.oakLeaves));
+    // Leaves must be opaque until cutout cubes are meshed, or they render invisible.
+    EXPECT_TRUE(registry.isOpaque(b.oakLeaves));
+    EXPECT_TRUE(registry.isOpaque(b.pineNeedles));
     EXPECT_TRUE(registry.isSolid(b.pineNeedles));
     EXPECT_TRUE(registry.isOpaque(b.cobblestone));
+}
+
+TEST(BlockTextures, TownBlocksFacesAndLight) {
+    world::BlockRegistry registry;
+    world::registerCoreBlocks(registry);
+    game::registerSurfaceBlocks(registry);
+    const auto t = game::registerTownBlocks(registry);
+    const auto names = registry.textureNames();
+    auto stem = [&](world::BlockId id, world::Face f) { return names[registry.texture(id, f)]; };
+    EXPECT_EQ(stem(t.dirtPath, world::Face::PosY), "dirt_path_top");
+    EXPECT_EQ(stem(t.dirtPath, world::Face::PosX), "dirt");
+    EXPECT_EQ(stem(t.barrel, world::Face::NegY), "barrel_top");
+    EXPECT_EQ(stem(t.hayBale, world::Face::PosZ), "hay_bale");
+    EXPECT_FALSE(registry.isOpaque(t.glass));
+    EXPECT_FALSE(registry.isSolid(t.torch));
+    EXPECT_EQ(registry.info(t.lantern).lightEmission, 14);
+    EXPECT_EQ(registry.info(t.soulLantern).lightEmission, 9);
+    EXPECT_EQ(registry.find("timber_frame"), t.timberFrame);
+}
+
+TEST(BlockTextures, TintsAndVariants) {
+    const Pack p = readPack();
+    auto layerOf = [&](const std::string& stem) {
+        for (usize i = 0; i < p.names.size(); ++i)
+            if (p.names[i] == stem)
+                return static_cast<i64>(i);
+        return i64{-1};
+    };
+    const i64 grassTop = layerOf("grass_top");
+    const i64 grassSide = layerOf("grass_side");
+    const i64 leaves = layerOf("oak_leaves");
+    const i64 stone = layerOf("stone");
+    const i64 water = layerOf("water");
+    ASSERT_GE(water, 0);
+    EXPECT_EQ(p.info[static_cast<usize>(water)].flags & 17, 16); // painted (not tinted), alpha blended
+    ASSERT_GE(grassTop, 0);
+    ASSERT_GE(grassSide, 0);
+    ASSERT_GE(leaves, 0);
+    ASSERT_GE(stone, 0);
+    EXPECT_EQ(p.info[static_cast<usize>(grassTop)].flags & 1, 1); // greyscale, tinted at runtime
+    EXPECT_EQ(p.info[static_cast<usize>(grassSide)].flags & 3, 3); // tint mask in alpha
+    EXPECT_EQ(p.info[static_cast<usize>(leaves)].flags & 5, 5);    // tinted cutout
+    EXPECT_EQ(p.info[static_cast<usize>(stone)].flags & 4, 0);     // solid rock never see-through
+    EXPECT_GT(p.tintCount, 0u);
+
+    const LayerInfo& s = p.info[static_cast<usize>(stone)];
+    ASSERT_GE(s.variantCount, 2);
+    ASSERT_LE(s.firstVariant + s.variantCount, p.variants.size());
+    EXPECT_EQ(p.variants[s.firstVariant].first, static_cast<u16>(stone)); // base layer is one of its variants
+    for (u32 i = 0; i < s.variantCount; ++i) {
+        EXPECT_LT(p.variants[s.firstVariant + i].first, p.layers);
+        EXPECT_GT(p.variants[s.firstVariant + i].second, 0);
+    }
 }
