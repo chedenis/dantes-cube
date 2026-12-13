@@ -13,6 +13,7 @@ layout(push_constant) uniform Push { uint viewIndex; uint layerCount; } pc;
 layout(location = 0) in vec3 inUvLayer;
 layout(location = 1) in float inShade;
 layout(location = 2) in float inDistance;
+layout(location = 3) flat in uint inCutout; // unused: fluids are never cutout
 layout(location = 0) out vec4 outColor;
 
 void main() {

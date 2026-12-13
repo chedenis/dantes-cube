@@ -115,10 +115,10 @@ void meshFluids(const ChunkNeighborhood& n, const world::BlockRegistry& registry
 
                 const world::TextureId tex = texOf[f];
                 const u32 x8 = static_cast<u32>(x) * 8, y8 = static_cast<u32>(y) * 8, z8 = static_cast<u32>(z) * 8;
-                auto quad = [&](Face face, std::array<std::array<u32, 3>, 4> p, std::array<std::array<u32, 2>, 4> uv) {
+                // Planar quads: the shader derives uvs from the position on the face plane.
+                auto quad = [&](Face face, std::array<std::array<u32, 3>, 4> p) {
                     for (u32 k = 0; k < 4; ++k)
-                        out.push_back(PackedVertex::makeFine(p[k][0], p[k][1], p[k][2], face, 3, tex, uv[k][0],
-                                                             uv[k][1], 0));
+                        out.push_back(PackedVertex::makePlanar(p[k][0], p[k][1], p[k][2], face, 3, tex, false));
                 };
                 auto shows = [&](i32 nx, i32 ny, i32 nz) {
                     const IdInfo& s = at(nx, ny, nz);
@@ -130,30 +130,24 @@ void meshFluids(const ChunkNeighborhood& n, const world::BlockRegistry& registry
                 if (!fullAbove && (!above.opaque || h[0] + h[1] + h[2] + h[3] < 32))
                     quad(Face::PosY,
                          {{{x8, y8 + h[0], z8}, {x8, y8 + h[3], z8 + 8}, {x8 + 8, y8 + h[2], z8 + 8},
-                           {x8 + 8, y8 + h[1], z8}}},
-                         {{{0, 0}, {0, 1}, {1, 1}, {1, 0}}});
+                           {x8 + 8, y8 + h[1], z8}}});
                 if (shows(x, y - 1, z))
-                    quad(Face::NegY, {{{x8, y8, z8}, {x8 + 8, y8, z8}, {x8 + 8, y8, z8 + 8}, {x8, y8, z8 + 8}}},
-                         {{{0, 0}, {1, 0}, {1, 1}, {0, 1}}});
+                    quad(Face::NegY, {{{x8, y8, z8}, {x8 + 8, y8, z8}, {x8 + 8, y8, z8 + 8}, {x8, y8, z8 + 8}}});
                 // Sides: bottom edge at y, top edge at the two corner heights on that side.
                 if (shows(x + 1, y, z))
                     quad(Face::PosX,
                          {{{x8 + 8, y8, z8}, {x8 + 8, y8 + h[1], z8}, {x8 + 8, y8 + h[2], z8 + 8},
-                           {x8 + 8, y8, z8 + 8}}},
-                         {{{0, 1}, {0, 0}, {1, 0}, {1, 1}}});
+                           {x8 + 8, y8, z8 + 8}}});
                 if (shows(x - 1, y, z))
                     quad(Face::NegX,
-                         {{{x8, y8, z8 + 8}, {x8, y8 + h[3], z8 + 8}, {x8, y8 + h[0], z8}, {x8, y8, z8}}},
-                         {{{0, 1}, {0, 0}, {1, 0}, {1, 1}}});
+                         {{{x8, y8, z8 + 8}, {x8, y8 + h[3], z8 + 8}, {x8, y8 + h[0], z8}, {x8, y8, z8}}});
                 if (shows(x, y, z + 1))
                     quad(Face::PosZ,
                          {{{x8 + 8, y8, z8 + 8}, {x8 + 8, y8 + h[2], z8 + 8}, {x8, y8 + h[3], z8 + 8},
-                           {x8, y8, z8 + 8}}},
-                         {{{0, 1}, {0, 0}, {1, 0}, {1, 1}}});
+                           {x8, y8, z8 + 8}}});
                 if (shows(x, y, z - 1))
                     quad(Face::NegZ,
-                         {{{x8, y8, z8}, {x8, y8 + h[0], z8}, {x8 + 8, y8 + h[1], z8}, {x8 + 8, y8, z8}}},
-                         {{{0, 1}, {0, 0}, {1, 0}, {1, 1}}});
+                         {{{x8, y8, z8}, {x8, y8 + h[0], z8}, {x8 + 8, y8 + h[1], z8}, {x8 + 8, y8, z8}}});
             }
 }
 
