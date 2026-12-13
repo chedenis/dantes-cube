@@ -2,6 +2,7 @@
 // Minimal dependency-free PNG writer (RGB8, stored deflate blocks). Debug
 // output only: files are uncompressed but open in every viewer.
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <fstream>

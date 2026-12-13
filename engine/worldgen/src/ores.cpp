@@ -3,6 +3,7 @@
 // so a chunk never depends on its neighbours, and they replace host rock only
 // (never air, lava, soil or another ore).
 
+#include <algorithm>
 #include <cmath>
 
 #include "internal.hpp"
