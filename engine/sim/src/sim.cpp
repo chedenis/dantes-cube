@@ -412,7 +412,8 @@ void Sim::Impl::tickBreath(PlayerInfo& p, net::Tick now) {
         damagePlayer(p, kLavaDamage, creatures::DamageCause::Lava);
 }
 
-// Spiral out from the origin in 4 m steps (up to 512 m) for a column whose
+// The origin when it is dry (the home town's plaza stands there), else spiral
+// out from the origin in 4 m steps (up to 512 m) for a column whose
 // ground is above sea level, flat (neighbours within one block, all above the
 // sea), solid and not fluid, with two blocks of air above (no tree, no lake,
 // no lava pool). Falls back to the origin column.
@@ -450,6 +451,39 @@ vec3 Sim::Impl::findDrySpawn() const {
         }
         return std::nullopt;
     };
+    // The origin first, judged on the generated blocks: a feature pass (the
+    // home town's plaza) may have levelled or raised it above the noise height.
+    // It needs a dry, level 5x5 top no more than 3 above the noise or sea,
+    // with two air above the centre.
+    auto tryOrigin = [&]() -> std::optional<vec3> {
+        const i32 h = generator.surfaceHeight(0, 0);
+        for (i32 y = std::max(h, sea) + 12; y >= h - 4; --y) {
+            const world::BlockId b = blockAt({0, y, 0});
+            if (b == world::kAir)
+                continue;
+            const world::BlockInfo& info = registry.info(b);
+            if (!info.solid || info.fluid != world::Fluid::None)
+                return std::nullopt;
+            if (y < std::max(h, sea) || y > std::max(h, sea) + 3)
+                return std::nullopt; // dug out, or a tree or roof on top
+            // A level 5x5 platform (a plaza, a lawn), dry at the feet.
+            for (i32 dz = -2; dz <= 2; ++dz)
+                for (i32 dx = -2; dx <= 2; ++dx) {
+                    const world::BlockInfo& under = registry.info(blockAt({dx, y, dz}));
+                    if (!under.solid || under.fluid != world::Fluid::None)
+                        return std::nullopt;
+                    for (i32 dy = 1; dy <= 2; ++dy)
+                        if (registry.info(blockAt({dx, y + dy, dz})).fluid != world::Fluid::None)
+                            return std::nullopt;
+                }
+            if (blockAt({0, y + 1, 0}) != world::kAir || blockAt({0, y + 2, 0}) != world::kAir)
+                return std::nullopt;
+            return vec3(0.5f, static_cast<f32>(y + 1), 0.5f);
+        }
+        return std::nullopt;
+    };
+    if (auto p = tryOrigin())
+        return *p;
     if (auto p = tryColumn(0, 0))
         return *p;
     constexpr i32 kStep = 4;
