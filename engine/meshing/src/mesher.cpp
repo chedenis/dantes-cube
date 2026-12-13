@@ -62,15 +62,20 @@ using Plane = std::array<u32, kN>; // row v, bit u
 
 // In-place 64x64 bit matrix transpose: afterwards bit j of row i is the old
 // bit i of row j (Hacker's Delight, recursive block swap).
-inline void transpose64(std::array<u64, 64>& a) {
-    u64 mask = 0x00000000FFFFFFFFull;
-    for (u32 j = 32; j != 0; j >>= 1, mask ^= (mask << j)) {
-        for (u32 k = 0; k < 64; k = ((k | j) + 1) & ~j) {
-            const u64 t = ((a[k] >> j) ^ a[k | j]) & mask;
-            a[k | j] ^= t;
-            a[k] ^= t << j;
-        }
+template <u32 J, u64 Mask> inline void transposeRound(std::array<u64, 64>& a) {
+    for (u32 k = 0; k < 64; k = ((k | J) + 1) & ~J) {
+        const u64 t = ((a[k] >> J) ^ a[k | J]) & Mask;
+        a[k | J] ^= t;
+        a[k] ^= t << J;
     }
+}
+inline void transpose64(std::array<u64, 64>& a) {
+    transposeRound<32, 0x00000000FFFFFFFFull>(a);
+    transposeRound<16, 0x0000FFFF0000FFFFull>(a);
+    transposeRound<8, 0x00FF00FF00FF00FFull>(a);
+    transposeRound<4, 0x0F0F0F0F0F0F0F0Full>(a);
+    transposeRound<2, 0x3333333333333333ull>(a);
+    transposeRound<1, 0x5555555555555555ull>(a);
 }
 
 // AO byte: 2 bits per corner, corner k at bits 2k. Corners in (du, dv):
@@ -178,31 +183,47 @@ template <Face F> struct FaceTraits {
     }
 
     // Writes the quad covering [u0, u0+w) x [v0, v0+h) of slice c.
+    // One corner of the quad, K = AO corner index: 0 = (0,0), 1 = (1,0),
+    // 2 = (1,1), 3 = (0,1) in (du, dv). Fully resolved at compile time so
+    // every compiler emits straight-line code.
+    template <u32 K> static PackedVertex corner(u32 base0, u32 u0, u32 v0, u32 w, u32 h, u32 tex, u32 ao) {
+        constexpr u32 du = (K == 1 || K == 2) ? 1u : 0u;
+        constexpr u32 dv = K >= 2 ? 1u : 0u;
+        u32 tu = 0, tv = 0;
+        texCoord(du, dv, w, h, tu, tv);
+        PackedVertex p;
+        p.word0 =
+            base0 | ((u0 + du * w) << kShift[kU]) | ((v0 + dv * h) << kShift[kV]) | (aoCorner(ao, K) << 21);
+        p.word1 = tex | (tu << 16) | (tv << 22);
+        return p;
+    }
+
+    // Writes the quad covering [u0, u0+w) x [v0, v0+h) of slice c.
     static void emit(PackedVertex* out, i32 c, i32 u0, i32 v0, i32 w, i32 h, u32 tex, u32 ao) {
-        // Corners (du, dv, aoCorner) in CCW order seen from outside.
-        static constexpr u32 kOrder[2][4][3] = {{{0, 0, 0}, {1, 0, 1}, {1, 1, 2}, {0, 1, 3}},
-                                                {{0, 0, 0}, {0, 1, 3}, {1, 1, 2}, {1, 0, 1}}};
-        const auto& order = kOrder[kReverse ? 1 : 0];
         const u32 plane = static_cast<u32>(kPos ? c + 1 : c);
         const u32 base0 = (plane << kShift[D]) | (static_cast<u32>(F) << 18);
-        const u32 uw = static_cast<u32>(w), vh = static_cast<u32>(h);
-
-        PackedVertex verts[4];
-        u32 aos[4];
-        for (u32 k = 0; k < 4; ++k) {
-            const u32 du = order[k][0], dv = order[k][1];
-            const u32 a = aoCorner(ao, order[k][2]);
-            const u32 pu = static_cast<u32>(u0) + du * uw, pv = static_cast<u32>(v0) + dv * vh;
-            u32 tu = 0, tv = 0;
-            texCoord(du, dv, uw, vh, tu, tv);
-            aos[k] = a;
-            verts[k].word0 = base0 | (pu << kShift[kU]) | (pv << kShift[kV]) | (a << 21);
-            verts[k].word1 = tex | (tu << 16) | (tv << 22);
+        const u32 uu = static_cast<u32>(u0), vv = static_cast<u32>(v0), uw = static_cast<u32>(w),
+                  vh = static_cast<u32>(h);
+        const PackedVertex c0 = corner<0>(base0, uu, vv, uw, vh, tex, ao);
+        const PackedVertex c1 = corner<1>(base0, uu, vv, uw, vh, tex, ao);
+        const PackedVertex c2 = corner<2>(base0, uu, vv, uw, vh, tex, ao);
+        const PackedVertex c3 = corner<3>(base0, uu, vv, uw, vh, tex, ao);
+        // CCW seen from outside: 0,1,2,3 or, for mirrored planes, 0,3,2,1.
+        const PackedVertex e1 = kReverse ? c3 : c1;
+        const PackedVertex e3 = kReverse ? c1 : c3;
+        // Split along the diagonal that joins the brighter corner pair: the
+        // index buffer cuts along e0-e2, so rotate by one when e1-e3 is brighter.
+        if (aoCorner(ao, 0) + aoCorner(ao, 2) < aoCorner(ao, 1) + aoCorner(ao, 3)) {
+            out[0] = e1;
+            out[1] = c2;
+            out[2] = e3;
+            out[3] = c0;
+        } else {
+            out[0] = c0;
+            out[1] = e1;
+            out[2] = c2;
+            out[3] = e3;
         }
-        // Split along the diagonal that joins the brighter corner pair.
-        const u32 s = (aos[0] + aos[2] < aos[1] + aos[3]) ? 1u : 0u;
-        for (u32 k = 0; k < 4; ++k)
-            out[k] = verts[(k + s) & 3u];
     }
 };
 
