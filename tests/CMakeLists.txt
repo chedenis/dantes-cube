@@ -21,7 +21,8 @@ add_executable(dc_tests
     platform_test.cpp
     input_router_test.cpp
     camera_sandbox_test.cpp
-    assets_test.cpp)
+    assets_test.cpp
+    client_game_test.cpp)
 target_include_directories(dc_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(dc_tests PRIVATE
     dc::build_options

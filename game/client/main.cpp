@@ -1,10 +1,25 @@
 // Dante's Cube client. Always runs a server: in-process over loopback for
 // single player and split screen, or a remote one over the network (WS8).
 //
-//   dantes_cube [--players N] [--frames N] [--connect host:port] [--overlay] [--stress-jobs]
+//   dantes_cube [--players N] [--frames N] [--connect host:port | --host [port]]
+//               [--world DIR] [--seed N] [--no-save] [--size WxH]
+//               [--autopilot] [--fixed-dt] [--overlay] [--stress-jobs]
+//     --players N    local split-screen players (1-4)
+//     --connect A    join a dedicated or player-hosted server at host:port
+//     --host [port]  host an online game others can --connect to (default port 27020)
+//     --world DIR    save folder (default: saves/world); an existing world loads from it
+//     --seed N       seed for a new world (an existing world keeps its own)
+//     --no-save      play without reading or writing a save
+//     --size WxH     window size (default 1600x900)
+//     --autopilot    scripted input (demo recordings); see autopilot.cpp
+//     --fixed-dt     advance 1/60 s per frame whatever the wall clock says
 //     --overlay      show the ImGui debug overlay from the first frame
 //     --stress-jobs  run a parallel dummy workload every frame (profiler demo)
+//
+// Controls: mouse look, WASD move, Space jump, Ctrl crouch, Shift sprint,
+// left click break, right click place, wheel picks the block, Esc frees the mouse.
 
+#include <algorithm>
 #include <atomic>
 #include <charconv>
 #include <cmath>
@@ -13,6 +28,7 @@
 #include <cstdlib>
 #include <string_view>
 
+#include "autopilot.hpp"
 #include "blocks.hpp"
 #include "dc/client/client.hpp"
 #include "dc/core/file.hpp"
@@ -36,6 +52,16 @@ struct Args {
     dc::u32 players = 1;
     dc::u64 frames = 0; // 0 = until the window closes
     std::string connect;
+    bool host = false;
+    dc::u16 hostPort = dc::net::kDefaultPort;
+    std::string worldDir = "saves/world";
+    bool save = true;
+    bool seedSet = false;
+    dc::u64 seed = 0;
+    dc::u32 width = 1600;
+    dc::u32 height = 900;
+    bool autopilot = false;
+    bool fixedDt = false;
     bool overlay = false;
     bool stressJobs = false;
 };
@@ -56,6 +82,34 @@ bool parseArgs(int argc, char** argv, Args& a) {
             a.frames = v;
         else if (k == "--connect")
             a.connect = std::string(next());
+        else if (k == "--host") {
+            a.host = true;
+            if (i + 1 < argc && parseU64(argv[i + 1], v) && v > 0 && v <= 65535) {
+                a.hostPort = static_cast<dc::u16>(v);
+                ++i;
+            }
+        } else if (k == "--world")
+            a.worldDir = std::string(next());
+        else if (k == "--seed" && parseU64(next(), v)) {
+            a.seed = v;
+            a.seedSet = true;
+        } else if (k == "--no-save")
+            a.save = false;
+        else if (k == "--size") {
+            const std::string_view sz = next();
+            const std::size_t x = sz.find('x');
+            dc::u64 w = 0, h = 0;
+            if (x == std::string_view::npos || !parseU64(sz.substr(0, x), w) || !parseU64(sz.substr(x + 1), h) ||
+                w < 64 || h < 64 || w > 16384 || h > 16384) {
+                DC_LOG_ERROR("--size wants WIDTHxHEIGHT, e.g. 1280x720");
+                return false;
+            }
+            a.width = static_cast<dc::u32>(w);
+            a.height = static_cast<dc::u32>(h);
+        } else if (k == "--autopilot")
+            a.autopilot = true;
+        else if (k == "--fixed-dt")
+            a.fixedDt = true;
         else if (k == "--overlay")
             a.overlay = true;
         else if (k == "--stress-jobs")
@@ -64,6 +118,10 @@ bool parseArgs(int argc, char** argv, Args& a) {
             DC_LOG_ERROR("unknown or invalid argument '{}'", k);
             return false;
         }
+    }
+    if (a.host && !a.connect.empty()) {
+        DC_LOG_ERROR("--host and --connect cannot be used together");
+        return false;
     }
     return true;
 }
@@ -81,7 +139,10 @@ int main(int argc, char** argv) {
     world::BlockRegistry blocks;
     game::registerGameBlocks(blocks);
 
-    auto window = platform::Window::create({});
+    platform::WindowDesc wd;
+    wd.width = args.width;
+    wd.height = args.height;
+    auto window = platform::Window::create(wd);
     if (!window) {
         DC_LOG_ERROR("could not create a window");
         return EXIT_FAILURE;
@@ -101,13 +162,35 @@ int main(int argc, char** argv) {
     tools::setOverlayVisible(args.overlay);
     std::vector<f32> stressData(args.stressJobs ? 1u << 16 : 0u);
 
-    // Local server over loopback unless connecting to a remote one.
+    // Local server over loopback unless connecting to a remote one. A hosted
+    // game runs the same server on GameNetworkingSockets and joins it over localhost.
     net::LoopbackNetwork loopback;
     std::unique_ptr<sim::Server> localServer;
     std::unique_ptr<net::Transport> clientTransport;
     if (args.connect.empty()) {
-        localServer = std::make_unique<sim::Server>(blocks, sim::ServerConfig{}, loopback.createServer());
-        clientTransport = loopback.connectClient();
+        sim::ServerConfig sc;
+        if (args.seedSet)
+            sc.sim.seed.value = args.seed;
+        if (args.save)
+            sc.sim.saveDir = args.worldDir;
+        if (args.host) {
+            auto serverTransport = net::createGnsServer(args.hostPort);
+            if (!serverTransport) {
+                DC_LOG_ERROR("could not host on port {} (is this build without GameNetworkingSockets?)",
+                             args.hostPort);
+                return EXIT_FAILURE;
+            }
+            localServer = std::make_unique<sim::Server>(blocks, sc, std::move(serverTransport));
+            clientTransport = net::createGnsClient(std::format("127.0.0.1:{}", args.hostPort));
+            DC_LOG_INFO("hosting on port {}", args.hostPort);
+        } else {
+            localServer = std::make_unique<sim::Server>(blocks, sc, loopback.createServer());
+            clientTransport = loopback.connectClient();
+        }
+        if (!clientTransport) {
+            DC_LOG_ERROR("could not join the local server");
+            return EXIT_FAILURE;
+        }
     } else {
         clientTransport = net::createGnsClient(args.connect);
         if (!clientTransport) {
@@ -126,10 +209,29 @@ int main(int argc, char** argv) {
     if (window->isHeadless() && args.frames == 0)
         args.frames = 60;
 
+    // Mouse look needs the mouse captured; Esc frees it, a click takes it back.
+    const bool interactive = !window->isHeadless() && !args.autopilot;
+    if (interactive)
+        window->setMouseCaptured(true);
+
+    game::Autopilot autopilot;
+    std::vector<platform::InputSnapshot> inputs;
+    constexpr f64 kAutosaveSeconds = 60.0;
+    f64 gameTime = 0.0;
+    f64 sinceSave = 0.0;
+    auto saveWorld = [&] {
+        if (localServer && args.save)
+            localServer->sim().save();
+    };
+
     Stopwatch frameTimer;
     for (u64 frame = 0; args.frames == 0 || frame < args.frames; ++frame) {
-        const f64 dt = frameTimer.elapsedSeconds();
+        f64 dt = frameTimer.elapsedSeconds();
         frameTimer.reset();
+        if (args.fixedDt || frame == 0)
+            dt = 1.0 / 60.0;
+        dt = std::min(dt, 0.25); // a debugger pause is not a quarter hour of physics
+        gameTime += dt;
 
         const platform::FrameEvents ev = window->pollEvents();
         if (ev.quitRequested)
@@ -139,10 +241,41 @@ int main(int argc, char** argv) {
 
         if (localServer)
             localServer->update(dt);
+        sinceSave += dt;
+        if (sinceSave >= kAutosaveSeconds) {
+            sinceSave = 0.0;
+            saveWorld();
+        }
+
+        const std::span<const platform::InputSnapshot> raw = window->inputs();
+        inputs.assign(raw.begin(), raw.end());
+        inputs.resize(args.players);
+        for (u32 i = 0; i < args.players; ++i) {
+            platform::InputSnapshot& in = inputs[i];
+            if (args.autopilot) {
+                in = autopilot.input(i, gameTime, static_cast<f32>(dt));
+                continue;
+            }
+            if (in.device != platform::DeviceKind::KeyboardMouse || !interactive)
+                continue;
+            if (in.wasPressed(platform::Action::Pause) && window->isMouseCaptured()) {
+                window->setMouseCaptured(false);
+            } else if (!window->isMouseCaptured()) {
+                // The free mouse is for the desktop: a click only takes it back.
+                if (in.wasPressed(platform::Action::Break) || in.wasPressed(platform::Action::Place))
+                    window->setMouseCaptured(true);
+                in.look = vec2(0.0f);
+                in.pressed.reset();
+            }
+        }
 
         const uvec2 fb = window->framebufferSize();
         const f32 aspect = fb.y > 0 ? static_cast<f32>(fb.x) / static_cast<f32>(fb.y) : 1.0f;
-        auto views = gameClient.frame(static_cast<f32>(dt), window->inputs(), aspect);
+        auto views = gameClient.frame(static_cast<f32>(dt), inputs, aspect);
+        if (gameClient.state() == client::ClientState::Disconnected && !localServer) {
+            DC_LOG_ERROR("lost the connection to the server");
+            break;
+        }
         if (args.stressJobs) {
             DC_PROFILE_ZONE_NAMED("stress jobs");
             stressData.resize(1u << 16);
@@ -164,6 +297,7 @@ int main(int argc, char** argv) {
         DC_PROFILE_FRAME();
     }
     tools::unregisterPanel(jobsPanel);
+    saveWorld();
 
     DC_LOG_INFO("client exiting cleanly");
     return EXIT_SUCCESS;

@@ -19,6 +19,25 @@ ctest --preset linux-debug
 ./build/linux-debug/bin/dantes_cube_server --ticks 300
 ```
 
+## Play (Milestone 1)
+
+```sh
+./build/linux-debug/bin/dantes_cube                  # single player; the world saves to saves/world
+./build/linux-debug/bin/dantes_cube --players 4      # split screen; each new gamepad joins a free slot
+./build/linux-debug/bin/dantes_cube --host           # host an online game on port 27020
+./build/linux-debug/bin/dantes_cube --connect 192.168.1.20:27020
+```
+
+Mouse to look, WASD to move, Space jump, Ctrl crouch, Shift sprint, left click
+breaks the block under the crosshair, right click places the selected block,
+the mouse wheel (or the shoulder buttons) picks the block, Esc frees the mouse.
+The world autosaves every minute and on exit; `--world DIR` picks another save,
+`--seed N` seeds a new one, `--no-save` plays without one. See
+[docs/client.md](docs/client.md) for how a frame works.
+
+Recording the demo needs no window: `dc_demo_capture --players 4 --out frames`
+runs the game with scripted input and writes PNG frames.
+
 Online play needs the GameNetworkingSockets transport (`DC_WITH_GNS`, on in the
 vcpkg presets). Run `dantes_cube_server --port 27020` on the host; see
 [docs/networking.md](docs/networking.md).

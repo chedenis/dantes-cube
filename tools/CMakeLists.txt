@@ -18,3 +18,12 @@ dc_add_executable(dc_render_demo
     SOURCES render_demo/main.cpp
     DEPS core world meshing render)
 target_include_directories(dc_render_demo PRIVATE ${PROJECT_SOURCE_DIR}/engine/render/src)
+
+# Milestone 1 demo recorder: the whole game (server, client, autopilot) with the
+# renderer drawing offscreen, writing PNG frames. Uses renderer internals.
+dc_add_executable(dc_demo_capture
+    SOURCES demo_capture/main.cpp ${PROJECT_SOURCE_DIR}/game/client/autopilot.cpp ${PROJECT_SOURCE_DIR}/game/content/blocks.cpp
+    DEPS core platform world meshing worldgen net sim render client)
+target_include_directories(dc_demo_capture PRIVATE
+    ${PROJECT_SOURCE_DIR}/engine/render/src ${PROJECT_SOURCE_DIR}/game/client ${PROJECT_SOURCE_DIR}/game/content)
+add_dependencies(dc_demo_capture block_textures)

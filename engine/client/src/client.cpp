@@ -1,53 +1,451 @@
-// WS0 stub: produces one static view per local player. WS7 builds the real
-// frame loop (commands, prediction, meshing jobs, uploads) on top of WS4/WS8.
+// The game client (WS7): 1-4 local players sharing one replicated world.
+//
+// Per frame:
+//   1. Network: ServerWelcome assigns player ids; ServerUpdates go into the
+//      ClientWorld. Server edits and chunk unloads are passed to the mesher.
+//   2. Look input turns the cameras every frame. Break/place clicks are applied
+//      to the local world at once (predicted) and ride on the next command.
+//   3. At the server's tick rate, each player's movement intent becomes a
+//      PlayerCommand; the client steps the same world::stepMovement the server
+//      runs (prediction) and sends every unacknowledged command.
+//   4. Command acks rewind each player to the server's state and replay the
+//      commands it has not seen yet (reconciliation); the visible correction
+//      is smoothed out over a few frames. Predicted edits the server never
+//      confirms are rolled back.
+//   5. MeshScheduler meshes dirty chunks (edits immediately, the rest on jobs,
+//      nearest first) and uploads them; one View per player is returned.
 
 #include "dc/client/client.hpp"
 
 #include "dc/client/camera.hpp"
+#include "dc/core/assert.hpp"
+#include "dc/core/log.hpp"
 #include "dc/core/profile.hpp"
+#include "dc/net/client_world.hpp"
+#include "dc/tools/debug_ui.hpp"
+#include "dc/world/physics.hpp"
+#include "mesh_scheduler.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <deque>
+#include <format>
+#include <optional>
 
 namespace dc::client {
+namespace {
+
+constexpr f32 kReach = 5.0f;              // crosshair pick distance; the server allows 6 m to the block
+constexpr usize kMaxResend = 16;          // unacknowledged commands repeated per packet, per player
+constexpr u32 kMaxTicksPerFrame = 5;      // after a long hitch, drop time instead of spiralling
+constexpr net::Tick kEditTimeoutTicks = 30; // server ticks after the ack before an unconfirmed edit rolls back
+constexpr f32 kSnapDistance = 2.0f;       // corrections larger than this snap instead of smoothing
+constexpr f32 kSmoothRate = 15.0f;        // 1/s decay of the visual correction
+
+f32 eyeHeight(const world::MoveState& s) {
+    const world::PlayerShape shape;
+    return s.crouching ? shape.eyeHeight - (shape.height - shape.crouchHeight) : shape.eyeHeight;
+}
+
+struct PredictedEdit {
+    net::PlayerId player = net::kInvalidPlayer;
+    ivec3 voxel{0};
+    world::BlockId before = world::kAir;
+    world::BlockId after = world::kAir;
+    u32 sequence = 0;       // command that carries it; 0 until sent
+    net::Tick ackedAt = 0;  // server tick when its command was acknowledged
+};
+
+struct LocalPlayer {
+    std::string name;
+    net::PlayerId id = net::kInvalidPlayer;
+    FirstPersonCamera camera;
+    bool hasState = false;       // false until the server has told us where we are
+    world::MoveState state;      // predicted, after the latest command
+    world::MoveState previous;   // before the latest command (for interpolation)
+    vec3 correction{0.0f};       // visual offset left by the last reconciliation
+    std::deque<net::PlayerCommand> unacked;
+    u32 lastAck = 0;
+    std::deque<net::EditRequest> edits; // clicked, waiting for the next command
+    u32 slot = 0;                // index into Impl::hotbar
+    std::optional<world::RayHit> target;
+    platform::InputSnapshot input; // latest snapshot (for movement at tick time)
+};
+
+} // namespace
 
 struct Client::Impl {
     ClientDeps deps;
     ClientConfig config;
-    std::vector<FirstPersonCamera> cameras;
+    net::ClientWorld world;
+    std::unique_ptr<MeshScheduler> mesher;
+    std::vector<LocalPlayer> players;
+    std::vector<world::BlockId> hotbar; // placeable blocks, registry order
+    std::vector<PredictedEdit> predicted;
     std::vector<render::View> views;
+    std::vector<net::TransportEvent> events;
+    std::vector<ivec3> playerVoxels;
     ClientState state = ClientState::Connecting;
+    f64 tickAccum = 0.0;
+    f32 tickSeconds = 1.0f / 30.0f;
+    u32 sequence = 0;
+
+    explicit Impl(ClientDeps d, const ClientConfig& c) : deps(std::move(d)), config(c), world(*deps.registry) {}
+
+    void send(net::Channel ch, const net::Message& m) {
+        if (!deps.transport)
+            return;
+        const std::vector<std::byte> bytes = net::encodeMessage(m);
+        deps.transport->send(net::kServerConnection, ch, bytes);
+    }
+
+    LocalPlayer* findPlayer(net::PlayerId id) {
+        for (LocalPlayer& p : players)
+            if (p.id == id)
+                return &p;
+        return nullptr;
+    }
+
+    bool solid(ivec3 v) const {
+        // Unloaded chunks are solid, exactly as on the server, so prediction agrees with it.
+        if (!world.world().hasChunk(world::chunkOf(v)))
+            return true;
+        return deps.registry->isSolid(world.world().getBlock(v));
+    }
+
+    void receive();
+    void applyUpdate(const net::ServerUpdate& u);
+    void reconcile();
+    void rollBackUnconfirmedEdits();
+    void handleClicks(LocalPlayer& p);
+    void tick();
 };
 
-Client::Client(ClientDeps deps, const ClientConfig& config) : m_impl(std::make_unique<Impl>()) {
-    m_impl->deps = std::move(deps);
-    m_impl->config = config;
-    const usize n = std::clamp<usize>(config.localPlayerNames.size(), 1, platform::kMaxLocalPlayers);
-    m_impl->cameras.resize(n);
-    for (FirstPersonCamera& c : m_impl->cameras)
-        c.position = vec3(0.5f, 1.62f, 0.5f);
+void Client::Impl::receive() {
+    if (!deps.transport)
+        return;
+    events.clear();
+    deps.transport->receive(events);
+    for (net::TransportEvent& e : events) {
+        switch (e.type) {
+        case net::TransportEvent::Type::Connected: {
+            net::ClientHello hello;
+            for (const LocalPlayer& p : players)
+                hello.localPlayerNames.push_back(p.name);
+            send(net::Channel::Reliable, hello);
+            break;
+        }
+        case net::TransportEvent::Type::Disconnected:
+            if (state != ClientState::Disconnected)
+                DC_LOG_INFO("client: disconnected from server");
+            state = ClientState::Disconnected;
+            break;
+        case net::TransportEvent::Type::Data: {
+            std::optional<net::Message> msg = net::decodeMessage(e.payload);
+            if (!msg) {
+                DC_LOG_WARN("client: malformed message from server");
+                break;
+            }
+            if (auto* w = std::get_if<net::ServerWelcome>(&*msg)) {
+                if (w->players.size() != players.size()) {
+                    DC_LOG_ERROR("client: server gave {} player ids for {} players", w->players.size(),
+                                 players.size());
+                    state = ClientState::Disconnected;
+                    break;
+                }
+                for (usize i = 0; i < players.size(); ++i)
+                    players[i].id = w->players[i];
+                tickSeconds = 1.0f / static_cast<f32>(std::max(1u, w->tickRateHz));
+                state = ClientState::Connected;
+                DC_LOG_INFO("client: joined (seed {:#x}, {} Hz)", w->worldSeed, w->tickRateHz);
+            } else if (auto* u = std::get_if<net::ServerUpdate>(&*msg)) {
+                applyUpdate(*u);
+            } else if (auto* d = std::get_if<net::Disconnect>(&*msg)) {
+                DC_LOG_INFO("client: server closed the connection: {}", d->reason);
+                state = ClientState::Disconnected;
+            }
+            break;
+        }
+        }
+    }
 }
 
-Client::~Client() = default;
+void Client::Impl::applyUpdate(const net::ServerUpdate& u) {
+    // The server's edits are the truth: they replace any prediction for that voxel.
+    for (const net::BlockEdit& e : u.edits) {
+        std::erase_if(predicted, [&](const PredictedEdit& p) { return p.voxel == e.voxel; });
+        mesher->voxelEdited(e.voxel);
+    }
+    for (const world::ChunkCoord& c : u.unloadChunks)
+        mesher->chunkRemoved(c);
+    world.apply(u);
+    // Players we have not placed yet take their position from their entity.
+    for (const net::EntityState& e : u.entities)
+        if (LocalPlayer* p = findPlayer(e.owner); p && !p->hasState && e.kind == net::EntityKind::Player) {
+            p->state.position = e.position;
+            p->state.velocity = e.velocity;
+            p->state.onGround = e.onGround;
+            p->state.crouching = e.crouching;
+            p->previous = p->state;
+            p->hasState = true;
+        }
+}
+
+void Client::Impl::reconcile() {
+    const auto solidFn = [this](ivec3 v) { return solid(v); };
+    for (LocalPlayer& p : players) {
+        const std::optional<net::CommandAck> ack = world.latestAck(p.id);
+        if (!ack || ack->lastSequence <= p.lastAck)
+            continue;
+        p.lastAck = ack->lastSequence;
+        while (!p.unacked.empty() && p.unacked.front().sequence <= ack->lastSequence)
+            p.unacked.pop_front();
+        for (PredictedEdit& e : predicted)
+            if (e.player == p.id && e.sequence != 0 && e.sequence <= ack->lastSequence && e.ackedAt == 0)
+                e.ackedAt = std::max<net::Tick>(1, world.lastServerTick());
+
+        // Rewind to the server's state and replay what it has not applied yet.
+        world::MoveState s = ack->state;
+        for (const net::PlayerCommand& c : p.unacked)
+            s = world::stepMovement(s, c.move, solidFn, tickSeconds);
+        if (!p.hasState) {
+            p.state = p.previous = s;
+            p.hasState = true;
+            continue;
+        }
+        const vec3 error = p.state.position - s.position;
+        const f32 len = glm::length(error);
+        if (len > kSnapDistance)
+            p.correction = vec3(0.0f);
+        else if (len > 1e-4f)
+            p.correction += error;
+        p.previous.position -= error; // keep interpolation continuous
+        p.state = s;
+    }
+}
+
+void Client::Impl::rollBackUnconfirmedEdits() {
+    const net::Tick now = world.lastServerTick();
+    std::erase_if(predicted, [&](const PredictedEdit& e) {
+        if (e.ackedAt == 0 || now < e.ackedAt + kEditTimeoutTicks)
+            return false;
+        // The server applied the command but never sent this edit: it was rejected.
+        world::World& w = world.world();
+        if (w.getBlock(e.voxel) == e.after) {
+            w.setBlock(e.voxel, e.before);
+            mesher->voxelEdited(e.voxel);
+        }
+        return true;
+    });
+}
+
+void Client::Impl::handleClicks(LocalPlayer& p) {
+    const platform::InputSnapshot& in = p.input;
+    if (!in.connected || !p.hasState)
+        return;
+    if (in.wasPressed(platform::Action::NextItem) && !hotbar.empty())
+        p.slot = (p.slot + 1) % static_cast<u32>(hotbar.size());
+    if (in.wasPressed(platform::Action::PrevItem) && !hotbar.empty())
+        p.slot = (p.slot + static_cast<u32>(hotbar.size()) - 1) % static_cast<u32>(hotbar.size());
+    if (in.wasPressed(platform::Action::PickBlock) && p.target) {
+        auto it = std::find(hotbar.begin(), hotbar.end(), p.target->id);
+        if (it != hotbar.end())
+            p.slot = static_cast<u32>(it - hotbar.begin());
+    }
+    if (!p.target)
+        return;
+    const world::RayHit& hit = *p.target;
+    world::World& w = world.world();
+    const world::BlockRegistry& reg = *deps.registry;
+
+    if (in.wasPressed(platform::Action::Break)) {
+        if (hit.id == world::kAir || reg.info(hit.id).hardness < 0.0f)
+            return;
+        p.edits.push_back({net::EditKind::Break, hit.block, hit.normal, world::kAir});
+        predicted.push_back({p.id, hit.block, hit.id, world::kAir, 0, 0});
+        w.setBlock(hit.block, world::kAir);
+        mesher->voxelEdited(hit.block);
+    } else if (in.wasPressed(platform::Action::Place) && !hotbar.empty()) {
+        const world::BlockId block = hotbar[p.slot];
+        const ivec3 at = hit.block + hit.normal;
+        if (!w.hasChunk(world::chunkOf(at)) || w.getBlock(at) != world::kAir)
+            return;
+        if (reg.isSolid(block)) {
+            // Same rule as the server: never place into a player.
+            for (const LocalPlayer& other : players)
+                if (other.hasState && world::overlapsVoxel(world::playerBounds(other.state), at))
+                    return;
+            for (const net::EntityState& e : world.entities()) {
+                if (e.kind != net::EntityKind::Player || findPlayer(e.owner))
+                    continue;
+                world::MoveState s;
+                s.position = e.position;
+                s.crouching = e.crouching;
+                if (world::overlapsVoxel(world::playerBounds(s), at))
+                    return;
+            }
+        }
+        p.edits.push_back({net::EditKind::Place, hit.block, hit.normal, block});
+        predicted.push_back({p.id, at, world::kAir, block, 0, 0});
+        w.setBlock(at, block);
+        mesher->voxelEdited(at);
+    }
+}
+
+void Client::Impl::tick() {
+    DC_PROFILE_ZONE();
+    ++sequence;
+    const auto solidFn = [this](ivec3 v) { return solid(v); };
+    net::ClientCommands packet;
+    for (LocalPlayer& p : players) {
+        const platform::InputSnapshot& in = p.input;
+        net::PlayerCommand c;
+        c.player = p.id;
+        c.sequence = sequence;
+        c.move.yaw = p.camera.yaw;
+        c.pitch = p.camera.pitch;
+        c.selectedSlot = static_cast<u8>(std::min<u32>(p.slot, 255));
+        if (in.connected) {
+            c.move.move = in.move;
+            c.move.jump = in.isDown(platform::Action::Jump);
+            c.move.crouch = in.isDown(platform::Action::Crouch);
+            c.move.sprint = in.isDown(platform::Action::Sprint);
+        }
+        if (!p.edits.empty()) {
+            c.edit = p.edits.front();
+            p.edits.pop_front();
+            // The prediction made at click time now knows its command.
+            for (PredictedEdit& e : predicted)
+                if (e.player == p.id && e.sequence == 0) {
+                    e.sequence = sequence;
+                    break;
+                }
+        }
+        if (p.hasState) {
+            p.previous = p.state;
+            p.state = world::stepMovement(p.state, c.move, solidFn, tickSeconds);
+        }
+        p.unacked.push_back(c);
+        while (p.unacked.size() > 64) // the server keeps at most 64 queued; older ones are lost anyway
+            p.unacked.pop_front();
+        const usize from = p.unacked.size() > kMaxResend ? p.unacked.size() - kMaxResend : 0;
+        packet.commands.insert(packet.commands.end(), p.unacked.begin() + static_cast<std::ptrdiff_t>(from),
+                               p.unacked.end());
+    }
+    send(net::Channel::Unreliable, packet);
+}
+
+Client::Client(ClientDeps deps, const ClientConfig& config)
+    : m_impl(std::make_unique<Impl>(std::move(deps), config)) {
+    Impl& s = *m_impl;
+    DC_ASSERT(s.deps.registry && s.deps.renderer);
+    s.mesher = std::make_unique<MeshScheduler>(s.world.world(), *s.deps.renderer, s.deps.jobs);
+
+    const usize n = std::clamp<usize>(config.localPlayerNames.size(), 1, platform::kMaxLocalPlayers);
+    s.players.resize(n);
+    for (usize i = 0; i < n; ++i) {
+        s.players[i].name = i < config.localPlayerNames.size() ? config.localPlayerNames[i]
+                                                              : std::format("Player {}", i + 1);
+        s.players[i].camera.position = vec3(0.5f, 64.0f, 0.5f);
+    }
+    for (world::BlockId id = 1; id < s.deps.registry->size(); ++id) {
+        const world::BlockInfo& info = s.deps.registry->info(id);
+        if (info.solid && info.hardness >= 0.0f)
+            s.hotbar.push_back(id);
+    }
+    if (!s.deps.transport) {
+        DC_LOG_ERROR("client: no transport");
+        s.state = ClientState::Disconnected;
+    }
+}
+
+Client::~Client() {
+    if (m_impl->deps.transport && m_impl->state == ClientState::Connected) {
+        m_impl->send(net::Channel::Reliable, net::Disconnect{"client closed"});
+        m_impl->deps.transport->flush();
+    }
+}
 
 std::span<const render::View> Client::frame(f32 dt, std::span<const platform::InputSnapshot> inputs, f32 aspect) {
     DC_PROFILE_ZONE();
-    (void)dt;
-    const auto n = static_cast<u32>(m_impl->cameras.size());
-    const auto layout = render::splitScreenLayout(n);
-    const f32 dist = n > 1 ? m_impl->config.viewDistanceSplitScreen : m_impl->config.viewDistanceSingle;
-    m_impl->views.clear();
+    Impl& s = *m_impl;
+
+    s.receive();
+    s.reconcile();
+    s.rollBackUnconfirmedEdits();
+
+    // Look, targets and clicks every frame, so aiming and editing never wait for a tick.
+    const world::World& w = s.world.world();
+    const f32 alpha = static_cast<f32>(std::clamp(s.tickAccum / s.tickSeconds, 0.0, 1.0));
+    for (usize i = 0; i < s.players.size(); ++i) {
+        LocalPlayer& p = s.players[i];
+        p.input = i < inputs.size() ? inputs[i] : platform::InputSnapshot{};
+        if (p.input.connected)
+            p.camera.addLook(p.input.look);
+        p.correction *= std::exp(-kSmoothRate * std::max(dt, 0.0f));
+        if (p.hasState) {
+            const vec3 feet = glm::mix(p.previous.position, p.state.position, alpha) + p.correction;
+            p.camera.position = feet + vec3(0.0f, eyeHeight(p.state), 0.0f);
+        }
+        p.target = p.hasState ? w.raycast(p.camera.crosshairRay(), kReach) : std::nullopt;
+        if (s.state == ClientState::Connected)
+            s.handleClicks(p);
+        if (p.target && w.getBlock(p.target->block) == world::kAir)
+            p.target.reset(); // just broken
+    }
+
+    // Fixed-rate commands and prediction.
+    if (s.state == ClientState::Connected) {
+        s.tickAccum += std::max(dt, 0.0f);
+        u32 ticks = 0;
+        while (s.tickAccum >= s.tickSeconds && ticks < kMaxTicksPerFrame) {
+            s.tickAccum -= s.tickSeconds;
+            s.tick();
+            ++ticks;
+        }
+        if (ticks == kMaxTicksPerFrame)
+            s.tickAccum = std::min<f64>(s.tickAccum, s.tickSeconds);
+    }
+    if (s.deps.transport)
+        s.deps.transport->flush();
+
+    // Meshes for whatever changed.
+    s.playerVoxels.clear();
+    for (const LocalPlayer& p : s.players)
+        s.playerVoxels.push_back(world::voxelAt(p.camera.position));
+    s.mesher->update(s.playerVoxels, s.config.maxMeshJobsPerFrame, s.config.maxUploadsPerFrame);
+
+    // One view per local player.
+    const auto n = static_cast<u32>(s.players.size());
+    const std::vector<render::Viewport> layout = render::splitScreenLayout(n);
+    const f32 dist = n > 1 ? s.config.viewDistanceSplitScreen : s.config.viewDistanceSingle;
+    s.views.clear();
     for (u32 i = 0; i < n; ++i) {
-        FirstPersonCamera& cam = m_impl->cameras[i];
-        if (i < inputs.size() && inputs[i].connected)
-            cam.addLook(inputs[i].look);
+        const LocalPlayer& p = s.players[i];
         const render::Viewport& vp = layout[i];
         const f32 vpAspect = aspect * (vp.width / vp.height);
-        m_impl->views.push_back(cam.makeView(vp, vpAspect, dist));
+        render::View v = p.camera.makeView(vp, vpAspect, dist);
+        if (p.target) {
+            v.hasHighlight = true;
+            v.highlightVoxel = p.target->block;
+        }
+        s.views.push_back(v);
     }
-    return m_impl->views;
+
+    tools::FrameStats stats = tools::latestFrameStats();
+    const MeshSchedulerStats ms = s.mesher->stats();
+    stats.chunksLoaded = static_cast<u32>(w.chunkCount());
+    stats.chunksMeshQueued = ms.queued + ms.inFlight;
+    if (s.deps.transport) {
+        const net::TransportStats ts = s.deps.transport->stats(net::kServerConnection);
+        stats.rttMs = ts.rttMs;
+        stats.packetLossPercent = ts.lossPercent;
+    }
+    tools::publishFrameStats(stats);
+    return s.views;
 }
 
 ClientState Client::state() const { return m_impl->state; }
-u32 Client::localPlayerCount() const { return static_cast<u32>(m_impl->cameras.size()); }
+u32 Client::localPlayerCount() const { return static_cast<u32>(m_impl->players.size()); }
 
 } // namespace dc::client
