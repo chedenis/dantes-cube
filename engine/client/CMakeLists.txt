@@ -1,0 +1,14 @@
+# Local players: camera, prediction, split screen, place/break tool, meshing schedule.
+# Depends on everything except sim (the server is reached only through net).
+dc_add_module(client
+    SOURCES
+        src/camera.cpp
+        src/client.cpp
+    DEPS
+        core
+        platform
+        world
+        meshing
+        net
+        render
+        tools)
