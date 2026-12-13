@@ -1,21 +1,97 @@
-// WS0 stub: flat layered world (grass at y = -1, dirt, stone, hellrock below
-// hellStart). WS5 replaces generate()/surfaceHeight() with FastNoise2 terrain,
-// caves and ores.
+// WS5 terrain: FastNoise2 hills, depth strata with jittered boundaries, cheese
+// caverns, worm tunnels, hell circles with lava lakes, then ore veins and the
+// feature passes (quest sites later). Everything is a pure function of
+// (seed, params, coord); see docs/worldgen.md.
 
-#include "dc/worldgen/generator.hpp"
+#include <algorithm>
+#include <array>
+#include <climits>
+#include <cmath>
 
 #include "dc/core/profile.hpp"
+#include "noise.hpp"
 
 namespace dc::worldgen {
 
-Generator::Generator(const world::BlockRegistry& registry, Seed seed, const GeneratorParams& params)
-    : m_seed(seed), m_params(params) {
-    auto id = [&](std::string_view n) { return registry.find(n).value_or(world::kAir); };
+using namespace world;
+using detail::Palette;
+
+namespace {
+
+constexpr i32 kStep = 4;                         // coarse 3D sample spacing (voxels)
+constexpr i32 kCoarse = kChunkSize / kStep + 1;  // 9 samples per axis
+constexpr i32 kCoarseVolume = kCoarse * kCoarse * kCoarse;
+constexpr f32 kCaveSquash = 1.6f;                // caverns are wider than tall
+constexpr i32 kSoilFade = 12;                    // no caverns this close under the surface
+
+constexpr i32 coarseIndex(i32 x, i32 y, i32 z) { return (z * kCoarse + y) * kCoarse + x; }
+
+i32 floorDiv(i32 a, i32 b) { return a / b - ((a % b != 0) && ((a < 0) != (b < 0)) ? 1 : 0); }
+
+// A coarse 9^3 noise field and its XZ upsampling: knot planes holding the
+// bilinear value for every one of the 32x32 columns at each of the 9 coarse Y
+// levels. The main loop then only lerps in Y, in localIndex order.
+struct Field {
+    std::array<f32, kCoarseVolume> v;
+    std::array<f32, kCoarse * kChunkArea> planes;
+
+    void upsampleXZ() {
+        constexpr f32 inv = 1.0f / static_cast<f32>(kStep);
+        std::array<f32, kCoarse * kChunkSize> rows; // [kz][lx]
+        for (i32 ky = 0; ky < kCoarse; ++ky) {
+            for (i32 kz = 0; kz < kCoarse; ++kz)
+                for (i32 lx = 0; lx < kChunkSize; ++lx) {
+                    const i32 i = lx / kStep;
+                    const f32 t = static_cast<f32>(lx % kStep) * inv;
+                    const f32 a = v[coarseIndex(i, ky, kz)], b = v[coarseIndex(i + 1, ky, kz)];
+                    rows[kz * kChunkSize + lx] = a + (b - a) * t;
+                }
+            f32* plane = &planes[static_cast<usize>(ky * kChunkArea)];
+            for (i32 lz = 0; lz < kChunkSize; ++lz) {
+                const i32 kz = lz / kStep;
+                const f32 t = static_cast<f32>(lz % kStep) * inv;
+                const f32* r0 = &rows[kz * kChunkSize];
+                const f32* r1 = r0 + kChunkSize;
+                for (i32 lx = 0; lx < kChunkSize; ++lx)
+                    plane[lz * kChunkSize + lx] = r0[lx] + (r1[lx] - r0[lx]) * t;
+            }
+        }
+    }
+    const f32* plane(i32 ky) const { return &planes[static_cast<usize>(ky * kChunkArea)]; }
+};
+
+// Base rock for circle k of hell (1-based), cycling without limit.
+BlockId hellBase(i32 circle, const Palette& p) {
+    switch (circle % 5) {
+    case 1: return p.ash;
+    case 2: return p.hellrock;
+    case 3: return p.brimstone;
+    case 4: return p.bone;
+    default: return p.hellrock;
+    }
+}
+
+} // namespace
+
+Generator::Generator(const BlockRegistry& registry, Seed seed, const GeneratorParams& params)
+    : m_seed(seed), m_params(params), m_noise(std::make_shared<const Noise>(seed.value)) {
+    auto id = [&](std::string_view n) { return registry.find(n).value_or(kInvalidBlock); };
     m_blocks.stone = id("stone");
     m_blocks.dirt = id("dirt");
     m_blocks.grass = id("grass");
     m_blocks.sand = id("sand");
     m_blocks.hellrock = id("hellrock");
+    m_extra.deepstone = id("deepstone");
+    m_extra.coalOre = id("coal_ore");
+    m_extra.ironOre = id("iron_ore");
+    m_extra.goldOre = id("gold_ore");
+    m_extra.garnetOre = id("garnet_ore");
+    m_extra.obsidian = id("obsidian");
+    m_extra.ash = id("ash");
+    m_extra.brimstone = id("brimstone");
+    m_extra.bone = id("bone");
+    m_extra.lava = id("lava");
+    m_extra.hellfireOre = id("hellfire_ore");
 }
 
 Stratum Generator::stratumAt(i32 y) const {
@@ -30,39 +106,214 @@ Stratum Generator::stratumAt(i32 y) const {
     return Stratum::Hell;
 }
 
-i32 Generator::surfaceHeight(i32, i32) const { return m_params.seaLevel - 1; }
+i32 Generator::hellCircle(i32 y) const {
+    if (y >= m_params.hellStart)
+        return 0;
+    return 1 + floorDiv(m_params.hellStart - 1 - y, std::max(1, m_params.hellCircleThickness));
+}
 
-world::ChunkData Generator::generate(world::ChunkCoord coord) const {
+i32 Generator::surfaceHeight(i32 x, i32 z) const {
+    const f32 n = m_noise->height->GenSingle2D(static_cast<f32>(x), static_cast<f32>(z), m_noise->heightSeed);
+    return surfaceFromNoise(n, m_params);
+}
+
+u64 Generator::hashAt(ivec3 p, u64 salt) const { return hashCombine(hashCombine(m_seed.value, salt), hashIvec3(p.x, p.y, p.z)); }
+
+void Generator::addFeaturePass(std::shared_ptr<const FeaturePass> pass) {
+    if (pass)
+        m_features.push_back(std::move(pass));
+}
+
+ChunkData Generator::generate(ChunkCoord coord) const {
     DC_PROFILE_ZONE();
-    using namespace world;
-    const i32 y0 = coord.origin().y;
-    const i32 top = m_params.seaLevel - 1;
-    if (y0 > top)
-        return ChunkData(kAir);
-    if (y0 + kChunkSize - 1 < m_params.hellStart)
-        return ChunkData(m_blocks.hellrock);
-    if (y0 + kChunkSize - 1 < top - m_params.stoneDepth && y0 >= m_params.hellStart)
-        return ChunkData(m_blocks.stone);
+    const GeneratorParams& P = m_params;
+    const ivec3 o = coord.origin();
+    const Palette pal = detail::makePalette(m_blocks, m_extra);
+
+    auto finish = [&](ChunkData&& c) {
+        for (const auto& f : m_features)
+            f->apply(*this, coord, c);
+        return std::move(c);
+    };
+
+    // Entirely above the highest possible hill: sky.
+    if (o.y > P.seaLevel + P.surfaceAmplitude)
+        return finish(ChunkData(kAir));
+
+    const Noise& N = *m_noise;
+    const auto fx = static_cast<f32>(o.x), fy = static_cast<f32>(o.y), fz = static_cast<f32>(o.z);
+
+    // ---- 2D: surface height and boundary jitter per column ------------------
+    std::array<f32, kChunkArea> heightN, jitterN;
+    N.height->GenUniformGrid2D(heightN.data(), fx, fz, kChunkSize, kChunkSize, 1.0f, 1.0f, N.heightSeed);
+    N.jitter->GenUniformGrid2D(jitterN.data(), fx, fz, kChunkSize, kChunkSize, 1.0f, 1.0f, N.jitterSeed);
+
+    // ---- 3D: coarse fields, trilinearly interpolated per voxel ----------------
+    // FastNoise2 grid order is X fastest, then Y, then Z: matches coarseIndex().
+    static thread_local Field cheese, tunA, tunB, hell;
+    const auto st = static_cast<f32>(kStep);
+    N.cheese->GenUniformGrid3D(cheese.v.data(), fx, fy * kCaveSquash, fz, kCoarse, kCoarse, kCoarse, st,
+                               st * kCaveSquash, st, N.cheeseSeed);
+    N.tunnel->GenUniformGrid3D(tunA.v.data(), fx, fy, fz, kCoarse, kCoarse, kCoarse, st, st, st, N.tunnelSeedA);
+    N.tunnel->GenUniformGrid3D(tunB.v.data(), fx, fy, fz, kCoarse, kCoarse, kCoarse, st, st, st, N.tunnelSeedB);
+    const bool anyHell = o.y < P.hellStart + 8;
+    if (anyHell)
+        N.hell->GenUniformGrid3D(hell.v.data(), fx, fy * kCaveSquash, fz, kCoarse, kCoarse, kCoarse, st,
+                                 st * kCaveSquash, st, N.hellSeed);
+    cheese.upsampleXZ();
+    tunA.upsampleXZ();
+    tunB.upsampleXZ();
+    if (anyHell)
+        hell.upsampleXZ();
+
+    // Cave openness scales with caveDensity (0.08 = default look).
+    const f32 density = P.caveDensity / 0.08f;
+    const f32 tunnelR2[3] = {0.010f * density, 0.016f * density, 0.024f * density}; // stone, deep, hell
+    const f32 cheeseThr[2] = {0.68f / std::sqrt(density), 0.56f / std::sqrt(density)}; // stone, deep
+    const f32 hellThr = 0.20f / std::sqrt(density);
+    const i32 T = std::max(1, P.hellCircleThickness);
+
+    // Per-column terrain values (structure of arrays so the row loops vectorize).
+    std::array<i32, kChunkArea> colH, colDeepY, colHellY, colSoil, colFloor, colLava;
+    std::array<u8, kChunkArea> colBeach;
+    i32 minH = INT32_MAX, maxH = INT32_MIN, minDeepY = INT32_MAX, maxDeepY = INT32_MIN;
+    i32 minHellY = INT32_MAX, maxHellY = INT32_MIN;
+    for (u32 i = 0; i < kChunkArea; ++i) {
+        const f32 j = jitterN[i];
+        const i32 h = surfaceFromNoise(heightN[i], P);
+        colH[i] = h;
+        colDeepY[i] = P.deepStart + static_cast<i32>(std::floor(j * 6.0f));
+        colHellY[i] = P.hellStart + static_cast<i32>(std::floor(j * 4.0f));
+        colSoil[i] = std::max(1, P.stoneDepth + static_cast<i32>(std::floor(j * 1.5f)));
+        colBeach[i] = static_cast<u8>(h <= P.seaLevel + 1 && h >= P.seaLevel - 2 && j > 0.0f);
+        colFloor[i] = T - (2 + (j > 0.3f ? 1 : 0));                        // obsidian floor between circles
+        colLava[i] = T - T / 5 + static_cast<i32>(std::floor(j * 3.0f));  // lava in each circle's lowest fifth
+        minH = std::min(minH, h);
+        maxH = std::max(maxH, h);
+        minDeepY = std::min(minDeepY, colDeepY[i]);
+        maxDeepY = std::max(maxDeepY, colDeepY[i]);
+        minHellY = std::min(minHellY, colHellY[i]);
+        maxHellY = std::max(maxHellY, colHellY[i]);
+    }
+
+    static thread_local std::array<BlockId, kChunkVolume> out;
+    constexpr f32 inv = 1.0f / static_cast<f32>(kStep);
+    for (i32 ly = 0; ly < kChunkSize; ++ly) {
+        const i32 y = o.y + ly;
+        const i32 ky = ly / kStep;
+        const f32 ty = static_cast<f32>(ly % kStep);
+        const f32 *c0 = cheese.plane(ky), *c1 = cheese.plane(ky + 1);
+        const f32 *a0 = tunA.plane(ky), *a1 = tunA.plane(ky + 1);
+        const f32 *b0 = tunB.plane(ky), *b1 = tunB.plane(ky + 1);
+        const f32 *h0 = hell.plane(ky), *h1 = hell.plane(ky + 1);
+        auto lerpY = [&](const f32* p0, const f32* p1, u32 i) { return p0[i] + ((p1[i] - p0[i]) * inv) * ty; };
+
+        // Hell rows: base rock and depth into the circle (0 at its top).
+        const i32 below = std::max(0, P.hellStart - 1 - y);
+        const i32 circle = 1 + floorDiv(below, T);
+        const BlockId hellRock = hellBase(circle, pal);
+        const i32 intoCircle = below - (circle - 1) * T;
+
+        BlockId* row = &out[static_cast<usize>(ly) * kChunkArea];
+        const bool buried = y <= minH - kSoilFade; // every column is past the soil fade
+
+        // Fast paths: the whole row is one zone (the common case away from boundaries).
+        if (y > maxH) {
+            std::fill(row, row + kChunkArea, kAir);
+            continue;
+        }
+        if (buried && y >= maxDeepY) {
+            for (u32 i = 0; i < kChunkArea; ++i) {
+                const f32 a = lerpY(a0, a1, i), b = lerpY(b0, b1, i);
+                const bool open = (a * a + b * b < tunnelR2[0]) | (lerpY(c0, c1, i) > cheeseThr[0]);
+                row[i] = open ? kAir : pal.stone;
+            }
+            continue;
+        }
+        if (buried && y < minDeepY && y >= maxHellY + 3) {
+            for (u32 i = 0; i < kChunkArea; ++i) {
+                const f32 a = lerpY(a0, a1, i), b = lerpY(b0, b1, i);
+                const bool open = (a * a + b * b < tunnelR2[1]) | (lerpY(c0, c1, i) > cheeseThr[1]);
+                row[i] = open ? kAir : pal.deepstone;
+            }
+            continue;
+        }
+        if (buried && y < minHellY) {
+            for (u32 i = 0; i < kChunkArea; ++i) {
+                const f32 a = lerpY(a0, a1, i), b = lerpY(b0, b1, i);
+                const bool open = (a * a + b * b < tunnelR2[2]) | (lerpY(h0, h1, i) > hellThr);
+                const BlockId fluid = intoCircle >= colLava[i] ? pal.lava : kAir;
+                const BlockId rock = intoCircle >= colFloor[i] ? pal.obsidian : hellRock;
+                row[i] = open ? fluid : rock;
+            }
+            continue;
+        }
+
+        if (y >= maxDeepY) {
+            // Surface rows: sky, grass/sand, soil and stone, branch-free so it vectorizes.
+            for (u32 i = 0; i < kChunkArea; ++i) {
+                const i32 depth = colH[i] - y;
+                const bool beach = colBeach[i] != 0;
+                const BlockId top = beach ? pal.sand : pal.grass;
+                const BlockId sub = beach ? pal.sand : pal.dirt;
+                const BlockId m = depth == 0 ? top : depth <= colSoil[i] ? sub : pal.stone;
+                const f32 a = lerpY(a0, a1, i), b = lerpY(b0, b1, i);
+                const f32 fade = static_cast<f32>(std::max(0, kSoilFade - depth)) * 0.06f;
+                const bool open = (a * a + b * b < tunnelR2[0]) | ((depth > 2) & (lerpY(c0, c1, i) > cheeseThr[0] + fade));
+                row[i] = ((depth < 0) | open) ? kAir : m;
+            }
+            continue;
+        }
+
+        // General row: strata boundaries.
+        for (u32 i = 0; i < kChunkArea; ++i) {
+            const i32 h = colH[i];
+            if (y > h) {
+                row[i] = kAir;
+                continue;
+            }
+            const i32 depth = h - y;
+            const bool beach = colBeach[i] != 0;
+
+            // Material before carving; zone 0 stone/surface, 1 deep, 2 hell.
+            BlockId m;
+            i32 zone;
+            if (y >= colDeepY[i]) {
+                zone = 0;
+                m = depth == 0 ? (beach ? pal.sand : pal.grass)
+                    : depth <= colSoil[i] ? (beach ? pal.sand : pal.dirt)
+                                          : pal.stone;
+            } else if (y >= colHellY[i]) {
+                zone = 1;
+                m = y < colHellY[i] + 3 ? pal.obsidian : pal.deepstone; // crust over hell
+            } else {
+                zone = 2;
+                m = intoCircle >= colFloor[i] ? pal.obsidian : hellRock;
+            }
+
+            // Carving: worm tunnels anywhere, caverns below the soil fade.
+            const f32 a = lerpY(a0, a1, i), b = lerpY(b0, b1, i);
+            bool open = a * a + b * b < tunnelR2[zone];
+            if (!open && depth > 2) {
+                if (zone == 2) {
+                    open = depth >= kSoilFade && lerpY(h0, h1, i) > hellThr;
+                } else {
+                    // Caverns fade in over the top kSoilFade metres so hills are not hollow shells.
+                    const f32 fade = depth >= kSoilFade ? 0.0f : static_cast<f32>(kSoilFade - depth) * 0.06f;
+                    open = lerpY(c0, c1, i) > cheeseThr[zone] + fade;
+                }
+            }
+            if (open)
+                m = zone == 2 && intoCircle >= colLava[i] ? pal.lava : kAir;
+            row[i] = m;
+        }
+    }
+
+    detail::placeOres(out, coord, m_seed.value, P, pal);
 
     ChunkData c;
-    for (i32 ly = 0; ly < kChunkSize; ++ly) {
-        const i32 y = y0 + ly;
-        BlockId id = kAir;
-        if (y == top)
-            id = m_blocks.grass;
-        else if (y < top && y >= top - m_params.stoneDepth)
-            id = m_blocks.dirt;
-        else if (y < top && y >= m_params.hellStart)
-            id = m_blocks.stone;
-        else if (y < m_params.hellStart)
-            id = m_blocks.hellrock;
-        if (id == kAir)
-            continue;
-        for (i32 lz = 0; lz < kChunkSize; ++lz)
-            for (i32 lx = 0; lx < kChunkSize; ++lx)
-                c.set(localIndex(lx, ly, lz), id);
-    }
-    return c;
+    c.copyFrom(out);
+    return finish(std::move(c));
 }
 
 std::string_view toString(Stratum s) {

@@ -5,7 +5,8 @@ add_executable(dc_benchmarks
     world_bench.cpp
     meshing_bench.cpp
     input_bench.cpp
-    net_bench.cpp)
+    net_bench.cpp
+    worldgen_bench.cpp)
 target_include_directories(dc_benchmarks PRIVATE ${PROJECT_SOURCE_DIR}/tests)
 target_link_libraries(dc_benchmarks PRIVATE
     dc::build_options dc::core dc::world dc::meshing dc::worldgen dc::net dc::sim dc::platform dc_camera_sandbox_lib
