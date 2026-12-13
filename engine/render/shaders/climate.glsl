@@ -76,5 +76,8 @@ float climateLagoon(ClimateGpu c, vec2 p) {
     ivec2 i = ivec2(g);
     vec2 f = g - vec2(i);
     int k = i.y * 5 + i.x;
-    return mix(mix(c.water[k].a, c.water[k + 1].a, f.x), mix(c.water[k + 5].a, c.water[k + 6].a, f.x), f.y);
+    float w = mix(mix(c.water[k].a, c.water[k + 1].a, f.x), mix(c.water[k + 5].a, c.water[k + 6].a, f.x), f.y);
+    // The table steps 0.5 in temperature; sharpen so temperate swamps and
+    // forests keep the cobalt and the turquoise starts where hot biomes do.
+    return smoothstep(0.6, 1.0, w);
 }
