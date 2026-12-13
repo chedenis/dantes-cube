@@ -834,7 +834,9 @@ TEST(CreatureSim, WalkersClimbRealTerrainWithoutBouncing) {
                 if (t.inJump && t.falling && dy > -0.005f) {
                     t.inJump = false;
                     ++jumps;
-                    bounces += t.y < t.startY + 0.5f ? 1u : 0u;
+                    // Landing near the start height: bounced off something. (Landing
+                    // lower is a hop down a drop, not a failed climb.)
+                    bounces += std::abs(t.y - t.startY) < 0.5f ? 1u : 0u;
                 }
                 if (t.inJump && dy < -0.005f)
                     t.falling = true;
