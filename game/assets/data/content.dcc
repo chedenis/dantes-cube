@@ -108,6 +108,17 @@ out = 4 torch
 in = tall_grass
 out = 2 plant_fiber
 
+# Until plants (tall_grass) are registered blocks, fibre also comes from leaves,
+# so town cloth and thatch stay obtainable.
+[recipe plant_fiber_from_leaves]
+in = 4 oak_leaves
+out = plant_fiber
+
+[recipe hay_bale_from_fiber]
+in = 9 plant_fiber
+out = hay_bale
+station = workbench
+
 [recipe dirt_path]
 in = 4 dirt, gravel
 out = 4 dirt_path
@@ -297,6 +308,12 @@ station = workbench
 
 [recipe cloth_red]
 in = cloth_white, flower_red
+out = cloth_red
+station = workbench
+
+# Red dye from garnet until flowers are registered blocks.
+[recipe cloth_red_from_garnet]
+in = cloth_white, garnet_ore
 out = cloth_red
 station = workbench
 

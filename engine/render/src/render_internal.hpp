@@ -69,8 +69,9 @@ std::unique_ptr<RendererInternal> createOffscreenRenderer(const OffscreenDesc& d
 bool writePng(const std::filesystem::path& path, u32 width, u32 height, std::span<const u8> rgba);
 
 // Gives see-through texels (alpha < 128) of an RGBA8 image a dark shade of
-// the image's mean opaque colour and alpha 255. Chunks have no alpha test yet,
-// so leaf holes would otherwise show the PNG's stored RGB (usually black).
+// the image's mean opaque colour, keeping their alpha. The opaque pass ignores
+// alpha, so leaf holes would otherwise show the PNG's stored RGB (usually
+// black); the cutout pass still discards them.
 void fillSeeThroughTexels(std::span<u8> rgba);
 
 // Null renderer used when Vulkan is unavailable.

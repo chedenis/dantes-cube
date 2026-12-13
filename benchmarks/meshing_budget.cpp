@@ -2,7 +2,9 @@
 //
 // Meshes fixed realistic chunks many times on one thread and fails (exit 1)
 // if the median time per chunk exceeds the budget. The median of many short
-// batches keeps it stable on shared CI runners. Registered as the ctest
+// batches keeps it stable on shared CI runners, and each case gets up to
+// three attempts (a neighbour's burst of load can cover a whole attempt; a
+// real slowdown fails all three). Registered as the ctest
 // `perf.meshing_budget` on release builds only.
 //
 // DC_BUDGET_SCALE=<float> multiplies every budget (e.g. 2 on a slow laptop).
@@ -74,8 +76,10 @@ int main() {
 
     bool ok = true;
     for (const Case& c : cases) {
-        const double us = medianUsPerChunk(c.chunk, reg);
         const double budget = c.budgetUs * scale;
+        double us = medianUsPerChunk(c.chunk, reg);
+        for (int attempt = 1; attempt < 3 && us > budget; ++attempt)
+            us = std::min(us, medianUsPerChunk(c.chunk, reg));
         const bool pass = us <= budget;
         ok = ok && pass;
         std::printf("%-18s %8.1f us  (budget %6.1f us)  %s\n", c.name, us, budget,

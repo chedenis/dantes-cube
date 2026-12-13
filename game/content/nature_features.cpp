@@ -60,14 +60,39 @@ void NatureFeatures::apply(const worldgen::Generator& g, world::ChunkCoord coord
     plants(g, coord, chunk);
 }
 
+// Tree rules (all decided from the seed and surfaceHeight(), so every chunk a
+// tree touches agrees on it):
+//   * one candidate per kCell x kCell cell, at least 3 m from its neighbours;
+//   * only on grass: above the beach line, never on sand or under water;
+//   * only on gentle ground: the four neighbouring columns are within 1 m of
+//     the trunk column, so trees never perch on a cliff edge or overhang;
+//   * the crown always covers the trunk: the trunk stops one block below the
+//     crown's top leaf and every trunk block in the crown has leaves around it;
+//   * the trunk reaches the ground: where a surface tunnel or cave opening has
+//     cut into the ground under it, the trunk grows down (up to kMaxRoot m)
+//     until it meets solid ground.
+// Trees are applied in a fixed cell order and only fill air (a trunk may
+// replace foliage), so overlapping crowns resolve the same way in every chunk.
 void NatureFeatures::trees(const worldgen::Generator& g, world::ChunkCoord coord, world::ChunkData& chunk) const {
     const ivec3 o = coord.origin();
     const i32 sea = g.params().seaLevel;
-    constexpr i32 kReachXZ = 3; // canopy radius + margin
-    const i32 cx0 = (o.x - kReachXZ) >= 0 ? (o.x - kReachXZ) / kCell : (o.x - kReachXZ - kCell + 1) / kCell;
-    const i32 cz0 = (o.z - kReachXZ) >= 0 ? (o.z - kReachXZ) / kCell : (o.z - kReachXZ - kCell + 1) / kCell;
-    const i32 cx1 = (o.x + world::kChunkSize + kReachXZ) / kCell + 1;
-    const i32 cz1 = (o.z + world::kChunkSize + kReachXZ) / kCell + 1;
+    constexpr i32 kReachXZ = 3; // crown radius + margin
+    constexpr i32 kMaxRoot = 8; // how far a trunk grows down into a hole under it
+    const auto floorDiv = [](i32 a, i32 b) { return a >= 0 ? a / b : -((-a + b - 1) / b); };
+    const i32 cx0 = floorDiv(o.x - kReachXZ, kCell), cx1 = floorDiv(o.x + world::kChunkSize + kReachXZ, kCell);
+    const i32 cz0 = floorDiv(o.z - kReachXZ, kCell), cz1 = floorDiv(o.z + world::kChunkSize + kReachXZ, kCell);
+    const auto isFoliage = [&](BlockId b) {
+        return b != kAir && (b == m_b.oakLeaves || b == m_b.pineNeedles || b == m_b.blackwoodLeaves);
+    };
+    const auto putTrunk = [&](ivec3 v, BlockId log) {
+        const ivec3 l = v - o;
+        if (!world::isLocalInBounds(l))
+            return;
+        const BlockId cur = chunk.get(l);
+        if (cur == kAir || isFoliage(cur))
+            chunk.set(l, log);
+    };
+
     for (i32 cz = cz0; cz <= cz1; ++cz)
         for (i32 cx = cx0; cx <= cx1; ++cx) {
             const u64 h = g.hashAt(ivec3(cx, 0, cz), kTreeSalt);
@@ -76,12 +101,14 @@ void NatureFeatures::trees(const worldgen::Generator& g, world::ChunkCoord coord
             if (x < o.x - kReachXZ || x >= o.x + world::kChunkSize + kReachXZ || z < o.z - kReachXZ ||
                 z >= o.z + world::kChunkSize + kReachXZ)
                 continue;
+            const u32 roll = static_cast<u32>((h >> 16) % 100);
+            if (roll >= 40) // cheapest test first: most cells have no tree
+                continue;
             const i32 ground = g.surfaceHeight(x, z);
             if (ground <= sea + 1) // beaches and sea floor stay bare
                 continue;
-            const u32 roll = static_cast<u32>((h >> 16) % 100);
             const i32 alt = ground - sea;
-            // Forests thin out on the lowlands, pines take the hills, blackwood the highest ridges.
+            // Oaks on the lowlands, pines on the hills, blackwood on the highest ridges.
             BlockId log = m_b.oakLog, leaves = m_b.oakLeaves;
             bool pine = false;
             u32 chance = 22;
@@ -97,34 +124,57 @@ void NatureFeatures::trees(const worldgen::Generator& g, world::ChunkCoord coord
             }
             if (roll >= chance || !valid(log) || !valid(leaves))
                 continue;
-            const i32 height = (pine ? 6 : 4) + static_cast<i32>((h >> 24) % 3);
-            const i32 top = ground + height;
-            if (top + 2 < o.y || ground + 1 >= o.y + world::kChunkSize + 1)
+            const i32 height = (pine ? 6 : 4) + static_cast<i32>((h >> 24) % 3); // trunk blocks above ground
+            const i32 trunkTop = ground + height;
+            const i32 crownTop = trunkTop + 1; // a leaf caps the trunk
+            if (crownTop < o.y || ground - kMaxRoot >= o.y + world::kChunkSize)
+                continue; // tree does not reach this chunk
+            // Gentle ground only (checked after the cheap rejections).
+            bool steep = false;
+            for (const ivec2 d : {ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1)})
+                steep = steep || std::abs(g.surfaceHeight(x + d.x, z + d.y) - ground) > 1;
+            if (steep)
                 continue;
+
             if (pine) {
-                // Cone: wide near the bottom of the crown, a spike on top.
-                for (i32 y = ground + 3; y <= top + 1; ++y) {
-                    const i32 r = y >= top ? 0 : (top - y) >= 3 ? 2 : 1;
+                // Tiers that narrow upward: radius 2 and 1 alternating, then 1, then the cap.
+                for (i32 y = ground + 3; y <= crownTop; ++y) {
+                    const i32 fromTop = crownTop - y;
+                    const i32 r = fromTop == 0 ? 0 : fromTop <= 2 ? 1 : (fromTop % 2 == 1 ? 2 : 1);
                     for (i32 dz = -r; dz <= r; ++dz)
                         for (i32 dx = -r; dx <= r; ++dx)
                             if (std::abs(dx) + std::abs(dz) <= r + (r == 2 ? 1 : 0))
                                 put(chunk, o, ivec3(x + dx, y, z + dz), leaves);
                 }
             } else {
-                // Round crown: two wide layers then two narrow ones.
-                for (i32 y = top - 2; y <= top + 1; ++y) {
-                    const i32 r = y <= top - 1 ? 2 : 1;
+                // Round crown: two wide layers, a narrow one around the trunk top, then a cross cap.
+                for (i32 y = trunkTop - 2; y <= crownTop; ++y) {
+                    const i32 r = y < trunkTop ? 2 : 1;
                     for (i32 dz = -r; dz <= r; ++dz)
                         for (i32 dx = -r; dx <= r; ++dx) {
                             const bool corner = std::abs(dx) == r && std::abs(dz) == r;
-                            if (corner && ((h >> (32 + (dx + 2) * 5 + (dz + 2))) & 1u))
+                            if (corner && (y == crownTop || ((h >> (32 + (dx + 2) * 5 + (dz + 2))) & 1u)))
                                 continue;
                             put(chunk, o, ivec3(x + dx, y, z + dz), leaves);
                         }
                 }
             }
-            for (i32 y = ground + 1; y <= top; ++y)
-                put(chunk, o, ivec3(x, y, z), log, leaves); // the trunk wins over its own leaves
+            for (i32 y = ground + 1; y <= trunkTop; ++y)
+                putTrunk(ivec3(x, y, z), log);
+            // Roots: fill a carved hole under the trunk down to solid ground. Only
+            // the chunk holding the ground voxel can see whether the hole ends, so
+            // it alone fills (a hole running on into the chunk below stays open).
+            if (ground < o.y || ground >= o.y + world::kChunkSize)
+                continue;
+            for (i32 y = ground; y >= ground - kMaxRoot && y >= o.y; --y) {
+                const ivec3 l = ivec3(x, y, z) - o;
+                if (!world::isLocalInBounds(l))
+                    continue;
+                const BlockId cur = chunk.get(l);
+                if (cur != kAir && !isFoliage(cur))
+                    break;
+                chunk.set(l, log);
+            }
         }
 }
 

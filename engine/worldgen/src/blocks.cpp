@@ -29,10 +29,10 @@ WorldgenBlocks registerWorldgenBlocks(world::BlockRegistry& r) {
     b.coalOre = add(rock("coal_ore", 1.5f));
     b.ironOre = add(rock("iron_ore", 2.0f));
     b.goldOre = add(rock("gold_ore", 2.5f));
-    b.garnetOre = add(rock("garnet_ore", 3.0f, 3));
+    b.garnetOre = add(rock("garnet_ore", 3.0f));
     b.obsidian = add(rock("obsidian", 8.0f));
     b.ash = add(rock("ash", 0.6f));
-    b.brimstone = add(rock("brimstone", 2.5f, 4));
+    b.brimstone = add(rock("brimstone", 2.5f));
     b.bone = add(rock("bone", 1.5f));
 
     BlockDesc lava = rock("lava", -1.0f, 15);
@@ -43,7 +43,7 @@ WorldgenBlocks registerWorldgenBlocks(world::BlockRegistry& r) {
     lava.fluidSource = true;
     b.lava = add(lava);
 
-    b.hellfireOre = add(rock("hellfire_ore", 4.0f, 9));
+    b.hellfireOre = add(rock("hellfire_ore", 4.0f));
 
     // Oceans: every water and lava level, then the reef blocks.
     const world::FluidBlocks fluids = world::registerFluidBlocks(r);

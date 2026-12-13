@@ -47,7 +47,7 @@ in Visual Studio / CLion, which read `CMakePresets.json` directly).
 
 No vcpkg? On Linux, `sudo apt install libglm-dev libgtest-dev libbenchmark-dev libzstd-dev libvulkan-dev
 libvulkan-volk-dev libvulkan-memory-allocator-dev glslang-tools libstb-dev mesa-vulkan-drivers`
-and use the `system-deps` preset; enkiTS, Tracy and ImGui are then fetched from
+and use the `system-deps` preset; enkiTS, Tracy, ImGui and cgltf are then fetched from
 git at the versions vcpkg pins (`cmake/DcThirdParty.cmake`).
 
 Profiling: every build has the Tracy client (on demand, so it costs nothing until

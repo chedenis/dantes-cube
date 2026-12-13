@@ -14,6 +14,7 @@
 #include "dc/core/types.hpp"
 #include "dc/world/block.hpp"
 #include "surface_blocks.hpp"
+#include "town_blocks.hpp"
 
 using namespace dc;
 
@@ -83,6 +84,7 @@ TEST(BlockTextures, CoverRegistryInLayerOrder) {
     world::BlockRegistry registry;
     world::registerCoreBlocks(registry);
     game::registerSurfaceBlocks(registry);
+    game::registerTownBlocks(registry);
     // TODO(textures): also call worldgen::registerWorldgenBlocks once WS5 lands on the base branch.
 
     const Pack p = readPack();
@@ -104,7 +106,27 @@ TEST(BlockTextures, SurfaceBlocksUseBarkAndEndGrain) {
     EXPECT_EQ(stem(b.oakLog, world::Face::PosY), "oak_log_top");
     EXPECT_EQ(stem(b.oakLog, world::Face::NegY), "oak_log_top");
     EXPECT_EQ(stem(b.pineLog, world::Face::NegZ), "pine_log");
-    EXPECT_FALSE(registry.isOpaque(b.oakLeaves));
+    // Leaves must be opaque until cutout cubes are meshed, or they render invisible.
+    EXPECT_TRUE(registry.isOpaque(b.oakLeaves));
+    EXPECT_TRUE(registry.isOpaque(b.pineNeedles));
     EXPECT_TRUE(registry.isSolid(b.pineNeedles));
     EXPECT_TRUE(registry.isOpaque(b.cobblestone));
+}
+
+TEST(BlockTextures, TownBlocksFacesAndLight) {
+    world::BlockRegistry registry;
+    world::registerCoreBlocks(registry);
+    game::registerSurfaceBlocks(registry);
+    const auto t = game::registerTownBlocks(registry);
+    const auto names = registry.textureNames();
+    auto stem = [&](world::BlockId id, world::Face f) { return names[registry.texture(id, f)]; };
+    EXPECT_EQ(stem(t.dirtPath, world::Face::PosY), "dirt_path_top");
+    EXPECT_EQ(stem(t.dirtPath, world::Face::PosX), "dirt");
+    EXPECT_EQ(stem(t.barrel, world::Face::NegY), "barrel_top");
+    EXPECT_EQ(stem(t.hayBale, world::Face::PosZ), "hay_bale");
+    EXPECT_FALSE(registry.isOpaque(t.glass));
+    EXPECT_FALSE(registry.isSolid(t.torch));
+    EXPECT_EQ(registry.info(t.lantern).lightEmission, 14);
+    EXPECT_EQ(registry.info(t.soulLantern).lightEmission, 9);
+    EXPECT_EQ(registry.find("timber_frame"), t.timberFrame);
 }

@@ -21,7 +21,8 @@ Each module is a static library `dc::<name>` with public headers under
 | sim | authoritative Sim (30 Hz) and Server; headless | core, world, items, worldgen, net, creatures | WS8 |
 | render | Renderer (Vulkan), View, split-screen layouts | core, platform, world, meshing | WS1 |
 | tools | debug panel registry, ImGui overlay, frame stats | core, platform | WS6 |
-| client | Client frame loop, FirstPersonCamera, prediction | everything except sim | WS4 (camera) / WS7 |
+| assets | glTF/GLB model loading (cgltf) into flat CPU meshes | core | avatar thread |
+| client | Client frame loop, FirstPersonCamera, prediction, player avatars and third-person camera | everything except sim | WS4 (camera) / WS7 |
 
 Two deliberate differences from the plan doc, both to keep the graph acyclic:
 

@@ -12,6 +12,7 @@
 #include "dc/world/fluid.hpp"
 
 using namespace dc;
+
 using namespace dc::creatures;
 
 namespace {

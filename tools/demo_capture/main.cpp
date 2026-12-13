@@ -6,6 +6,7 @@
 //
 //   dc_demo_capture [--players N] [--frames N] [--every K] [--size WxH]
 //                   [--out DIR] [--world DIR] [--seed N] [--heading RADIANS]
+//     --third-person  camera behind the avatar
 //     --every K   write every K-th frame (default 6, i.e. 10 images per game second)
 //     --world DIR save folder; deleted first so the run starts from a new world
 
@@ -40,6 +41,7 @@ struct Args {
     bool seedSet = false;
     u64 seed = 0;
     f32 heading = 1.57f;
+    bool thirdPerson = false;
 };
 
 bool parseU64(std::string_view s, u64& out) {
@@ -65,6 +67,8 @@ bool parse(int argc, char** argv, Args& a) {
         else if (k == "--seed" && parseU64(next(), v)) {
             a.seed = v;
             a.seedSet = true;
+        } else if (k == "--third-person") {
+            a.thirdPerson = true;
         } else if (k == "--heading") {
             a.heading = std::stof(std::string(next()));
         } else if (k == "--size") {
@@ -120,6 +124,8 @@ int main(int argc, char** argv) {
     cc.localPlayerNames.clear();
     for (u32 i = 0; i < args.players; ++i)
         cc.localPlayerNames.push_back(std::format("Player {}", i + 1));
+    cc.avatarModel = fs::executableDir() / "assets" / "models" / "my_dude.glb";
+    cc.startInThirdPerson = args.thirdPerson;
     client::Client gameClient({&blocks, renderer.get(), &jobs, loopback.connectClient()}, cc);
 
     game::Autopilot autopilot(args.heading);

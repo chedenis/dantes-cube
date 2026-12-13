@@ -19,12 +19,21 @@ public:
     }
     void remove(world::ChunkCoord c) override { m_quads.erase(c); }
     void setEntityBoxes(std::span<const EntityBox> boxes) override { m_boxes = static_cast<u32>(boxes.size()); }
+    ModelId addModel(const ModelMesh& mesh) override {
+        if (mesh.vertices.empty() || mesh.indices.size() < 3)
+            return kNoModel;
+        return ++m_models;
+    }
+    void setModelInstances(std::span<const ModelInstance> instances) override {
+        m_instances = static_cast<u32>(instances.size());
+    }
     void render(std::span<const View>) override {}
     void resize(u32, u32) override {}
     RenderStats stats() const override {
         RenderStats s;
         s.chunksResident = static_cast<u32>(m_quads.size());
         s.entityBoxes = m_boxes;
+        s.modelInstances = m_instances;
         return s;
     }
     bool isNull() const override { return true; }
@@ -32,6 +41,8 @@ public:
 private:
     std::unordered_map<world::ChunkCoord, u32, world::ChunkCoordHash> m_quads;
     u32 m_boxes = 0;
+    u32 m_models = 0;
+    u32 m_instances = 0;
 };
 
 } // namespace

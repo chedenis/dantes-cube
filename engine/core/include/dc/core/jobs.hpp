@@ -1,7 +1,7 @@
 #pragma once
-// Job system interface (frozen). The WS0 implementation runs every job
-// synchronously on the calling thread so dependants can build and test today;
-// WS6 replaces the internals with enkiTS without changing this header.
+// Job system interface (frozen). Backed by enkiTS (WS6): work-stealing worker
+// threads, and the thread that created the JobSystem helps while it waits.
+// One JobSystem per process; only its own threads may submit or wait.
 //
 // Rules for job code: no locks on hot paths, no heap allocation per job beyond
 // the task closure, and jobs must not block on other jobs except via wait().
@@ -50,6 +50,11 @@ public:
 
     // Total threads that run jobs, including the main thread.
     u32 threadCount() const;
+
+    // Index of the calling thread in [0, threadCount()): 0 is the thread that
+    // created the JobSystem. Use it to pick per-thread scratch (ThreadFrameArenas).
+    // Only valid on this JobSystem's own threads.
+    u32 currentThreadIndex() const;
 
 private:
     struct Impl;

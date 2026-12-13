@@ -48,6 +48,8 @@ public:
     void upload(world::ChunkCoord coord, const meshing::MeshData& mesh) override;
     void remove(world::ChunkCoord coord) override;
     void setEntityBoxes(std::span<const EntityBox> boxes) override;
+    ModelId addModel(const ModelMesh& mesh) override;
+    void setModelInstances(std::span<const ModelInstance> instances) override;
     void render(std::span<const View> views) override;
     void resize(u32 width, u32 height) override;
     RenderStats stats() const override;
@@ -80,6 +82,7 @@ private:
         Buffer staging;  // uploads
         Buffer lines;    // LineVertex[kMaxLineVertices]
         Buffer entities; // EntityBox[RendererDesc::maxEntityBoxes]
+        Buffer models;   // ModelInstance[RendererDesc::maxModelInstances], sorted by model
         Buffer counters; // readback copy of the GPU counters
         VkDeviceSize stagingUsed = 0;
         bool submitted = false;
@@ -92,6 +95,20 @@ private:
         Image image;
         std::vector<VkImageView> mipViews;
         uvec2 size{0};
+    };
+
+    // A textured model (addModel); ids are index + 1.
+    struct GpuModel {
+        Buffer vertices; // ModelVertex[], storage buffer
+        Buffer indices;  // u32[]
+        Image texture;   // RGBA8 sRGB with mips
+        u32 indexCount = 0;
+        f32 footHeight = 0.0f;
+    };
+    struct ModelRange {
+        u32 model; // index into m_models
+        u32 first;
+        u32 count;
     };
 
     struct VertexCopy {
@@ -126,6 +143,8 @@ private:
     void recordChunkDraw(VkCommandBuffer cmd, Frame& f, u32 view, const PixelRect& rect, bool reverseZ, bool sky);
     void recordHiZ(VkCommandBuffer cmd, u32 view, const PixelRect& rect, bool reverseZ);
     void recordEntities(VkCommandBuffer cmd, Frame& f, u32 view, bool reverseZ);
+    void recordModels(VkCommandBuffer cmd, Frame& f, u32 view, bool reverseZ);
+    bool uploadModelTexture(Image& out, std::span<const u8> rgba, u32 width, u32 height);
     // Inside an active rendering pass for the view.
     void recordFluids(VkCommandBuffer cmd, Frame& f, u32 view, const View& v);
 
@@ -170,11 +189,13 @@ private:
     VkDescriptorSetLayout m_hizLayout = VK_NULL_HANDLE;
     VkDescriptorSetLayout m_lineLayout = VK_NULL_HANDLE;
     VkDescriptorSetLayout m_entityLayout = VK_NULL_HANDLE;
+    VkDescriptorSetLayout m_modelLayout = VK_NULL_HANDLE;
     VkPipelineLayout m_chunkPipeLayout = VK_NULL_HANDLE;
     VkPipelineLayout m_cullPipeLayout = VK_NULL_HANDLE;
     VkPipelineLayout m_hizPipeLayout = VK_NULL_HANDLE;
     VkPipelineLayout m_linePipeLayout = VK_NULL_HANDLE;
     VkPipelineLayout m_entityPipeLayout = VK_NULL_HANDLE;
+    VkPipelineLayout m_modelPipeLayout = VK_NULL_HANDLE;
     VkPipeline m_chunkPipe = VK_NULL_HANDLE;
     VkPipeline m_fluidPipe = VK_NULL_HANDLE;
     VkPipeline m_skyPipe = VK_NULL_HANDLE;
@@ -182,6 +203,7 @@ private:
     VkPipeline m_hizPipe = VK_NULL_HANDLE;
     VkPipeline m_linePipe = VK_NULL_HANDLE;
     VkPipeline m_entityPipe = VK_NULL_HANDLE;
+    VkPipeline m_modelPipe = VK_NULL_HANDLE;
 
     // Frames
     std::vector<Frame> m_frames;
@@ -203,6 +225,11 @@ private:
     std::vector<LineVertex> m_lineScratch;
     std::vector<EntityBox> m_entityBoxes; // for the next frame
     u32 m_frameEntityBoxes = 0;           // copied into the current frame's buffer
+
+    std::vector<GpuModel> m_models;
+    std::vector<ModelInstance> m_modelInstances; // for the next frame, sorted by model
+    std::vector<ModelRange> m_modelRanges;       // runs of m_modelInstances per model
+    u32 m_frameModelInstances = 0;
 
     RenderStats m_stats;
     CullStats m_cullStats;

@@ -11,21 +11,25 @@ add_executable(dc_benchmarks
     client_bench.cpp
     fluid_bench.cpp
     creatures_bench.cpp
+    avatar_bench.cpp
     light_bench.cpp
     items_bench.cpp
     ${PROJECT_SOURCE_DIR}/game/content/blocks.cpp
     ${PROJECT_SOURCE_DIR}/game/content/surface_blocks.cpp
+    ${PROJECT_SOURCE_DIR}/game/content/town_blocks.cpp
     ${PROJECT_SOURCE_DIR}/game/content/crafting_blocks.cpp
     ${PROJECT_SOURCE_DIR}/game/content/nature_features.cpp)
 target_include_directories(dc_benchmarks PRIVATE ${PROJECT_SOURCE_DIR}/tests ${PROJECT_SOURCE_DIR}/game/content)
 target_link_libraries(dc_benchmarks PRIVATE
-    dc::build_options dc::core dc::world dc::items dc::meshing dc::worldgen dc::net dc::creatures dc::sim dc::platform dc::render dc::client
+    dc::build_options dc::core dc::world dc::items dc::meshing dc::worldgen dc::net dc::creatures dc::sim dc::platform dc::assets dc::render dc::client
     dc_camera_sandbox_lib
     benchmark::benchmark benchmark::benchmark_main)
 # Input, renderer and fluid benchmarks use module internals (platform/src, render/src, sim/src).
 target_include_directories(dc_benchmarks PRIVATE
     ${PROJECT_SOURCE_DIR}/engine/platform/src ${PROJECT_SOURCE_DIR}/engine/render/src
-    ${PROJECT_SOURCE_DIR}/engine/sim/src)
+    ${PROJECT_SOURCE_DIR}/engine/client/src ${PROJECT_SOURCE_DIR}/engine/sim/src)
+target_compile_definitions(dc_benchmarks PRIVATE
+    DC_AVATAR_GLB="${PROJECT_SOURCE_DIR}/game/assets/models/my_dude.glb")
 
 if(DC_BUILD_TESTS)
     # Smoke run so benchmarks never rot. Budgets and regressions are enforced by the

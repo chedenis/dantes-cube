@@ -3,7 +3,14 @@
 Original pixel art, 32x32 texels per 1 m voxel face, generated procedurally and
 committed as PNGs.
 
+Art direction (Ches, 2026-12-13): cute and bright on the overworld, getting
+progressively darker the deeper you dig. `tone()` in the generator applies one
+of four depth bands to each palette: `CUTE` (surface), `WORKED` (town
+materials), `STONY` (stone layer) and `GRIM` (deep and hell). The gloomy
+blackwood and slate town style is meant for deeper or later settlements.
+
 ![Overworld](images/block_textures_overworld.png)
+![Town styles](images/block_textures_town.png)
 ![Every layer](images/block_textures_sheet.png)
 ![The descent](images/block_textures_descent.png)
 
@@ -45,8 +52,10 @@ with nearest magnification to keep the pixel-art look.
 `layers` in `textures.json` must match `BlockRegistry::textureNames()`, which
 interns stems in registration order: `world::registerCoreBlocks()`, then
 `game::registerSurfaceBlocks()` (`game/content/surface_blocks.cpp`: logs,
-planks, leaves, gravel, clay, cobblestone), then
-`worldgen::registerWorldgenBlocks()`. Then `TextureId` i is layer i and the mesher's
+planks, leaves, gravel, clay, cobblestone), `game::registerTownBlocks()`
+(`game/content/town_blocks.cpp`: masonry, plaster, timber frame, roofs, worked
+wood, glass, iron bars, lanterns, torch, props, cloth), then
+`worldgen::registerWorldgenBlocks()`, then the shaped blocks (plants, ladder). Then `TextureId` i is layer i and the mesher's
 per-vertex layer needs no remapping. `tests/assets_test.cpp` checks this. Textures
 that no block uses yet (plant sprites) go at the end.
 
@@ -68,5 +77,7 @@ stacked deepstone doesn't show stripes (worldgen registers it that way in #7).
 `oak_leaves`, `pine_needles`, `tall_grass` and the flowers have fully
 transparent texels (alpha 0). Leaf blocks are registered `opaque = false` so
 their neighbours keep their faces; the renderer should alpha-test them (discard
-below 0.5). `tall_grass`, `flower_red` and `flower_gold` are cross-sprite
-textures with no block yet, since the mesher only emits cube faces today.
+below 0.5). `glass`, `iron_bars`, `lantern`, `soul_lantern`, `torch` and `bell` are
+cutout too. `tall_grass`, `flower_red`, `flower_gold` and `ladder` are
+registered by the shaped-blocks work; `door_bottom`, `door_top` and `trapdoor`
+have no block yet and sit at the end of the layer list.

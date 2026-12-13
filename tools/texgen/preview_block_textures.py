@@ -5,7 +5,8 @@
 
 Writes OUT_DIR/block_textures_sheet.png (every layer tiled 2x2, labelled) and
 OUT_DIR/block_textures_descent.png (isometric blocks from the surface to hell)
-and OUT_DIR/block_textures_overworld.png (a small diorama of the surface set).
+OUT_DIR/block_textures_overworld.png (a small diorama of the surface set)
+and OUT_DIR/block_textures_town.png (three house styles on a street).
 """
 
 import json
@@ -107,6 +108,59 @@ def descent(blocks, out):
     img.save(out)
 
 
+def town(blocks, out):
+    """Three house styles on a cobbled street: cottage, stone house, blackwood."""
+    s = 40
+    cubes = {}
+    W, D = 18, 10
+    for x in range(W):
+        for z in range(D):
+            cubes[(x, 0, z)] = "grass"
+            cubes[(x, -1, z)] = "dirt"
+    for x in range(W):
+        for z in (6, 7):
+            cubes[(x, 0, z)] = "cobbled_road"
+    for x in range(W):
+        cubes[(x, 0, 8)] = "flagstones"
+    for x, z in ((1, 5), (2, 4), (2, 3)):
+        cubes[(x, 0, z)] = "dirt_path"
+    for x in range(14, 18):
+        for z in range(0, 3):
+            cubes[(x, 0, z)] = "farmland"
+
+    def house(x0, z0, w, d, wall, corner, roof, floors=2, door=None, window="glass"):
+        for y in range(1, floors + 1):
+            for x in range(x0, x0 + w):
+                for z in range(z0, z0 + d):
+                    edge_x = x in (x0, x0 + w - 1)
+                    edge_z = z in (z0, z0 + d - 1)
+                    if edge_x or edge_z:
+                        name = corner if (edge_x and edge_z) else wall
+                        if y == 1 and not (edge_x and edge_z) and (x - x0) % 2 == 1 and z == z0 + d - 1:
+                            name = window
+                        cubes[(x, y, z)] = name
+        for i in range((min(w, d) + 1) // 2 + 1):  # stepped hip roof
+            for x in range(x0 + i, x0 + w - i):
+                for z in range(z0 + i, z0 + d - i):
+                    cubes[(x, floors + 1 + i, z)] = roof
+        if door:
+            cubes[(x0 + w // 2, 1, z0 + d - 1)] = door
+
+    house(1, 0, 5, 4, "timber_frame", "oak_log", "thatch", door="oak_planks")
+    house(7, 0, 4, 4, "stone_bricks", "cobblestone", "clay_tiles", door="stained_planks")
+    house(12, 3, 3, 3, "blackwood_planks", "blackwood_log", "slate_tiles", floors=2, door="iron_bars", window="glass")
+    cubes[(6, 1, 5)] = "barrel"
+    cubes[(6, 1, 4)] = "crate"
+    cubes[(11, 1, 5)] = "hay_bale"
+    cubes[(11, 2, 5)] = "hay_bale"
+    cubes[(9, 1, 9)] = "cloth_red"
+    cubes[(10, 1, 9)] = "cloth_blue"
+    cubes[(5, 1, 9)] = "lantern"
+    cubes[(15, 1, 9)] = "soul_lantern"
+    sprites = [((0, 1, 9), "flower_red"), ((3, 1, 9), "tall_grass"), ((13, 1, 9), "flower_gold"), ((16, 1, 4), "tall_grass")]
+    render_iso(blocks, cubes, sprites, s, (29 * s, 21 * s), (int(10.5 * s), 6 * s), out)
+
+
 def scene(blocks, out):
     """A small overworld diorama: a clearing with an oak, a pine and a ruin."""
     s = 48
@@ -145,9 +199,13 @@ def scene(blocks, out):
                ((1, 1, 4), "flower_gold"), ((7, 1, 5), "flower_gold"), ((0, 1, 8), "tall_grass"),
                ((4, 1, 8), "flower_red"), ((8, 1, 4), "tall_grass")]
 
-    w, h = 20 * s, 18 * s
-    img = Image.new("RGBA", (w, h), (118, 150, 186, 255))
-    ox, oy = w // 2 - s, 7 * s + s // 2
+    render_iso(blocks, cubes, sprites, s, (20 * s, 18 * s), (10 * s - s, 7 * s + s // 2), out)
+
+
+def render_iso(blocks, cubes, sprites, s, size, origin, out, sky=(150, 200, 240, 255)):
+    w, h = size
+    img = Image.new("RGBA", (w, h), sky)
+    ox, oy = origin
     cache = {}
     items = [(x + z, y, ("cube", name), (x, y, z)) for (x, y, z), name in cubes.items()]
     items += [(x + z + 0.5, y, ("sprite", name), (x, y, z)) for (x, y, z), name in sprites]
@@ -175,4 +233,5 @@ if __name__ == "__main__":
     sheet(layer_names, os.path.join(out_dir, "block_textures_sheet.png"))
     descent(blocks, os.path.join(out_dir, "block_textures_descent.png"))
     scene(blocks, os.path.join(out_dir, "block_textures_overworld.png"))
+    town(blocks, os.path.join(out_dir, "block_textures_town.png"))
     print("wrote previews to", out_dir)
