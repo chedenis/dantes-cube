@@ -362,3 +362,48 @@ TEST(Sim, SpawnsOnDryLandNeverInWater) {
     }
     EXPECT_GT(wetOrigins, 0) << "no seed put the old spawn in water; the test proves nothing";
 }
+
+namespace {
+// Stand-in for the home town: a dry 11x11 stone plaza at the origin, one
+// block above the sea or the ground, with the air cleared above it.
+class PlazaPass final : public worldgen::FeaturePass {
+public:
+    explicit PlazaPass(world::BlockId floor) : m_floor(floor) {}
+    void apply(const worldgen::Generator& g, world::ChunkCoord coord, world::ChunkData& chunk) const override {
+        const i32 top = plazaTop(g);
+        for (i32 z = -5; z <= 5; ++z)
+            for (i32 x = -5; x <= 5; ++x)
+                for (i32 y = top - 3; y <= top + 6; ++y) {
+                    const ivec3 v(x, y, z);
+                    if (world::chunkOf(v) == coord)
+                        chunk.set(world::localOf(v), y <= top ? m_floor : world::kAir);
+                }
+    }
+    static i32 plazaTop(const worldgen::Generator& g) {
+        return std::max(g.surfaceHeight(0, 0), g.params().seaLevel) + 1;
+    }
+
+private:
+    world::BlockId m_floor;
+};
+} // namespace
+
+// With the home town on, players start on its plaza at the origin, even where
+// the bare terrain there is shoreline.
+TEST(Sim, SpawnPrefersADryPlazaAtTheOrigin) {
+    world::BlockRegistry r;
+    const world::BlockId floor = world::registerCoreBlocks(r).stone;
+    worldgen::registerWorldgenBlocks(r);
+    for (u64 seed : {1ull, 7ull, 99ull, 0xDA17E5C0BEull}) {
+        SimConfig c;
+        c.seed = worldgen::Seed{seed};
+        c.viewRadiusChunks = 1;
+        c.spawnCreatures = false;
+        c.featurePasses.push_back(std::make_shared<PlazaPass>(floor));
+        Sim sim(r, c);
+        const vec3 at = sim.player(sim.addPlayer("Dante"))->move.position;
+        EXPECT_FLOAT_EQ(at.x, 0.5f) << seed;
+        EXPECT_FLOAT_EQ(at.z, 0.5f) << seed;
+        EXPECT_FLOAT_EQ(at.y, static_cast<f32>(PlazaPass::plazaTop(sim.generator()) + 1)) << seed;
+    }
+}
