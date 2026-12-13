@@ -37,6 +37,7 @@
 
 #include "dc/core/profile.hpp"
 #include "fluid_mesher.hpp"
+#include "dc/world/light.hpp"
 #include "dc/world/shapes.hpp"
 
 #if defined(_MSC_VER) && !defined(__clang__)
@@ -357,10 +358,20 @@ template <Face F> u32 meshFaceGroup(const Context& cx) {
 
 // ---- Shaped blocks -----------------------------------------------------------
 
+// Sets a vertex's light bits from a packed light byte (sky << 4 | block), the
+// same encoding PackedVertex::make uses.
+constexpr PackedVertex withLight(PackedVertex v, u8 light) {
+    v.word0 = (v.word0 & ~(0xFFu << 23)) | (((15u - world::skyLightOf(light)) & 15u) << 23) |
+              ((world::blockLightOf(light) & 15u) << 27);
+    return v;
+}
+
 // Emits one quad of a box face, corners given in eighths. CCW seen from the
-// face's outside, like the greedy quads.
+// face's outside, like the greedy quads. Shaped blocks are not opaque, so light
+// reaches into their voxel: every corner takes that voxel's light.
 template <Face F>
-void emitShapedQuad(std::vector<PackedVertex>& out, const u32 lo[3], const u32 hi[3], u32 tex, bool cutout) {
+void emitShapedQuad(std::vector<PackedVertex>& out, const u32 lo[3], const u32 hi[3], u32 tex, bool cutout,
+                    u8 light) {
     using T = FaceTraits<F>;
     const u32 plane = T::kPos ? hi[T::D] : lo[T::D];
     auto corner = [&](bool du, bool dv) {
@@ -368,7 +379,8 @@ void emitShapedQuad(std::vector<PackedVertex>& out, const u32 lo[3], const u32 h
         p[T::D] = plane;
         p[T::kU] = du ? hi[T::kU] : lo[T::kU];
         p[T::kV] = dv ? hi[T::kV] : lo[T::kV];
-        return PackedVertex::makePlanar(p[0], p[1], p[2], F, 3u, static_cast<world::TextureId>(tex), cutout);
+        return withLight(PackedVertex::makePlanar(p[0], p[1], p[2], F, 3u, static_cast<world::TextureId>(tex), cutout),
+                         light);
     };
     const PackedVertex c0 = corner(false, false), c1 = corner(true, false), c2 = corner(true, true),
                        c3 = corner(false, true);
@@ -380,7 +392,7 @@ void emitShapedQuad(std::vector<PackedVertex>& out, const u32 lo[3], const u32 h
 
 // Two crossed, double-sided quads across the voxel diagonals (PosY group,
 // explicit 0..1 uvs, cutout). Corners are whole voxels. Returns the quad count.
-u32 emitCross(std::vector<PackedVertex>& out, u32 x, u32 y, u32 z, u32 tex) {
+u32 emitCross(std::vector<PackedVertex>& out, u32 x, u32 y, u32 z, u32 tex, u8 light) {
     struct P {
         u32 x, z;
     };
@@ -388,7 +400,8 @@ u32 emitCross(std::vector<PackedVertex>& out, u32 x, u32 y, u32 z, u32 tex) {
     for (const auto& d : kDiag) {
         auto v = [&](P p, u32 dy, u32 tu, u32 tv) {
             PackedVertex pv = PackedVertex::make(x + p.x, y + dy, z + p.z, Face::PosY, 3u,
-                                                 static_cast<world::TextureId>(tex), tu, tv);
+                                                 static_cast<world::TextureId>(tex), tu, tv,
+                                                 world::skyLightOf(light), world::blockLightOf(light));
             pv.word1 |= PackedVertex::kCutout;
             return pv;
         };
@@ -406,6 +419,7 @@ struct ShapedVoxel {
     bool cross;
     bool cutout;
     u8 hiddenFaces; // bit f: an opaque neighbour hides box faces on that voxel side
+    u8 light;       // packed sky << 4 | block light of this voxel
     std::array<u16, world::kFaceCount> tex;
     std::array<std::array<u8, 6>, world::kMaxShapeBoxes> box; // lo xyz, hi xyz in eighths of this voxel
 };
@@ -428,6 +442,7 @@ void gatherShaped(const Context& cx, const ShapedRows& shaped, std::vector<Shape
                 v.z = static_cast<u8>(z);
                 v.cutout = info.cutout;
                 v.cross = info.shape == world::BlockShape::Cross;
+                v.light = n.lightAt(x, y, z);
                 for (u32 f = 0; f < world::kFaceCount; ++f)
                     v.tex[f] = cx.faceTex[std::min<u32>(id, cx.maxId) * world::kFaceCount + f];
                 if (!v.cross) {
@@ -467,7 +482,7 @@ template <Face F> u32 meshShapedFaces(const Context& cx, const std::vector<Shape
     for (const ShapedVoxel& v : voxels) {
         if (v.cross) {
             if constexpr (F == Face::PosY)
-                quads += emitCross(out, v.x, v.y, v.z, v.tex[fi]);
+                quads += emitCross(out, v.x, v.y, v.z, v.tex[fi], v.light);
             continue;
         }
         const bool hidden = (v.hiddenFaces >> fi) & 1u;
@@ -479,7 +494,7 @@ template <Face F> u32 meshShapedFaces(const Context& cx, const std::vector<Shape
                 continue;
             const u32 lo[3] = {base[0] + bx[0], base[1] + bx[1], base[2] + bx[2]};
             const u32 hi[3] = {base[0] + bx[3], base[1] + bx[4], base[2] + bx[5]};
-            emitShapedQuad<F>(out, lo, hi, v.tex[fi], v.cutout);
+            emitShapedQuad<F>(out, lo, hi, v.tex[fi], v.cutout, v.light);
             ++quads;
         }
     }

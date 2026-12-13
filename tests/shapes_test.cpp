@@ -349,6 +349,33 @@ TEST(Shapes, MeshesCrossPlantsAndLaddersAsCutout) {
     EXPECT_EQ(mesh.vertices[first * 4].x8(), 81u);
 }
 
+TEST(Shapes, ShapedQuadsTakeTheirVoxelsLight) {
+    Shapes s;
+    ChunkNeighborhood n;
+    n.set(3, 3, 3, s.grass);
+    n.set(10, 3, 3, shapedVariant(s.reg, s.ladder, Facing::East));
+    n.light.assign(ChunkNeighborhood::kVolume, u8{0x00});
+    n.light[ChunkNeighborhood::index(3, 3, 3)] = u8{(9 << 4) | 2};
+    n.light[ChunkNeighborhood::index(10, 3, 3)] = u8{(4 << 4) | 12};
+    const meshing::MeshData mesh = meshing::meshChunk(n, s.reg);
+    ASSERT_EQ(mesh.quadCount(), 10u);
+    for (const meshing::PackedVertex& v : mesh.vertices) {
+        if (v.planar()) { // ladder
+            EXPECT_EQ(v.skyLight(), 4u);
+            EXPECT_EQ(v.blockLight(), 12u);
+        } else { // cross plant
+            EXPECT_EQ(v.skyLight(), 9u);
+            EXPECT_EQ(v.blockLight(), 2u);
+        }
+    }
+    // Without light the quads stay at full sky, bit-identical to before light.
+    n.light.clear();
+    for (const meshing::PackedVertex& v : meshing::meshChunk(n, s.reg).vertices) {
+        EXPECT_EQ(v.skyLight(), 15u);
+        EXPECT_EQ(v.blockLight(), 0u);
+    }
+}
+
 TEST(Shapes, FenceMeshJoinsNeighbours) {
     Shapes s;
     ChunkNeighborhood alone, joined;
