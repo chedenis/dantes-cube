@@ -46,6 +46,7 @@ set_target_properties(creature_gallery PROPERTIES FOLDER "tools")
 dc_add_executable(avatar_gallery
     SOURCES avatar_gallery/main.cpp ${PROJECT_SOURCE_DIR}/game/content/blocks.cpp
             ${PROJECT_SOURCE_DIR}/game/content/surface_blocks.cpp ${PROJECT_SOURCE_DIR}/game/content/crafting_blocks.cpp
+            ${PROJECT_SOURCE_DIR}/game/content/town_blocks.cpp
     DEPS core world meshing render client)
 target_include_directories(avatar_gallery PRIVATE
     ${PROJECT_SOURCE_DIR}/engine/render/src ${PROJECT_SOURCE_DIR}/engine/client/src ${PROJECT_SOURCE_DIR}/game/content)
