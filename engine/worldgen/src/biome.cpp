@@ -56,3 +56,9 @@ namespace dc::worldgen {
 ClimateField climateFieldFor(Seed, const GeneratorParams&) { return {}; }
 
 } // namespace dc::worldgen
+
+namespace dc::worldgen {
+
+bool Generator::nearWaterFeature(i32, i32, i32) const { return false; } // TODO(biomes): water.cpp
+
+} // namespace dc::worldgen
