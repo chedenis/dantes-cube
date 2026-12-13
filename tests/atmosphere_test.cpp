@@ -257,7 +257,7 @@ TEST(BlockTextureLoad, SeeThroughTexelsBecomeDarkFoliage) {
     fillSeeThroughTexels(px);
     EXPECT_EQ(px[0], 40); // opaque texels untouched
     for (usize i = 8; i < 16; i += 4) {
-        EXPECT_EQ(px[i + 3], 255);
+        EXPECT_EQ(px[i + 3], 0); // still a hole for alpha-tested (cutout) drawing
         EXPECT_GT(px[i + 1], px[i]);     // still green
         EXPECT_LT(px[i + 1], 190 * 6 / 10); // and darker than the leaves
         EXPECT_GT(px[i + 1], 0);

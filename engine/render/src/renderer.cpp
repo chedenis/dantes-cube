@@ -66,8 +66,7 @@ void fillSeeThroughTexels(std::span<u8> rgba) {
         if (rgba[i + 3] < 128) {
             rgba[i] = fill[0];
             rgba[i + 1] = fill[1];
-            rgba[i + 2] = fill[2];
-            rgba[i + 3] = 255;
+            rgba[i + 2] = fill[2]; // alpha stays: the cutout path discards these texels
         }
     }
 }
