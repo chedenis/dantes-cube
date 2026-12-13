@@ -128,7 +128,7 @@ jobs:
         run: >
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get update -q && sudo apt-get install -y -q ninja-build libglm-dev libgtest-dev libbenchmark-dev libzstd-dev
           libvulkan-dev libvulkan-volk-dev libvulkan-memory-allocator-dev glslang-tools libstb-dev
-          mesa-vulkan-drivers vulkan-validationlayers
+          mesa-vulkan-drivers
       - name: Configure
         run: cmake --preset system-deps
       - name: Build
