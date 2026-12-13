@@ -18,7 +18,7 @@
       "inherits": "base",
       "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
       "cacheVariables": {
-        "VCPKG_MANIFEST_FEATURES": "tests;runtime;profiling;debug-ui;platform;net",
+        "VCPKG_MANIFEST_FEATURES": "tests;runtime;profiling;debug-ui;platform;net;render",
         "DC_WITH_SDL": "ON",
         "DC_WITH_GNS": "ON"
       }

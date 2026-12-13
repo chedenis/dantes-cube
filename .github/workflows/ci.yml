@@ -53,6 +53,12 @@ jobs:
             libx11-dev libxext-dev libxcursor-dev libxi-dev libxfixes-dev libxrandr-dev \
             libxrender-dev libxtst-dev libudev-dev
 
+      # Software Vulkan (lavapipe) + validation layers so the renderer's GPU tests
+      # run on Linux runners. Windows runners have no Vulkan driver: those tests skip.
+      - name: Vulkan runtime (lavapipe)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q libvulkan1 mesa-vulkan-drivers vulkan-validationlayers
+
       - name: MSVC developer environment
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
@@ -103,7 +109,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install dependencies
-        run: sudo apt-get update -q && sudo apt-get install -y -q ninja-build libglm-dev libgtest-dev libbenchmark-dev libzstd-dev
+        # vk-bootstrap has no Ubuntu package; CMake fetches the tag matching the Vulkan headers.
+        run: >
+          sudo apt-get update -q && sudo apt-get install -y -q ninja-build libglm-dev libgtest-dev libbenchmark-dev libzstd-dev
+          libvulkan-dev libvulkan-volk-dev libvulkan-memory-allocator-dev glslang-tools libstb-dev
+          mesa-vulkan-drivers vulkan-validationlayers
       - name: Configure
         run: cmake --preset system-deps
       - name: Build

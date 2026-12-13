@@ -15,6 +15,7 @@ add_executable(dc_tests
     multiplayer_test.cpp
     sim_test.cpp
     render_test.cpp
+    render_vk_test.cpp
     client_test.cpp
     tools_test.cpp
     platform_test.cpp
@@ -27,8 +28,10 @@ target_link_libraries(dc_tests PRIVATE
     dc::core dc::platform dc::world dc::meshing dc::worldgen dc::net dc::sim dc::render dc::tools dc::client
     dc_camera_sandbox_lib
     GTest::gtest)
-# White-box tests of dc::platform's backend-agnostic input router (private header).
-target_include_directories(dc_tests PRIVATE ${PROJECT_SOURCE_DIR}/engine/platform/src)
+# White-box tests of dc::platform's input router and the renderer (allocator,
+# culling maths, Vulkan offscreen) see the modules' private src/ headers.
+target_include_directories(dc_tests PRIVATE
+    ${PROJECT_SOURCE_DIR}/engine/platform/src ${PROJECT_SOURCE_DIR}/engine/render/src)
 if(DC_WITH_GNS)
     target_compile_definitions(dc_tests PRIVATE DC_WITH_GNS=1) # GNS tests must pass instead of skipping
 endif()
