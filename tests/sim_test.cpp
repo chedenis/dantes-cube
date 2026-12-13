@@ -50,9 +50,12 @@ struct SimFixture {
     Sim sim{r, [] {
                 SimConfig c;
                 c.viewRadiusChunks = 2;
+                c.generator.surfaceAmplitude = 0; // flat, cave-free terrain
+                c.generator.caveDensity = 0.0f;
                 return c;
             }()};
     net::PlayerId p = sim.addPlayer("Dante");
+    i32 y = sim.generator().surfaceHeight(0, 0); // top solid voxel (flat terrain)
     u32 seq = 0;
 
     TickResult send(net::EditRequest edit = {}, world::MoveInput move = {}) {
@@ -73,38 +76,39 @@ struct SimFixture {
 TEST(Sim, StreamsChunksAndPlayerStandsOnGround) {
     SimFixture f;
     f.settle();
-    EXPECT_TRUE(f.sim.world().hasChunk({0, -1, 0}));
+    EXPECT_TRUE(f.sim.world().hasChunk(world::chunkOf({0, f.y, 0})));
     EXPECT_EQ(f.sim.world().chunkCount(), chunksInRadius({}, 2).size());
     const PlayerInfo* p = f.sim.player(f.p);
-    EXPECT_NEAR(p->move.position.y, 0.0f, 1e-3f);
+    EXPECT_NEAR(p->move.position.y, static_cast<f32>(f.y + 1), 1e-3f);
     EXPECT_TRUE(p->move.onGround);
 }
 
 TEST(Sim, ValidatesEdits) {
     SimFixture f;
     f.settle();
-    const ivec3 ground{3, -1, 0};
+    const ivec3 ground{3, f.y, 0};
+    const i32 up = f.y + 1;
     // Valid place.
     TickResult r = f.send({net::EditKind::Place, ground, {0, 1, 0}, f.b.stone});
     ASSERT_EQ(r.edits.size(), 1u);
-    EXPECT_EQ(r.edits[0].voxel, ivec3(3, 0, 0));
+    EXPECT_EQ(r.edits[0].voxel, ivec3(3, up, 0));
     EXPECT_EQ(r.edits[0].cause, f.p);
-    EXPECT_EQ(f.sim.world().getBlock({3, 0, 0}), f.b.stone);
+    EXPECT_EQ(f.sim.world().getBlock({3, up, 0}), f.b.stone);
     // Occupied target.
     EXPECT_TRUE(f.send({net::EditKind::Place, ground, {0, 1, 0}, f.b.dirt}).edits.empty());
     // Into the player's own body.
-    EXPECT_TRUE(f.send({net::EditKind::Place, {0, -1, 0}, {0, 1, 0}, f.b.stone}).edits.empty());
+    EXPECT_TRUE(f.send({net::EditKind::Place, {0, f.y, 0}, {0, 1, 0}, f.b.stone}).edits.empty());
     // Out of reach.
-    EXPECT_TRUE(f.send({net::EditKind::Place, {20, -1, 0}, {0, 1, 0}, f.b.stone}).edits.empty());
+    EXPECT_TRUE(f.send({net::EditKind::Place, {20, f.y, 0}, {0, 1, 0}, f.b.stone}).edits.empty());
     // Bad normal and bad block ids.
     EXPECT_TRUE(f.send({net::EditKind::Place, ground, {1, 1, 0}, f.b.stone}).edits.empty());
-    EXPECT_TRUE(f.send({net::EditKind::Place, {2, -1, 0}, {0, 1, 0}, world::kAir}).edits.empty());
-    EXPECT_TRUE(f.send({net::EditKind::Place, {2, -1, 0}, {0, 1, 0}, 999}).edits.empty());
+    EXPECT_TRUE(f.send({net::EditKind::Place, {2, f.y, 0}, {0, 1, 0}, world::kAir}).edits.empty());
+    EXPECT_TRUE(f.send({net::EditKind::Place, {2, f.y, 0}, {0, 1, 0}, 999}).edits.empty());
     // Break air fails; break the placed block works.
-    EXPECT_TRUE(f.send({net::EditKind::Break, {2, 0, 0}, {}, {}}).edits.empty());
-    r = f.send({net::EditKind::Break, {3, 0, 0}, {}, {}});
+    EXPECT_TRUE(f.send({net::EditKind::Break, {2, up, 0}, {}, {}}).edits.empty());
+    r = f.send({net::EditKind::Break, {3, up, 0}, {}, {}});
     ASSERT_EQ(r.edits.size(), 1u);
-    EXPECT_EQ(f.sim.world().getBlock({3, 0, 0}), world::kAir);
+    EXPECT_EQ(f.sim.world().getBlock({3, up, 0}), world::kAir);
 }
 
 TEST(Sim, StaleAndForeignCommandsIgnored) {
@@ -147,5 +151,5 @@ TEST(Sim, UnloadsChunksNobodyIsNear) {
     fly.sprint = true;
     for (int i = 0; i < 400; ++i) // ~75 m away
         f.send({}, fly);
-    EXPECT_FALSE(f.sim.world().hasChunk({0, -1, 0}));
+    EXPECT_FALSE(f.sim.world().hasChunk(world::chunkOf({0, f.y, 0})));
 }

@@ -28,7 +28,9 @@ namespace {
 constexpr int kLaneCount = static_cast<int>(Channel::Count);
 constexpr int kLanePriorities[kLaneCount] = {0, 0, 1}; // Reliable, Unreliable, Chunks (lower = sooner)
 constexpr u16 kLaneWeights[kLaneCount] = {1, 1, 1};
-constexpr int kSendRateBytesPerSecond = 16 * 1024 * 1024; // chunk streaming needs far more than GNS's default
+// 8x GNS's default, enough to stream chunks. Higher rates (4 MB/s and up) livelock GNS's
+// service thread in Debug builds: it holds its lock sending and never gets to receive acks.
+constexpr int kSendRateBytesPerSecond = 2 * 1024 * 1024;
 constexpr int kSendBufferBytes = 16 * 1024 * 1024;
 
 class GnsTransport;
@@ -68,7 +70,6 @@ bool acquireLibrary() {
         ISteamNetworkingUtils* u = SteamNetworkingUtils();
         u->SetDebugOutputFunction(k_ESteamNetworkingSocketsDebugOutputType_Warning, &debugOutput);
         u->SetGlobalCallback_SteamNetConnectionStatusChanged(&onStatusChanged);
-        u->SetGlobalConfigValueInt32(k_ESteamNetworkingConfig_SendRateMin, 512 * 1024);
         u->SetGlobalConfigValueInt32(k_ESteamNetworkingConfig_SendRateMax, kSendRateBytesPerSecond);
         u->SetGlobalConfigValueInt32(k_ESteamNetworkingConfig_SendBufferSize, kSendBufferBytes);
     }
