@@ -21,6 +21,7 @@ struct ReplicationInput {
     std::span<const EntityState> entities;  // all entities; replicator filters by interest
     std::span<const BlockEdit> edits;       // edits applied this tick
     std::span<const CommandAck> acks;       // acks for this client's players
+    std::span<const InventorySnapshot> inventories; // changed inventories of this client's players
 };
 
 struct ReplicatorSettings {

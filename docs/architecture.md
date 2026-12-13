@@ -12,14 +12,17 @@ Each module is a static library `dc::<name>` with public headers under
 | --- | --- | --- | --- |
 | core | types, log, assert, time, FrameArena/Pool, JobSystem, file IO, hashes, profiler macros | glm | WS0, then WS6 (jobs, Tracy) |
 | platform | Window, per-player InputSnapshot, gamepad assignment | core | WS4 |
-| world | BlockRegistry, ChunkData, World, raycast, player movement/collision, region saves | core | WS2 (movement: WS8) |
+| world | BlockRegistry, ChunkData, World, raycast, player movement/collision, region saves, voxel light | core | WS2 (movement: WS8, light: WS1) |
+| items | ItemRegistry, Inventory, data-driven content (items, drops, recipes) | core, world | Crafting |
 | meshing | PackedVertex, MeshData, `meshChunk()` (pure) | core, world | WS3 |
 | worldgen | `Generator::generate()` (pure, deterministic), strata | core, world | WS5 |
 | net | protocol messages, Transport (loopback, GNS), Replicator, ClientWorld | core, world | WS8 |
-| sim | authoritative Sim (30 Hz) and Server; headless | core, world, worldgen, net | WS8 |
+| creatures | creature/NPC catalog, utility AI, voxel A*, steering, spawning, box models, client interpolation (EnTT) | core, world, worldgen, net | creatures thread |
+| sim | authoritative Sim (30 Hz) and Server; headless | core, world, items, worldgen, net, creatures | WS8 |
 | render | Renderer (Vulkan), View, split-screen layouts | core, platform, world, meshing | WS1 |
 | tools | debug panel registry, ImGui overlay, frame stats | core, platform | WS6 |
-| client | Client frame loop, FirstPersonCamera, prediction | everything except sim | WS4 (camera) / WS7 |
+| assets | glTF/GLB model loading (cgltf) into flat CPU meshes | core | avatar thread |
+| client | Client frame loop, FirstPersonCamera, prediction, player avatars and third-person camera | everything except sim | WS4 (camera) / WS7 |
 
 Two deliberate differences from the plan doc, both to keep the graph acyclic:
 
@@ -44,6 +47,11 @@ needs it. Stub bodies are marked `TODO(WSn)` with the owning workstream.
 * Chunks are cubic 32^3 (`dc::world::kChunkSize`); the world is unbounded in Y.
 * Local voxel index = `x + z*32 + y*1024`.
 * Face order: +X, -X, +Y, -Y, +Z, -Z (`dc::world::Face`).
+* Block shapes (`dc/world/shapes.hpp`): non-cube blocks (slabs, stairs, ladders,
+  fences, cross plants) are never opaque and are built from boxes on a 1/8 m
+  grid. Orientation is part of the block id: each facing / half is its own
+  BlockId in one family (`oak_stairs`, `oak_stairs_east`, `oak_stairs_top`, ...),
+  and `BlockInfo::family` names the block players hold and get back.
 * Namespaces: `dc::<module>`; files `snake_case.hpp`; types `PascalCase`;
   functions `camelCase`; members `m_name`.
 * No heap allocation per frame on hot paths (FrameArena), chunk data holds no
@@ -58,10 +66,11 @@ needs it. Stub bodies are marked `TODO(WSn)` with the owning workstream.
 ## Optional backends
 
 Real backends are behind CMake options so CI stays fast until they exist:
-`DC_WITH_SDL` (WS4), `DC_WITH_VULKAN` (WS1), `DC_WITH_GNS` (WS8),
+`DC_WITH_SDL` (WS4), `DC_WITH_VULKAN` (WS1, on by default; see [renderer.md](renderer.md)), `DC_WITH_GNS` (WS8),
 `DC_WITH_TRACY` and `DC_WITH_IMGUI` (WS6, both ON by default). The job system
 always uses enkiTS (vcpkg feature `runtime`). When a workstream turns its option
 on by default, it also adds the matching vcpkg feature (`platform`, `render`,
-`net`, `sim`, `runtime`, `profiling`, `debug-ui`) to `VCPKG_MANIFEST_FEATURES`
+`net`, `runtime`, `profiling`, `debug-ui`) to `VCPKG_MANIFEST_FEATURES`
 in the `vcpkg` preset. FastNoise2 is not in vcpkg; WS5 adds it with
-FetchContent or an overlay port.
+FetchContent or an overlay port. EnTT is a base vcpkg dependency (used by
+`creatures`); `system-deps` fetches it.

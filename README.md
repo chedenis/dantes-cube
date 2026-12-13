@@ -19,17 +19,47 @@ ctest --preset linux-debug
 ./build/linux-debug/bin/dantes_cube_server --ticks 300
 ```
 
+## Play (Milestone 1)
+
+```sh
+./build/linux-debug/bin/dantes_cube                  # single player; the world saves to saves/world
+./build/linux-debug/bin/dantes_cube --players 4      # split screen; each new gamepad joins a free slot
+./build/linux-debug/bin/dantes_cube --host           # host an online game on port 27020
+./build/linux-debug/bin/dantes_cube --connect 192.168.1.20:27020
+```
+
+Mouse to look, WASD to move, Space jump, Ctrl crouch, Shift sprint, left click
+breaks the block under the crosshair, right click places the selected block,
+the mouse wheel (or the shoulder buttons) picks the block, Esc frees the mouse.
+The world autosaves every minute and on exit; `--world DIR` picks another save,
+`--seed N` seeds a new one, `--no-save` plays without one. See
+[docs/client.md](docs/client.md) for how a frame works.
+
+Recording the demo needs no window: `dc_demo_capture --players 4 --out frames`
+runs the game with scripted input and writes PNG frames.
+
+Online play needs the GameNetworkingSockets transport (`DC_WITH_GNS`, on in the
+vcpkg presets). Run `dantes_cube_server --port 27020` on the host; see
+[docs/networking.md](docs/networking.md).
+
 On Windows run the presets from a "x64 Native Tools" prompt (or open the folder
 in Visual Studio / CLion, which read `CMakePresets.json` directly).
 
-No vcpkg? On Linux, `sudo apt install libglm-dev libgtest-dev libbenchmark-dev`
-and use the `system-deps` preset; enkiTS, Tracy and ImGui are then fetched from
+No vcpkg? On Linux, `sudo apt install libglm-dev libgtest-dev libbenchmark-dev libzstd-dev libvulkan-dev
+libvulkan-volk-dev libvulkan-memory-allocator-dev glslang-tools libstb-dev mesa-vulkan-drivers`
+and use the `system-deps` preset; enkiTS, Tracy, ImGui and cgltf are then fetched from
 git at the versions vcpkg pins (`cmake/DcThirdParty.cmake`).
 
 Profiling: every build has the Tracy client (on demand, so it costs nothing until
 a profiler connects). Run the game, open the Tracy 0.15 profiler and connect to
 `localhost`. `dantes_cube --overlay --stress-jobs` shows the ImGui debug overlay
 and a parallel workload on every core.
+
+Renderer demo (no window needed; draws the 10,000-chunk test world offscreen):
+
+```sh
+./build/linux-debug/bin/dc_render_demo --views 4 --out split.png   # see docs/renderer.md for options
+```
 
 ## Layout
 

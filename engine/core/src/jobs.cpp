@@ -150,4 +150,10 @@ bool JobSystem::isDone(const JobHandle& handle) const {
 
 u32 JobSystem::threadCount() const { return m_impl->scheduler.GetNumTaskThreads(); }
 
+u32 JobSystem::currentThreadIndex() const {
+    const u32 t = m_impl->scheduler.GetThreadNum();
+    DC_ASSERT_MSG(t < m_impl->inFlight.size(), "currentThreadIndex() from a thread outside this JobSystem");
+    return t;
+}
+
 } // namespace dc
