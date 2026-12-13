@@ -80,7 +80,7 @@ void main() {
         }
     }
     vec4 albedo = textureGrad(blockTextures, vec3(uv, float(min(layer, pc.layerCount - 1u))), dx, dy);
-    // Cutout layers and cutout quads (ladders, plants): see-through texels are holes.
+    // Cutout layers (leaves) and cutout quads (ladders, plants): see-through texels are holes.
     if (((flags & kLayerCutout) != 0u || inCutout != 0u) && albedo.a < 0.5)
         discard;
     if ((flags & kLayerTinted) != 0u) {

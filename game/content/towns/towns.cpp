@@ -175,14 +175,15 @@ std::shared_ptr<const Town> TownPass::Impl::plan(const TownPass& pass, const wor
 
     // Site: try up to 12 centres and keep the first on dry, gentle ground. The
     // plaza sits at the mean height of the samples; the home town uses the
-    // natural height at the origin, so the Sim's spawn point lands on the plaza.
+    // natural height at the origin (at least seaLevel + 1), so the spawn lands on the plaza.
     ivec2 c2{0};
     i32 base = 0;
     bool found = false;
     for (u32 attempt = 0; attempt < 12u && !found; ++attempt) {
         c2 = candidateCentre(g, P, cell, attempt);
         if (home) {
-            base = g.surfaceHeight(0, 0);
+            // Never below sea level + 1, so the plaza (and the spawn on it) stays dry.
+            base = std::max(g.surfaceHeight(0, 0), GP.seaLevel + 1);
             found = true;
             break;
         }
@@ -349,7 +350,7 @@ std::shared_ptr<const Town> TownPass::Impl::plan(const TownPass& pass, const wor
     {
         const usize well = addTemplate(buildWell());
         const i32 q = S.plaza >= 6 ? 4 : 3;
-        tryPlace(well, C + ivec3(q, 0, q + 2), 0, S.radius, true);
+        tryPlace(well, C + ivec3(q + 1, 0, q + 3), 0, S.radius, true); // keeps the 5 x 5 round the spawn open
         if (S.plaza >= 6) {
             const usize stall = addTemplate(buildStall(rng.next()));
             const usize stall2 = addTemplate(buildStall(rng.next()));
@@ -384,6 +385,7 @@ std::shared_ptr<const Town> TownPass::Impl::plan(const TownPass& pass, const wor
                 hs.depth = hs.tavern ? 7 : rng.range(5, 7);
                 hs.floors = hs.tavern ? 2 : (rng.chance(style == TownStyle::Fortress ? 55 : 30) ? 2 : 1);
                 hs.chimney = rng.chance(50);
+                hs.altRoof = rng.chance(35); // shingles instead of thatch on about a third of timber houses (and the tavern sometimes)
                 hs.seed = rng.next();
                 const ivec2 door2 = D * (s + hs.width / 2) + Pp * (side * 2);
                 const ivec3 pos = C + ivec3(door2.x, 0, door2.y);
@@ -434,6 +436,7 @@ std::shared_ptr<const Town> TownPass::Impl::plan(const TownPass& pass, const wor
                     hs.depth = rng.range(5, 6);
                     hs.floors = rng.chance(style == TownStyle::Fortress ? 50 : 25) ? 2 : 1;
                     hs.chimney = rng.chance(50);
+                    hs.altRoof = rng.chance(35);
                     hs.seed = rng.next();
                     const usize ti = addTemplate(buildHouse(hs));
                     if (!tryPlace(ti, C + ivec3(lx, 0, lz), turnsToFace(face), houseR, false))
@@ -550,7 +553,9 @@ void stampTown(const Town& t, world::ChunkCoord coord, Dense chunk) {
             }
             // Fill under the new surface (plugging shallow caves), clear above it.
             const i32 fillFrom = std::min(terrain, target) - 3;
-            const i32 clearTo = disc ? std::max(terrain, target + 24) : std::max(terrain, target);
+            // Clear well above both the old and the new ground, so trees and
+            // anything else earlier passes stood on the old ground go too.
+            const i32 clearTo = std::max(terrain, target) + (disc ? 24 : 12);
             const i32 a = std::max(yLo, fillFrom), b = std::min(yHi, clearTo);
             for (i32 y = a; y <= b; ++y) {
                 const ivec3 l(x - o.x, y - o.y, z - o.z);

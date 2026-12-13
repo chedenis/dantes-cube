@@ -13,7 +13,8 @@ Add it after any vegetation pass, so towns clear trees off their plots.
   Centres stay 72 m clear of the cell edges, so towns never overlap and a chunk
   only ever asks the cells under it.
 * The home town is always at the origin, with its plaza at
-  `Generator::surfaceHeight(0, 0)`, so the Sim's spawn lands on the plaza.
+  `max(surfaceHeight(0, 0), seaLevel + 1)`: dry and level, so the spawn lands
+  on the plaza (the origin is often on the shore).
 * Everything is a pure function of the seed and the cell. A town is planned
   once (about 13 ms, mostly terrain sampling), cached, and stamped into each
   chunk it touches (about 25 us per chunk), so it comes out whole whichever
@@ -24,7 +25,7 @@ Add it after any vegetation pass, so towns clear trees off their plots.
 
 | Style | Where | Look |
 | --- | --- | --- |
-| Timber village (or hamlet) | anywhere, always the home town | plaster and timber frames, thatch, flowers, red and white market awnings |
+| Timber village (or hamlet) | anywhere, always the home town | plaster and timber frames, thatch (about a third of houses get wood shingles), flowers, red and white market awnings |
 | Fortress town | anywhere | stone bricks, red clay tiles, blue awnings, a ring wall with gates |
 | Blackwood hamlet | only 1,500 m or more from spawn | dark planks, slate, soul lanterns, bare trees |
 

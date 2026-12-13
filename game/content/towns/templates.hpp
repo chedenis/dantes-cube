@@ -28,6 +28,7 @@ struct HouseSpec {
     i32 floors = 1;
     bool tavern = false;
     bool chimney = false;
+    bool altRoof = false; // the style's second roof material
     u64 seed = 0;   // window rhythm, props
 };
 
