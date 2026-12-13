@@ -12,6 +12,10 @@ namespace {
 
 constexpr f32 kGravity = 28.0f;
 constexpr f32 kMaxFall = 40.0f;
+// Enough to lift the feet a little over one block (v^2 = 2 g h, h = 1.2 m).
+// Archetype jump velocities are for hopping and fleeing; a step up always
+// uses at least this, or the creature bounces off the ledge again and again.
+constexpr f32 kStepJumpVelocity = 8.2f; // sqrt(2 * 28 * 1.2)
 constexpr f32 kEps = 1e-3f;
 
 f32 approach(f32 v, f32 target, f32 step) {
@@ -64,6 +68,14 @@ void walk(const Env& w, const ArchetypeDesc& a, Motion& m, Brain& b, Nav& nav, f
         b.hasGoal = false;
     }
 
+    bool stepAhead = m.blocked && moving;
+    if (moving && !stepAhead && nav.next < nav.path.size() && nav.path[nav.next].y > feet.y) {
+        // Distance from our box to the near edge of the higher cell.
+        const ivec3 c = nav.path[nav.next];
+        const f32 dx = std::max({static_cast<f32>(c.x) - m.pos.x, m.pos.x - static_cast<f32>(c.x + 1), 0.0f});
+        const f32 dz = std::max({static_cast<f32>(c.z) - m.pos.z, m.pos.z - static_cast<f32>(c.z + 1), 0.0f});
+        stepAhead = std::max(dx, dz) < a.halfWidth + 0.3f;
+    }
     const bool wet = m.medium == Medium::Water || m.medium == Medium::Lava;
     f32 speed = b.running ? a.runSpeed : a.walkSpeed;
     if (wet)
@@ -81,19 +93,26 @@ void walk(const Env& w, const ArchetypeDesc& a, Motion& m, Brain& b, Nav& nav, f
             if (moving) {
                 m.vel.x = wish.x;
                 m.vel.z = wish.y;
-                m.vel.y = a.jumpVelocity * 0.7f;
+                m.vel.y = stepAhead ? std::max(a.jumpVelocity, kStepJumpVelocity) : a.jumpVelocity * 0.7f;
             } else {
                 m.vel.x = approach(m.vel.x, 0.0f, 20.0f * dt);
                 m.vel.z = approach(m.vel.z, 0.0f, 20.0f * dt);
             }
+        } else if (moving) {
+            // Keep pushing forward in the air: a hop that started against a
+            // ledge has its forward speed zeroed by the wall until it clears it.
+            m.vel.x = approach(m.vel.x, wish.x, 10.0f * dt);
+            m.vel.z = approach(m.vel.z, wish.y, 10.0f * dt);
         }
     } else {
         const f32 accel = (m.onGround || wet ? 20.0f : 5.0f) * dt;
         m.vel.x = approach(m.vel.x, wish.x, accel);
         m.vel.z = approach(m.vel.z, wish.y, accel);
-        // Step up: the next cell is higher, or a wall stopped us.
-        if (m.onGround && moving && (m.blocked || (nav.next < nav.path.size() && nav.path[nav.next].y > feet.y)))
-            m.vel.y = a.jumpVelocity;
+        // Step up when the ledge is right in front of us (or a wall stopped us),
+        // not as soon as the next path cell is higher: jumping early lands the
+        // hop before the ledge and the creature bounces in place.
+        if (m.onGround && moving && stepAhead)
+            m.vel.y = std::max(a.jumpVelocity, kStepJumpVelocity);
     }
 
     if (wet) {
@@ -101,7 +120,7 @@ void walk(const Env& w, const ArchetypeDesc& a, Motion& m, Brain& b, Nav& nav, f
         const bool headUnder = w.at(m.pos + vec3(0.0f, a.height * 0.6f, 0.0f)) != Medium::Air;
         m.vel.y = headUnder ? approach(m.vel.y, 1.5f, 8.0f * dt) : m.vel.y - kGravity * 0.3f * dt;
         if (m.blocked && moving && !headUnder)
-            m.vel.y = a.jumpVelocity * 0.8f; // climb out onto the bank
+            m.vel.y = std::max(a.jumpVelocity, kStepJumpVelocity); // climb out onto the bank
     } else {
         m.vel.y = std::max(m.vel.y - kGravity * dt, -kMaxFall);
     }

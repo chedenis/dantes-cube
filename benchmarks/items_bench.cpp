@@ -1,0 +1,87 @@
+// Items and crafting hot paths: every block break adds to an inventory, every
+// craft checks and applies a recipe, and the nature pass runs on every
+// generated surface chunk. Budgets: docs/performance-budgets.md.
+
+#include <benchmark/benchmark.h>
+
+#include "blocks.hpp"
+#include "dc/items/content.hpp"
+#include "dc/items/inventory.hpp"
+#include "nature_features.hpp"
+
+using namespace dc;
+
+namespace {
+
+constexpr const char* kContent = R"(
+[item stick]
+kind = material
+[recipe planks]
+in = oak_log
+out = 4 oak_planks
+[recipe sticks]
+in = 2 oak_planks
+out = 4 stick
+)";
+
+struct Fixture {
+    world::BlockRegistry r;
+    game::GameBlocks b = game::registerGameBlocks(r);
+    items::Content c;
+    Fixture() { items::loadContent(kContent, r, c); }
+};
+
+Fixture& fixture() {
+    static Fixture f;
+    return f;
+}
+
+void BM_InventoryPickup(benchmark::State& state) {
+    Fixture& f = fixture();
+    const items::ItemId stone = f.c.items.itemForBlock(f.b.core.stone);
+    const items::ItemId dirt = f.c.items.itemForBlock(f.b.core.dirt);
+    items::Inventory inv;
+    for (u32 i = 0; i < items::kInventorySlots - 2; ++i)
+        inv.setSlot(i, {static_cast<items::ItemId>(10 + i), 5, 0}); // a full, mixed backpack
+    for (auto _ : state) {
+        benchmark::DoNotOptimize(inv.add(f.c.items, {stone, 1, 0}));
+        benchmark::DoNotOptimize(inv.add(f.c.items, {dirt, 1, 0}));
+        inv.remove(stone, 1);
+        inv.remove(dirt, 1);
+    }
+}
+BENCHMARK(BM_InventoryPickup);
+
+void BM_CraftRecipe(benchmark::State& state) {
+    Fixture& f = fixture();
+    const items::Recipe& planks = f.c.recipes.get(f.c.recipes.find("planks"));
+    const items::Recipe& sticks = f.c.recipes.get(f.c.recipes.find("sticks"));
+    const items::ItemId log = f.c.items.itemForBlock(f.b.surface.oakLog);
+    const items::ItemId stick = f.c.items.find("stick").value();
+    items::Inventory inv;
+    for (auto _ : state) {
+        inv.add(f.c.items, {log, 1, 0});
+        benchmark::DoNotOptimize(inv.craft(f.c.items, planks));
+        benchmark::DoNotOptimize(inv.craft(f.c.items, sticks));
+        benchmark::DoNotOptimize(inv.craft(f.c.items, sticks));
+        inv.remove(stick, 8);
+    }
+}
+BENCHMARK(BM_CraftRecipe);
+
+// Surface chunk with trees, plants and pockets; compare BM_GenerateChunk.
+void BM_GenerateChunkWithNature(benchmark::State& state) {
+    Fixture& f = fixture();
+    static const worldgen::Generator gen = [&] {
+        worldgen::Generator g(f.r, worldgen::Seed{1});
+        g.addFeaturePass(game::makeNatureFeatures(f.r));
+        return g;
+    }();
+    i32 x = static_cast<i32>(state.thread_index()) * 1000000;
+    for (auto _ : state)
+        benchmark::DoNotOptimize(gen.generate({x++, 0, 0}));
+    state.SetItemsProcessed(state.iterations());
+}
+BENCHMARK(BM_GenerateChunkWithNature);
+
+} // namespace

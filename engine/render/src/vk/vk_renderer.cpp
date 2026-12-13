@@ -20,6 +20,8 @@
 #include "model_vert.spv.h"
 #include "lines_frag.spv.h"
 #include "lines_vert.spv.h"
+#include "sky_frag.spv.h"
+#include "sky_vert.spv.h"
 
 namespace dc::render {
 
@@ -37,7 +39,7 @@ namespace dc::render::vk {
 namespace {
 
 constexpr VkFormat kDepthFormat = VK_FORMAT_D32_SFLOAT;
-constexpr VkClearColorValue kClearColor{{0.30f, 0.22f, 0.20f, 1.0f}}; // linear; matches kFogColor in chunk.frag
+constexpr VkClearColorValue kClearColor{{0.0f, 0.0f, 0.0f, 1.0f}}; // outside every viewport; views draw their sky
 constexpr VkDeviceSize kStagingBytes = 32ull << 20;
 constexpr u32 kChunkBoundsLimit = 4096;
 
@@ -265,7 +267,13 @@ f32 msSince(std::chrono::steady_clock::time_point t0) {
 
 VulkanRenderer::VulkanRenderer(std::unique_ptr<Device> device, const RendererDesc& desc)
     : m_device(std::move(device)), m_desc(desc),
-      m_table(desc.maxChunks, static_cast<u32>(std::min<u64>(desc.meshArenaBytes / kQuadBytes, 0xFFFFFFF0ull))) {}
+      m_table(desc.maxChunks, static_cast<u32>(std::min<u64>(desc.meshArenaBytes / kQuadBytes, 0xFFFFFFF0ull))),
+      m_bands(defaultDepthBands().begin(), defaultDepthBands().end()) {}
+
+void VulkanRenderer::setDepthBands(std::span<const AtmosphereBand> bands) {
+    if (!bands.empty())
+        m_bands.assign(bands.begin(), bands.end());
+}
 
 std::unique_ptr<VulkanRenderer> VulkanRenderer::create(platform::Window* window, uvec2 offscreenSize,
                                                        const RendererDesc& desc) {
@@ -433,7 +441,7 @@ VulkanRenderer::~VulkanRenderer() {
         m_device->destroy(m.indices);
         m_device->destroy(m.texture);
     }
-    for (VkPipeline p : {m_chunkPipe, m_cullPipe, m_hizPipe, m_linePipe, m_entityPipe, m_modelPipe})
+    for (VkPipeline p : {m_chunkPipe, m_skyPipe, m_cullPipe, m_hizPipe, m_linePipe, m_entityPipe, m_modelPipe})
         vkDestroyPipeline(dev, p, nullptr);
     for (VkPipelineLayout l : {m_chunkPipeLayout, m_cullPipeLayout, m_hizPipeLayout, m_linePipeLayout, m_entityPipeLayout,
                                  m_modelPipeLayout})
@@ -600,9 +608,14 @@ bool VulkanRenderer::createPipelines() {
     VkShaderModule entityFrag = makeShader(dev, k_entity_frag);
     VkShaderModule modelVert = makeShader(dev, k_model_vert);
     VkShaderModule modelFrag = makeShader(dev, k_model_frag);
+    VkShaderModule skyVert = makeShader(dev, k_sky_vert);
+    VkShaderModule skyFrag = makeShader(dev, k_sky_frag);
 
     m_chunkPipe = makeGraphics(dev, {chunkVert, chunkFrag, m_chunkPipeLayout, m_colorFormat,
                                      VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, VK_CULL_MODE_BACK_BIT, true, false});
+    // Same layout as chunks, so the chunk pass's push descriptors serve both.
+    m_skyPipe = makeGraphics(dev, {skyVert, skyFrag, m_chunkPipeLayout, m_colorFormat,
+                                   VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, VK_CULL_MODE_NONE, false, false});
     m_linePipe = makeGraphics(dev, {lineVert, lineFrag, m_linePipeLayout, m_colorFormat,
                                     VK_PRIMITIVE_TOPOLOGY_LINE_LIST, VK_CULL_MODE_NONE, false, true});
     m_entityPipe = makeGraphics(dev, {entityVert, entityFrag, m_entityPipeLayout, m_colorFormat,
@@ -614,10 +627,10 @@ bool VulkanRenderer::createPipelines() {
     m_cullPipe = makeCompute(dev, m_cullPipeLayout, cull);
     m_hizPipe = makeCompute(dev, m_hizPipeLayout, hiz);
 
-    for (VkShaderModule m : {chunkVert, chunkFrag, cull, hiz, lineVert, lineFrag, entityVert, entityFrag, modelVert,
-                           modelFrag})
+    for (VkShaderModule m : {chunkVert, chunkFrag, cull, hiz, lineVert, lineFrag, skyVert, skyFrag, entityVert, entityFrag,
+                           modelVert, modelFrag})
         vkDestroyShaderModule(dev, m, nullptr);
-    if (!m_chunkPipe || !m_linePipe || !m_cullPipe || !m_hizPipe || !m_entityPipe || !m_modelPipe) {
+    if (!m_chunkPipe || !m_skyPipe || !m_linePipe || !m_cullPipe || !m_hizPipe || !m_entityPipe || !m_modelPipe) {
         DC_LOG_ERROR("render: pipeline creation failed");
         return false;
     }
@@ -1027,7 +1040,8 @@ void VulkanRenderer::recordCull(VkCommandBuffer cmd, Frame& f, u32 view, u32 pha
                       VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
 }
 
-void VulkanRenderer::recordChunkDraw(VkCommandBuffer cmd, Frame& f, u32 view, const PixelRect& rect, bool reverseZ) {
+void VulkanRenderer::recordChunkDraw(VkCommandBuffer cmd, Frame& f, u32 view, const PixelRect& rect, bool reverseZ,
+                                     bool sky) {
     VkRenderingAttachmentInfo color{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
     color.imageView = m_currentColorView;
     color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -1051,8 +1065,6 @@ void VulkanRenderer::recordChunkDraw(VkCommandBuffer cmd, Frame& f, u32 view, co
     vkCmdSetViewport(cmd, 0, 1, &vp);
     vkCmdSetScissor(cmd, 0, 1, &ri.renderArea);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_chunkPipe);
-    vkCmdSetDepthTestEnable(cmd, VK_TRUE);
-    vkCmdSetDepthCompareOp(cmd, reverseZ ? VK_COMPARE_OP_GREATER_OR_EQUAL : VK_COMPARE_OP_LESS_OR_EQUAL);
 
     VkDescriptorBufferInfo views = bufferInfo(f.views);
     VkDescriptorBufferInfo chunks = bufferInfo(m_chunks);
@@ -1069,6 +1081,15 @@ void VulkanRenderer::recordChunkDraw(VkCommandBuffer cmd, Frame& f, u32 view, co
     const DrawPush push{view, m_textureLayers};
     vkCmdPushConstants(cmd, m_chunkPipeLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
                        sizeof(push), &push);
+    if (sky) { // first pass of the view: sky behind everything
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_skyPipe);
+        vkCmdSetDepthTestEnable(cmd, VK_FALSE);
+        vkCmdSetDepthCompareOp(cmd, VK_COMPARE_OP_ALWAYS);
+        vkCmdDraw(cmd, 3, 1, 0, 0);
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_chunkPipe);
+    }
+    vkCmdSetDepthTestEnable(cmd, VK_TRUE);
+    vkCmdSetDepthCompareOp(cmd, reverseZ ? VK_COMPARE_OP_GREATER_OR_EQUAL : VK_COMPARE_OP_LESS_OR_EQUAL);
     vkCmdBindIndexBuffer(cmd, m_indices.buffer, 0, VK_INDEX_TYPE_UINT32);
     vkCmdDrawIndexedIndirectCount(cmd, m_draws.buffer, static_cast<VkDeviceSize>(view) * m_maxDraws * kDrawCmdBytes,
                                   m_counters.buffer, static_cast<VkDeviceSize>(view) * kCountersPerView * sizeof(u32),
@@ -1168,6 +1189,7 @@ void VulkanRenderer::render(std::span<const View> allViews) {
     auto* gpuViews = static_cast<GpuView*>(f.views.mapped);
     for (u32 v = 0; v < views.size(); ++v) {
         GpuView g = makeGpuView(views[v], v, m_extent);
+        applyAtmosphere(g, sampleAtmosphere(m_bands, views[v].position.y));
         const PixelRect rect = viewportPixels(views[v].viewport, m_extent);
         const uvec2 hizSize{prevPow2(rect.width), prevPow2(rect.height)};
         if (!ensureHiZ(v, hizSize))
@@ -1295,12 +1317,12 @@ void VulkanRenderer::recordFrame(VkCommandBuffer cmd, Frame& f, std::span<const 
         const bool reverseZ = isReverseZ(views[v].projMatrix);
         if (!m_occlusion) {
             recordCull(cmd, f, v, 2);
-            recordChunkDraw(cmd, f, v, rect, reverseZ);
+            recordChunkDraw(cmd, f, v, rect, reverseZ, true);
             continue;
         }
         // Phase 0: what was visible last frame.
         recordCull(cmd, f, v, 0);
-        recordChunkDraw(cmd, f, v, rect, reverseZ);
+        recordChunkDraw(cmd, f, v, rect, reverseZ, true);
         // Depth pyramid from this view's depth.
         imageBarrier(cmd, m_depth.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
                      VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL, depthStages,
@@ -1322,7 +1344,7 @@ void VulkanRenderer::recordFrame(VkCommandBuffer cmd, Frame& f, std::span<const 
                      VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                      VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, depthStages,
                      VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
-        recordChunkDraw(cmd, f, v, rect, reverseZ);
+        recordChunkDraw(cmd, f, v, rect, reverseZ, false);
     }
 
     // Debug lines, highlight boxes and crosshairs.

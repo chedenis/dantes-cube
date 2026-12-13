@@ -4,9 +4,11 @@ dc_add_module(render
         src/renderer_null.cpp
         src/view.cpp
         src/view_math.cpp
+        src/atmosphere.cpp
         src/range_allocator.cpp
         src/chunk_table.cpp
         src/test_scene.cpp
+        src/lit_scene.cpp
     DEPS
         core
         platform
@@ -56,7 +58,7 @@ if(DC_WITH_VULKAN)
     message(STATUS "render: shader compiler ${DC_GLSLANG}")
     set(shader_dir ${CMAKE_CURRENT_SOURCE_DIR}/shaders)
     set(shader_out ${CMAKE_CURRENT_BINARY_DIR}/shaders)
-    set(shaders chunk.vert chunk.frag cull.comp hiz_reduce.comp lines.vert lines.frag entity.vert entity.frag model.vert model.frag)
+    set(shaders chunk.vert chunk.frag sky.vert sky.frag cull.comp hiz_reduce.comp lines.vert lines.frag entity.vert entity.frag model.vert model.frag)
     file(GLOB shader_includes CONFIGURE_DEPENDS ${shader_dir}/*.glsl)
     set(shader_headers)
     foreach(shader IN LISTS shaders)

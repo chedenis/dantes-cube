@@ -58,6 +58,7 @@ public:
     void debugLine(vec3 a, vec3 b, u32 rgba) override;
     void setOcclusionCulling(bool enabled) override { m_occlusion = enabled; }
     void setDebugChunkBounds(bool enabled) override { m_chunkBounds = enabled; }
+    void setDepthBands(std::span<const AtmosphereBand> bands) override;
     bool readback(std::vector<u8>& rgba, uvec2& size) override;
     void waitIdle() override;
     CullStats cullStats() const override { return m_cullStats; }
@@ -138,7 +139,7 @@ private:
     void recordFrame(VkCommandBuffer cmd, Frame& f, std::span<const View> views, VkImage colorImage,
                      VkImageView colorView);
     void recordCull(VkCommandBuffer cmd, Frame& f, u32 view, u32 phase);
-    void recordChunkDraw(VkCommandBuffer cmd, Frame& f, u32 view, const PixelRect& rect, bool reverseZ);
+    void recordChunkDraw(VkCommandBuffer cmd, Frame& f, u32 view, const PixelRect& rect, bool reverseZ, bool sky);
     void recordHiZ(VkCommandBuffer cmd, u32 view, const PixelRect& rect, bool reverseZ);
     void recordEntities(VkCommandBuffer cmd, Frame& f, u32 view, bool reverseZ);
     void recordModels(VkCommandBuffer cmd, Frame& f, u32 view, bool reverseZ);
@@ -148,6 +149,7 @@ private:
     RendererDesc m_desc;
     ChunkTable m_table;
     bool m_occlusion = true;
+    std::vector<AtmosphereBand> m_bands;
     bool m_chunkBounds = false;
 
     // Target
@@ -192,6 +194,7 @@ private:
     VkPipelineLayout m_entityPipeLayout = VK_NULL_HANDLE;
     VkPipelineLayout m_modelPipeLayout = VK_NULL_HANDLE;
     VkPipeline m_chunkPipe = VK_NULL_HANDLE;
+    VkPipeline m_skyPipe = VK_NULL_HANDLE;
     VkPipeline m_cullPipe = VK_NULL_HANDLE;
     VkPipeline m_hizPipe = VK_NULL_HANDLE;
     VkPipeline m_linePipe = VK_NULL_HANDLE;

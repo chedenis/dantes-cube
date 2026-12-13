@@ -11,6 +11,7 @@ dc_add_module(client
         core
         platform
         world
+        items
         meshing
         net
         creatures

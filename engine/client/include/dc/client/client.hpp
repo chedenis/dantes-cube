@@ -12,6 +12,8 @@
 
 #include "dc/core/jobs.hpp"
 #include "dc/core/types.hpp"
+#include "dc/items/content.hpp"
+#include "dc/net/protocol.hpp"
 #include "dc/net/transport.hpp"
 #include "dc/platform/input.hpp"
 #include "dc/render/renderer.hpp"
@@ -39,6 +41,9 @@ struct ClientDeps {
     render::Renderer* renderer = nullptr;
     JobSystem* jobs = nullptr;
     std::unique_ptr<net::Transport> transport; // loopback or GNS
+    // Items and recipes, identical to the server's. Null = free placement from a
+    // palette of every block (no inventory).
+    const items::Content* content = nullptr;
 };
 
 enum class ClientState : u8 { Connecting, Connected, Disconnected };
@@ -54,6 +59,17 @@ public:
 
     ClientState state() const;
     u32 localPlayerCount() const;
+
+    // Inventory and crafting for local player `local` (0-based). The inventory
+    // is the server's latest copy; null before it arrives or without content.
+    const net::InventorySnapshot* inventory(u32 local) const;
+    u32 selectedSlot(u32 local) const;
+    // Queues a craft or slot move; it goes out with that player's next command
+    // and the server applies it if the inputs, room and station check out.
+    void requestCraft(u32 local, items::RecipeId recipe, u8 times = 1);
+    void requestMoveSlot(u32 local, u8 from, u8 to);
+    // Throws `count` items from `slot` in front of the player.
+    void requestDrop(u32 local, u8 slot, u8 count = 1);
 
 private:
     struct Impl;

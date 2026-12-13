@@ -9,6 +9,7 @@
 
 #include "dc/creatures/interpolation.hpp"
 #include "dc/creatures/model.hpp"
+#include "dc/items/content.hpp"
 #include "dc/net/protocol.hpp"
 #include "dc/render/entity.hpp"
 #include "dc/world/block.hpp"
@@ -28,7 +29,8 @@ struct PlayerSighting {
 
 class EntityView {
 public:
-    explicit EntityView(const world::BlockRegistry* registry = nullptr) : m_registry(registry) {}
+    explicit EntityView(const world::BlockRegistry* registry = nullptr, const items::Content* content = nullptr)
+        : m_registry(registry), m_content(content) {}
 
     void push(const net::ServerUpdate& update);
     // cameras: local camera positions (for distance culling).
@@ -50,6 +52,7 @@ private:
     void addItem(const creatures::SmoothedEntity& s);
 
     const world::BlockRegistry* m_registry = nullptr;
+    const items::Content* m_content = nullptr; // item -> block, for dropped item colours
     creatures::EntityInterpolator m_interp;
     std::vector<creatures::SmoothedEntity> m_smoothed;
     std::vector<creatures::PosedBox> m_posed;

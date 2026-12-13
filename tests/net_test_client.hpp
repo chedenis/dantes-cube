@@ -51,8 +51,9 @@ public:
         m_transport->flush();
     }
 
-    // Sends one command per local player (index 0 gets `edit`), repeating unacknowledged ones.
-    void tick(const net::EditRequest& edit = {}, const world::MoveInput& move = {}) {
+    // Sends one command per local player (index 0 gets `edit` and `inventory`), repeating unacknowledged ones.
+    void tick(const net::EditRequest& edit = {}, const world::MoveInput& move = {},
+              const net::InventoryRequest& inventory = {}, u8 selectedSlot = 0) {
         if (!welcomed())
             return;
         ++m_sequence;
@@ -61,8 +62,11 @@ public:
             c.player = m_players[i];
             c.sequence = m_sequence;
             c.move = move;
-            if (i == 0)
+            if (i == 0) {
                 c.edit = edit;
+                c.inventory = inventory;
+                c.selectedSlot = selectedSlot;
+            }
             m_unacked.push_back(c);
         }
         std::erase_if(m_unacked, [&](const net::PlayerCommand& c) {
