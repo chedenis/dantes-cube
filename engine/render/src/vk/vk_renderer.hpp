@@ -17,6 +17,7 @@
 
 #include "chunk_table.hpp"
 #include "render_internal.hpp"
+#include "texture_pack.hpp"
 #include "view_math.hpp"
 #include "vk_device.hpp"
 
@@ -134,7 +135,9 @@ private:
     void destroyHiZ(HiZ& h);
     bool createDefaultTextures();
     bool createFontAtlas();
-    bool uploadTextureArray(const std::vector<u8>& rgba, u32 width, u32 height, u32 layers);
+    // providedMips > 1: rgba holds that many mips (largest first, each all layers); else mips are blitted.
+    bool uploadTextureArray(const std::vector<u8>& rgba, u32 width, u32 height, u32 layers, u32 providedMips = 1);
+    bool uploadTextureMeta(const TexturePack* pack, u32 layers);
 
     Frame& currentFrame() { return m_frames[m_frameIndex]; }
     void waitForFrame(Frame& f);
@@ -192,6 +195,8 @@ private:
     u32 m_maxDraws = 0; // per view
     std::array<HiZ, kMaxViews> m_hiz{};
     Image m_textures;
+    Buffer m_textureMeta;     // GpuTextureMeta: tints + per-layer info
+    Buffer m_textureVariants; // variant table
     u32 m_textureLayers = 1;
     VkSampler m_textureSampler = VK_NULL_HANDLE;
     VkSampler m_pointSampler = VK_NULL_HANDLE;

@@ -25,7 +25,7 @@ Add it after any vegetation pass, so towns clear trees off their plots.
 
 | Style | Where | Look |
 | --- | --- | --- |
-| Timber village (or hamlet) | anywhere, always the home town | plaster and timber frames, thatch, flowers, red and white market awnings |
+| Timber village (or hamlet) | anywhere, always the home town | plaster and timber frames, thatch (about a third of houses get wood shingles), flowers, red and white market awnings |
 | Fortress town | anywhere | stone bricks, red clay tiles, blue awnings, a ring wall with gates |
 | Blackwood hamlet | only 1,500 m or more from spawn | dark planks, slate, soul lanterns, bare trees |
 

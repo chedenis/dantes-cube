@@ -65,6 +65,7 @@ namespace {
 constexpr u16 kDeathTicks = 20;
 constexpr u32 kSettlementScanTicks = 40;
 constexpr f32 kSettlementQueryRadius = 128.0f;
+constexpr u32 kChickensPerSettlement = 3; // pecking round the plaza of every town
 constexpr f32 kNeighbourCell = 4.0f;
 // Schoolmates further than this lose each other (steering and goals).
 constexpr f32 kSchoolRadius = 8.0f;
@@ -281,6 +282,7 @@ struct CreatureSystem::Impl {
         const std::optional<ArchetypeId> villager = catalog.find("villager");
         if (!villager)
             return;
+        const std::optional<ArchetypeId> chicken = catalog.find("chicken");
         for (const Observer& o : players) {
             const ivec2 xz(static_cast<i32>(std::floor(o.position.x)), static_cast<i32>(std::floor(o.position.z)));
             for (Settlement& s : env.settlements->settlementsNear(xz, static_cast<i32>(kSettlementQueryRadius))) {
@@ -298,12 +300,17 @@ struct CreatureSystem::Impl {
                     homes.resize(config.maxVillagersPerSettlement);
                 SettlementRecord rec;
                 rec.data = std::move(s);
+                // Consecutive variants from a random start: every house a
+                // different townsperson until the town has them all.
+                const i32 looks = std::max<i32>(1, static_cast<i32>(catalog.get(*villager).model.palettes.size()));
+                i32 nextVariant = rng.rangeInt(0, looks - 1);
                 for (const ivec3& h : homes) {
                     if (!env.world->hasChunk(world::chunkOf(h)))
                         continue;
                     const vec3 pos = vec3(h) + vec3(0.5f, 0.0f, 0.5f);
                     const net::EntityId id =
-                        create(*villager, pos, static_cast<u8>(rng.rangeInt(0, 255)), SpawnCategory::Settlement);
+                        create(*villager, pos, static_cast<u8>(nextVariant), SpawnCategory::Settlement);
+                    nextVariant = (nextVariant + 1) % looks;
                     if (id == net::kInvalidEntity)
                         continue;
                     Home& home = reg.emplace<Home>(byId[id]);
@@ -311,6 +318,23 @@ struct CreatureSystem::Impl {
                     home.settlement = rec.data.centre;
                     home.radius = static_cast<f32>(std::max(8, rec.data.radius));
                     rec.villagers.push_back(id);
+                }
+                // A few chickens peck around the plaza (homed there, counted
+                // with the villagers so they respawn with the town).
+                const ivec3 plaza = rec.data.centre + ivec3(0, 1, 0);
+                if (chicken && env.world->hasChunk(world::chunkOf(plaza))) {
+                    for (u32 i = 0; i < kChickensPerSettlement; ++i) {
+                        const vec3 pos = vec3(plaza) + vec3(0.5f + static_cast<f32>(rng.rangeInt(-3, 3)), 0.0f,
+                                                            0.5f + static_cast<f32>(rng.rangeInt(-3, 3)));
+                        const net::EntityId id = create(*chicken, pos, 0, SpawnCategory::Settlement);
+                        if (id == net::kInvalidEntity)
+                            continue;
+                        Home& home = reg.emplace<Home>(byId[id]);
+                        home.pos = pos;
+                        home.settlement = rec.data.centre;
+                        home.radius = 10.0f;
+                        rec.villagers.push_back(id);
+                    }
                 }
                 if (!rec.villagers.empty())
                     settlements.emplace(rec.data.centre, std::move(rec));
