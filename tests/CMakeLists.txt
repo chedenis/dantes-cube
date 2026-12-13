@@ -13,6 +13,7 @@ add_executable(dc_tests
     net_test.cpp
     sim_test.cpp
     render_test.cpp
+    render_vk_test.cpp
     client_test.cpp
     tools_test.cpp
     platform_test.cpp
@@ -31,6 +32,8 @@ target_include_directories(dc_tests PRIVATE ${PROJECT_SOURCE_DIR}/engine/platfor
 target_compile_definitions(dc_tests PRIVATE DC_BLOCK_TEXTURE_DIR="${DC_BLOCK_TEXTURE_DIR}")
 add_dependencies(dc_tests block_textures)
 target_include_directories(dc_tests PRIVATE ${PROJECT_SOURCE_DIR}/game/content)
+# White-box renderer tests (allocator, culling maths, Vulkan offscreen) see render/src.
+target_include_directories(dc_tests PRIVATE ${PROJECT_SOURCE_DIR}/engine/render/src)
 gtest_discover_tests(dc_tests DISCOVERY_TIMEOUT 60)
 
 # Every public header must compile on its own (include what you use).

@@ -1,0 +1,175 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+
+// Per-view chunk culling, one thread per chunk slot. Emits one indexed
+// indirect draw per visible face group (dc::world::Face order).
+//
+// Two-phase occlusion culling (phase 0 then 1 each frame, per view):
+//   phase 0 (early): chunks visible last frame that pass the frustum test.
+//   -- the renderer draws them and builds a depth pyramid (HiZ) from the result --
+//   phase 1 (late):  every chunk in the frustum is tested against the HiZ; the
+//                    result becomes its visibility for next frame, and chunks
+//                    that are visible but were not drawn early are drawn now.
+// phase 2: no occlusion culling (frustum + distance only).
+
+layout(local_size_x = 64) in;
+
+struct DrawCmd {
+    uint indexCount;
+    uint instanceCount;
+    uint firstIndex;
+    int vertexOffset;
+    uint firstInstance;
+};
+
+layout(std140, set = 0, binding = 0) uniform Views { ViewData views[kMaxViews]; };
+layout(std430, set = 0, binding = 1) readonly buffer Chunks { ChunkGpu chunks[]; };
+layout(std430, set = 0, binding = 2) buffer Visibility { uint visible[]; };
+layout(std430, set = 0, binding = 3) writeonly buffer Draws { DrawCmd draws[]; };
+layout(std430, set = 0, binding = 4) buffer Counters { uint counters[]; };
+layout(set = 0, binding = 5) uniform sampler2D hiz;
+
+layout(push_constant) uniform Push {
+    uint viewIndex;
+    uint phase;
+    uint slotCount;
+    uint maxDraws;   // per view
+    uint maxChunks;
+} pc;
+
+bool inFrustum(vec3 bmin, vec3 bmax, ViewData v) {
+    vec3 nearest = clamp(vec3(0.0), bmin, bmax);
+    if (dot(nearest, nearest) > v.camFrac.w * v.camFrac.w)
+        return false;
+    for (int i = 0; i < 6; ++i) {
+        vec4 p = v.frustum[i];
+        vec3 pv = vec3(p.x >= 0.0 ? bmax.x : bmin.x, p.y >= 0.0 ? bmax.y : bmin.y, p.z >= 0.0 ? bmax.z : bmin.z);
+        if (dot(p.xyz, pv) + p.w < 0.0)
+            return false;
+    }
+    return true;
+}
+
+// Conservative: returns false (visible) whenever the box touches the near plane.
+bool occluded(vec3 bmin, vec3 bmax, ViewData v) {
+    bool reverseZ = v.hiz.w > 0.5;
+    vec2 lo = vec2(1e30);
+    vec2 hi = vec2(-1e30);
+    float nearest = reverseZ ? 0.0 : 1.0;
+    for (int i = 0; i < 8; ++i) {
+        vec3 p = mix(bmin, bmax, vec3(float(i & 1), float((i >> 1) & 1), float((i >> 2) & 1)));
+        vec4 clip = v.viewProj * vec4(p, 1.0);
+        if (clip.w <= 1e-3)
+            return false;
+        vec3 ndc = clip.xyz / clip.w;
+        if (ndc.z < 0.0 || ndc.z > 1.0)
+            return false;
+        lo = min(lo, ndc.xy);
+        hi = max(hi, ndc.xy);
+        nearest = reverseZ ? max(nearest, ndc.z) : min(nearest, ndc.z);
+    }
+    vec2 uvLo = clamp(lo * 0.5 + 0.5, 0.0, 1.0);
+    vec2 uvHi = clamp(hi * 0.5 + 0.5, 0.0, 1.0);
+    vec2 size0 = v.hiz.xy;
+    vec2 extent = (uvHi - uvLo) * size0;
+    // At this level the box spans at most one texel, so at most 2x2 texels.
+    int level = int(ceil(log2(max(max(extent.x, extent.y), 1.0))));
+    level = min(level, int(v.hiz.z) - 1);
+    ivec2 lsize = max(ivec2(size0) >> level, ivec2(1));
+    ivec2 t0 = clamp(ivec2(uvLo * vec2(lsize)), ivec2(0), lsize - 1);
+    ivec2 t1 = clamp(ivec2(uvHi * vec2(lsize)), ivec2(0), lsize - 1);
+    float farthest = reverseZ ? 1.0 : 0.0;
+    for (int y = t0.y; y <= t1.y; ++y) {
+        for (int x = t0.x; x <= t1.x; ++x) {
+            float d = texelFetch(hiz, ivec2(x, y), level).r;
+            farthest = reverseZ ? min(farthest, d) : max(farthest, d);
+        }
+    }
+    return reverseZ ? nearest < farthest : nearest > farthest;
+}
+
+uint faceMask(vec3 m) {
+    float s = float(kChunkSize);
+    uint mask = 0u;
+    if (m.x < 0.0) mask |= 1u;
+    if (m.x + s > 0.0) mask |= 2u;
+    if (m.y < 0.0) mask |= 4u;
+    if (m.y + s > 0.0) mask |= 8u;
+    if (m.z < 0.0) mask |= 16u;
+    if (m.z + s > 0.0) mask |= 32u;
+    return mask;
+}
+
+void emit(uint slot, ChunkGpu c, vec3 bmin, uint chunkCounter) {
+    uint mask = faceMask(bmin);
+    uint n = 0u;
+    uint quads = 0u;
+    for (uint f = 0u; f < 6u; ++f) {
+        uint q = faceQuads(c, f);
+        if ((mask & (1u << f)) != 0u && q > 0u) {
+            ++n;
+            quads += q;
+        }
+    }
+    if (n == 0u)
+        return;
+    uint cb = pc.viewIndex * kCountersPerView;
+    uint base = atomicAdd(counters[cb + kCounterDraws], n);
+    if (base + n > pc.maxDraws) {
+        atomicAdd(counters[cb + kCounterOverflow], 1u);
+        return;
+    }
+    uint drawBase = pc.viewIndex * pc.maxDraws + base;
+    uint prefix = 0u;
+    uint k = 0u;
+    for (uint f = 0u; f < 6u; ++f) {
+        uint q = faceQuads(c, f);
+        if ((mask & (1u << f)) != 0u && q > 0u) {
+            draws[drawBase + k] = DrawCmd(q * 6u, 1u, 0u, int((c.a.x + prefix) * 4u), slot);
+            ++k;
+        }
+        prefix += q;
+    }
+    atomicAdd(counters[cb + chunkCounter], 1u);
+    atomicAdd(counters[cb + kCounterQuads], quads);
+}
+
+void main() {
+    uint slot = gl_GlobalInvocationID.x;
+    if (slot >= pc.slotCount)
+        return;
+    ChunkGpu c = chunks[slot];
+    if (c.origin.w == 0)
+        return;
+
+    ViewData v = views[pc.viewIndex];
+    vec3 bmin = vec3(c.origin.xyz - v.camVoxel.xyz) - v.camFrac.xyz;
+    vec3 bmax = bmin + vec3(float(kChunkSize));
+    uint visIndex = pc.viewIndex * pc.maxChunks + slot;
+    uint cb = pc.viewIndex * kCountersPerView;
+
+    if (pc.phase == 0u) {
+        if (visible[visIndex] != 0u && inFrustum(bmin, bmax, v))
+            emit(slot, c, bmin, kCounterChunksEarly);
+        return;
+    }
+
+    if (!inFrustum(bmin, bmax, v)) {
+        visible[visIndex] = 0u;
+        return;
+    }
+    atomicAdd(counters[cb + kCounterFrustum], 1u);
+
+    if (pc.phase == 2u) {
+        emit(slot, c, bmin, kCounterChunksEarly);
+        return;
+    }
+
+    bool isVisible = !occluded(bmin, bmax, v);
+    if (!isVisible)
+        atomicAdd(counters[cb + kCounterOccluded], 1u);
+    if (isVisible && visible[visIndex] == 0u)
+        emit(slot, c, bmin, kCounterChunksLate);
+    visible[visIndex] = isVisible ? 1u : 0u;
+}

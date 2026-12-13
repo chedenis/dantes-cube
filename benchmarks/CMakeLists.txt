@@ -5,12 +5,15 @@ add_executable(dc_benchmarks
     world_bench.cpp
     meshing_bench.cpp
     worldgen_bench.cpp
-    input_bench.cpp)
+    input_bench.cpp
+    render_bench.cpp)
 target_include_directories(dc_benchmarks PRIVATE ${PROJECT_SOURCE_DIR}/tests)
 target_link_libraries(dc_benchmarks PRIVATE
-    dc::build_options dc::core dc::world dc::meshing dc::worldgen dc::platform dc_camera_sandbox_lib
+    dc::build_options dc::core dc::world dc::meshing dc::worldgen dc::platform dc::render dc_camera_sandbox_lib
     benchmark::benchmark benchmark::benchmark_main)
-target_include_directories(dc_benchmarks PRIVATE ${PROJECT_SOURCE_DIR}/engine/platform/src)
+# Input and renderer benchmarks use module internals.
+target_include_directories(dc_benchmarks PRIVATE
+    ${PROJECT_SOURCE_DIR}/engine/platform/src ${PROJECT_SOURCE_DIR}/engine/render/src)
 
 if(DC_BUILD_TESTS)
     # Smoke run so benchmarks never rot. Budgets and regressions are enforced by the

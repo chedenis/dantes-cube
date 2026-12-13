@@ -22,14 +22,21 @@ ctest --preset linux-debug
 On Windows run the presets from a "x64 Native Tools" prompt (or open the folder
 in Visual Studio / CLion, which read `CMakePresets.json` directly).
 
-No vcpkg? On Linux, `sudo apt install libglm-dev libgtest-dev libbenchmark-dev libzstd-dev`
-and use the `system-deps` preset; enkiTS, Tracy and ImGui are then fetched from
-git at the versions vcpkg pins (`cmake/DcThirdParty.cmake`).
+No vcpkg? On Linux, `sudo apt install libglm-dev libgtest-dev libbenchmark-dev libzstd-dev libvulkan-dev
+libvulkan-volk-dev libvulkan-memory-allocator-dev glslang-tools libstb-dev mesa-vulkan-drivers`
+and use the `system-deps` preset; enkiTS, Tracy, ImGui and vk-bootstrap are then fetched from
+git at pinned versions (`cmake/DcThirdParty.cmake`).
 
 Profiling: every build has the Tracy client (on demand, so it costs nothing until
 a profiler connects). Run the game, open the Tracy 0.15 profiler and connect to
 `localhost`. `dantes_cube --overlay --stress-jobs` shows the ImGui debug overlay
 and a parallel workload on every core.
+
+Renderer demo (no window needed; draws the 10,000-chunk test world offscreen):
+
+```sh
+./build/linux-debug/bin/dc_render_demo --views 4 --out split.png   # see docs/renderer.md for options
+```
 
 ## Layout
 

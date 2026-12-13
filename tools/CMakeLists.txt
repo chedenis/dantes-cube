@@ -12,3 +12,10 @@ if(DC_BUILD_TESTS)
 endif()
 
 add_subdirectory(camera_sandbox)
+
+# Renderer demo: draws the 10,000-chunk test world offscreen and writes a PNG.
+# It uses renderer internals (offscreen target, test scene), so it sees render/src.
+dc_add_executable(dc_render_demo
+    SOURCES render_demo/main.cpp
+    DEPS core world meshing render)
+target_include_directories(dc_render_demo PRIVATE ${PROJECT_SOURCE_DIR}/engine/render/src)
