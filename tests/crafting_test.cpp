@@ -65,6 +65,60 @@ struct SurvivalSim {
 
 } // namespace
 
+namespace {
+
+// Generates a (2r)^2 x 4 chunk block of world and checks every tree in its
+// inner part. Returns how many trunks it found.
+u32 checkTrees(const Game& g, const worldgen::Generator& gen, i32 r) {
+    const game::NatureBlocks n = game::NatureBlocks::find(g.r);
+    const i32 span = 2 * r * 32, y0 = -64, ySpan = 128;
+    std::vector<world::BlockId> v(static_cast<usize>(span * span * ySpan));
+    for (i32 cz = -r; cz < r; ++cz)
+        for (i32 cx = -r; cx < r; ++cx)
+            for (i32 cy = y0 / 32; cy < (y0 + ySpan) / 32; ++cy) {
+                const world::ChunkData c = gen.generate(world::ChunkCoord(cx, cy, cz));
+                for (u32 i = 0; i < world::kChunkVolume; ++i) {
+                    const ivec3 l = world::localFromIndex(i);
+                    const ivec3 w = ivec3(cx, cy, cz) * 32 + l;
+                    v[static_cast<usize>((w.x + r * 32) + (w.z + r * 32) * span + (w.y - y0) * span * span)] = c.get(i);
+                }
+            }
+    auto at = [&](i32 x, i32 y, i32 z) {
+        return v[static_cast<usize>((x + r * 32) + (z + r * 32) * span + (y - y0) * span * span)];
+    };
+    auto isLog = [&](world::BlockId b) { return b == n.oakLog || b == n.pineLog || b == n.blackwoodLog; };
+    auto isLeaf = [&](world::BlockId b) { return b == n.oakLeaves || b == n.pineNeedles || b == n.blackwoodLeaves; };
+    u32 trunks = 0;
+    const i32 lo = -r * 32 + 4, hi = r * 32 - 4; // stay clear of the generated block's edge
+    for (i32 z = lo; z < hi; ++z)
+        for (i32 x = lo; x < hi; ++x)
+            for (i32 y = y0 + 1; y < y0 + ySpan - 1; ++y) {
+                const world::BlockId b = at(x, y, z);
+                if (!isLog(b))
+                    continue;
+                // Top of a trunk: capped by leaves and ringed by leaves.
+                if (!isLog(at(x, y + 1, z))) {
+                    EXPECT_TRUE(isLeaf(at(x, y + 1, z))) << "trunk top uncapped at " << x << "," << y << "," << z;
+                    for (const ivec2 d : {ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1)})
+                        EXPECT_TRUE(isLeaf(at(x + d.x, y, z + d.y)) || isLog(at(x + d.x, y, z + d.y)))
+                            << "trunk top bare at " << x << "," << y << "," << z;
+                }
+                // Bottom of a trunk: on solid, non-foliage ground, and the ground is not a cliff edge.
+                if (!isLog(at(x, y - 1, z))) {
+                    ++trunks;
+                    const world::BlockId below = at(x, y - 1, z);
+                    EXPECT_TRUE(g.r.isSolid(below) && !isLeaf(below)) << "floating trunk at " << x << "," << y << "," << z;
+                    const i32 ground = gen.surfaceHeight(x, z);
+                    for (const ivec2 d : {ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1)})
+                        EXPECT_LE(std::abs(gen.surfaceHeight(x + d.x, z + d.y) - ground), 1)
+                            << "steep ground at " << x << "," << z;
+                }
+            }
+    return trunks;
+}
+
+} // namespace
+
 TEST(GameContent, LoadsCleanly) {
     Game g;
     ASSERT_NE(g.content, nullptr);
@@ -120,28 +174,21 @@ TEST(NatureFeatures, TreesAgreeAcrossChunkBordersAndStandOnGround) {
         ASSERT_EQ(a2.get(i), a1.get(i));
         ASSERT_EQ(b2.get(i), b1.get(i));
     }
-    // Every log column starts on solid ground (no floating trunks).
-    const game::NatureBlocks n = game::NatureBlocks::find(g.r);
-    u32 trunks = 0, floating = 0;
-    for (i32 cz = -2; cz < 2; ++cz)
-        for (i32 cx = -2; cx < 2; ++cx) {
-            world::ChunkData col[2] = {gen.generate(world::ChunkCoord(cx, -1, cz)),
-                                       gen.generate(world::ChunkCoord(cx, 0, cz))};
-            auto at = [&](i32 x, i32 y, i32 z) { return col[(y + 32) / 32].get(ivec3(x, (y + 32) % 32, z)); };
-            for (i32 z = 0; z < 32; ++z)
-                for (i32 x = 0; x < 32; ++x)
-                    for (i32 y = -31; y < 32; ++y) {
-                        const world::BlockId here = at(x, y, z);
-                        if ((here != n.oakLog && here != n.pineLog) || at(x, y - 1, z) == here)
-                            continue;
-                        ++trunks;
-                        if (!g.r.isSolid(at(x, y - 1, z)) || at(x, y - 1, z) == n.oakLeaves ||
-                            at(x, y - 1, z) == n.pineNeedles)
-                            ++floating;
-                    }
-        }
-    EXPECT_GT(trunks, 0u);
-    EXPECT_LE(floating * 10, trunks) << floating << " of " << trunks << " trunks float"; // rare tunnel cuts allowed
+    EXPECT_GT(checkTrees(g, gen, 2), 0u);
+}
+
+// Ches's playtest rules: a trunk never pokes out of its crown, never floats,
+// and never stands on a steep slope. Checked over a few seeds on the default
+// (hilly, caved) terrain, whole trees, across chunk borders.
+TEST(NatureFeatures, TreesAreCappedRootedAndOnGentleGround) {
+    Game g;
+    u32 trees = 0;
+    for (u64 seed : {0xDA17E5C0BEull, 3ull, 1234ull}) {
+        worldgen::Generator gen(g.r, worldgen::Seed{seed});
+        gen.addFeaturePass(game::makeNatureFeatures(g.r));
+        trees += checkTrees(g, gen, 3);
+    }
+    EXPECT_GT(trees, 20u);
 }
 
 TEST(SurvivalSim, BreakingPicksUpTheDrop) {
