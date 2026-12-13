@@ -1,0 +1,13 @@
+{
+  "_comment": "Benchmark CI gate (tools/bench_gate.py). Median real time per benchmark on the CI Linux runner, Release build. budget_ns: absolute ceiling from docs/performance-budgets.md (or a generous sanity ceiling). max_regression: allowed slowdown vs the PR's base branch built on the same runner. Raise a budget only in a PR that says why.",
+  "default_max_regression": 0.15,
+  "noise_floor_ns": 5,
+  "benchmarks": {
+    "BM_MeshSurfaceChunk": { "budget_ns": 100000, "required": true },
+    "BM_GenerateChunk": { "budget_ns": 150000, "required": true },
+    "BM_ChunkSetGet": { "budget_ns": 50 },
+    "BM_FrameArenaAllocate": { "budget_ns": 20000 },
+    "BM_JobSubmitWait/real_time": { "budget_ns": 200000, "max_regression": 0.5 },
+    "BM_JobParallelFor32k/real_time": { "budget_ns": 500000, "max_regression": 0.5 }
+  }
+}

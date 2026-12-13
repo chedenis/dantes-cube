@@ -10,9 +10,15 @@ target_link_libraries(dc_benchmarks PRIVATE
     benchmark::benchmark benchmark::benchmark_main)
 
 if(DC_BUILD_TESTS)
-    # Smoke run so benchmarks never rot. Budget enforcement (docs/performance-budgets.md)
-    # is added by WS6 as a separate CI step on release builds.
+    # Smoke run so benchmarks never rot. Budgets and regressions are enforced by the
+    # bench-gate CI job (tools/bench_gate.py, benchmarks/budgets.json) on Release builds.
     add_test(NAME bench.smoke COMMAND dc_benchmarks --benchmark_min_time=0.01s)
+
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME bench_gate.selftest
+            COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tests/bench_gate_test.py)
+    endif()
 endif()
 
 # Per-chunk meshing time budget, enforced in CI on release builds (optimized
