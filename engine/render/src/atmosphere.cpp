@@ -18,10 +18,11 @@ vec3 srgb(f32 r, f32 g, f32 b) { return vec3(lin(r), lin(g), lin(b)); }
 // 96 m circles of hell below that (each deeper one darker).
 const std::array<AtmosphereBand, 7> kBands = {{
     {.name = "surface", .y = -4.0f,
-     .skyZenith = srgb(92, 160, 245), .skyHorizon = srgb(200, 228, 250), .skyVisibility = 1.0f,
-     .sunColor = srgb(255, 244, 222), .sunDisk = 1.0f, .daylight = 1.0f,
+     // Plain light-blue sky (Ches): one colour, no gradient, no clouds, no sun disk.
+     .skyZenith = srgb(150, 205, 250), .skyHorizon = srgb(150, 205, 250), .skyVisibility = 1.0f,
+     .sunColor = srgb(255, 244, 222), .sunDisk = 0.0f, .daylight = 1.0f,
      .ambient = vec3(0.025f, 0.025f, 0.035f), .blockLight = srgb(255, 200, 130),
-     .fogColor = srgb(200, 226, 248), .fogStart = 0.55f, .fogDensity = 0.004f,
+     .fogColor = srgb(150, 205, 250), .fogStart = 0.55f, .fogDensity = 0.004f,
      .tint = vec3(1.04f, 1.0f, 0.97f), .saturation = 1.12f, .contrast = 1.0f, .exposure = 1.05f, .vignette = 0.0f},
     {.name = "shallows", .y = -40.0f,
      .skyZenith = srgb(70, 110, 160), .skyHorizon = srgb(150, 150, 150), .skyVisibility = 0.6f,
