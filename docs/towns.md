@@ -65,3 +65,14 @@ Each `pos` is an air voxel to stand in.
 `town_map --town I --out map.png` writes a top-down map of the I-th town
 nearest the origin (`--list 1` prints them all). `benchmarks/towns_bench.cpp`
 covers stamping, the no-town fast path and planning.
+
+## Screenshots
+
+Rendered with the Vulkan renderer and the town textures (#13), seed 1.
+
+![Timber village](images/towns/timber_aerial.jpg)
+![Fortress town](images/towns/fortress_aerial.jpg)
+![Blackwood hamlet](images/towns/blackwood_aerial.jpg)
+![Market and well](images/towns/timber_street.jpg)
+![Crypt gate](images/towns/timber_crypt.jpg)
+![town_map output: timber village, fortress town, blackwood hamlet](images/towns/town_maps.jpg)
