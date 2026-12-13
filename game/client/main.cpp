@@ -5,6 +5,7 @@
 //               [--world DIR] [--seed N] [--no-save] [--size WxH]
 //               [--autopilot] [--fixed-dt] [--overlay] [--stress-jobs] [--creative]
 //               [--avatar FILE.glb] [--third-person]
+//               [--agent SCRIPT|-] [--agent-log FILE|-] [--no-hud]
 //     --players N    local split-screen players (1-4)
 //     --connect A    join a dedicated or player-hosted server at host:port
 //     --host [port]  host an online game others can --connect to (default port 27020)
@@ -19,9 +20,15 @@
 //     --creative     no inventory: place any block from a palette (implied by --autopilot)
 //     --avatar F     player model (default assets/models/my_dude.glb next to the exe)
 //     --third-person start with the camera behind your avatar (F5 toggles)
+//     --agent S      player 1 is driven by the agent (game/agent/agent.hpp): commands
+//                    from file S, or typed on stdin with "-" (goto X Y Z, dig, map, ...)
+//     --agent-log F  agent events and a state line per second as JSON lines ("-" = stdout)
+//     --no-hud       hide the coordinate HUD (F3 cycles: compact, detailed, off)
 //
 // Controls: mouse look, WASD move, Space jump, Ctrl crouch, Shift sprint,
 // left click break, right click place, wheel picks the hotbar slot, F5 third person, Esc frees the mouse.
+// The HUD in the top-left corner shows where you are: position (X east, Y up,
+// Z south), block and chunk, compass facing, the block underfoot; F3 cycles it.
 // Broken blocks go into your inventory; E opens crafting (wheel picks a recipe,
 // right click crafts, E or left click closes). See docs/crafting.md.
 
@@ -34,6 +41,7 @@
 #include <cstdlib>
 #include <string_view>
 
+#include "agent_input.hpp"
 #include "autopilot.hpp"
 #include "blocks.hpp"
 #include "crafting_ui.hpp"
@@ -77,6 +85,9 @@ struct Args {
     bool creative = false;
     bool thirdPerson = false;
     std::filesystem::path avatar;
+    std::string agentScript;
+    std::string agentLog;
+    bool hud = true;
 };
 
 bool parseU64(std::string_view s, dc::u64& out) {
@@ -133,10 +144,20 @@ bool parseArgs(int argc, char** argv, Args& a) {
             a.thirdPerson = true;
         else if (k == "--avatar" && i + 1 < argc)
             a.avatar = argv[++i];
+        else if (k == "--agent" && i + 1 < argc)
+            a.agentScript = argv[++i];
+        else if (k == "--agent-log" && i + 1 < argc)
+            a.agentLog = argv[++i];
+        else if (k == "--no-hud")
+            a.hud = false;
         else {
             DC_LOG_ERROR("unknown or invalid argument '{}'", k);
             return false;
         }
+    }
+    if (!a.agentScript.empty() && !a.connect.empty()) {
+        DC_LOG_ERROR("--agent needs the in-process server (not --connect)");
+        return false;
     }
     if (a.host && !a.connect.empty()) {
         DC_LOG_ERROR("--host and --connect cannot be used together");
@@ -249,11 +270,27 @@ int main(int argc, char** argv) {
         args.frames = 60;
 
     // Mouse look needs the mouse captured; Esc frees it, a click takes it back.
-    const bool interactive = !window->isHeadless() && !args.autopilot;
+    const bool useAgent = !args.agentScript.empty();
+    const bool interactive = !window->isHeadless() && !args.autopilot && !useAgent;
     if (interactive)
         window->setMouseCaptured(true);
 
     game::Autopilot autopilot;
+    std::unique_ptr<game::AgentInput> agentInput;
+    if (useAgent)
+        agentInput = std::make_unique<game::AgentInput>(blocks, args.agentScript, args.agentLog);
+    // The authoritative state of local player i (in-process server only).
+    auto localPlayer = [&](u32 i) -> const sim::PlayerInfo* {
+        if (!localServer)
+            return nullptr;
+        for (const sim::PlayerInfo& p : localServer->sim().players())
+            if (p.name == cc.localPlayerNames[i])
+                return &p;
+        return nullptr;
+    };
+    enum class HudMode : u8 { Compact, Detailed, Off };
+    std::vector<HudMode> hudModes(args.players, args.hud ? HudMode::Compact : HudMode::Off);
+    std::vector<render::View> hudViews;
     std::vector<platform::InputSnapshot> inputs;
     constexpr f64 kAutosaveSeconds = 60.0;
     f64 gameTime = 0.0;
@@ -291,6 +328,13 @@ int main(int argc, char** argv) {
         inputs.resize(args.players);
         for (u32 i = 0; i < args.players; ++i) {
             platform::InputSnapshot& in = inputs[i];
+            if (in.wasPressed(platform::Action::ToggleDebugOverlay))
+                hudModes[i] = static_cast<HudMode>((static_cast<u8>(hudModes[i]) + 1) % 3);
+            if (agentInput && i == 0) {
+                in = agentInput->input(localServer ? &localServer->sim() : nullptr, localPlayer(0),
+                                       static_cast<f32>(dt));
+                continue;
+            }
             if (args.autopilot) {
                 in = autopilot.input(i, gameTime, static_cast<f32>(dt));
                 continue;
@@ -329,7 +373,18 @@ int main(int argc, char** argv) {
             jobs.wait(h);
         }
 
-        renderer->render(views);
+        // Coordinate HUD per view: the server's copy of the player when it is
+        // in-process (position, water, what is underfoot), else the camera.
+        hudViews.assign(views.begin(), views.end());
+        for (u32 i = 0; i < hudViews.size() && i < hudModes.size(); ++i) {
+            if (hudModes[i] == HudMode::Off)
+                continue;
+            const sim::PlayerInfo* p = localPlayer(i);
+            hudViews[i].hudText = game::hudFor(hudViews[i], localServer ? &localServer->sim() : nullptr, p, blocks,
+                                               agentInput && i == 0 ? &agentInput->agent() : nullptr,
+                                               hudModes[i] == HudMode::Detailed);
+        }
+        renderer->render(hudViews);
 
         tools::FrameStats stats = tools::latestFrameStats();
         stats.frameMs = static_cast<f32>(dt * 1000.0);

@@ -1,5 +1,7 @@
 #include "vk_renderer.hpp"
 
+#include "../hud_text.hpp"
+
 #include <algorithm>
 #include <bit>
 #include <chrono>
@@ -1041,6 +1043,21 @@ void VulkanRenderer::buildLines(std::span<const View> views, Frame& f, std::arra
         m_lineScratch.push_back({{0.0f, -dy, 0.0f}, col});
         m_lineScratch.push_back({{0.0f, dy, 0.0f}, col});
     }
+    // Heads-up text: screen-space lines per view, after the crosshairs.
+    m_hudRanges[0] = static_cast<u32>(m_lineScratch.size());
+    for (u32 v = 0; v < views.size(); ++v) {
+        if (!views[v].hudText.empty()) {
+            const PixelRect r = viewportPixels(views[v].viewport, m_extent);
+            const vec2 px(static_cast<f32>(r.width), static_cast<f32>(r.height));
+            const u32 scale = hudScale(r.height);
+            const auto toNdc = [&](vec2 p) { return vec3(p / px * 2.0f - 1.0f, 0.0f); };
+            layoutHudText(views[v].hudText, scale, vec2(static_cast<f32>(6 * scale)), [&](vec2 a, vec2 b, u32 rgba) {
+                m_lineScratch.push_back({toNdc(a), rgba});
+                m_lineScratch.push_back({toNdc(b), rgba});
+            });
+        }
+        m_hudRanges[v + 1] = static_cast<u32>(m_lineScratch.size());
+    }
     const usize n = std::min<usize>(m_lineScratch.size(), kMaxLineVertices);
     std::memcpy(f.lines.mapped, m_lineScratch.data(), n * sizeof(LineVertex));
     vmaFlushAllocation(m_device->allocator(), f.lines.allocation, 0, VK_WHOLE_SIZE);
@@ -1489,6 +1506,12 @@ void VulkanRenderer::recordFrame(VkCommandBuffer cmd, Frame& f, std::span<const 
             vkCmdPushConstants(cmd, m_linePipeLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(push), &push);
             const u32 first = lineRanges[views.size()] + v * 4;
             drawRange(first, first + 4);
+        }
+        if (m_hudRanges[v + 1] > m_hudRanges[v]) {
+            vkCmdSetDepthTestEnable(cmd, VK_FALSE);
+            push.extra = 1;
+            vkCmdPushConstants(cmd, m_linePipeLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(push), &push);
+            drawRange(m_hudRanges[v], m_hudRanges[v + 1]);
         }
         vkCmdEndRendering(cmd);
     }

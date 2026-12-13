@@ -136,6 +136,7 @@ private:
     void cancelPendingCopy(u32 slot);
     void markDirty(u32 slot);
 
+    std::array<u32, kMaxViews + 1> m_hudRanges{}; // line vertices of each view's heads-up text
     void buildLines(std::span<const View> views, Frame& f, std::array<u32, kMaxViews + 1>& ranges);
     void recordFrame(VkCommandBuffer cmd, Frame& f, std::span<const View> views, VkImage colorImage,
                      VkImageView colorView);

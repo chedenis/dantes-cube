@@ -38,6 +38,13 @@ The world autosaves every minute and on exit; `--world DIR` picks another save,
 Recording the demo needs no window: `dc_demo_capture --players 4 --out frames`
 runs the game with scripted input and writes PNG frames.
 
+The HUD in the top-left corner shows your coordinates (north is -Z, east +X),
+block, chunk, compass facing and what you stand on; F3 cycles it. An agent can
+play for you from text commands (`goto X Y Z`, `dig`, `map`, ...), with route
+planning and stuck recovery: `dantes_cube --agent script.txt`, headless
+`dc_agent --cmd "goto ~20 ~ ~0"`, and regression trials `dc_agent --trials`.
+See [docs/agent.md](docs/agent.md).
+
 Online play needs the GameNetworkingSockets transport (`DC_WITH_GNS`, on in the
 vcpkg presets). Run `dantes_cube_server --port 27020` on the host; see
 [docs/networking.md](docs/networking.md).

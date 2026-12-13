@@ -22,9 +22,10 @@ target_include_directories(dc_render_demo PRIVATE ${PROJECT_SOURCE_DIR}/engine/r
 # Milestone 1 demo recorder: the whole game (server, client, autopilot) with the
 # renderer drawing offscreen, writing PNG frames. Uses renderer internals.
 dc_add_executable(dc_demo_capture
-    SOURCES demo_capture/main.cpp ${PROJECT_SOURCE_DIR}/game/client/autopilot.cpp ${PROJECT_SOURCE_DIR}/game/content/blocks.cpp
+    SOURCES demo_capture/main.cpp ${PROJECT_SOURCE_DIR}/game/client/autopilot.cpp ${PROJECT_SOURCE_DIR}/game/client/agent_input.cpp
+            ${PROJECT_SOURCE_DIR}/game/content/blocks.cpp ${PROJECT_SOURCE_DIR}/game/content/nature_features.cpp
             ${PROJECT_SOURCE_DIR}/game/content/surface_blocks.cpp ${PROJECT_SOURCE_DIR}/game/content/town_blocks.cpp ${PROJECT_SOURCE_DIR}/game/content/crafting_blocks.cpp
-    DEPS core platform world meshing worldgen net sim render client)
+    DEPS core platform world meshing worldgen net sim render client game_towns game_agent)
 target_include_directories(dc_demo_capture PRIVATE
     ${PROJECT_SOURCE_DIR}/engine/render/src ${PROJECT_SOURCE_DIR}/game/client ${PROJECT_SOURCE_DIR}/game/content)
 add_dependencies(dc_demo_capture block_textures models)
@@ -76,4 +77,22 @@ set_target_properties(town_map PROPERTIES FOLDER "tools")
 if(DC_BUILD_TESTS)
     add_test(NAME smoke.town_map
         COMMAND town_map --size 40 --scale 1 --out ${CMAKE_CURRENT_BINARY_DIR}/smoke_town.png)
+endif()
+
+# Headless agent play and regression trials: the real sim (terrain, towns,
+# fluids) driven by the agent (game/agent). JSON state and events on stdout.
+dc_add_executable(dc_agent
+    SOURCES agent_play/main.cpp ${PROJECT_SOURCE_DIR}/game/content/blocks.cpp
+            ${PROJECT_SOURCE_DIR}/game/content/surface_blocks.cpp ${PROJECT_SOURCE_DIR}/game/content/crafting_blocks.cpp
+            ${PROJECT_SOURCE_DIR}/game/content/town_blocks.cpp ${PROJECT_SOURCE_DIR}/game/content/nature_features.cpp
+    DEPS core world worldgen net sim game_towns game_agent)
+target_include_directories(dc_agent PRIVATE ${PROJECT_SOURCE_DIR}/game/content)
+set_target_properties(dc_agent PROPERTIES FOLDER "tools")
+if(DC_BUILD_TESTS)
+    add_test(NAME smoke.dc_agent COMMAND dc_agent --flat --cmd "goto ~6 ~ ~-4" --cmd "digdown 2" --cmd "goto ~3 ~2 ~0" --max-seconds 60)
+endif()
+if(DC_BUILD_TESTS)
+    # Regression trials over generated terrain (one seed; see dc_agent --trials for more).
+    add_test(NAME trials.dc_agent COMMAND dc_agent --trials --seeds 3 --max-seconds 150)
+    set_tests_properties(trials.dc_agent PROPERTIES TIMEOUT 900)
 endif()
