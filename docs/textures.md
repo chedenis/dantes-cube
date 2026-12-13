@@ -3,6 +3,7 @@
 Original pixel art, 32x32 texels per 1 m voxel face, generated procedurally and
 committed as PNGs.
 
+![Overworld](images/block_textures_overworld.png)
 ![Every layer](images/block_textures_sheet.png)
 ![The descent](images/block_textures_descent.png)
 
@@ -42,12 +43,15 @@ with nearest magnification to keep the pixel-art look.
 ## Layer order
 
 `layers` in `textures.json` must match `BlockRegistry::textureNames()`, which
-interns stems in registration order: `registerCoreBlocks()` then
-`registerWorldgenBlocks()`. Then `TextureId` i is layer i and the mesher's
+interns stems in registration order: `world::registerCoreBlocks()`, then
+`game::registerSurfaceBlocks()` (`game/content/surface_blocks.cpp`: logs,
+planks, leaves, gravel, clay, cobblestone), then
+`worldgen::registerWorldgenBlocks()`. Then `TextureId` i is layer i and the mesher's
 per-vertex layer needs no remapping. `tests/assets_test.cpp` checks this. Extra
 variants that no block uses yet go at the end.
 
-Per-face variants: `grass` uses `grass_side`/`grass_top`/`dirt`. `deepstone_top`
+Per-face variants: logs use bark on the sides and end grain (`*_log_top`) on
+the top and bottom. `grass` uses `grass_side`/`grass_top`/`dirt`. `deepstone_top`
 is deepstone without the horizontal strata, for top and bottom faces, so
 stacked deepstone doesn't show stripes on its tops; it becomes live once the
 worldgen block registration names it for the +Y and -Y faces.
@@ -59,3 +63,11 @@ worldgen block registration names it for the +Y and -Y faces.
 3. `python3 tools/texgen/gen_block_textures.py <stem>` and
    `python3 tools/texgen/preview_block_textures.py docs/images`.
 4. Build; the packer fails on missing files, wrong sizes or unknown face stems.
+
+## Cutout textures
+
+`oak_leaves`, `pine_needles`, `tall_grass` and the flowers have fully
+transparent texels (alpha 0). Leaf blocks are registered `opaque = false` so
+their neighbours keep their faces; the renderer should alpha-test them (discard
+below 0.5). `tall_grass`, `flower_red` and `flower_gold` are cross-sprite
+textures with no block yet, since the mesher only emits cube faces today.
