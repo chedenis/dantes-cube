@@ -53,6 +53,9 @@ player avatar (see [avatar.md](avatar.md)).
 
 ## Tools and tests
 
+* `dc_demo_capture --towns --third-person` records the home town with its
+  villagers and chickens, as the game generates it.
+
 * `avatar_gallery` also writes `lineup.png` and two close-ups when the
   townsfolk models are next to it.
 * Tests: `tests/figures_test.cpp` (table matches the roster, every GLB loads
@@ -64,9 +67,5 @@ player avatar (see [avatar.md](avatar.md)).
 
 ## Follow-ups
 
-* The towns `SettlementSource` adapter (towns' `TownPass::townsNear` to
-  `creatures::SettlementSource`) is written by whichever of the towns PR and
-  the creatures PR lands on main second; until then towns have no villagers in
-  the game, only in tests.
 * Roles are looks and idles only; jobs (the lamplighter lighting lanterns at
   dusk, the smith at an anvil) need day/night and work POIs first.

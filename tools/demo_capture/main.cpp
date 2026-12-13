@@ -7,6 +7,7 @@
 //   dc_demo_capture [--players N] [--frames N] [--every K] [--size WxH]
 //                   [--out DIR] [--world DIR] [--seed N] [--heading RADIANS]
 //     --third-person  camera behind the avatar
+//     --towns     generate trees and towns (with villagers), as the game does
 //     --every K   write every K-th frame (default 6, i.e. 10 images per game second)
 //     --world DIR save folder; deleted first so the run starts from a new world
 
@@ -19,6 +20,8 @@
 
 #include "autopilot.hpp"
 #include "blocks.hpp"
+#include "nature_features.hpp"
+#include "settlements.hpp"
 #include "dc/client/client.hpp"
 #include "dc/core/file.hpp"
 #include "dc/core/jobs.hpp"
@@ -42,6 +45,7 @@ struct Args {
     u64 seed = 0;
     f32 heading = 1.57f;
     bool thirdPerson = false;
+    bool towns = false;
 };
 
 bool parseU64(std::string_view s, u64& out) {
@@ -69,6 +73,8 @@ bool parse(int argc, char** argv, Args& a) {
             a.seedSet = true;
         } else if (k == "--third-person") {
             a.thirdPerson = true;
+        } else if (k == "--towns") {
+            a.towns = true;
         } else if (k == "--heading") {
             a.heading = std::stof(std::string(next()));
         } else if (k == "--size") {
@@ -118,6 +124,12 @@ int main(int argc, char** argv) {
     sc.sim.saveDir = args.world;
     if (args.seedSet)
         sc.sim.seed.value = args.seed;
+    if (args.towns) { // as game/client/main.cpp: nature first, towns after
+        sc.sim.featurePasses.push_back(game::makeNatureFeatures(blocks));
+        auto towns = std::make_shared<game::TownPass>(blocks);
+        sc.sim.featurePasses.push_back(towns);
+        sc.sim.settlements = game::makeTownSettlements(towns, blocks, sc.sim.seed, sc.sim.generator);
+    }
     sim::Server server(blocks, sc, loopback.createServer());
 
     client::ClientConfig cc;
