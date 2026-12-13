@@ -17,23 +17,63 @@ namespace {
 using enum FigureIdle;
 
 // Villager variant i = townsfolk i. Append only (variants are on the wire).
+constexpr FigureLooks kAny = FigureLooks::Any, kElder = FigureLooks::Elder;
 constexpr FigureSpec kSpecs[] = {
-    {"villager", 0, "friar.glb", "Brother Alder", "friar", 0.2f, 1.0f, Nod},
-    {"villager", 1, "flower_seller.glb", "Marigold", "merchant", 0.1f, 1.0f, Rock}, // cart: shoes only
-    {"villager", 2, "courier.glb", "Wren", "courier", 0.2f, 1.0f, Rock},
-    {"villager", 3, "guard.glb", "Rowan", "guard", 0.2f, 1.0f, Still},
-    {"villager", 4, "lamplighter.glb", "Old Tobin", "lamplighter", 0.2f, 1.0f, Sway},
-    {"villager", 5, "gardener.glb", "Pip Bramble", "gardener", 0.2f, 1.0f, Sway},
-    {"villager", 6, "weaver.glb", "Elsie", "weaver", 0.2f, 1.0f, Sway},
-    {"villager", 7, "miner.glb", "Brom Ironside", "miner", 0.2f, 1.0f, Sway},
-    {"villager", 8, "smith.glb", "Garrick", "smith", 0.2f, 1.0f, Still},
-    {"villager", 9, "trapper.glb", "Old Hesk", "trapper", 0.2f, 1.0f, Nod},
-    {"chicken", 0, "chicken.glb", "Chicken", "chicken", 0.096f, 3.0f, Peck},
+    {"villager", 0, "friar.glb", "Brother Alder", "friar", 0.2f, 1.0f, Nod, kAny},
+    {"villager", 1, "flower_seller.glb", "Marigold", "merchant", 0.1f, 1.0f, Rock, kAny}, // cart: shoes only
+    {"villager", 2, "courier.glb", "Wren", "courier", 0.2f, 1.0f, Rock, kAny},
+    {"villager", 3, "guard.glb", "Rowan", "guard", 0.2f, 1.0f, Still, kAny},
+    {"villager", 4, "lamplighter.glb", "Old Tobin", "lamplighter", 0.2f, 1.0f, Sway, kElder},
+    {"villager", 5, "gardener.glb", "Pip Bramble", "gardener", 0.2f, 1.0f, Sway, kElder},
+    {"villager", 6, "weaver.glb", "Elsie", "weaver", 0.2f, 1.0f, Sway, kAny},
+    {"villager", 7, "miner.glb", "Brom Ironside", "miner", 0.2f, 1.0f, Sway, kAny},
+    {"villager", 8, "smith.glb", "Garrick", "smith", 0.2f, 1.0f, Still, kAny},
+    {"villager", 9, "trapper.glb", "Old Hesk", "trapper", 0.2f, 1.0f, Nod, kElder},
+    {"villager", 10, "tinker.glb", "Tibbs", "tinker", 0.2f, 1.0f, Rock, kAny},
+    {"villager", 11, "herbalist.glb", "Fennel", "herbalist", 0.2f, 1.0f, Sway, kAny},
+    {"villager", 12, "hunter.glb", "Ayo", "hunter", 0.2f, 1.0f, Still, kAny},
+    {"villager", 13, "apothecary.glb", "Juniper", "apothecary", 0.2f, 1.0f, Sway, kAny},
+    {"villager", 14, "mayor.glb", "Mayor Aldous", "mayor", 0.2f, 1.0f, Nod, kElder},
+    {"chicken", 0, "chicken.glb", "Chicken", "chicken", 0.096f, 3.0f, Peck, FigureLooks::Fixed},
 };
+
+struct Rgb {
+    u8 r, g, b;
+};
+// Natural skin tones, fair to deep.
+constexpr Rgb kSkin[] = {{0xf6, 0xd8, 0xc4}, {0xf0, 0xc8, 0xa8}, {0xe6, 0xb5, 0x8f}, {0xd6, 0x9f, 0x78},
+                         {0xc0, 0x86, 0x5e}, {0xa2, 0x6b, 0x47}, {0x82, 0x54, 0x36}, {0x63, 0x3e, 0x28},
+                         {0x4a, 0x2e, 0x1e}};
+// Hair: black, browns, auburn, red, blondes, grey, white.
+constexpr Rgb kHair[] = {{0x1b, 0x17, 0x16}, {0x2e, 0x21, 0x1a}, {0x4a, 0x30, 0x1f}, {0x6e, 0x48, 0x2c},
+                         {0x8a, 0x3b, 0x1f}, {0xc8, 0x5a, 0x26}, {0xd8, 0x9e, 0x62}, {0xe6, 0xc2, 0x6c},
+                         {0xef, 0xe0, 0xb4}, {0x8f, 0x90, 0x93}, {0xee, 0xea, 0xe2}};
+constexpr Rgb kElderHair[] = {{0x8f, 0x90, 0x93}, {0xb6, 0xb6, 0xb4}, {0xd6, 0xd5, 0xd0}, {0xef, 0xec, 0xe6}};
+
+u64 mixSeed(u64 x) { // splitmix64 finaliser
+    x += 0x9E3779B97F4A7C15ull;
+    x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ull;
+    x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
+    return x ^ (x >> 31);
+}
+
+u32 pack(Rgb c) { return render::packRgb565(c.r, c.g, c.b); }
+
 
 } // namespace
 
 std::span<const FigureSpec> townsfolkSpecs() { return kSpecs; }
+
+
+u32 figureRecolor(const FigureSpec& spec, u64 seed) {
+    if (spec.looks == FigureLooks::Fixed)
+        return 0;
+    const u64 h = mixSeed(seed);
+    const Rgb skin = kSkin[h % std::size(kSkin)];
+    const Rgb hair = spec.looks == FigureLooks::Elder ? kElderHair[(h >> 20) % std::size(kElderHair)]
+                                                       : kHair[(h >> 20) % std::size(kHair)];
+    return pack(skin) | (pack(hair) << 16);
+}
 
 render::ModelInstance poseFigure(render::ModelId model, const FigureSpec& spec, const FigurePose& p, f32 height) {
     using creatures::Anim;
@@ -99,6 +139,7 @@ render::ModelInstance poseFigure(render::ModelId model, const FigureSpec& spec, 
     i.scale = 1.0f;
     i.hurt = std::clamp(p.hurt, 0.0f, 1.0f);
     i.walkPhase = phase;
+    i.recolor = p.recolor;
     i.stepHeight = p.anim == Anim::Dead ? 0.0f : 0.06f * std::min(gait, 1.2f) * size;
     return i;
 }
