@@ -4,10 +4,14 @@
 
 #include <gtest/gtest.h>
 
+#include <map>
+
 #include <algorithm>
 #include <cmath>
 #include <set>
 
+#include "blocks.hpp"
+#include "nature_features.hpp"
 #include "dc/creatures/catalog.hpp"
 #include "dc/creatures/interpolation.hpp"
 #include "dc/creatures/medium.hpp"
@@ -364,6 +368,40 @@ TEST(CreatureInterpolation, InterpolatesBetweenTicksAndDropsDespawned) {
     in.push(12, {}, std::span(&gone, 1));
     in.update(0.0f, 30.0f, out);
     EXPECT_TRUE(out.empty());
+}
+
+TEST(CreatureInterpolation, DefaultDelayMovesSmoothlyBetweenTicks) {
+    // A creature moving 3 m/s, server at 30 Hz, client drawing at 144 Hz with
+    // the default delay: the drawn position must advance every frame by about
+    // the same amount, not jump once per server tick.
+    EntityInterpolator in;
+    net::EntityState e;
+    e.id = 3;
+    std::vector<SmoothedEntity> out;
+    const f32 frame = 1.0f / 144.0f;
+    f32 serverTime = 0.0f, clientTime = 0.0f;
+    net::Tick tick = 0;
+    f32 last = -1.0f;
+    f32 minStep = 1e9f, maxStep = 0.0f;
+    for (int f = 0; f < 600; ++f) {
+        clientTime += frame;
+        while (serverTime <= clientTime) {
+            e.position = vec3(3.0f * serverTime, 0.0f, 0.0f);
+            in.push(++tick, std::span(&e, 1), {});
+            serverTime += 1.0f / 30.0f;
+        }
+        in.update(frame, 30.0f, out);
+        ASSERT_EQ(out.size(), 1u);
+        const f32 x = out[0].state.position.x;
+        if (f > 60) { // after the clock settles
+            minStep = std::min(minStep, x - last);
+            maxStep = std::max(maxStep, x - last);
+        }
+        last = x;
+    }
+    const f32 ideal = 3.0f * frame;
+    EXPECT_GT(minStep, ideal * 0.5f) << "stalls between ticks";
+    EXPECT_LT(maxStep, ideal * 1.5f) << "jumps on ticks";
 }
 
 TEST(CreatureInterpolation, HealthDropFlashesHurt) {
@@ -734,4 +772,63 @@ TEST(CreatureProtocol, EntityStateV2FieldsRoundTrip) {
     EXPECT_EQ(d.health, 17);
     EXPECT_EQ(d.maxHealth, 20);
     EXPECT_EQ(d.breath, 120);
+}
+
+TEST(CreatureSystem, WalkersDoNotHopOnFlatGround) {
+    // Walkers (not hoppers) on flat grass should never leave the ground.
+    for (const char* name : {"fawn", "duck", "hedgehog", "crab", "villager"}) {
+        Harness h(Harness::noSpawns());
+        std::vector<net::EntityId> ids;
+        for (int i = 0; i < 6; ++i)
+            ids.push_back(h.sys->spawn(h.id(name), vec3(2.5f + 3.0f * static_cast<f32>(i), 0.0f, 5.5f)));
+        const Observer far{1, 1, vec3(40.0f, 0.0f, 40.0f)};
+        f32 maxY = 0.0f;
+        int airborne = 0;
+        for (int t = 0; t < 900; ++t) {
+            h.run(1, std::span(&far, 1));
+            for (net::EntityId id : ids) {
+                const auto info = h.sys->info(id);
+                if (!info)
+                    continue;
+                maxY = std::max(maxY, info->state.position.y);
+                airborne += info->state.position.y > 0.02f ? 1 : 0;
+            }
+        }
+        EXPECT_LT(maxY, 0.05f) << name;
+        EXPECT_EQ(airborne, 0) << name;
+    }
+}
+
+TEST(CreatureSim, WalkersClimbRealTerrainWithoutBouncing) {
+    // Generated hills have one-block steps everywhere. A walker should hop each
+    // ledge once; jumping too low (or too early) made them bounce in place.
+    world::BlockRegistry reg;
+    game::registerGameBlocks(reg);
+    sim::SimConfig cfg;
+    cfg.viewRadiusChunks = 4;
+    cfg.featurePasses.push_back(game::makeNatureFeatures(reg));
+    sim::Sim s(reg, cfg);
+    s.addPlayer("a");
+    for (int i = 0; i < 600; ++i)
+        s.tick({});
+    std::map<net::EntityId, net::EntityState> last;
+    f32 rising = 0.0f, metres = 0.0f;
+    for (int i = 0; i < 600; ++i) {
+        const sim::TickResult r = s.tick({});
+        for (const net::EntityState& e : r.entities) {
+            if (e.kind == net::EntityKind::Player)
+                continue;
+            const ArchetypeDesc& a = s.creatureSystem().catalog().get(e.archetype);
+            if (a.locomotion != Locomotion::Walker)
+                continue;
+            if (auto it = last.find(e.id); it != last.end()) {
+                rising += e.position.y > it->second.position.y + 0.05f ? 1.0f : 0.0f;
+                metres += glm::length(vec2(e.position.x - it->second.position.x, e.position.z - it->second.position.z));
+            }
+            last[e.id] = e;
+        }
+    }
+    ASSERT_GT(metres, 50.0f) << "walkers barely moved";
+    // ~9 rising ticks per step; bouncing walkers measured over 5 per metre.
+    EXPECT_LT(rising / metres, 2.0f);
 }

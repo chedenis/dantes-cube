@@ -1,10 +1,12 @@
 #pragma once
 // Client-side smoothing of replicated entities. Server states arrive at 30 Hz
 // (sometimes late or out of order); the client draws them a little in the
-// past, interpolating between the two states around the render time, and
+// past (keeping a few recent states per entity), interpolating between the
+// two states around the render time, and
 // tracks a walk phase per entity from the distance it covered so legs swing
 // at the right speed.
 
+#include <array>
 #include <span>
 #include <unordered_map>
 #include <vector>
@@ -40,10 +42,12 @@ private:
         net::Tick tick = 0;
         net::EntityState state;
     };
+    // Recent states, oldest first. More than the render delay, so the render
+    // time always falls between two of them even when packets bunch up.
+    static constexpr usize kHistory = 6;
     struct Track {
-        Sample a, b;   // b is the newest
-        bool hasA = false;
-        bool hasB = false;
+        std::array<Sample, kHistory> samples;
+        usize count = 0;
         f32 phase = 0.0f;
         f32 hurt = 0.0f;
         vec3 lastPos{0.0f};

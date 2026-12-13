@@ -27,16 +27,18 @@ void EntityInterpolator::push(net::Tick tick, std::span<const net::EntityState> 
         m_tracks.erase(id);
     for (const net::EntityState& e : entities) {
         Track& t = m_tracks[e.id];
-        if (t.hasB) {
-            if (tick <= t.b.tick)
+        if (t.count > 0) {
+            const Sample& newest = t.samples[t.count - 1];
+            if (tick <= newest.tick)
                 continue; // late or duplicate
-            if (e.health < t.b.state.health)
+            if (e.health < newest.state.health)
                 t.hurt = 1.0f;
-            t.a = t.b;
-            t.hasA = true;
         }
-        t.b = {tick, e};
-        t.hasB = true;
+        if (t.count == kHistory) {
+            std::move(t.samples.begin() + 1, t.samples.end(), t.samples.begin());
+            --t.count;
+        }
+        t.samples[t.count++] = {tick, e};
     }
     m_newest = std::max(m_newest, tick);
 }
@@ -53,16 +55,24 @@ void EntityInterpolator::update(f32 dt, f32 tickRateHz, std::vector<SmoothedEnti
     }
     for (auto& [id, t] : m_tracks) {
         SmoothedEntity s;
-        s.state = t.b.state;
-        if (t.hasA && t.b.tick > t.a.tick) {
-            const f64 span = static_cast<f64>(t.b.tick - t.a.tick);
-            const f32 alpha = static_cast<f32>(
-                std::clamp((m_renderTick - static_cast<f64>(t.a.tick)) / span, 0.0, 1.25));
-            s.state.position = glm::mix(t.a.state.position, t.b.state.position, alpha);
-            s.state.yaw = lerpAngle(t.a.state.yaw, t.b.state.yaw, std::min(alpha, 1.0f));
-            s.state.pitch = glm::mix(t.a.state.pitch, t.b.state.pitch, std::min(alpha, 1.0f));
-            if (alpha < 1.0f) // the newest anim only once we have reached its state
-                s.state.anim = t.a.state.anim;
+        const Sample& newest = t.samples[t.count - 1];
+        s.state = newest.state;
+        if (t.count >= 2) {
+            // The pair around the render time; past the newest, extrapolate a
+            // little along the last pair; before the oldest, hold the oldest.
+            usize i = 0;
+            while (i + 2 < t.count && static_cast<f64>(t.samples[i + 1].tick) <= m_renderTick)
+                ++i;
+            const Sample& a = t.samples[i];
+            const Sample& b = t.samples[i + 1];
+            const f64 span = static_cast<f64>(b.tick - a.tick);
+            const f32 alpha =
+                static_cast<f32>(std::clamp((m_renderTick - static_cast<f64>(a.tick)) / span, 0.0, 1.25));
+            s.state = alpha < 1.0f ? a.state : b.state; // discrete fields (anim, health) of the state reached
+            s.state.position = glm::mix(a.state.position, b.state.position, alpha);
+            s.state.yaw = lerpAngle(a.state.yaw, b.state.yaw, std::min(alpha, 1.0f));
+            s.state.pitch = glm::mix(a.state.pitch, b.state.pitch, std::min(alpha, 1.0f));
+            s.state.velocity = glm::mix(a.state.velocity, b.state.velocity, std::min(alpha, 1.0f));
         }
         // Walk phase from horizontal distance covered: ~one stride per 0.9 m.
         if (t.hasLast) {
