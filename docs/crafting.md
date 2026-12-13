@@ -162,7 +162,34 @@ their recipes activate as soon as those blocks are registered.
   `Client::requestCraft()`, `requestMoveSlot()`, `requestDrop()`, `inventory()`.
 * `game/content`: crafting stations, content loading, nature feature pass.
 * `game/client/inventory_ui.cpp`: hotbar HUD, held block and the inventory/crafting screen (renderer UI quads).
-* `engine/client/src/item_quads.cpp`: item pickups and mining cracks drawn as world quads.
+* `engine/client/src/item_quads.cpp`: item pickups drawn as world quads.
+* `engine/client/src/block_effects.cpp`: break effects (below).
+
+## Break effects
+
+All client side and purely visual, drawn as renderer world quads, so split
+screen and every texture set work without new art:
+
+* **Cracks** while a block is mined: ten stages of dark crack lines that grow
+  from the middle of each face outward. The pattern is fixed per voxel and
+  face, so it grows steadily instead of flickering, and stays sharp at any
+  texture resolution.
+* **Chips** when a block breaks: 36 small pieces (12 for plants), each cut from
+  a random face texture of the broken block, so they match whatever texture
+  set is loaded (repo 32px, painted, or a local pack). They hop out, fall,
+  land on solid voxels and shrink away within 1.5 s.
+* **Dust** while digging: two small specks off the face being dug every 0.09 s.
+* Breaks by other machines, creatures or the world (anything that turns a
+  block into air or plain fluid) get chips too; our own breaks show them as
+  soon as they are predicted.
+* At most 640 particles per client; the oldest are replaced.
+* Sound hook: `BlockEffects::setBreakListener` gets a `BreakEvent` (voxel,
+  block, local) for every break. Nothing listens yet; the audio module can
+  attach there.
+
+No crack or particle art ships with the GhibliBlocks pack (checked
+2026-12-13: no `destroy_stage_*` or `textures/particle`), so there is no
+loader for it.
 
 ## Ready for Diablo-style items
 

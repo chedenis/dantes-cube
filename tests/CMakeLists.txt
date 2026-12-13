@@ -31,8 +31,8 @@ add_executable(dc_tests
     avatar_test.cpp
     figures_test.cpp
     client_game_test.cpp
+    shapes_test.cpp
     mesh_scheduler_test.cpp
-    vertex_test.cpp
     fluid_test.cpp
     creatures_test.cpp
     items_test.cpp
@@ -40,6 +40,7 @@ add_executable(dc_tests
     shore_test.cpp
     towns_test.cpp
     inventory_ui_test.cpp
+    block_effects_test.cpp
     ${PROJECT_SOURCE_DIR}/game/client/inventory_ui.cpp)
 target_include_directories(dc_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(dc_tests PRIVATE

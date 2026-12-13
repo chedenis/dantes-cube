@@ -27,7 +27,9 @@
 #include "dc/net/client_world.hpp"
 #include "dc/tools/debug_ui.hpp"
 #include "dc/world/physics.hpp"
+#include "dc/world/shapes.hpp"
 #include "avatar.hpp"
+#include "block_effects.hpp"
 #include "figures.hpp"
 #include "entity_view.hpp"
 #include "climate_tint.hpp"
@@ -116,6 +118,7 @@ struct LocalPlayer {
     // Survival mining: Break held on one block for its hardness in seconds.
     std::optional<ivec3> mining;
     f32 miningSeconds = 0.0f;
+    f32 dustSeconds = 0.0f; // until the next puff of digging dust
 };
 
 constexpr f32 kWalkPhasePerMetre = 7.0f; // same cadence as creatures::EntityInterpolator
@@ -150,6 +153,8 @@ struct Client::Impl {
     f32 frameDt = 0.0f;
     f64 time = 0.0;        // seconds since start, for item pickups spinning
     std::vector<render::WorldQuad> worldQuads;
+    BlockEffects effects;                  // cracks, break chips, digging dust
+    std::vector<EffectView> effectViews;
 
     explicit Impl(ClientDeps d, const ClientConfig& c) : deps(std::move(d)), config(c), world(*deps.registry) {}
 
@@ -257,6 +262,16 @@ struct Client::Impl {
         return deps.registry->isSolid(world.world().getBlock(v));
     }
     world::Fluid fluid(ivec3 v) const { return world::fluidAt(world.world(), v); }
+    // Shaped collision (slabs, stairs, fences, ladders) with the same unloaded = solid rule.
+    world::VoxelCollision collision(ivec3 v) const {
+        if (!world.world().hasChunk(world::chunkOf(v))) {
+            world::VoxelCollision c;
+            c.boxes[0] = {vec3(0.0f), vec3(1.0f)};
+            c.count = 1;
+            return c;
+        }
+        return world::voxelCollision(world.world(), v);
+    }
 
     void receive();
     void applyUpdate(const net::ServerUpdate& u);
@@ -329,6 +344,18 @@ void Client::Impl::receive() {
 }
 
 void Client::Impl::applyUpdate(const net::ServerUpdate& u) {
+    // Breaks by anyone else (other machines, creatures, the world) get the same
+    // chips; our own players' breaks already showed theirs when predicted.
+    const world::BlockRegistry& reg = *deps.registry;
+    for (const net::BlockEdit& e : u.edits) {
+        if (findPlayer(e.cause))
+            continue;
+        const world::BlockId before = world.world().getBlock(e.voxel);
+        if (before == e.block || !looksLikeBreak(reg, before))
+            continue;
+        if (!looksLikeBreak(reg, e.block)) // became air or plain water/lava
+            effects.blockBroken(reg, e.voxel, before, false);
+    }
     // The server's edits are the truth: they replace any prediction for that voxel.
     for (const net::BlockEdit& e : u.edits) {
         std::erase_if(predicted, [&](const PredictedEdit& p) { return p.voxel == e.voxel; });
@@ -351,8 +378,8 @@ void Client::Impl::applyUpdate(const net::ServerUpdate& u) {
 }
 
 void Client::Impl::reconcile() {
-    const auto solidFn = [this](ivec3 v) { return solid(v); };
-    const auto fluidFn = [this](ivec3 v) { return fluid(v); };
+    const world::CollisionQuery solidFn = [this](ivec3 v) { return collision(v); };
+    const world::FluidQuery fluidFn = [this](ivec3 v) { return fluid(v); };
     for (LocalPlayer& p : players) {
         const std::optional<net::CommandAck> ack = world.latestAck(p.id);
         if (!ack || ack->lastSequence <= p.lastAck)
@@ -415,7 +442,7 @@ void Client::Impl::handleClicks(LocalPlayer& p) {
         if (in.wasPressed(static_cast<platform::Action>(static_cast<u32>(platform::Action::Hotbar1) + i)))
             p.slot = i;
     if (in.wasPressed(platform::Action::PickBlock) && p.target) {
-        auto it = std::find(hotbar.begin(), hotbar.end(), p.target->id);
+        auto it = std::find(hotbar.begin(), hotbar.end(), deps.registry->info(p.target->id).family);
         if (it != hotbar.end())
             p.slot = static_cast<u32>(it - hotbar.begin());
     }
@@ -436,12 +463,15 @@ void Client::Impl::handleClicks(LocalPlayer& p) {
         predicted.push_back({p.id, hit.block, hit.id, left, 0, 0});
         w.setBlock(hit.block, left);
         mesher->voxelEdited(hit.block);
+        effects.blockBroken(reg, hit.block, hit.id, true);
     } else if (in.wasPressed(platform::Action::Place) && !hotbar.empty()) {
-        const world::BlockId block = hotbar[p.slot];
+        const world::BlockId held = hotbar[p.slot];
+        // Predict the orientation the server picks for stairs, slabs and ladders.
+        const world::BlockId block = world::placementVariant(*deps.registry, held, p.camera.yaw, hit.normal);
         const ivec3 at = hit.block + hit.normal;
-        if (placeBlocked(at, block))
+        if (block == world::kInvalidBlock || placeBlocked(at, block))
             return;
-        p.edits.push_back({net::EditKind::Place, hit.block, hit.normal, block});
+        p.edits.push_back({net::EditKind::Place, hit.block, hit.normal, held});
         predicted.push_back({p.id, at, w.getBlock(at), block, 0, 0}); // air, or a fluid it displaces
         w.setBlock(at, block);
         mesher->voxelEdited(at);
@@ -528,8 +558,14 @@ void Client::Impl::handleSurvivalClicks(LocalPlayer& p) {
         if (p.mining != hit.block) {
             p.mining = hit.block;
             p.miningSeconds = 0.0f;
+            p.dustSeconds = 0.0f;
         }
         p.miningSeconds += frameDt;
+        p.dustSeconds -= frameDt;
+        if (p.dustSeconds <= 0.0f) {
+            effects.dust(*deps.registry, hit.block, hit.normal, hit.id, 2);
+            p.dustSeconds = 0.09f;
+        }
         if (p.miningSeconds < hardness)
             return;
         p.mining.reset();
@@ -543,12 +579,16 @@ void Client::Impl::handleSurvivalClicks(LocalPlayer& p) {
         predicted.push_back({p.id, hit.block, hit.id, left, 0, 0});
         w.setBlock(hit.block, left);
         mesher->voxelEdited(hit.block);
+        effects.blockBroken(*deps.registry, hit.block, hit.id, true);
     } else if (in.wasPressed(platform::Action::Place)) {
-        const world::BlockId block = heldBlock(p);
+        const world::BlockId held = heldBlock(p);
+        if (held == world::kInvalidBlock)
+            return;
+        const world::BlockId block = world::placementVariant(*deps.registry, held, p.camera.yaw, hit.normal);
         const ivec3 at = hit.block + hit.normal;
         if (block == world::kInvalidBlock || placeBlocked(at, block))
             return;
-        p.edits.push_back({net::EditKind::Place, hit.block, hit.normal, block});
+        p.edits.push_back({net::EditKind::Place, hit.block, hit.normal, held});
         predicted.push_back({p.id, at, w.getBlock(at), block, 0, 0}); // air, or a fluid it displaces
         w.setBlock(at, block);
         mesher->voxelEdited(at);
@@ -558,8 +598,8 @@ void Client::Impl::handleSurvivalClicks(LocalPlayer& p) {
 void Client::Impl::tick() {
     DC_PROFILE_ZONE();
     ++sequence;
-    const auto solidFn = [this](ivec3 v) { return solid(v); };
-    const auto fluidFn = [this](ivec3 v) { return fluid(v); };
+    const world::CollisionQuery solidFn = [this](ivec3 v) { return collision(v); };
+    const world::FluidQuery fluidFn = [this](ivec3 v) { return fluid(v); };
     net::ClientCommands packet;
     for (LocalPlayer& p : players) {
         const platform::InputSnapshot& in = p.input;
@@ -627,7 +667,8 @@ Client::Client(ClientDeps deps, const ClientConfig& config)
         s.entityView.setFigures(&s.figures);
     for (world::BlockId id = 1; id < s.deps.registry->size(); ++id) {
         const world::BlockInfo& info = s.deps.registry->info(id);
-        if (info.solid && info.hardness >= 0.0f)
+        // One slot per family: orientation variants are picked when placing.
+        if (info.solid && info.hardness >= 0.0f && info.family == id)
             s.hotbar.push_back(id);
     }
     if (!s.deps.transport) {
@@ -736,12 +777,14 @@ std::span<const render::View> Client::frame(f32 dt, std::span<const platform::In
     }
     s.buildAvatars(dt, entityDistance); // after the views: hiding uses the real camera positions
 
-    // Item pickups lying in the world, and cracks on blocks being mined.
-    if (s.deps.renderer && s.deps.content) {
+    // Item pickups lying in the world, cracks on blocks being mined, break chips and dust.
+    s.effects.update(s.frameDt, w);
+    if (s.deps.renderer) {
         s.worldQuads.clear();
         const f32 t = static_cast<f32>(std::fmod(s.time, 3600.0));
-        for (const net::EntityState& e : s.entityView.items())
-            appendItemPickup(s.worldQuads, *s.deps.content, *s.deps.registry, e.item, e.count, e.position, t);
+        if (s.deps.content)
+            for (const net::EntityState& e : s.entityView.items())
+                appendItemPickup(s.worldQuads, *s.deps.content, *s.deps.registry, e.item, e.count, e.position, t);
         for (u32 i = 0; i < n; ++i) {
             const LocalPlayer& p = s.players[i];
             if (!p.mining || !p.target)
@@ -750,6 +793,10 @@ std::span<const render::View> Client::frame(f32 dt, std::span<const platform::In
             if (hardness > 0.0f)
                 appendCracks(s.worldQuads, *p.mining, p.miningSeconds / hardness, 1u << i);
         }
+        s.effectViews.clear();
+        for (u32 i = 0; i < n; ++i)
+            s.effectViews.push_back(effectView(s.views[i].viewMatrix, s.views[i].position, 1u << i));
+        s.effects.appendQuads(s.worldQuads, s.effectViews);
         s.deps.renderer->setWorldQuads(s.worldQuads);
     }
 

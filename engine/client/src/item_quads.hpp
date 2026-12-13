@@ -1,6 +1,6 @@
 #pragma once
 // World quads the client draws itself (render::WorldQuad): item pickups lying
-// in the world and the crack pattern on a block being mined.
+// in the world. Cracks and break particles are in block_effects.hpp.
 #include <vector>
 
 #include "dc/items/content.hpp"
@@ -20,9 +20,6 @@ void appendBlockCube(std::vector<render::WorldQuad>& out, const world::BlockRegi
 void appendItemPickup(std::vector<render::WorldQuad>& out, const items::Content& content,
                       const world::BlockRegistry& registry, items::ItemId item, u16 count, vec3 position,
                       f32 time);
-
-// Cracks over every face of `voxel`, `progress` 0..1 (five stages).
-void appendCracks(std::vector<render::WorldQuad>& out, ivec3 voxel, f32 progress, u32 viewMask);
 
 // Texture layer for an item that is not a block: the registry texture with
 // the item's name, or -1.
