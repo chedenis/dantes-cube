@@ -1313,7 +1313,7 @@ def gen_trapdoor(rng):
 # ------------------------------------------------------------ the sea ---
 # Drawn for the fluids work (water, reefs): same style as the rest of the set.
 
-WATER = hexpal("0d2a4a", "123a63", "184b7a", "21608f", "2f77a6", "4c93bf", "7db4d6", shift=False)
+WATER = hexpal("1c3f7a", "22508e", "2a5f9e", "3a78b8", "5a96cc", shift=False)  # "Deep calm" (Ches's pick)
 SEAWEED = hexpal("0d2410", "163a19", "1f5222", "2c6b2a", "3f8636", "5ca146")
 CORAL = {
     "red": hexpal("4a0b12", "7c1420", "b02332", "d8434b", "f27a74", "ffb3a8"),
@@ -1321,24 +1321,27 @@ CORAL = {
     "blue": hexpal("08214d", "0f3a7a", "1958ad", "2b7bd6", "5aa2ec", "a3cff8"),
     "pink": hexpal("4d0d33", "7d1755", "ad2a7b", "d4509e", "ee86c0", "ffbfe0"),
 }
-WATER_ALPHA = 200  # mostly opaque: the floor shows through in shallows
+WATER_ALPHA = 233  # near-opaque: the floor shows through only faintly in shallows
 
 
 def gen_water(rng):
-    """Calm ripples with a few soft caustic lines; translucent."""
-    a = value_noise(rng, 4)
-    b = value_noise(rng, 8)
-    f1, f2, _, _ = voronoi(rng, 10)
-    g = grid()
+    """Deep calm (Ches's pick of four options): navy water in broad, calm
+    bands with a few soft wave crests, each with a lit middle. Tiles."""
+    img = grid()
     for y in range(N):
         for x in range(N):
-            ripple = 0.55 * a[y][x] + 0.45 * b[(y + 3) % N][x]
-            g[y][x] = 0.25 + 0.5 * ripple + (0.25 if f2[y][x] - f1[y][x] < 0.9 else 0.0)
-    g = normalize(g)
-    img = paint(WATER, g, dither=0.4)
-    for y in range(N):
-        for x in range(N):
-            ALPHA.setdefault("water", {})[(x, y)] = WATER_ALPHA + (20 if g[y][x] > 0.8 else 0)
+            v = (math.sin(2 * math.pi * (y / N)) * 0.5
+                 + math.sin(2 * math.pi * (x / N * 2 - y / N)) * 0.25)
+            img[y][x] = WATER[0] if v < -0.35 else (WATER[1] if v < 0.3 else WATER[2])
+    for cx, cy, length in ((2, 5, 11), (18, 10, 9), (8, 19, 10), (23, 24, 9)):
+        for i in range(length):  # crest: flat top, dropped ends, lit middle
+            x = (cx + i) % N
+            d = abs(i / (length - 1) - 0.45)
+            dy = 0 if d < 0.2 else (1 if d < 0.4 else 2)
+            img[(cy + dy) % N][x] = WATER[3]
+            if d < 0.12:
+                img[cy % N][x] = WATER[4]
+    ALPHA["water"] = {(x, y): WATER_ALPHA for y in range(N) for x in range(N)}
     return img
 
 
@@ -1567,7 +1570,7 @@ for _stem, (_base, _detail, _w) in VARIANTS.items():
 # Ores, flowers and functional blocks keep their deliberate sparkle.
 SPECIAL = {"coal_ore", "iron_ore", "gold_ore", "garnet_ore", "hellfire_ore", "flower_red", "flower_gold",
            "glass", "iron_bars", "lantern", "soul_lantern", "torch", "bell", "ladder", "door_bottom",
-           "door_top", "trapdoor", "bone", "lava", "crate", "barrel", "barrel_top"}
+           "door_top", "trapdoor", "bone", "lava", "crate", "barrel", "barrel_top", "water"}
 # Tinted layers -> tint name; the first stem named for a tint is its reference.
 TINTS = {"grass_top": "grass", "grass_side": "grass", "tall_grass": "grass", "grass_top_v1": "grass",
          "oak_leaves": "foliage", "vines": "foliage", "pine_needles": "pine", "water": "water"}
