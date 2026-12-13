@@ -10,3 +10,5 @@ if(DC_BUILD_TESTS)
     add_test(NAME smoke.worldgen_slice
         COMMAND worldgen_slice --width 64 --depth 200 --out ${CMAKE_CURRENT_BINARY_DIR}/smoke_slice.png)
 endif()
+
+add_subdirectory(camera_sandbox)

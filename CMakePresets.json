@@ -18,7 +18,8 @@
       "inherits": "base",
       "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
       "cacheVariables": {
-        "VCPKG_MANIFEST_FEATURES": "tests;runtime;profiling;debug-ui"
+        "VCPKG_MANIFEST_FEATURES": "tests;runtime;profiling;debug-ui;platform",
+        "DC_WITH_SDL": "ON"
       }
     },
     {
