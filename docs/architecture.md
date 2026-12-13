@@ -1,0 +1,61 @@
+# Architecture
+
+Engine plan: Milestone 1 (approved 2026-12-13). This document is the in-repo
+summary that code reviews check against.
+
+## Modules
+
+Each module is a static library `dc::<name>` with public headers under
+`engine/<name>/include/dc/<name>/`. Dependencies only point down this table.
+
+| Module | Owns | Depends on | Workstream |
+| --- | --- | --- | --- |
+| core | types, log, assert, time, FrameArena/Pool, JobSystem, file IO, hashes, profiler macros | glm | WS0, then WS6 (jobs, Tracy) |
+| platform | Window, per-player InputSnapshot, gamepad assignment | core | WS4 |
+| world | BlockRegistry, ChunkData, World, raycast, player movement/collision, region saves | core | WS2 (movement: WS8) |
+| meshing | PackedVertex, MeshData, `meshChunk()` (pure) | core, world | WS3 |
+| worldgen | `Generator::generate()` (pure, deterministic), strata | core, world | WS5 |
+| net | protocol messages, Transport (loopback, GNS), Replicator, ClientWorld | core, world | WS8 |
+| sim | authoritative Sim (30 Hz) and Server; headless | core, world, worldgen, net | WS8 |
+| render | Renderer (Vulkan), View, split-screen layouts | core, platform, world, meshing | WS1 |
+| tools | debug panel registry, ImGui overlay, frame stats | core, platform | WS6 |
+| client | Client frame loop, FirstPersonCamera, prediction | everything except sim | WS4 (camera) / WS7 |
+
+Two deliberate differences from the plan doc, both to keep the graph acyclic:
+
+* `sim` depends on `net` for the shared message types (`PlayerCommand`,
+  `EntityState`, ...). `net` never depends on `sim`; the `Replicator` takes
+  plain data (`ReplicationInput`).
+* Player movement (`world/physics.hpp`) lives in `world` so the server and
+  client prediction run the same code without the client linking `sim`.
+* Replication is per connection, not per player, since one client can host up
+  to four split-screen players that share one world copy.
+
+## Frozen headers
+
+Public headers are frozen: every workstream codes against them, using the
+WS0 stubs or its own mocks. A change to any file under `engine/*/include/`
+goes in a small PR of its own, reviewed by the WS0 owner, before the code that
+needs it. Stub bodies are marked `TODO(WSn)` with the owning workstream.
+
+## Conventions
+
+* Right-handed, +Y up, 1 unit = 1 metre = 1 voxel. Yaw 0 looks down -Z.
+* Chunks are cubic 32^3 (`dc::world::kChunkSize`); the world is unbounded in Y.
+* Local voxel index = `x + z*32 + y*1024`.
+* Face order: +X, -X, +Y, -Y, +Z, -Z (`dc::world::Face`).
+* Namespaces: `dc::<module>`; files `snake_case.hpp`; types `PascalCase`;
+  functions `camelCase`; members `m_name`.
+* No heap allocation per frame on hot paths (FrameArena), chunk data holds no
+  pointers, and every hot path gets a benchmark.
+* The `sim` and `game/server` targets must never link platform, render or client.
+
+## Optional backends
+
+Real backends are behind CMake options so CI stays fast until they exist:
+`DC_WITH_SDL` (WS4), `DC_WITH_VULKAN` (WS1), `DC_WITH_GNS` (WS8),
+`DC_WITH_TRACY` and `DC_WITH_IMGUI` (WS6). When a workstream turns its option
+on by default, it also adds the matching vcpkg feature (`platform`, `render`,
+`net`, `sim`, `runtime`, `profiling`, `debug-ui`) to `VCPKG_MANIFEST_FEATURES`
+in the `vcpkg` preset. FastNoise2 is not in vcpkg; WS5 adds it with
+FetchContent or an overlay port.

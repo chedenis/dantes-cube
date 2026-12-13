@@ -1,0 +1,114 @@
+#pragma once
+// Terrain generation (frozen interface). generate() is pure and deterministic:
+// the same seed and coordinate give bit-identical chunks on every platform, so
+// the server and a client can both generate and agree, and it can run on any
+// worker thread at once.
+//
+// Depth strata (voxel Y, surface near 0): surface -> stone -> deep caves ->
+// hell bands, continuing downward without limit.
+
+#include <memory>
+#include <string_view>
+#include <vector>
+
+#include "dc/core/types.hpp"
+#include "dc/world/block.hpp"
+#include "dc/world/chunk.hpp"
+
+namespace dc::worldgen {
+
+struct Seed {
+    u64 value = 0;
+    constexpr bool operator==(const Seed&) const = default;
+};
+
+enum class Stratum : u8 { Sky, Surface, Stone, Deep, Hell };
+
+struct GeneratorParams {
+    i32 seaLevel = 0;
+    i32 surfaceAmplitude = 24;   // metres of hills above/below sea level
+    i32 stoneDepth = 4;          // dirt layer thickness under grass
+    i32 deepStart = -128;        // voxel Y where deep caves begin
+    i32 hellStart = -512;        // voxel Y where hell strata begin
+    f32 caveDensity = 0.08f;
+    i32 hellCircleThickness = 96; // metres per circle of hell below hellStart
+    f32 oreDensity = 1.0f;        // multiplier on every ore vein rate
+};
+
+// Blocks that generation places beyond world::CoreBlocks (ores, deep rock and
+// hell materials). A name missing from the registry falls back to the host
+// rock, so a registry with only the core blocks still generates.
+struct WorldgenBlocks {
+    world::BlockId deepstone = world::kInvalidBlock;
+    world::BlockId coalOre = world::kInvalidBlock;
+    world::BlockId ironOre = world::kInvalidBlock;
+    world::BlockId goldOre = world::kInvalidBlock;
+    world::BlockId garnetOre = world::kInvalidBlock;   // deep gem
+    world::BlockId obsidian = world::kInvalidBlock;    // crust between deep and hell
+    world::BlockId ash = world::kInvalidBlock;
+    world::BlockId brimstone = world::kInvalidBlock;
+    world::BlockId bone = world::kInvalidBlock;
+    world::BlockId lava = world::kInvalidBlock;        // non-solid, emits light
+    world::BlockId hellfireOre = world::kInvalidBlock; // hell ore
+};
+
+// Adds the WorldgenBlocks set (call after registerCoreBlocks) and returns their ids.
+WorldgenBlocks registerWorldgenBlocks(world::BlockRegistry& registry);
+
+class Generator;
+
+// Hook for later milestones: quest sites, shrines and dungeon rooms are stamped
+// into a chunk after terrain, caves and ores. A pass must be pure like
+// generate(): decide placements from the seed and coordinates alone (for
+// example Generator::hashAt over a coarse grid of site cells) and write only the
+// part of each structure that falls inside `chunk`, so a structure spanning
+// several chunks comes out whole whichever chunk is generated first.
+class FeaturePass {
+public:
+    virtual ~FeaturePass() = default;
+    virtual void apply(const Generator& generator, world::ChunkCoord coord, world::ChunkData& chunk) const = 0;
+};
+
+class Generator {
+public:
+    Generator(const world::BlockRegistry& registry, Seed seed, const GeneratorParams& params = {});
+
+    // Thread-safe (const, no shared mutable state).
+    world::ChunkData generate(world::ChunkCoord coord) const;
+
+    // Which stratum a voxel height falls in (for UI, quests and debug viewers).
+    Stratum stratumAt(i32 voxelY) const;
+
+    // Circle of hell at a voxel height: 0 above hellStart, then 1, 2, ... every
+    // hellCircleThickness metres, without limit.
+    i32 hellCircle(i32 voxelY) const;
+
+    // Approximate surface height at a column (used to pick spawn points).
+    i32 surfaceHeight(i32 voxelX, i32 voxelZ) const;
+
+    // Deterministic per-seed hash of a position and a salt, for feature passes.
+    u64 hashAt(ivec3 p, u64 salt) const;
+
+    // Runs after terrain in every later generate() call, in the order added.
+    // Not thread-safe: add passes before generating.
+    void addFeaturePass(std::shared_ptr<const FeaturePass> pass);
+
+    Seed seed() const { return m_seed; }
+    const GeneratorParams& params() const { return m_params; }
+    const world::CoreBlocks& coreBlocks() const { return m_blocks; }
+    const WorldgenBlocks& worldgenBlocks() const { return m_extra; }
+
+private:
+    struct Noise; // FastNoise2 node trees, built once and shared by copies
+
+    Seed m_seed;
+    GeneratorParams m_params;
+    world::CoreBlocks m_blocks;
+    WorldgenBlocks m_extra;
+    std::shared_ptr<const Noise> m_noise;
+    std::vector<std::shared_ptr<const FeaturePass>> m_features;
+};
+
+std::string_view toString(Stratum s);
+
+} // namespace dc::worldgen

@@ -1,0 +1,47 @@
+#pragma once
+// Server-side replication (frozen interface): decides what each connected
+// client needs this tick. One client may host several split-screen players,
+// so replication is per connection, with the union of their interest areas.
+//
+// Inputs are plain data so net does not depend on sim.
+
+#include <span>
+
+#include "dc/core/types.hpp"
+#include "dc/net/protocol.hpp"
+#include "dc/world/world.hpp"
+
+namespace dc::net {
+
+struct ReplicationInput {
+    Tick tick = 0;
+    const world::World* world = nullptr;
+    // Chunks this client should have, nearest first (union of its players' sim.chunksNear()).
+    std::span<const world::ChunkCoord> wantedChunks;
+    std::span<const EntityState> entities;  // all entities; replicator filters by interest
+    std::span<const BlockEdit> edits;       // edits applied this tick
+    std::span<const CommandAck> acks;       // acks for this client's players
+};
+
+struct ReplicatorSettings {
+    u32 maxChunksPerUpdate = 8;        // bandwidth cap per tick
+    u32 maxChunkBytesPerUpdate = 256 * 1024;
+};
+
+class Replicator : NonCopyable {
+public:
+    explicit Replicator(const ReplicatorSettings& settings = {});
+    ~Replicator();
+
+    void addClient(ConnectionId client);
+    void removeClient(ConnectionId client);
+
+    // Builds the next update for one client and records what it has been sent.
+    ServerUpdate buildUpdate(ConnectionId client, const ReplicationInput& input);
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> m_impl;
+};
+
+} // namespace dc::net

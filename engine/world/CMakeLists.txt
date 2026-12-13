@@ -1,0 +1,10 @@
+dc_add_module(world
+    SOURCES
+        src/block.cpp
+        src/chunk.cpp
+        src/world.cpp
+        src/raycast.cpp
+        src/physics.cpp
+        src/region.cpp
+    DEPS
+        core)

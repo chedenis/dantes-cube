@@ -1,0 +1,121 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": { "major": 3, "minor": 25, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "installDir": "${sourceDir}/install/${presetName}",
+      "cacheVariables": {
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+      }
+    },
+    {
+      "name": "vcpkg",
+      "hidden": true,
+      "inherits": "base",
+      "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
+      "cacheVariables": {
+        "VCPKG_MANIFEST_FEATURES": "tests"
+      }
+    },
+    {
+      "name": "linux",
+      "hidden": true,
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" },
+      "cacheVariables": { "CMAKE_C_COMPILER": "clang", "CMAKE_CXX_COMPILER": "clang++" }
+    },
+    {
+      "name": "windows",
+      "hidden": true,
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" },
+      "architecture": { "value": "x64", "strategy": "external" },
+      "cacheVariables": {
+        "CMAKE_C_COMPILER": "cl",
+        "CMAKE_CXX_COMPILER": "cl",
+        "VCPKG_TARGET_TRIPLET": "x64-windows-static-md"
+      }
+    },
+    {
+      "name": "linux-debug",
+      "displayName": "Linux Clang Debug",
+      "inherits": [ "vcpkg", "linux" ],
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+    },
+    {
+      "name": "linux-release",
+      "displayName": "Linux Clang Release (also Steam Deck)",
+      "inherits": [ "vcpkg", "linux" ],
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+    },
+    {
+      "name": "windows-debug",
+      "displayName": "Windows MSVC Debug",
+      "inherits": [ "vcpkg", "windows" ],
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+    },
+    {
+      "name": "windows-release",
+      "displayName": "Windows MSVC Release",
+      "inherits": [ "vcpkg", "windows" ],
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+    },
+    {
+      "name": "ci-linux",
+      "displayName": "CI Linux (Clang, warnings as errors)",
+      "inherits": "linux-release",
+      "cacheVariables": { "DC_WARNINGS_AS_ERRORS": "ON" }
+    },
+    {
+      "name": "ci-linux-debug",
+      "displayName": "CI Linux Debug (Clang, warnings as errors)",
+      "inherits": "linux-debug",
+      "cacheVariables": { "DC_WARNINGS_AS_ERRORS": "ON" }
+    },
+    {
+      "name": "ci-windows",
+      "displayName": "CI Windows (MSVC, warnings as errors)",
+      "inherits": "windows-release",
+      "cacheVariables": { "DC_WARNINGS_AS_ERRORS": "ON" }
+    },
+    {
+      "name": "system-deps",
+      "displayName": "Linux, system packages instead of vcpkg (GCC)",
+      "description": "For machines that already have glm, gtest and benchmark installed (e.g. apt).",
+      "inherits": [ "base" ],
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_CXX_COMPILER": "g++",
+        "DC_WARNINGS_AS_ERRORS": "ON"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "linux-debug", "configurePreset": "linux-debug" },
+    { "name": "linux-release", "configurePreset": "linux-release" },
+    { "name": "windows-debug", "configurePreset": "windows-debug" },
+    { "name": "windows-release", "configurePreset": "windows-release" },
+    { "name": "ci-linux", "configurePreset": "ci-linux" },
+    { "name": "ci-linux-debug", "configurePreset": "ci-linux-debug" },
+    { "name": "ci-windows", "configurePreset": "ci-windows" },
+    { "name": "system-deps", "configurePreset": "system-deps" }
+  ],
+  "testPresets": [
+    {
+      "name": "test-base",
+      "hidden": true,
+      "output": { "outputOnFailure": true },
+      "execution": { "noTestsAction": "error", "stopOnFailure": false }
+    },
+    { "name": "linux-debug", "inherits": "test-base", "configurePreset": "linux-debug" },
+    { "name": "linux-release", "inherits": "test-base", "configurePreset": "linux-release" },
+    { "name": "windows-debug", "inherits": "test-base", "configurePreset": "windows-debug" },
+    { "name": "windows-release", "inherits": "test-base", "configurePreset": "windows-release" },
+    { "name": "ci-linux", "inherits": "test-base", "configurePreset": "ci-linux" },
+    { "name": "ci-linux-debug", "inherits": "test-base", "configurePreset": "ci-linux-debug" },
+    { "name": "ci-windows", "inherits": "test-base", "configurePreset": "ci-windows" },
+    { "name": "system-deps", "inherits": "test-base", "configurePreset": "system-deps" }
+  ]
+}
