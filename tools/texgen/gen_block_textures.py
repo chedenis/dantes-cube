@@ -126,8 +126,9 @@ def put(img, x, y, c):
     img[y % N][x % N] = c
 
 
-def to_rgba(img, alpha=255):
-    return [[(r, g, b, alpha) for (r, g, b) in row] for row in img]
+def to_rgba(img):
+    """None marks a transparent texel (cutout blocks such as leaves)."""
+    return [[(0, 0, 0, 0) if c is None else (c[0], c[1], c[2], 255) for c in row] for row in img]
 
 
 def mix(c1, c2, t):
@@ -482,6 +483,243 @@ def gen_hellfire_ore(rng):
     return img
 
 
+# ------------------------------------------------------------- overworld ---
+
+OAK_BARK = hexpal("231910", "33251a", "463323", "5a432f", "6e553d", "84694d")
+OAK_WOOD = hexpal("6e4c2a", "86603a", "9c7449", "b2895a", "c49d6c", "d6b382")
+OAK_LEAF = hexpal("15270f", "1f3815", "2b4a1b", "3a5f22", "4d752c", "668f38")
+PINE_BARK = hexpal("1e1210", "2f1b16", "43271d", "573427", "6c4431", "80553c")
+PINE_WOOD = hexpal("8a6a3c", "a2804a", "b8965a", "cba96b", "dbbc7f", "e8cf98")
+PINE_LEAF = hexpal("10241b", "1a3526", "254732", "315a3e", "3f6e4b", "52845b")
+GRAVEL = hexpal("2e2b29", "47423e", "5f5954", "77706a", "8f8881", "a8a19a", "6d5e4d", "857160")
+CLAY = hexpal("5d6168", "6d727a", "7d838c", "8c939c", "9ba3ab", "acb4bc")
+COBBLE = hexpal("2a2826", "403d3a", "57534f", "6d6964", "86827c", "a09b94")
+MORTAR = hexpal("231f1b", "2f2a24", "3c3630")
+MOSS = hexpal("24381a", "34501f", "476a29", "5e8434")
+TRANSPARENT = None
+
+
+def gen_bark(rng, pal, plated=False):
+    ridge = value_noise(rng, 8)
+    fine = value_noise(rng, 16)
+    breaks = value_noise(rng, 4)
+    g = grid()
+    for y in range(N):
+        for x in range(N):
+            # vertical ridges whose positions wander slowly down the trunk
+            phase = x + 3.0 * breaks[y][x]
+            r = math.sin(2 * math.pi * phase / (8 if plated else 5.333))
+            v = 0.5 + 0.32 * r + 0.25 * (fine[y][x] - 0.5) + 0.15 * (ridge[y][x] - 0.5)
+            if plated:  # scaly plates: horizontal cuts every few texels per column band
+                band = int(phase // 8)
+                if (y + band * 5) % 8 == 0:
+                    v -= 0.45
+                elif (y + band * 5) % 8 == 1:
+                    v += 0.15
+            g[y][x] = v
+    img = paint(pal, g, dither=0.6)
+    for _ in range(2 if plated else 3):  # knots and lichen flecks
+        x, y = rng.randrange(N), rng.randrange(N)
+        put(img, x, y, pal[0])
+        put(img, x + 1, y, pal[0])
+        put(img, x, y - 1, pal[4])
+    if not plated:
+        for _ in range(6):
+            put(img, rng.randrange(N), rng.randrange(N), (98, 112, 84))
+    return img
+
+
+def gen_log_end(rng, bark, wood):
+    wob = value_noise(rng, 4)
+    c = N / 2 - 0.5 + rng.uniform(-1.5, 1.5)
+    img = [[None] * N for _ in range(N)]
+    for y in range(N):
+        for x in range(N):
+            dx, dy = x - c, y - c
+            # square-ish rings (the log is a square block) with a wobble
+            r = (abs(dx) ** 3 + abs(dy) ** 3) ** (1 / 3) + 1.4 * (wob[y][x] - 0.5)
+            if max(abs(x - 15.5), abs(y - 15.5)) > 13.5:
+                img[y][x] = shade(bark, 0.25 + 0.5 * wob[y][x], x, y)  # bark rim
+            elif max(abs(x - 15.5), abs(y - 15.5)) > 12.5:
+                img[y][x] = bark[0]  # cambium line
+            elif r < 1.2:
+                img[y][x] = wood[0]  # pith
+            else:
+                ring = (r % 3.0) / 3.0
+                v = 0.55 + 0.35 * math.cos(2 * math.pi * ring) * 0.5 + 0.25 * (1 - r / 14)
+                img[y][x] = shade(wood, v if ring > 0.2 else 0.15, x, y, 0.3)
+    for i in range(int(c), N - 3):  # a radial drying crack
+        if rng.random() < 0.85:
+            put(img, i, int(c) + (i - int(c)) // 4, wood[0])
+    return img
+
+
+def gen_planks(rng, wood):
+    """Three wide boards of uneven width, each joined once and pegged."""
+    edges = [0, 11, 21, N]
+    img = [[None] * N for _ in range(N)]
+    for b in range(3):
+        top, bottom = edges[b], edges[b + 1]
+        grain = value_noise(random.Random(rng.random()), 16)
+        joint = rng.randrange(6, 26)
+        tone = rng.uniform(-0.1, 0.1)
+        knot = (rng.randrange(N), rng.randrange(top + 3, bottom - 3))
+        for y in range(top, bottom):
+            yy = y - top
+            for x in range(N):
+                kd = math.hypot(wrapd(x, knot[0]) * 0.6, y - knot[1])
+                wave = 0.8 * math.exp(-kd * kd / 6)  # grain bends round the knot
+                v = 0.55 + tone + 0.3 * (grain[(yy * 3) % N][(x // 3) % N] - 0.5)
+                v += 0.12 * math.sin((yy + wave * 3) * 2.1 + x * 0.05 + b)
+                if kd < 1.3:
+                    v = 0.05
+                if y == bottom - 1:
+                    v = 0.0  # gap
+                elif yy == 0:
+                    v += 0.2
+                img[y][x] = shade(wood, max(0.0, min(1.0, v)), x, y, 0.4)
+            if y != bottom - 1:
+                img[y][joint] = wood[0]
+        for py in (top + 2, bottom - 4):  # pegs either side of the joint
+            for px in (joint - 2, joint + 2):
+                put(img, px, py, wood[0])
+                put(img, px, py - 1, wood[1])
+    return img
+
+
+def gen_leaves(rng, pal, needles=False):
+    img = [[TRANSPARENT] * N for _ in range(N)]
+    shadow = value_noise(rng, 4)
+    count = 150 if needles else 70
+    for _ in range(count):
+        x, y = rng.randrange(N), rng.randrange(N)
+        depth = shadow[y][x]
+        tone = 1 + int(depth * 4)
+        if needles:  # short diagonal needle strokes
+            dx = rng.choice((-1, 1))
+            for i in range(rng.randint(3, 5)):
+                put(img, x + i * dx, y + i, pal[min(5, tone + (1 if i == 0 else 0))])
+        else:  # broad leaf: a small lit lozenge with a dark vein
+            for oy in range(-2, 3):
+                for ox in range(-1, 2):
+                    if abs(ox) + abs(oy) <= 2:
+                        lt = tone + (1 if ox + oy < 0 else 0) - (1 if ox + oy > 1 else 0)
+                        put(img, x + ox, y + oy, pal[max(0, min(5, lt))])
+            put(img, x, y, pal[max(0, tone - 1)])
+    # dark fill under the canopy so only a few real holes stay transparent
+    for y in range(N):
+        for x in range(N):
+            if img[y][x] is TRANSPARENT and shadow[y][x] > (0.3 if needles else 0.38):
+                img[y][x] = pal[0]
+    return img
+
+
+def gen_gravel(rng):
+    f1, f2, cell, pts = voronoi(rng, 30)
+    col = [rng.choice((1, 2, 3, 4, 5, 6, 7)) for _ in pts]
+    img = [[None] * N for _ in range(N)]
+    for y in range(N):
+        for x in range(N):
+            c = cell[y][x]
+            px, py = pts[c]
+            dx = ((x + 0.5 - px + N / 2) % N) - N / 2
+            dy = ((y + 0.5 - py + N / 2) % N) - N / 2
+            if f2[y][x] - f1[y][x] < 0.8:
+                img[y][x] = GRAVEL[0]
+            else:
+                base = GRAVEL[col[c]]
+                lit = -0.12 * (dx + dy) / max(1.0, f1[y][x] + 1)
+                img[y][x] = mix(base, (255, 255, 255) if lit > 0 else (0, 0, 0), min(0.35, abs(lit) + (0.2 if dx + dy > 2.5 else 0)))
+    return img
+
+
+def gen_clay(rng):
+    h = fbm(rng, (4, 8, 16), (0.5, 0.3, 0.2))
+    warp = value_noise(rng, 4)
+    g = grid()
+    for y in range(N):
+        for x in range(N):
+            g[y][x] = 0.5 + 0.18 * math.sin(2 * math.pi * (y + 4 * warp[y][x]) / 16) + 0.3 * (h[y][x] - 0.5)
+    img = paint(CLAY, g, dither=1.0)
+    for _ in range(4):  # rust-coloured inclusions
+        x, y = rng.randrange(N), rng.randrange(N)
+        put(img, x, y, (140, 104, 78))
+        put(img, x + 1, y, (120, 90, 70))
+    return img
+
+
+def gen_cobblestone(rng, mossy=False):
+    f1, f2, cell, pts = voronoi(rng, 11)
+    tone = [rng.uniform(0.3, 0.75) for _ in pts]
+    h = fbm(rng, (8, 16), (0.5, 0.5))
+    moss = fbm(random.Random(rng.random()), (4, 8), (0.7, 0.3))
+    img = [[None] * N for _ in range(N)]
+    for y in range(N):
+        for x in range(N):
+            c = cell[y][x]
+            edge = f2[y][x] - f1[y][x]
+            px, py = pts[c]
+            dx = ((x + 0.5 - px + N / 2) % N) - N / 2
+            dy = ((y + 0.5 - py + N / 2) % N) - N / 2
+            if edge < 1.6:
+                img[y][x] = shade(MORTAR, h[y][x], x, y)
+                if mossy and moss[y][x] > 0.45:
+                    img[y][x] = shade(MOSS, moss[y][x] * 0.8, x, y)
+                continue
+            # domed stone: lit toward the top-left, darker toward the rim
+            v = tone[c] - 0.035 * (dx + dy) - 0.25 * max(0.0, 2.5 - edge) / 2.5 + 0.15 * (h[y][x] - 0.5)
+            img[y][x] = shade(COBBLE, max(0.0, min(1.0, v)), x, y, 0.4)
+            if mossy and moss[y][x] > 0.62 and dy < 1:
+                img[y][x] = shade(MOSS, (moss[y][x] - 0.4) * 1.6, x, y)
+    return img
+
+
+def gen_tall_grass(rng):
+    img = [[TRANSPARENT] * N for _ in range(N)]
+    for _ in range(11):
+        x = rng.randrange(2, N - 2)
+        height = rng.randint(14, 30)
+        lean = rng.uniform(-0.35, 0.35)
+        for i in range(height):
+            y = N - 1 - i
+            xx = int(round(x + lean * i * i / height))
+            if 0 <= xx < N:
+                img[y][xx] = GRASS[min(5, 1 + i * 5 // height)]
+    return img
+
+
+def gen_flower(rng, petals, centre):
+    img = [[TRANSPARENT] * N for _ in range(N)]
+    stem_x = 15 + rng.randint(-1, 1)
+    for y in range(14, N):
+        img[y][stem_x] = GRASS[2] if y % 5 else GRASS[1]
+    for i in range(4):  # two leaves on the stem
+        img[24 - i][stem_x - 1 - i] = GRASS[4 - (i > 2)]
+        img[27 - i][stem_x + 1 + i] = GRASS[3]
+    cy = 10
+    spin = rng.uniform(0, math.pi)
+    for k in range(5):  # five round petals around the centre
+        a = spin + k * 2 * math.pi / 5
+        px, py = stem_x - 0.5 + 4.2 * math.cos(a), cy - 0.5 + 4.2 * math.sin(a)
+        for oy in range(-4, 5):
+            for ox in range(-4, 5):
+                x, y = int(round(px)) + ox, int(round(py)) + oy
+                d = (x - px) ** 2 + (y - py) ** 2
+                if d <= 7.5 and 0 <= x < N and 0 <= y < N:
+                    lit = (x - stem_x) + (y - cy)
+                    tone = 0 if d > 5.5 else (3 if lit < -2 else (1 if lit > 3 else 2))
+                    if img[y][x] is TRANSPARENT or tone > 0:
+                        img[y][x] = petals[tone]
+    for oy in (-1, 0):
+        for ox in (-1, 0):
+            img[cy + oy][stem_x + ox] = centre
+    return img
+
+
+RED_PETALS = hexpal("5c0c12", "9a1620", "c92b32", "ec5a55")
+GOLD_PETALS = hexpal("7a5a08", "c08f12", "e8bc2a", "fbe270")
+
+
 GENERATORS = {
     # Registry order (world::registerCoreBlocks, then worldgen::registerWorldgenBlocks).
     "stone": gen_stone,
@@ -491,6 +729,7 @@ GENERATORS = {
     "sand": gen_sand,
     "hellrock": gen_hellrock,
     "deepstone": gen_deepstone,
+    "deepstone_top": lambda rng: gen_deepstone(rng_for("deepstone"), banded=False),  # +Y/-Y faces
     "coal_ore": gen_coal_ore,
     "iron_ore": gen_iron_ore,
     "gold_ore": gen_gold_ore,
@@ -501,8 +740,22 @@ GENERATORS = {
     "bone": gen_bone,
     "lava": gen_lava,
     "hellfire_ore": gen_hellfire_ore,
-    # Per-face variants not yet referenced by the registry.
-    "deepstone_top": lambda rng: gen_deepstone(rng_for("deepstone"), banded=False),
+    # Overworld (game content: registerSurfaceBlocks).
+    "oak_log": lambda rng: gen_bark(rng, OAK_BARK),
+    "oak_log_top": lambda rng: gen_log_end(rng, OAK_BARK, OAK_WOOD),
+    "oak_planks": lambda rng: gen_planks(rng, OAK_WOOD),
+    "oak_leaves": lambda rng: gen_leaves(rng, OAK_LEAF),
+    "pine_log": lambda rng: gen_bark(rng, PINE_BARK, plated=True),
+    "pine_log_top": lambda rng: gen_log_end(rng, PINE_BARK, PINE_WOOD),
+    "pine_planks": lambda rng: gen_planks(rng, PINE_WOOD),
+    "pine_needles": lambda rng: gen_leaves(rng, PINE_LEAF, needles=True),
+    "gravel": gen_gravel,
+    "clay": gen_clay,
+    "cobblestone": gen_cobblestone,
+    "mossy_cobblestone": lambda rng: gen_cobblestone(rng_for("cobblestone"), mossy=True),
+    "tall_grass": gen_tall_grass,
+    "flower_red": lambda rng: gen_flower(rng, RED_PETALS, (240, 210, 90)),
+    "flower_gold": lambda rng: gen_flower(rng, GOLD_PETALS, (120, 70, 20)),
 }
 
 

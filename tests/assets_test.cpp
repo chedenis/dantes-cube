@@ -13,6 +13,7 @@
 
 #include "dc/core/types.hpp"
 #include "dc/world/block.hpp"
+#include "surface_blocks.hpp"
 
 using namespace dc;
 
@@ -81,6 +82,7 @@ TEST(BlockTextures, PackHeaderAndSize) {
 TEST(BlockTextures, CoverRegistryInLayerOrder) {
     world::BlockRegistry registry;
     world::registerCoreBlocks(registry);
+    game::registerSurfaceBlocks(registry);
     // TODO(textures): also call worldgen::registerWorldgenBlocks once WS5 lands on the base branch.
 
     const Pack p = readPack();
@@ -90,4 +92,19 @@ TEST(BlockTextures, CoverRegistryInLayerOrder) {
         EXPECT_EQ(p.names[i], names[i]) << "layer " << i;
         EXPECT_TRUE(std::filesystem::exists(kTextureDir / (names[i] + ".png"))) << names[i];
     }
+}
+
+TEST(BlockTextures, SurfaceBlocksUseBarkAndEndGrain) {
+    world::BlockRegistry registry;
+    world::registerCoreBlocks(registry);
+    const auto b = game::registerSurfaceBlocks(registry);
+    const auto names = registry.textureNames();
+    auto stem = [&](world::BlockId id, world::Face f) { return names[registry.texture(id, f)]; };
+    EXPECT_EQ(stem(b.oakLog, world::Face::PosX), "oak_log");
+    EXPECT_EQ(stem(b.oakLog, world::Face::PosY), "oak_log_top");
+    EXPECT_EQ(stem(b.oakLog, world::Face::NegY), "oak_log_top");
+    EXPECT_EQ(stem(b.pineLog, world::Face::NegZ), "pine_log");
+    EXPECT_FALSE(registry.isOpaque(b.oakLeaves));
+    EXPECT_TRUE(registry.isSolid(b.pineNeedles));
+    EXPECT_TRUE(registry.isOpaque(b.cobblestone));
 }
