@@ -76,7 +76,8 @@ struct Harness {
     std::unique_ptr<CreatureSystem> sys;
     net::Tick tick = 0;
 
-    explicit Harness(CreatureConfig cfg = {}, const SettlementSource* settlements = nullptr, i32 radius = 2)
+    explicit Harness(CreatureConfig cfg = {}, const SettlementSource* settlements = nullptr, i32 radius = 2,
+                     u64 seed = 42)
         : tw(radius) {
         CreatureEnv env;
         env.world = &tw.world;
@@ -84,7 +85,7 @@ struct Harness {
         env.allocateId = [this] { return nextId++; };
         env.damagePlayer = [this](net::PlayerId p, u16 amount, DamageCause) { playerHits.emplace_back(p, amount); };
         env.settlements = settlements;
-        env.seed = 42;
+        env.seed = seed;
         sys = std::make_unique<CreatureSystem>(std::move(env), cfg);
     }
     static CreatureConfig noSpawns() {
@@ -472,30 +473,35 @@ TEST(CreatureSystem, HedgehogsCurlUpInsteadOfRunning) {
 }
 
 TEST(CreatureSystem, FishStayInWaterAndSchool) {
-    Harness h(Harness::noSpawns());
-    h.tw.pond({0, 0, 0}, 10, 6);
-    std::vector<net::EntityId> fish;
-    for (int i = 0; i < 6; ++i)
-        fish.push_back(h.sys->spawn(h.id("minnow"), vec3(0.5f + static_cast<f32>(i) * 0.4f, -3.0f, 0.5f)));
-    const Observer player{1, 1, vec3(30.0f, 0.0f, 30.0f)};
-    const MediumTable& media = h.sys->media();
-    for (int t = 0; t < 900; ++t) {
-        h.run(1, std::span(&player, 1));
-        for (net::EntityId id : fish) {
-            const net::EntityState s = h.sys->info(id)->state;
-            const vec3 c = s.position + vec3(0.0f, 0.06f, 0.0f);
-            ASSERT_EQ(media.at(h.tw.world, ivec3(glm::floor(c))), Medium::Water)
-                << "fish left the water at tick " << t;
+    // Several seeds: schooling must not depend on lucky random goals (a
+    // compiler's different float rounding is enough to change the run).
+    for (u64 seed : {42ull, 1ull, 2ull, 3ull, 4ull, 5ull, 6ull, 7ull}) {
+        Harness h(Harness::noSpawns(), nullptr, 2, seed);
+        h.tw.pond({0, 0, 0}, 10, 6);
+        std::vector<net::EntityId> fish;
+        for (int i = 0; i < 6; ++i)
+            fish.push_back(h.sys->spawn(h.id("minnow"), vec3(0.5f + static_cast<f32>(i) * 0.4f, -3.0f, 0.5f)));
+        const Observer player{1, 1, vec3(30.0f, 0.0f, 30.0f)};
+        const MediumTable& media = h.sys->media();
+        f32 worst = 0.0f;
+        for (int t = 0; t < 900; ++t) {
+            h.run(1, std::span(&player, 1));
+            vec3 centre(0.0f);
+            for (net::EntityId id : fish) {
+                const net::EntityState s = h.sys->info(id)->state;
+                centre += s.position;
+                const vec3 c = s.position + vec3(0.0f, 0.06f, 0.0f);
+                ASSERT_EQ(media.at(h.tw.world, ivec3(glm::floor(c))), Medium::Water)
+                    << "fish left the water at tick " << t << " seed " << seed;
+            }
+            centre /= static_cast<f32>(fish.size());
+            if (t >= 300) // a school the whole time, once settled
+                for (net::EntityId id : fish)
+                    worst = std::max(worst, glm::distance(h.sys->info(id)->state.position, centre));
         }
+        EXPECT_LT(worst, 5.0f) << "school spread out, seed " << seed;
+        EXPECT_EQ(static_cast<Anim>(h.sys->info(fish[0])->state.anim), Anim::Swim);
     }
-    // A school: everyone within a few metres of the centre.
-    vec3 centre(0.0f);
-    for (net::EntityId id : fish)
-        centre += h.sys->info(id)->state.position;
-    centre /= static_cast<f32>(fish.size());
-    for (net::EntityId id : fish)
-        EXPECT_LT(glm::distance(h.sys->info(id)->state.position, centre), 6.0f);
-    EXPECT_EQ(static_cast<Anim>(h.sys->info(fish[0])->state.anim), Anim::Swim);
 }
 
 TEST(CreatureSystem, StrandedFishFlopAndSuffocate) {
