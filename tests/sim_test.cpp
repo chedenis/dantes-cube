@@ -151,7 +151,7 @@ TEST(Sim, UnloadsChunksNobodyIsNear) {
     fly.fly = true;
     fly.move = {0.0f, 1.0f};
     fly.sprint = true;
-    for (int i = 0; i < 800; ++i) // ~150 m: beyond the 3-chunk keep radius (view 2 + margin 1)
+    for (int i = 0; i < 800; ++i) // ~150 m: beyond radius + unload margin from any spawn height
         f.send({}, fly);
     EXPECT_FALSE(f.sim.world().hasChunk(world::chunkOf({0, f.y, 0})));
 }
