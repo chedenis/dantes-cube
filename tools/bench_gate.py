@@ -11,7 +11,7 @@ median is used:
 
     dc_benchmarks --benchmark_repetitions=5 --benchmark_report_aggregates_only=true \
                   --benchmark_out=current.json --benchmark_out_format=json
-    bench_gate.py --budgets benchmarks/budgets.json --current current.json [--baseline base.json ...]
+    bench_gate.py --budgets benchmarks/budgets.json --current cur.json [--current cur2.json] [--baseline base.json ...]
 
 Writes a Markdown table to --summary (e.g. $GITHUB_STEP_SUMMARY) when given.
 """
@@ -113,10 +113,24 @@ def render_markdown(rows: list[Row], has_baseline: bool) -> str:
     return "\n".join(lines) + "\n"
 
 
+def fastest(paths: list[str]) -> dict[str, float] | None:
+    """Per benchmark, the fastest median across several runs (None when no paths)."""
+    merged: dict[str, float] | None = None
+    for path in paths:
+        run = load_medians(path)
+        if merged is None:
+            merged = dict(run)
+        else:
+            for name, ns in run.items():
+                merged[name] = min(ns, merged.get(name, ns))
+    return merged
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--budgets", required=True)
-    ap.add_argument("--current", required=True)
+    ap.add_argument("--current", action="append", required=True,
+                    help="this change's run; repeat to take the fastest median of several runs")
     ap.add_argument("--baseline", action="append", default=[],
                     help="base branch run; repeat to take the fastest median of several runs")
     ap.add_argument("--summary", help="append the Markdown table to this file")
@@ -124,11 +138,9 @@ def main(argv: list[str] | None = None) -> int:
 
     with open(args.budgets, encoding="utf-8") as f:
         budgets = json.load(f)
-    current = load_medians(args.current)
-    baseline: dict[str, float] | None = None
-    for path in args.baseline:
-        run = load_medians(path)
-        baseline = run if baseline is None else {k: min(v, run.get(k, v)) for k, v in {**run, **baseline}.items()}
+    # Same treatment for both sides: the fastest median over the given runs.
+    current = fastest(args.current) or {}
+    baseline = fastest(args.baseline)
     if not current:
         print("bench_gate: no benchmark results in", args.current, file=sys.stderr)
         return 1

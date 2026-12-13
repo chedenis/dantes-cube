@@ -65,6 +65,8 @@ class BenchGateTest(unittest.TestCase):
                 "--baseline", self.write("b1.json", run_json([("BM_A", 600), ("BM_Req", 10)])),
                 "--baseline", self.write("b2.json", run_json([("BM_A", 500), ("BM_Req", 10)]))]
         self.assertEqual(bench_gate.main(args), 1)  # +12% vs the faster base run
+        args += ["--current", self.write("cur2.json", run_json([("BM_A", 520), ("BM_Req", 10)]))]
+        self.assertEqual(bench_gate.main(args), 0)  # fastest current run is +4%
 
     def test_noise_floor_ignores_tiny_absolute_changes(self):
         base = [("BM_Tiny", 2), ("BM_Req", 10)]
