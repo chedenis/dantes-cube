@@ -24,6 +24,10 @@ struct SimConfig {
     i32 viewRadiusChunks = 8;           // horizontal and vertical chunk radius kept loaded per player
     f32 maxReach = 6.0f;                // metres; edits beyond this are rejected
     std::filesystem::path saveDir;      // empty = no saving
+    // Extra generation passes (towns, trees, quest sites), added to the Sim's
+    // Generator in this order right after it is built. Each must be pure (see
+    // worldgen::FeaturePass) so every server and client agrees on the world.
+    std::vector<std::shared_ptr<const worldgen::FeaturePass>> featurePasses;
 };
 
 struct TickResult {
