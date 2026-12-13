@@ -175,19 +175,19 @@ ChunkData Generator::generate(ChunkCoord coord) const {
 
     // Per-column terrain values (structure of arrays so the row loops vectorize).
     std::array<i32, kChunkArea> colH, colDeepY, colHellY, colSoil, colFloor, colLava;
-    std::array<u8, kChunkArea> colBeach;
+    std::array<i32, kChunkArea> colBeach;
     i32 minH = INT32_MAX, maxH = INT32_MIN, minDeepY = INT32_MAX, maxDeepY = INT32_MIN;
     i32 minHellY = INT32_MAX, maxHellY = INT32_MIN;
     for (u32 i = 0; i < kChunkArea; ++i) {
         const f32 j = jitterN[i];
         const i32 h = surfaceFromNoise(heightN[i], P);
         colH[i] = h;
-        colDeepY[i] = P.deepStart + static_cast<i32>(std::floor(j * 6.0f));
-        colHellY[i] = P.hellStart + static_cast<i32>(std::floor(j * 4.0f));
-        colSoil[i] = std::max(1, P.stoneDepth + static_cast<i32>(std::floor(j * 1.5f)));
-        colBeach[i] = static_cast<u8>(h <= P.seaLevel + 1 && h >= P.seaLevel - 2 && j > 0.0f);
+        colDeepY[i] = P.deepStart + floorToInt(j * 6.0f);
+        colHellY[i] = P.hellStart + floorToInt(j * 4.0f);
+        colSoil[i] = std::max(1, P.stoneDepth + floorToInt(j * 1.5f));
+        colBeach[i] = (h <= P.seaLevel + 1 && h >= P.seaLevel - 2 && j > 0.0f) ? 1 : 0;
         colFloor[i] = T - (2 + (j > 0.3f ? 1 : 0));                        // obsidian floor between circles
-        colLava[i] = T - T / 5 + static_cast<i32>(std::floor(j * 3.0f));  // lava in each circle's lowest fifth
+        colLava[i] = T - T / 5 + floorToInt(j * 3.0f);  // lava in each circle's lowest fifth
         minH = std::min(minH, h);
         maxH = std::max(maxH, h);
         minDeepY = std::min(minDeepY, colDeepY[i]);
@@ -251,16 +251,26 @@ ChunkData Generator::generate(ChunkCoord coord) const {
 
         if (y >= maxDeepY) {
             // Surface rows: sky, grass/sand, soil and stone, branch-free so it vectorizes.
+            // Locals, not pal.* or tunnelR2[] reads: GCC cannot prove those do not
+            // alias row[] and would otherwise leave this loop scalar (2x slower).
+            const i32 grass = pal.grass, dirt = pal.dirt, sand = pal.sand, stone = pal.stone;
+            const f32 r2 = tunnelR2[0], thr = cheeseThr[0];
             for (u32 i = 0; i < kChunkArea; ++i) {
                 const i32 depth = colH[i] - y;
-                const bool beach = colBeach[i] != 0;
-                const BlockId top = beach ? pal.sand : pal.grass;
-                const BlockId sub = beach ? pal.sand : pal.dirt;
-                const BlockId m = depth == 0 ? top : depth <= colSoil[i] ? sub : pal.stone;
+                // Flat selects (no nested ?:) so GCC if-converts and vectorizes.
+                const i32 beach = colBeach[i]; // 0 or 1
+                const i32 top = grass + beach * (sand - grass);
+                const i32 sub = dirt + beach * (sand - dirt);
+                const i32 isTop = depth == 0;
+                const i32 isSoil = depth <= colSoil[i];
+                const i32 m = stone + isSoil * (sub - stone) + isTop * (top - sub);
                 const f32 a = lerpY(a0, a1, i), b = lerpY(b0, b1, i);
-                const f32 fade = static_cast<f32>(std::max(0, kSoilFade - depth)) * 0.06f;
-                const bool open = (a * a + b * b < tunnelR2[0]) | ((depth > 2) & (lerpY(c0, c1, i) > cheeseThr[0] + fade));
-                row[i] = ((depth < 0) | open) ? kAir : m;
+                const i32 fadeSteps = kSoilFade - depth;
+                const f32 fade = static_cast<f32>(fadeSteps > 0 ? fadeSteps : 0) * 0.06f;
+                const i32 tunnel = a * a + b * b < r2;
+                const i32 cavern = (depth > 2) & (lerpY(c0, c1, i) > thr + fade);
+                const i32 open = tunnel | cavern | (depth < 0);
+                row[i] = static_cast<BlockId>(open ? 0 : m);
             }
             continue;
         }
