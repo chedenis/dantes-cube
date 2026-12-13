@@ -1,6 +1,6 @@
 {
-  "comment": "Block texture set. 'layers' is the texture array order and must match BlockRegistry::textureNames(): world::registerCoreBlocks, game::registerSurfaceBlocks, game::registerTownBlocks, worldgen::registerWorldgenBlocks, then game::registerShapedBlocks (plants, then ladder); textures no block uses yet (door, trapdoor) go at the end. 'blocks' gives each block's face textures in dc::world::Face order: +X, -X, +Y, -Y, +Z, -Z. tools/texgen/pack_block_textures.py checks both and builds the array.",
-  "size": 32,
+  "comment": "Block texture set (16x16). 'layers' is the texture array order and must match BlockRegistry::textureNames(): world::registerCoreBlocks, game::registerSurfaceBlocks, game::registerTownBlocks, worldgen::registerWorldgenBlocks, then game::registerShapedBlocks (plants, ladder); then textures no block uses yet (doors, trapdoor, vines, water) and variant layers. 'blocks' gives each block's face textures in dc::world::Face order: +X, -X, +Y, -Y, +Z, -Z. 'tint': greyscale layers coloured at runtime by the named tint (palette.json has defaults). 'tintMask': opaque layers whose alpha is the tint amount (255 tinted, 0 not). 'cutout': layers allowed transparent texels (alpha test at 0.5); every other layer must be fully opaque (no X-ray). 'rotate': layers the renderer may rotate per voxel (only unlit-looking ones: rotation would move the top-left light). 'variants': per base layer, weighted alternatives picked per voxel by a position hash (the base layer is listed too). tools/texgen/pack_block_textures.py checks all of this and the shared palette, then builds the array.",
+  "size": 16,
   "layers": [
     "stone",
     "dirt",
@@ -71,7 +71,19 @@
     "ladder",
     "door_bottom",
     "door_top",
-    "trapdoor"
+    "trapdoor",
+    "vines",
+    "water",
+    "stone_v1",
+    "stone_v2",
+    "dirt_v1",
+    "grass_top_v1",
+    "sand_v1",
+    "gravel_v1",
+    "deepstone_v1",
+    "hellrock_v1",
+    "ash_v1",
+    "bone_v1"
   ],
   "blocks": {
     "stone": ["stone", "stone", "stone", "stone", "stone", "stone"],
@@ -130,5 +142,57 @@
     "bone": ["bone", "bone", "bone", "bone", "bone", "bone"],
     "lava": ["lava", "lava", "lava", "lava", "lava", "lava"],
     "hellfire_ore": ["hellfire_ore", "hellfire_ore", "hellfire_ore", "hellfire_ore", "hellfire_ore", "hellfire_ore"]
+  },
+  "tint": {
+    "grass_top": "grass",
+    "grass_top_v1": "grass",
+    "grass_side": "grass",
+    "oak_leaves": "foliage",
+    "pine_needles": "pine",
+    "tall_grass": "grass",
+    "vines": "foliage",
+    "water": "water"
+  },
+  "tintMask": ["grass_side"],
+  "cutout": ["oak_leaves", "pine_needles", "glass", "iron_bars", "lantern", "soul_lantern", "torch", "bell", "tall_grass", "flower_red", "flower_gold", "ladder", "door_top", "trapdoor", "vines"],
+  "rotate": ["lava"],
+  "variants": {
+    "stone": [
+      {"stem": "stone", "weight": 6},
+      {"stem": "stone_v1", "weight": 3},
+      {"stem": "stone_v2", "weight": 3}
+    ],
+    "dirt": [
+      {"stem": "dirt", "weight": 2},
+      {"stem": "dirt_v1", "weight": 1}
+    ],
+    "grass_top": [
+      {"stem": "grass_top", "weight": 2},
+      {"stem": "grass_top_v1", "weight": 1}
+    ],
+    "sand": [
+      {"stem": "sand", "weight": 2},
+      {"stem": "sand_v1", "weight": 1}
+    ],
+    "gravel": [
+      {"stem": "gravel", "weight": 1},
+      {"stem": "gravel_v1", "weight": 1}
+    ],
+    "deepstone": [
+      {"stem": "deepstone", "weight": 2},
+      {"stem": "deepstone_v1", "weight": 1}
+    ],
+    "hellrock": [
+      {"stem": "hellrock", "weight": 2},
+      {"stem": "hellrock_v1", "weight": 1}
+    ],
+    "ash": [
+      {"stem": "ash", "weight": 2},
+      {"stem": "ash_v1", "weight": 1}
+    ],
+    "bone": [
+      {"stem": "bone", "weight": 12},
+      {"stem": "bone_v1", "weight": 1}
+    ]
   }
 }

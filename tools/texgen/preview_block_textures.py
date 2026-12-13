@@ -3,15 +3,24 @@
 
     python3 tools/texgen/preview_block_textures.py OUT_DIR
 
-Writes OUT_DIR/block_textures_sheet.png (every layer tiled 2x2, labelled) and
-OUT_DIR/block_textures_descent.png (isometric blocks from the surface to hell)
-OUT_DIR/block_textures_overworld.png (a small diorama of the surface set)
-and OUT_DIR/block_textures_town.png (three house styles on a street).
+Writes into OUT_DIR:
+  block_textures_sheet.png      every layer tiled 2x2, labelled, tints applied
+  block_textures_surfaces.png   large tiled areas with per-voxel variants
+  block_textures_before_after.png  the same areas, previous set vs this one
+                                (needs --before DIR with the previous PNGs)
+  block_textures_colourblind.png   ores, normal vs simulated deuteranopia
+  block_textures_descent.png    isometric blocks from the surface to hell
+  block_textures_overworld.png  a small diorama of the surface set
+  block_textures_town.png       three house styles on a street
+
+Tints and variants follow textures.json and palette.json, the way the
+renderer applies them (default tints until biomes exist).
 """
 
+import argparse
 import json
 import os
-import sys
+import zlib
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -19,8 +28,132 @@ SRC = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "..", "game
 BG = (24, 20, 22)
 
 
-def load(stem):
-    return Image.open(os.path.join(SRC, stem + ".png")).convert("RGBA")
+with open(os.path.join(SRC, "textures.json"), encoding="utf-8") as _f:
+    SPEC = json.load(_f)
+with open(os.path.join(SRC, "palette.json"), encoding="utf-8") as _f:
+    PAL = json.load(_f)
+_CACHE = {}
+
+
+def load(stem, src=SRC, tinted=True):
+    """A layer as the renderer shows it: greyscale layers multiplied by their
+    default tint; a tint-mask layer only where its alpha says so."""
+    key = (stem, src, tinted)
+    if key in _CACHE:
+        return _CACHE[key].copy()
+    im = Image.open(os.path.join(src, stem + ".png")).convert("RGBA")
+    tint = SPEC.get("tint", {}).get(stem) if src == SRC else None
+    if tinted and tint:
+        c = PAL["tints"][tint]
+        rgb = [int(c[i:i + 2], 16) for i in (0, 2, 4)]
+        mid = PAL.get("tintMid", 153)
+        mask = stem in SPEC.get("tintMask", [])
+        px = im.load()
+        for y in range(im.height):
+            for x in range(im.width):
+                r, g, b, a = px[x, y]
+                if mask:
+                    if a:
+                        px[x, y] = tuple(min(255, v * t // mid) for v, t in zip((r, g, b), rgb)) + (255,)
+                    else:
+                        px[x, y] = (r, g, b, 255)
+                elif a:
+                    px[x, y] = tuple(min(255, v * t // mid) for v, t in zip((r, g, b), rgb)) + (a,)
+    _CACHE[key] = im
+    return im.copy()
+
+
+def pick_variant(stem, x, y, z=0):
+    """Weighted per-voxel variant choice from a position hash (what the shader does)."""
+    entries = SPEC.get("variants", {}).get(stem)
+    if not entries:
+        return stem
+    h = zlib.crc32(f"{x},{y},{z}".encode()) % sum(e["weight"] for e in entries)
+    for e in entries:
+        h -= e["weight"]
+        if h < 0:
+            return e["stem"]
+    return stem
+
+
+def tiled(stem, n, scale, src=SRC, variants=True):
+    first = load(stem, src)
+    t = first.width
+    img = Image.new("RGBA", (t * n, t * n))
+    for y in range(n):
+        for x in range(n):
+            v = pick_variant(stem, x, y) if variants and src == SRC else stem
+            img.paste(load(v, src), (x * t, y * t))
+    return img.resize((t * n * scale, t * n * scale), Image.NEAREST)
+
+
+AREAS = ["grass_top", "dirt", "stone", "sand", "gravel", "cobblestone", "oak_planks", "stone_bricks",
+         "deepstone", "hellrock", "ash", "bone"]
+
+
+def surfaces(out, before=None):
+    """Large tiled areas (8x8 blocks), as a floor or wall fills the screen."""
+    blocks_px = 256
+    cols = 4 if before is None else 2
+    names = AREAS
+    rows = (len(names) + cols - 1) // cols
+    pad, label = 12, 24
+    width = cols * (blocks_px * (2 if before else 1) + pad * (2 if before else 1)) + pad
+    img = Image.new("RGB", (width, rows * (blocks_px + pad + label) + pad), BG)
+    d = ImageDraw.Draw(img)
+    f = font(15)
+    for i, name in enumerate(names):
+        cx = pad + (i % cols) * (blocks_px * (2 if before else 1) + pad * (2 if before else 1))
+        cy = pad + (i // cols) * (blocks_px + pad + label)
+        if before:
+            old = tiled(name, 8, 1, before)
+            old = old.resize((blocks_px, blocks_px), Image.NEAREST)
+            img.paste(old, (cx, cy))
+            d.text((cx, cy + blocks_px + 3), f"{name}: before", fill=(200, 190, 175), font=f)
+            cx += blocks_px + pad
+        new = tiled(name, 8, 2)
+        img.paste(new, (cx, cy), new)
+        d.text((cx, cy + blocks_px + 3), f"{name}: after" if before else name, fill=(230, 220, 205), font=f)
+    img.save(out)
+
+
+def deuteranopia(im):
+    """Machado et al. 2009 deuteranopia simulation (severity 1), in linear light."""
+    m = ((0.367322, 0.860646, -0.227968), (0.280085, 0.672501, 0.047413), (-0.011820, 0.042940, 0.968881))
+    lin = [((c / 255) / 12.92 if c <= 10 else (((c / 255) + 0.055) / 1.055) ** 2.4) for c in range(256)]
+
+    def enc(v):
+        v = max(0.0, min(1.0, v))
+        return round(255 * (v * 12.92 if v <= 0.0031308 else 1.055 * v ** (1 / 2.4) - 0.055))
+    out = im.convert("RGB").copy()
+    px = out.load()
+    for y in range(out.height):
+        for x in range(out.width):
+            r, g, b = (lin[c] for c in px[x, y])
+            px[x, y] = tuple(enc(m[i][0] * r + m[i][1] * g + m[i][2] * b) for i in range(3))
+    return out
+
+
+def colourblind(out):
+    names = ["stone", "coal_ore", "iron_ore", "deepstone", "gold_ore", "garnet_ore", "hellrock", "hellfire_ore",
+             "flower_red", "grass_top"]
+    size, pad, label = 96, 10, 22
+    img = Image.new("RGB", (len(names) * (size + pad) + pad + 120, 2 * (size + pad) + label + pad), BG)
+    d = ImageDraw.Draw(img)
+    f = font(13)
+    for row, title in enumerate(("normal", "deuteranopia")):
+        d.text((pad, pad + row * (size + pad) + size // 2 - 8), title, fill=(230, 220, 205), font=f)
+        for i, n in enumerate(names):
+            t = Image.new("RGBA", (size, size), BG + (255,))
+            tile = tiled(n, 2, 3, variants=False)
+            t.alpha_composite(tile)
+            t = t.convert("RGB")
+            if row:
+                t = deuteranopia(t)
+            img.paste(t, (120 + pad + i * (size + pad), pad + row * (size + pad)))
+            if row == 1:
+                d.text((120 + pad + i * (size + pad), 2 * (size + pad) + 2), n, fill=(200, 190, 175), font=f)
+    img.save(out)
 
 
 def font(size):
@@ -213,10 +346,11 @@ def render_iso(blocks, cubes, sprites, s, size, origin, out, sky=(150, 200, 240,
         X = ox + (x - z) * s
         Y = oy + (x + z) * s // 2 - y * s
         if kind == "cube":
-            if name not in cache:
-                stems = [layer_names[i] for i in blocks[name]["faces"]]
-                cache[name] = iso_block((load(stems[2]), load(stems[1]), load(stems[0])), s)
-            img.alpha_composite(cache[name], (X, Y))
+            stems = [pick_variant(layer_names[i], x, y, z) for i in blocks[name]["faces"]]
+            key = tuple(stems)
+            if key not in cache:
+                cache[key] = iso_block((load(stems[2]), load(stems[1]), load(stems[0])), s)
+            img.alpha_composite(cache[key], (X, Y))
         else:
             spr = load(name).resize((s, s), Image.NEAREST)
             img.alpha_composite(spr, (X + s // 2, Y + s // 2))
@@ -224,13 +358,19 @@ def render_iso(blocks, cubes, sprites, s, size, origin, out, sky=(150, 200, 240,
 
 
 if __name__ == "__main__":
-    out_dir = sys.argv[1] if len(sys.argv) > 1 else "."
+    ap = argparse.ArgumentParser()
+    ap.add_argument("out_dir", nargs="?", default=".")
+    ap.add_argument("--before", help="folder with the previous set's PNGs, for a before/after image")
+    args = ap.parse_args()
+    out_dir = args.out_dir
     os.makedirs(out_dir, exist_ok=True)
-    with open(os.path.join(SRC, "textures.json"), encoding="utf-8") as fh:
-        spec = json.load(fh)
-    layer_names = spec["layers"]
-    blocks = {n: {"faces": [layer_names.index(t) for t in faces]} for n, faces in spec["blocks"].items()}
+    layer_names = SPEC["layers"]
+    blocks = {n: {"faces": [layer_names.index(t) for t in faces]} for n, faces in SPEC["blocks"].items()}
     sheet(layer_names, os.path.join(out_dir, "block_textures_sheet.png"))
+    surfaces(os.path.join(out_dir, "block_textures_surfaces.png"))
+    if args.before:
+        surfaces(os.path.join(out_dir, "block_textures_before_after.png"), before=args.before)
+    colourblind(os.path.join(out_dir, "block_textures_colourblind.png"))
     descent(blocks, os.path.join(out_dir, "block_textures_descent.png"))
     scene(blocks, os.path.join(out_dir, "block_textures_overworld.png"))
     town(blocks, os.path.join(out_dir, "block_textures_town.png"))

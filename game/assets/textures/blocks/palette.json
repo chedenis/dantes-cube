@@ -1,0 +1,316 @@
+{
+  "comment": "Shared palette: every texel of every block texture uses one of these colours (pack_block_textures.py checks). Ramps run dark to light; shadows lean cool, highlights warm. 'tints' are default runtime colours for greyscale tinted layers; out = texel * tint / tintMid.",
+  "ramps": {
+    "tint": [
+      "5c5c5c",
+      "7a7a7a",
+      "999999",
+      "b8b8b8",
+      "d6d6d6"
+    ],
+    "dirt": [
+      "5a2e2b",
+      "7b4532",
+      "a06837",
+      "b97f46",
+      "bd966b"
+    ],
+    "sand": [
+      "c4866e",
+      "d7ae84",
+      "e4d19a",
+      "eaddb8",
+      "eee7d2"
+    ],
+    "clay": [
+      "6e7c91",
+      "8393a5",
+      "98a9b9",
+      "aec0c6",
+      "c5d2d3"
+    ],
+    "stone": [
+      "484b51",
+      "5f646d",
+      "737b87",
+      "89939a",
+      "a0a9ab"
+    ],
+    "oak_bark": [
+      "432523",
+      "613a2d",
+      "825735",
+      "9c6d45",
+      "ad845c"
+    ],
+    "oak": [
+      "884539",
+      "b2673e",
+      "ce9750",
+      "d2ac74",
+      "d7bf98"
+    ],
+    "pine_bark": [
+      "3a2125",
+      "542d2b",
+      "704133",
+      "865441",
+      "986a53"
+    ],
+    "pine": [
+      "b66549",
+      "ca925e",
+      "dbbd76",
+      "dfca95",
+      "e3d6b5"
+    ],
+    "moss": [
+      "316837",
+      "468c36",
+      "67ad3e",
+      "88b860"
+    ],
+    "petal_red": [
+      "8e2452",
+      "d11f48",
+      "e8404e",
+      "e38382"
+    ],
+    "petal_gold": [
+      "c55420",
+      "f4a62a",
+      "fbd555",
+      "f2df9b"
+    ],
+    "stem": [
+      "2f603b",
+      "438e34",
+      "6aa74e"
+    ],
+    "brick_stone": [
+      "4c4f57",
+      "626774",
+      "767e8e",
+      "909aa2",
+      "a7b0b3"
+    ],
+    "sandstone": [
+      "a9614c",
+      "c38c60",
+      "d6b77b",
+      "ddc89d",
+      "e2d6bb"
+    ],
+    "plaster": [
+      "bba6a0",
+      "cec1b5",
+      "ded7ca",
+      "e9e5dd",
+      "f2f1ed"
+    ],
+    "beam": [
+      "2d1b1b",
+      "432b23",
+      "593d2c",
+      "684f3b"
+    ],
+    "straw": [
+      "834730",
+      "b27433",
+      "d6af43",
+      "d9be6d",
+      "ddcc98"
+    ],
+    "terracotta": [
+      "702932",
+      "9b322c",
+      "c9502c",
+      "d1724d",
+      "d19375"
+    ],
+    "shingle": [
+      "523e3d",
+      "6d574a",
+      "877159",
+      "998771"
+    ],
+    "slate": [
+      "23252f",
+      "2d3243",
+      "394456",
+      "4b5f68"
+    ],
+    "stained": [
+      "4e2329",
+      "6b2a28",
+      "8c3f2c",
+      "a35339",
+      "b46b4b"
+    ],
+    "blackwood": [
+      "1d161b",
+      "2d1f28",
+      "3e2833",
+      "4c333d",
+      "594047"
+    ],
+    "blackwood_bark": [
+      "141013",
+      "20181e",
+      "2c2027",
+      "372a30"
+    ],
+    "glass": [
+      "7da4bf",
+      "add4e1",
+      "e3f2f0"
+    ],
+    "metal": [
+      "1c1d21",
+      "2e3138",
+      "444a55",
+      "606c77",
+      "829297"
+    ],
+    "flame": [
+      "d44911",
+      "ff811a",
+      "ffad4d",
+      "fbd29d"
+    ],
+    "soul": [
+      "1d635a",
+      "20ac94",
+      "38e0ba",
+      "99e5cf"
+    ],
+    "bronze": [
+      "602c1f",
+      "8f5023",
+      "c88b23",
+      "d9a94f",
+      "dcc189"
+    ],
+    "twine": [
+      "4e2326",
+      "753c24",
+      "895839"
+    ],
+    "cloth_red": [
+      "702944",
+      "99283c",
+      "be2d30",
+      "c5574f"
+    ],
+    "cloth_blue": [
+      "293666",
+      "2b468d",
+      "3169af",
+      "4d9ebc"
+    ],
+    "cloth_white": [
+      "b3a29d",
+      "c7bdb2",
+      "d9d4c9",
+      "e7e4df"
+    ],
+    "coal": [
+      "131316",
+      "202127",
+      "34393c"
+    ],
+    "iron": [
+      "7f3433",
+      "b45937",
+      "d08b58",
+      "d5b090"
+    ],
+    "gold": [
+      "bd4c19",
+      "faa51f",
+      "ffda5c",
+      "f7e6ab"
+    ],
+    "garnet": [
+      "7a1f55",
+      "c41d63",
+      "e8406e",
+      "edabb5"
+    ],
+    "deepstone": [
+      "1d1e26",
+      "292b38",
+      "34394c",
+      "414d5d",
+      "51626c"
+    ],
+    "hellrock": [
+      "231015",
+      "331517",
+      "481d19",
+      "592a22",
+      "6a3c2f"
+    ],
+    "ember": [
+      "9d1f15",
+      "f04800",
+      "ed8045"
+    ],
+    "obsidian": [
+      "0f0b13",
+      "191221",
+      "251934",
+      "3d264a",
+      "663f6e"
+    ],
+    "ash": [
+      "302c2c",
+      "413c39",
+      "524d47",
+      "615c57"
+    ],
+    "brimstone_rock": [
+      "241714",
+      "38281a",
+      "4b3c20",
+      "57492d"
+    ],
+    "sulfur": [
+      "9a5827",
+      "dead21",
+      "ecdd5b",
+      "ebe3a3"
+    ],
+    "bone": [
+      "5d453c",
+      "907356",
+      "b7a77b",
+      "cdc3a8",
+      "e0dbcd"
+    ],
+    "bone_gap": [
+      "130b0c",
+      "201813"
+    ],
+    "lava": [
+      "5c0b0a",
+      "b41c04",
+      "ff4400",
+      "ff773d",
+      "f6a983"
+    ],
+    "hellfire": [
+      "c62e10",
+      "ff631a",
+      "ffa566",
+      "fcd8bb"
+    ]
+  },
+  "tints": {
+    "grass": "7cc452",
+    "foliage": "60b048",
+    "pine": "468a5c",
+    "water": "408cd6"
+  },
+  "tintMid": 153
+}
