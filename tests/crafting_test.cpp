@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <unordered_map>
 
 using namespace dc;
@@ -594,4 +595,40 @@ TEST(SurvivalSim, InventoriesAndPositionsAreSavedWithTheWorld) {
     EXPECT_EQ(sim.player(v)->inventory.count(g.item("coal")), 2u);
     EXPECT_EQ(sim.player(d2)->inventory.count(g.item("iron_ingot")), 0u);
     std::filesystem::remove_all(dir);
+}
+// A playtest found a lone pine log hanging in the air: a trunk whose roots
+// grew down a hole under it stopped at the chunk border (or at the old 8 m
+// limit) while the hole went on below. Every log must rest on solid ground or
+// on another log, over a wide area of hilly, caved terrain.
+TEST(NatureFeatures, NoLogHangsOverAir) {
+    Game g;
+    const game::NatureBlocks n = game::NatureBlocks::find(g.r);
+    auto isLog = [&](world::BlockId b) { return b == n.oakLog || b == n.pineLog || b == n.blackwoodLog; };
+    u32 logs = 0;
+    for (u64 seed : {0xDA17E5C0BEull, 7ull, 99ull}) {
+        worldgen::Generator gen(g.r, worldgen::Seed{seed});
+        gen.addFeaturePass(game::makeNatureFeatures(g.r));
+        for (i32 cz = -8; cz < 8; ++cz)
+            for (i32 cx = -8; cx < 8; ++cx) {
+                std::optional<world::ChunkData> below;
+                for (i32 cy = -2; cy < 2; ++cy) {
+                    world::ChunkData c = gen.generate(world::ChunkCoord(cx, cy, cz));
+                    for (u32 i = 0; i < world::kChunkVolume; ++i) {
+                        const ivec3 l = world::localFromIndex(i);
+                        if (!isLog(c.get(i)))
+                            continue;
+                        ++logs;
+                        if (l.y == 0 && !below)
+                            continue; // bottom of the scanned range
+                        const world::BlockId u = l.y > 0 ? c.get(l - ivec3(0, 1, 0)) : below->get(ivec3(l.x, 31, l.z));
+                        EXPECT_TRUE(isLog(u) || (g.r.isSolid(u) && u != n.oakLeaves && u != n.pineNeedles &&
+                                                 u != n.blackwoodLeaves))
+                            << "log over " << g.r.info(u).name << " at " << cx * 32 + l.x << "," << cy * 32 + l.y << ","
+                            << cz * 32 + l.z << " seed " << seed;
+                    }
+                    below = std::move(c);
+                }
+            }
+    }
+    EXPECT_GT(logs, 5000u);
 }

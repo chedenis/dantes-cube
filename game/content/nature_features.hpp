@@ -7,6 +7,8 @@
 // decided from the seed and column alone, so neighbouring chunks agree.
 #include <functional>
 #include <memory>
+#include <mutex>
+#include <unordered_map>
 #include <vector>
 
 #include "dc/world/block.hpp"
@@ -37,8 +39,10 @@ using ReservedGround = std::function<std::vector<ivec3>(const worldgen::Generato
 
 class NatureFeatures final : public worldgen::FeaturePass {
 public:
-    explicit NatureFeatures(const NatureBlocks& blocks, ReservedGround reserved = {})
-        : m_b(blocks), m_reserved(std::move(reserved)) {}
+    // `registry` must outlive the pass (it builds a terrain-only generator from
+    // it to look at the ground above a chunk; see trees()).
+    NatureFeatures(const world::BlockRegistry& registry, ReservedGround reserved = {})
+        : m_registry(&registry), m_b(NatureBlocks::find(registry)), m_reserved(std::move(reserved)) {}
     void apply(const worldgen::Generator& g, world::ChunkCoord coord, world::ChunkData& chunk) const override;
 
     // Tree grid: one candidate per kCell x kCell columns.
@@ -51,8 +55,14 @@ private:
     void plants(const worldgen::Generator& g, world::ChunkCoord coord, world::ChunkData& chunk) const;
     void pockets(const worldgen::Generator& g, world::ChunkCoord coord, world::ChunkData& chunk) const;
 
+    // Terrain only (no feature passes) for a seed, built once and shared.
+    const worldgen::Generator& terrainOnly(const worldgen::Generator& g) const;
+
+    const world::BlockRegistry* m_registry;
     NatureBlocks m_b;
     ReservedGround m_reserved;
+    mutable std::mutex m_terrainMutex;
+    mutable std::unordered_map<u64, std::unique_ptr<worldgen::Generator>> m_terrain;
 };
 
 std::shared_ptr<const worldgen::FeaturePass> makeNatureFeatures(const world::BlockRegistry& registry,
