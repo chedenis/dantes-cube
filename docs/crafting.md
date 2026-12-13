@@ -80,17 +80,13 @@ gravel/clay pockets on the surface.
 Trees are placed from `Generator::surfaceHeight()`, so any pass that reshapes
 the ground afterwards (towns flattening their plaza) must reserve that ground:
 pass a `ReservedGround` callback to `makeNatureFeatures` returning the discs it
-reshapes, and no tree grows within 3 m of them. With towns:
+reshapes, and no tree grows within 3 m of them. With towns the client and server
+mains use `game::townReservedGround(towns)` from `game/content/town_ground.hpp`:
 
 ```cpp
 auto towns = std::make_shared<game::TownPass>(registry);
-auto nature = game::makeNatureFeatures(registry, [towns](const worldgen::Generator& g, ivec2 lo, ivec2 hi) {
-    std::vector<ivec3> discs;
-    const i32 reach = std::max(hi.x - lo.x, hi.y - lo.y) + 256; // > chunk half-diagonal + largest town extent
-    for (const game::TownInfo& t : towns->townsNear(g, (lo + hi) / 2, reach))
-        discs.emplace_back(t.centre.x, t.centre.z, t.radius + t.blend + 1);
-    return discs;
-});
+passes.push_back(game::makeNatureFeatures(registry, game::townReservedGround(towns)));
+passes.push_back(towns); // after nature: towns clear the air above their discs
 ```
 
 | Block | Source |
