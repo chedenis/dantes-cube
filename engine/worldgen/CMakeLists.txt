@@ -29,6 +29,7 @@ dc_add_module(worldgen
         src/generator.cpp
         src/noise.cpp
         src/ores.cpp
+        src/water.cpp
     DEPS
         core
         world

@@ -14,7 +14,7 @@ add_custom_command(
     OUTPUT ${DC_BLOCK_TEXTURE_DIR}/block_textures.dcta ${DC_BLOCK_TEXTURE_DIR}/block_textures.json
     COMMAND Python3::Interpreter -B ${texgen_dir}/pack_block_textures.py
             --src ${DC_BLOCK_TEXTURE_SRC} --out ${DC_BLOCK_TEXTURE_DIR}
-    DEPENDS ${DC_BLOCK_TEXTURE_SRC}/textures.json ${block_texture_pngs}
+    DEPENDS ${DC_BLOCK_TEXTURE_SRC}/textures.json ${DC_BLOCK_TEXTURE_SRC}/palette.json ${block_texture_pngs}
             ${texgen_dir}/pack_block_textures.py ${texgen_dir}/pngio.py
     COMMENT "Packing block textures"
     VERBATIM)

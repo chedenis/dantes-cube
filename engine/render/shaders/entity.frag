@@ -24,5 +24,6 @@ void main() {
     float dist = length(inRel);
     vec3 fogCol = skyColor(v, inRel / max(dist, 1e-4)); // same haze as terrain
     color = mix(color, fogCol, fogAmount(v, dist) * (1.0 - 0.7 * glow));
+    color = applyMedium(v, color, dist);
     outColor = vec4(gradeColor(v, color, gl_FragCoord.xy), 1.0);
 }

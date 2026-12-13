@@ -11,5 +11,6 @@ layout(location = 0) out vec4 outColor;
 void main() {
     ViewData v = views[pc.viewIndex];
     vec3 c = skyColor(v, normalize(inDir));
+    c = applyMedium(v, c, 1e9); // under water / in lava the sky is the fog
     outColor = vec4(gradeColor(v, c, gl_FragCoord.xy), 1.0);
 }

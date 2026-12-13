@@ -21,7 +21,12 @@ BlockDesc log(const char* name, const char* top, f32 hardness) {
 
 BlockDesc foliage(const char* name) {
     BlockDesc d = solid(name, 0.3f);
-    d.opaque = false; // texture has see-through holes; neighbours keep their faces
+    // Opaque ("fast leaves") until cutout rendering lands: the mesher only
+    // emits geometry for opaque blocks, so non-opaque leaves were invisible.
+    // The renderer fills the texture's see-through texels with a dark shade
+    // of the leaf colour. Switch back to cutout (non-opaque, alpha-tested)
+    // once the shaped-block cutout path meshes cube cutouts.
+    d.opaque = true;
     return d;
 }
 

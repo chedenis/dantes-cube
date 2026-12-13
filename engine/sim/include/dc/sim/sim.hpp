@@ -28,6 +28,7 @@ struct SimConfig {
     i32 viewRadiusChunks = 8;           // horizontal and vertical chunk radius kept loaded per player
     f32 maxReach = 6.0f;                // metres; edits beyond this are rejected
     std::filesystem::path saveDir;      // empty = no saving
+    u32 fluidUpdatesPerTick = 4096;     // flow-sim cell updates per tick; the rest wait for the next tick
     // Creatures: animals, fish and villagers spawn and think on the server.
     bool spawnCreatures = true;
     creatures::CreatureConfig creatures;
@@ -55,8 +56,12 @@ struct TickResult {
     std::vector<net::EntityState> entities;   // every live entity
     std::vector<net::EntityId> despawned;
     std::vector<net::CommandAck> acks;        // one per player that sent commands
+    u32 fluidUpdates = 0;                     // flow-sim cells stepped this tick (edits are in `edits`)
+    u32 fluidPending = 0;                     // cells still scheduled
     std::vector<net::InventorySnapshot> inventories; // players whose inventory changed (or joined)
 };
+
+inline constexpr u16 kMaxBreathTicks = 300; // 10 s at 30 Hz
 
 struct PlayerInfo {
     net::PlayerId id = net::kInvalidPlayer;
@@ -65,6 +70,9 @@ struct PlayerInfo {
     world::MoveState move;
     f32 pitch = 0.0f;
     u32 lastSequence = 0;
+    // Ticks of air left while the eyes are under water (refills in air); at 0
+    // the player drowns a little every second.
+    u16 breath = kMaxBreathTicks;
     u16 health = 20;
     u16 maxHealth = 20;
     u32 deaths = 0;

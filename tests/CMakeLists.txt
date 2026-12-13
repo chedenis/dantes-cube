@@ -24,15 +24,19 @@ add_executable(dc_tests
     input_router_test.cpp
     camera_sandbox_test.cpp
     assets_test.cpp
+    vertex_test.cpp
     gltf_test.cpp
     avatar_test.cpp
     figures_test.cpp
     client_game_test.cpp
+    vertex_test.cpp
+    fluid_test.cpp
     creatures_test.cpp
     items_test.cpp
     crafting_test.cpp
     towns_test.cpp
     ${PROJECT_SOURCE_DIR}/game/content/surface_blocks.cpp
+    ${PROJECT_SOURCE_DIR}/game/content/town_blocks.cpp
     ${PROJECT_SOURCE_DIR}/game/content/blocks.cpp
     ${PROJECT_SOURCE_DIR}/game/content/crafting_blocks.cpp
     ${PROJECT_SOURCE_DIR}/game/content/item_content.cpp
@@ -41,13 +45,14 @@ target_include_directories(dc_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(dc_tests PRIVATE
     dc::build_options
     dc::core dc::platform dc::world dc::items dc::meshing dc::worldgen dc::net dc::creatures dc::sim dc::assets dc::render dc::tools dc::client
-    dc_camera_sandbox_lib
     dc::game_towns
+    dc_camera_sandbox_lib
     GTest::gtest)
 # White-box tests of dc::platform's input router and the renderer (allocator,
 # culling maths, Vulkan offscreen) see the modules' private src/ headers.
 target_include_directories(dc_tests PRIVATE
-    ${PROJECT_SOURCE_DIR}/engine/platform/src ${PROJECT_SOURCE_DIR}/engine/render/src ${PROJECT_SOURCE_DIR}/engine/client/src)
+    ${PROJECT_SOURCE_DIR}/engine/platform/src ${PROJECT_SOURCE_DIR}/engine/render/src ${PROJECT_SOURCE_DIR}/engine/client/src
+    ${PROJECT_SOURCE_DIR}/engine/sim/src)
 if(DC_WITH_GNS)
     target_compile_definitions(dc_tests PRIVATE DC_WITH_GNS=1) # GNS tests must pass instead of skipping
 endif()

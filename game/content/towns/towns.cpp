@@ -551,7 +551,9 @@ void stampTown(const Town& t, world::ChunkCoord coord, Dense chunk) {
             }
             // Fill under the new surface (plugging shallow caves), clear above it.
             const i32 fillFrom = std::min(terrain, target) - 3;
-            const i32 clearTo = disc ? std::max(terrain, target + 24) : std::max(terrain, target);
+            // Clear well above both the old and the new ground, so trees and
+            // anything else earlier passes stood on the old ground go too.
+            const i32 clearTo = std::max(terrain, target) + (disc ? 24 : 12);
             const i32 a = std::max(yLo, fillFrom), b = std::min(yHi, clearTo);
             for (i32 y = a; y <= b; ++y) {
                 const ivec3 l(x - o.x, y - o.y, z - o.z);

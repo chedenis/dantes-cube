@@ -12,6 +12,7 @@ layout(location = 1) in float inAo;
 layout(location = 2) in vec3 inRel;
 layout(location = 3) in vec2 inLight;
 layout(location = 4) flat in uint inFace;
+layout(location = 5) flat in uint inCutout;
 layout(location = 0) out vec4 outColor;
 
 // Face order: +X, -X, +Y, -Y, +Z, -Z (dc::world::Face).
@@ -23,6 +24,9 @@ const float kBlockFace[6] = float[6](0.90, 0.90, 1.00, 0.80, 0.95, 0.85);
 void main() {
     ViewData v = views[pc.viewIndex];
     vec4 albedo = texture(blockTextures, inUvLayer);
+    // Cutout quads (ladders, plants): see-through texels are holes.
+    if (inCutout != 0u && albedo.a < 0.5)
+        discard;
 
     vec3 skyTerm = v.sunColor.rgb * (v.sunDir.w * lightCurve(inLight.x) * kSkyFace[inFace]);
     vec3 blockTerm = v.blockLight.rgb * (lightCurve(inLight.y) * kBlockFace[inFace]);
@@ -34,5 +38,6 @@ void main() {
     float dist = length(inRel);
     vec3 fogCol = skyColor(v, inRel / max(dist, 1e-4)); // sky-tinted haze up top, murk below
     color = mix(color, fogCol, fogAmount(v, dist));
+    color = applyMedium(v, color, dist);
     outColor = vec4(gradeColor(v, color, gl_FragCoord.xy), 1.0);
 }
