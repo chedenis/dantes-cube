@@ -250,3 +250,19 @@ TEST(AtmosphereGpu, DepthDarkensAndReddensTheSameScene) {
     EXPECT_GT(skyPx.b, 150);
     EXPECT_EQ(r->validationMessageCount(), 0u);
 }
+
+TEST(BlockTextureLoad, SeeThroughTexelsBecomeDarkFoliage) {
+    // 2x2: two green opaque texels, two fully transparent black ones.
+    std::vector<u8> px = {40, 200, 60, 255, 60, 180, 40, 255, 0, 0, 0, 0, 0, 0, 0, 0};
+    fillSeeThroughTexels(px);
+    EXPECT_EQ(px[0], 40); // opaque texels untouched
+    for (usize i = 8; i < 16; i += 4) {
+        EXPECT_EQ(px[i + 3], 255);
+        EXPECT_GT(px[i + 1], px[i]);     // still green
+        EXPECT_LT(px[i + 1], 190 * 6 / 10); // and darker than the leaves
+        EXPECT_GT(px[i + 1], 0);
+    }
+    std::vector<u8> opaque = {1, 2, 3, 255};
+    fillSeeThroughTexels(opaque);
+    EXPECT_EQ(opaque, (std::vector<u8>{1, 2, 3, 255}));
+}

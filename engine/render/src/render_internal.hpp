@@ -68,6 +68,11 @@ std::unique_ptr<RendererInternal> createOffscreenRenderer(const OffscreenDesc& d
 // Writes an RGBA8 image as PNG. Returns false on failure or in builds without Vulkan.
 bool writePng(const std::filesystem::path& path, u32 width, u32 height, std::span<const u8> rgba);
 
+// Gives see-through texels (alpha < 128) of an RGBA8 image a dark shade of
+// the image's mean opaque colour and alpha 255. Chunks have no alpha test yet,
+// so leaf holes would otherwise show the PNG's stored RGB (usually black).
+void fillSeeThroughTexels(std::span<u8> rgba);
+
 // Null renderer used when Vulkan is unavailable.
 std::unique_ptr<Renderer> createNullRenderer();
 
