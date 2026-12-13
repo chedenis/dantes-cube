@@ -576,11 +576,19 @@ ArchetypeDesc villager() {
     // Hair on top of the head.
     a.model.parts.push_back({{-0.27f, 1.62f, -0.27f}, {0.27f, 1.76f, 0.27f}, {0.0f, 1.2f, 0.0f}, 0, Bone::Head, 0, 0.0f});
     a.model.parts.back().color = rgba(110, 70, 40);
-    a.model.palettes = {{rgba(244, 204, 170), rgba(90, 140, 210), rgba(110, 90, 70)},
-                        {rgba(222, 170, 130), rgba(220, 110, 100), rgba(70, 80, 110)},
-                        {rgba(176, 120, 88), rgba(120, 180, 110), rgba(120, 100, 80)},
-                        {rgba(250, 220, 196), rgba(240, 190, 80), rgba(90, 70, 110)},
-                        {rgba(140, 96, 70), rgba(170, 120, 200), rgba(60, 60, 70)}};
+    // One palette per townsperson (skin, clothes, trousers), in the order of
+    // the client's townsfolk models (engine/client/src/townsfolk.cpp), so the
+    // box fallback wears the same colours as the voxel model.
+    a.model.palettes = {{rgba(0xe7, 0xb9, 0x8f), rgba(0x6b, 0x44, 0x28), rgba(0x4a, 0x2f, 0x1d)},  // friar
+                        {rgba(0xf1, 0xc8, 0xa6), rgba(0xa8, 0x32, 0x2c), rgba(0x7c, 0x26, 0x22)},  // flower seller
+                        {rgba(0xea, 0xc3, 0xa0), rgba(0xc2, 0xb4, 0x8e), rgba(0x6f, 0x66, 0x50)},  // courier
+                        {rgba(0xef, 0xc4, 0xa0), rgba(0x7f, 0x8f, 0x7a), rgba(0x5a, 0x4a, 0x38)},  // guard
+                        {rgba(0xdc, 0xb0, 0x8a), rgba(0x7a, 0x52, 0x32), rgba(0x3a, 0x30, 0x30)},  // lamplighter
+                        {rgba(0xf0, 0xc6, 0xa4), rgba(0x4e, 0x7a, 0x3c), rgba(0x3c, 0x3a, 0x2c)},  // gardener
+                        {rgba(0xf0, 0xc4, 0xa2), rgba(0x7b, 0x52, 0x34), rgba(0x5c, 0x3d, 0x27)},  // weaver
+                        {rgba(0xe9, 0xbb, 0x96), rgba(0x8a, 0x2a, 0x26), rgba(0x4a, 0x2a, 0x22)},  // miner
+                        {rgba(0xe4, 0xb4, 0x8e), rgba(0x6a, 0x68, 0x66), rgba(0x4a, 0x48, 0x46)},  // smith
+                        {rgba(0xe9, 0xbd, 0x98), rgba(0xc9, 0xa7, 0x7c), rgba(0x8f, 0x74, 0x54)}}; // trapper
     return a;
 }
 
@@ -623,6 +631,42 @@ ArchetypeDesc ashImp() {
     return a;
 }
 
+// ---- Farm (appended after the first roster; wire ids are append-only) --------
+
+ArchetypeDesc chicken() {
+    ArchetypeDesc a;
+    a.name = "chicken";
+    a.locomotion = Locomotion::Walker;
+    a.temperament = Temperament::Skittish;
+    a.halfWidth = 0.18f;
+    a.height = 0.5f;
+    a.walkSpeed = 1.0f;
+    a.runSpeed = 2.8f;
+    a.maxHealth = 4;
+    a.fearRadius = 2.5f;
+    a.wanderRadius = 8.0f;
+    a.behaviours = weights({{Behaviour::Idle, 0.6f}, {Behaviour::Wander, 0.9f}, {Behaviour::Graze, 1.0f},
+                            {Behaviour::Flee, 0.8f}});
+    SpawnRule grass = rule(SpawnCategory::Ground, {Stratum::Surface}, {"grass"}, 2, 4, 0.5f);
+    grass.needsSky = true;
+    a.spawns = {grass}; // towns also keep a few at the plaza (CreatureSystem settlements)
+    const vec3 head(0.0f, 0.3f, -0.1f);
+    a.model = ModelBuilder{}
+                  .slot({-0.1f, 0.1f, -0.1f}, {0.1f, 0.26f, 0.16f}, 1)                       // body
+                  .slot({-0.07f, 0.24f, -0.17f}, {0.07f, 0.42f, -0.03f}, 1, Bone::Head, head) // neck + head
+                  .box({-0.03f, 0.42f, -0.14f}, {0.03f, 0.48f, -0.07f}, rgba(216, 50, 44), Bone::Head, head) // comb
+                  .box({-0.03f, 0.31f, -0.23f}, {0.03f, 0.35f, -0.17f}, rgba(242, 161, 42), Bone::Head, head) // beak
+                  .eyes(0.37f, -0.175f, 0.09f, 0.04f, Bone::Head, head)
+                  .slot({-0.13f, 0.13f, -0.06f}, {-0.1f, 0.23f, 0.1f}, 2, Bone::WingLeft, {-0.1f, 0.23f, 0.0f})
+                  .slot({0.1f, 0.13f, -0.06f}, {0.13f, 0.23f, 0.1f}, 2, Bone::WingRight, {0.1f, 0.23f, 0.0f})
+                  .slot({-0.06f, 0.2f, 0.16f}, {0.06f, 0.32f, 0.22f}, 1, Bone::Tail, {0.0f, 0.24f, 0.16f})
+                  .box({-0.07f, 0.0f, -0.03f}, {-0.04f, 0.1f, 0.0f}, rgba(242, 161, 42), Bone::LegBackLeft, {-0.055f, 0.1f, -0.015f})
+                  .box({0.04f, 0.0f, -0.03f}, {0.07f, 0.1f, 0.0f}, rgba(242, 161, 42), Bone::LegBackRight, {0.055f, 0.1f, -0.015f})
+                  .build();
+    a.model.palettes = {{rgba(244, 241, 234), rgba(220, 214, 204), rgba(244, 241, 234)}};
+    return a;
+}
+
 } // namespace
 
 void registerDefaultCreatures(Catalog& c) {
@@ -643,6 +687,7 @@ void registerDefaultCreatures(Catalog& c) {
     c.add(emberEel());
     c.add(villager());
     c.add(ashImp());
+    c.add(chicken()); // appended: wire ids are append-only
 }
 
 const Model& playerModel() {

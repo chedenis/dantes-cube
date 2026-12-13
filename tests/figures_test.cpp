@@ -1,0 +1,128 @@
+// Townsfolk and animal figures (client): the model table matches the creature
+// roster, every generated GLB loads at a sensible size, and the poses walk,
+// peck, nod and fall over.
+
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <filesystem>
+#include <set>
+#include <string>
+
+#include <glm/gtc/quaternion.hpp>
+
+#include "dc/assets/gltf.hpp"
+#include "dc/creatures/catalog.hpp"
+#include "figures.hpp"
+
+using namespace dc;
+using namespace dc::client;
+
+namespace {
+vec3 up(const render::ModelInstance& i) {
+    const glm::quat q(i.rotation.w, i.rotation.x, i.rotation.y, i.rotation.z);
+    return q * vec3(0, 1, 0);
+}
+vec3 forward(const render::ModelInstance& i) {
+    const glm::quat q(i.rotation.w, i.rotation.x, i.rotation.y, i.rotation.z);
+    return q * vec3(0, 0, -1);
+}
+const FigureSpec& spec(std::string_view role) {
+    for (const FigureSpec& s : townsfolkSpecs())
+        if (s.role == role)
+            return s;
+    throw std::runtime_error("no figure " + std::string(role));
+}
+} // namespace
+
+TEST(Figures, OneTownsfolkPerVillagerVariantAndAChicken) {
+    const creatures::Catalog& cat = creatures::defaultCatalog();
+    const auto villager = cat.find("villager");
+    ASSERT_TRUE(villager);
+    std::set<u8> variants;
+    std::set<std::string_view> files;
+    for (const FigureSpec& s : townsfolkSpecs()) {
+        EXPECT_TRUE(cat.find(s.archetype)) << s.archetype;
+        EXPECT_TRUE(files.insert(s.file).second) << s.file;
+        if (s.archetype == "villager")
+            variants.insert(s.variant);
+    }
+    // Every villager palette has a figure (variant = palette index).
+    EXPECT_EQ(variants.size(), cat.get(*villager).model.palettes.size());
+    EXPECT_EQ(variants.size(), 10u);
+    EXPECT_EQ(*variants.rbegin(), 9u);
+    EXPECT_TRUE(files.contains("chicken.glb"));
+}
+
+TEST(Figures, GeneratedModelsLoadStandingOnTheirFeet) {
+    for (const FigureSpec& s : townsfolkSpecs()) {
+        assets::LoadError err;
+        const auto m = assets::loadGltf(std::filesystem::path(DC_TOWNSFOLK_DIR) / s.file, &err);
+        ASSERT_TRUE(m) << s.file << ": " << err.message;
+        EXPECT_FALSE(m->baseColorImage.empty()) << s.file;
+        EXPECT_NEAR(m->boundsMin.y, 0.0f, 1e-4f) << s.file << " feet at the origin";
+        const f32 h = m->boundsMax.y;
+        if (s.archetype == "chicken") {
+            EXPECT_GT(h, 0.35f);
+            EXPECT_LT(h, 0.6f);
+        } else {
+            EXPECT_GT(h, 1.6f) << s.file;
+            EXPECT_LT(h, 2.3f) << s.file;
+        }
+        EXPECT_LT(s.footHeight, h * 0.25f) << s.file;
+    }
+}
+
+TEST(Figures, StandingStillFacesYawWithoutSteps) {
+    FigurePose p;
+    p.feet = vec3(5, 2, -1);
+    p.yaw = 0.8f;
+    const render::ModelInstance i = poseFigure(4, spec("guard"), p, 1.9f);
+    EXPECT_EQ(i.model, 4u);
+    EXPECT_EQ(i.stepHeight, 0.0f);
+    EXPECT_NEAR(glm::distance(i.position, p.feet), 0.0f, 1e-5f);
+    EXPECT_GT(up(i).y, 0.99f) << "the guard stands up straight";
+    const vec3 f = forward(i);
+    EXPECT_NEAR(std::atan2(-f.x, -f.z), 0.8f, 0.05f);
+}
+
+TEST(Figures, WalkingStepsAndWaddles) {
+    FigurePose p;
+    p.anim = creatures::Anim::Walk;
+    p.speed = 1.3f;
+    f32 minRoll = 1, maxRoll = -1;
+    for (int k = 0; k < 16; ++k) {
+        p.walkPhase = static_cast<f32>(k) * 0.4f;
+        const render::ModelInstance i = poseFigure(1, spec("smith"), p, 1.9f);
+        EXPECT_GT(i.stepHeight, 0.02f);
+        minRoll = std::min(minRoll, up(i).x);
+        maxRoll = std::max(maxRoll, up(i).x);
+    }
+    EXPECT_LT(minRoll, -0.05f);
+    EXPECT_GT(maxRoll, 0.05f);
+}
+
+TEST(Figures, ChickensPeckAndTheDeadFallOver) {
+    FigurePose p;
+    f32 lowest = 1.0f;
+    for (int k = 0; k < 64; ++k) {
+        p.time = static_cast<f32>(k) * 0.05f;
+        lowest = std::min(lowest, forward(poseFigure(1, spec("chicken"), p, 0.48f)).y);
+    }
+    EXPECT_LT(lowest, -0.4f) << "an idle chicken pecks at the ground";
+    p.anim = creatures::Anim::Dead;
+    const render::ModelInstance dead = poseFigure(1, spec("friar"), p, 1.8f);
+    EXPECT_LT(up(dead).y, 0.2f);
+    EXPECT_EQ(dead.stepHeight, 0.0f);
+}
+
+TEST(Figures, TalkingNods) {
+    FigurePose p;
+    p.anim = creatures::Anim::Talk;
+    f32 lowest = 1.0f;
+    for (int k = 0; k < 40; ++k) {
+        p.time = static_cast<f32>(k) * 0.05f;
+        lowest = std::min(lowest, forward(poseFigure(1, spec("courier"), p, 1.8f)).y);
+    }
+    EXPECT_LT(lowest, -0.04f);
+}

@@ -6,6 +6,7 @@
 #include "dc/core/profile.hpp"
 #include "dc/core/hash.hpp"
 #include "dc/creatures/catalog.hpp"
+#include "figures.hpp"
 
 #include <glm/gtc/quaternion.hpp>
 #include <string_view>
@@ -64,6 +65,7 @@ std::span<const render::EntityBox> EntityView::build(f32 dt, f32 tickRateHz, std
     m_interp.update(dt, tickRateHz, m_smoothed);
     m_posed.clear();
     m_players.clear();
+    m_models.clear();
     const creatures::Catalog& catalog = creatures::defaultCatalog();
     const f32 max2 = maxDistance * maxDistance;
     for (const creatures::SmoothedEntity& s : m_smoothed) {
@@ -102,6 +104,20 @@ std::span<const render::EntityBox> EntityView::build(f32 dt, f32 tickRateHz, std
         if (e.archetype == creatures::kNoArchetype || e.archetype >= catalog.size())
             continue;
         pose.anim = static_cast<creatures::Anim>(std::min<u8>(e.anim, static_cast<u8>(creatures::Anim::Count) - 1));
+        if (m_figures) {
+            if (const FigureModels::Entry* fig = m_figures->find(e.archetype, e.variant)) {
+                FigurePose fp;
+                fp.feet = e.position;
+                fp.yaw = e.yaw;
+                fp.speed = glm::length(vec2(e.velocity.x, e.velocity.z));
+                fp.walkPhase = s.walkPhase;
+                fp.hurt = s.hurt;
+                fp.time = pose.time;
+                fp.anim = pose.anim;
+                m_models.push_back(poseFigure(fig->model, *fig->spec, fp, fig->height));
+                continue;
+            }
+        }
         creatures::poseModel(catalog.get(e.archetype).model, pose, m_posed);
     }
     m_boxes.resize(m_posed.size());

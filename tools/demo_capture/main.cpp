@@ -125,6 +125,7 @@ int main(int argc, char** argv) {
     for (u32 i = 0; i < args.players; ++i)
         cc.localPlayerNames.push_back(std::format("Player {}", i + 1));
     cc.avatarModel = fs::executableDir() / "assets" / "models" / "my_dude.glb";
+    cc.figureModels = fs::executableDir() / "assets" / "models" / "townsfolk";
     cc.startInThirdPerson = args.thirdPerson;
     client::Client gameClient({&blocks, renderer.get(), &jobs, loopback.connectClient()}, cc);
 
