@@ -19,6 +19,8 @@ public:
     void upload(world::ChunkCoord, const meshing::MeshData&) override {}
     void remove(world::ChunkCoord) override {}
     void setEntityBoxes(std::span<const render::EntityBox>) override {}
+    render::ModelId addModel(const render::ModelMesh&) override { return render::kNoModel; }
+    void setModelInstances(std::span<const render::ModelInstance>) override {}
     void render(std::span<const render::View>) override {}
     void resize(u32, u32) override {}
     render::RenderStats stats() const override { return {}; }

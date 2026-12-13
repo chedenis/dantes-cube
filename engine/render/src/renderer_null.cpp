@@ -19,6 +19,9 @@ public:
     }
     void remove(world::ChunkCoord c) override { m_quads.erase(c); }
     void setEntityBoxes(std::span<const EntityBox> boxes) override { m_boxes = static_cast<u32>(boxes.size()); }
+    // TODO(avatar): models land in the implementation PR (#23).
+    ModelId addModel(const ModelMesh&) override { return kNoModel; }
+    void setModelInstances(std::span<const ModelInstance>) override {}
     void render(std::span<const View>) override {}
     void resize(u32, u32) override {}
     RenderStats stats() const override {

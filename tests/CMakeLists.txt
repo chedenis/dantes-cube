@@ -62,3 +62,5 @@ endforeach()
 add_library(dc_header_selfcontained OBJECT ${selfcontained_sources})
 target_link_libraries(dc_header_selfcontained PRIVATE
     dc::build_options dc::core dc::platform dc::world dc::meshing dc::worldgen dc::net dc::creatures dc::sim dc::render dc::tools dc::client)
+# dc/assets has no library until the avatar implementation PR (#23).
+target_include_directories(dc_header_selfcontained PRIVATE ${PROJECT_SOURCE_DIR}/engine/assets/include)

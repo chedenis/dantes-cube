@@ -31,6 +31,8 @@ public:
     }
     void remove(world::ChunkCoord c) override { meshes.erase(c); }
     void setEntityBoxes(std::span<const render::EntityBox> boxes) override { entityBoxes.assign(boxes.begin(), boxes.end()); }
+    render::ModelId addModel(const render::ModelMesh&) override { return render::kNoModel; }
+    void setModelInstances(std::span<const render::ModelInstance>) override {}
     void render(std::span<const render::View>) override {}
     void resize(u32, u32) override {}
     render::RenderStats stats() const override { return {}; }
