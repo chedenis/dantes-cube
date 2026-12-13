@@ -53,6 +53,7 @@ names are not resolved yet. Forward UDP 27020 on the host's router.
 ## Known gaps (next WS8 steps)
 
 * Saving: edited chunks stay in memory; writing them through `RegionStore` waits on WS2.
+* `cmake/vcpkg-ports/gamenetworkingsockets` overlays the vcpkg port so static Windows builds link protobuf statically; drop it when upstream fixes the port.
 * Chunk snapshots are uncompressed (64 KiB for a mixed chunk); compression is WS2/WS6.
 * A public client-session API (hello, commands, prediction replay) so `engine/client` does not
   re-implement `tests/net_test_client.hpp`; this needs a header PR.
