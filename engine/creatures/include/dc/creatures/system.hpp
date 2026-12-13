@@ -1,0 +1,113 @@
+#pragma once
+// The server's creatures: spawning, AI, movement and health, stored in an EnTT
+// registry. Owned by sim::Sim and ticked once per sim tick; the Sim appends
+// creature EntityStates to the replicated entity list. Headless.
+//
+// Costs are bounded per tick: creatures think at their archetype's rate (and
+// rarely when no player is near), path searches share a node budget, spawn
+// attempts are capped, and creatures far from every player are frozen, then
+// despawned.
+
+#include <array>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <span>
+#include <vector>
+
+#include "dc/core/types.hpp"
+#include "dc/creatures/catalog.hpp"
+#include "dc/creatures/settlement.hpp"
+#include "dc/net/protocol.hpp"
+#include "dc/world/world.hpp"
+#include "dc/worldgen/generator.hpp"
+
+namespace dc::creatures {
+
+enum class DamageCause : u8 { Generic = 0, Fall, Drown, Lava, Fire, Creature, Suffocate };
+
+inline constexpr usize kSpawnCategoryCount = static_cast<usize>(SpawnCategory::Count);
+
+struct CreatureConfig {
+    const Catalog* catalog = nullptr; // null = defaultCatalog()
+    f32 activeRadius = 96.0f;    // metres; beyond every player's, creatures freeze
+    f32 despawnRadius = 144.0f;  // beyond every player's, creatures despawn
+    f32 spawnMinDistance = 20.0f;
+    f32 spawnMaxDistance = 64.0f;
+    u32 spawnAttemptsPerTick = 2;
+    u32 maxCreatures = 512;
+    // Creatures per category around each player (Ground, Water, Cave, Lava, Settlement, Monster).
+    std::array<u16, kSpawnCategoryCount> capPerPlayer{0, 16, 16, 8, 3, 0, 8};
+    u32 pathNodeBudgetPerTick = 2048; // about 1 ms per tick in the worst case (Release)
+    u32 pathNodesPerSearch = 768;
+    u32 maxVillagersPerSettlement = 8;
+};
+
+// A player the creatures can see.
+struct Observer {
+    net::PlayerId player = net::kInvalidPlayer;
+    net::EntityId entity = net::kInvalidEntity;
+    vec3 position{0.0f}; // feet
+};
+
+struct CreatureEnv {
+    const world::World* world = nullptr;
+    const worldgen::Generator* generator = nullptr; // strata for spawn rules
+    std::function<net::EntityId()> allocateId;      // shared with player entities
+    std::function<void(net::PlayerId, u16, DamageCause)> damagePlayer; // hostile attacks
+    const SettlementSource* settlements = nullptr;
+    u64 seed = 0;
+};
+
+struct CreatureStats {
+    u32 alive = 0;
+    u32 thinks = 0;          // this tick
+    u32 pathSearches = 0;    // this tick
+    u32 pathNodes = 0;       // this tick
+    u32 pathQueue = 0;       // waiting for budget
+    u32 frozen = 0;          // out of every player's active radius
+    u64 spawnedTotal = 0;
+    u64 despawnedTotal = 0;
+    std::array<u32, kSpawnCategoryCount> perCategory{};
+};
+
+// Debug view of one creature.
+struct CreatureInfo {
+    net::EntityState state;
+    Behaviour behaviour = Behaviour::Idle;
+    SpawnCategory category = SpawnCategory::None;
+    vec3 goal{0.0f};
+    bool hasPath = false;
+};
+
+class CreatureSystem : NonCopyable {
+public:
+    CreatureSystem(CreatureEnv env, const CreatureConfig& config);
+    ~CreatureSystem();
+
+    void tick(net::Tick tick, f32 dt, std::span<const Observer> players);
+
+    // Every live creature, for replication.
+    void appendStates(std::vector<net::EntityState>& out) const;
+    // Creatures removed since the last call.
+    void drainDespawned(std::vector<net::EntityId>& out);
+
+    // Spawns one creature regardless of spawn rules (tests, debug, quests).
+    net::EntityId spawn(ArchetypeId archetype, vec3 position, u8 variant = 0);
+    // Returns false if the creature does not exist. At 0 health it dies.
+    bool damage(net::EntityId id, u16 amount, DamageCause cause);
+    void despawn(net::EntityId id);
+    void clear();
+
+    std::optional<CreatureInfo> info(net::EntityId id) const;
+    usize count() const;
+    const CreatureStats& stats() const;
+    const Catalog& catalog() const;
+    const MediumTable& media() const;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> m_impl;
+};
+
+} // namespace dc::creatures

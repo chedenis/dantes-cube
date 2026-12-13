@@ -67,6 +67,12 @@ struct ChunkNeighborhood {
     }
     BlockId at(i32 x, i32 y, i32 z) const { return blocks[index(x, y, z)]; }
     void set(i32 x, i32 y, i32 z, BlockId id) { blocks[index(x, y, z)] = id; }
+
+    // Optional light for the same 34^3 voxels, packed (sky << 4) | block (see
+    // dc/world/light.hpp). Empty means "no light computed": meshers then use
+    // full sky light and no block light.
+    std::vector<u8> light;
+    u8 lightAt(i32 x, i32 y, i32 z) const { return light.empty() ? u8{0xF0} : light[index(x, y, z)]; }
 };
 
 } // namespace dc::world
