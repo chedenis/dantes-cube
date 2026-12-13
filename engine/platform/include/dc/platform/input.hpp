@@ -25,6 +25,16 @@ enum class Action : u8 {
     Inventory,
     Pause,
     ToggleDebugOverlay,
+    // Select hotbar slot 1..9 directly (number keys; no gamepad binding).
+    Hotbar1,
+    Hotbar2,
+    Hotbar3,
+    Hotbar4,
+    Hotbar5,
+    Hotbar6,
+    Hotbar7,
+    Hotbar8,
+    Hotbar9,
     Count
 };
 inline constexpr usize kActionCount = static_cast<usize>(Action::Count);
