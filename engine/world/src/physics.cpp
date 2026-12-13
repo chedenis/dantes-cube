@@ -1,15 +1,19 @@
-// Player movement against voxels (WS8). Shared by the server sim and client
-// prediction, so it must stay deterministic: no randomness, no time queries,
-// no dependence on iteration order of containers.
+// Player movement against voxels (WS8; shaped collision, step-up and
+// ladders with block shapes; swimming with fluids). Shared by the server sim
+// and client prediction, so it must stay deterministic: no randomness, no time
+// queries, no dependence on iteration order of containers.
 //
 // Each step: pick the wish velocity from input and yaw, accelerate toward it,
-// apply gravity (or fly), then move one axis at a time (Y, X, Z), stopping at
-// the first solid voxel layer in the way. The sweep tests every voxel layer
-// the box passes through, so even a 60 m/s fall cannot tunnel through a floor.
+// apply gravity (or fly, swim, or climb a ladder), then move one axis at a
+// time (Y, X, Z). Every axis move clips against the collision boxes of all
+// voxels the swept box touches, so even a 60 m/s fall cannot tunnel through a
+// floor or a slab. On the ground, a blocked horizontal move retries raised by
+// up to stepHeight (slabs, stairs) and keeps whichever got further.
 
 #include "dc/world/physics.hpp"
 
 #include "dc/world/fluid.hpp"
+#include "dc/world/shapes.hpp"
 #include "dc/world/world.hpp"
 
 #include "swim.hpp"
@@ -20,72 +24,88 @@
 namespace dc::world {
 namespace {
 
-// Slack for float error at voxel boundaries. Boxes that touch a voxel face
-// (or overlap it by less than this) do not count as inside it.
+// Slack for float error at boundaries. Boxes that touch a face (or overlap it
+// by less than this) do not count as inside it.
 constexpr f32 kEps = 1e-3f;
 
 i32 floorI(f32 v) {
     return static_cast<i32>(std::floor(v));
 }
-i32 ceilI(f32 v) {
-    return static_cast<i32>(std::ceil(v));
+
+VoxelCollision fullCube() {
+    VoxelCollision c;
+    c.boxes[0] = {vec3(0.0f), vec3(1.0f)};
+    c.count = 1;
+    return c;
 }
 
-// Voxel index range [lo, hi] a box covers on one axis, ignoring touching faces.
-void coverRange(const Aabb& box, int axis, i32& lo, i32& hi) {
-    lo = floorI(box.min[axis] + kEps);
-    hi = ceilI(box.max[axis] - kEps) - 1;
+// Calls fn(worldBox, collision) for every collision box of every voxel that
+// `region` touches (touching faces included).
+template <class Fn> void forEachBox(const Aabb& region, const CollisionQuery& query, Fn&& fn) {
+    const ivec3 lo(floorI(region.min.x - kEps), floorI(region.min.y - kEps), floorI(region.min.z - kEps));
+    const ivec3 hi(floorI(region.max.x + kEps), floorI(region.max.y + kEps), floorI(region.max.z + kEps));
+    for (i32 y = lo.y; y <= hi.y; ++y)
+        for (i32 z = lo.z; z <= hi.z; ++z)
+            for (i32 x = lo.x; x <= hi.x; ++x) {
+                const VoxelCollision c = query({x, y, z});
+                const vec3 o(static_cast<f32>(x), static_cast<f32>(y), static_cast<f32>(z));
+                for (u32 i = 0; i < c.count && i < c.boxes.size(); ++i)
+                    fn(Aabb{c.boxes[i].min + o, c.boxes[i].max + o});
+            }
 }
 
-bool layerBlocked(const Aabb& box, int axis, i32 layer, const SolidQuery& isSolid) {
-    const int a1 = (axis + 1) % 3;
-    const int a2 = (axis + 2) % 3;
-    i32 lo1, hi1, lo2, hi2;
-    coverRange(box, a1, lo1, hi1);
-    coverRange(box, a2, lo2, hi2);
-    for (i32 i = lo1; i <= hi1; ++i)
-        for (i32 j = lo2; j <= hi2; ++j) {
-            ivec3 v(0);
-            v[axis] = layer;
-            v[a1] = i;
-            v[a2] = j;
-            if (isSolid(v))
-                return true;
-        }
-    return false;
+bool overlapsOn(const Aabb& a, const Aabb& b, int axis) {
+    return a.min[axis] < b.max[axis] - kEps && a.max[axis] > b.min[axis] + kEps;
 }
 
 // Returns how far the box can move along `axis` (same sign as delta, |result| <= |delta|).
-f32 sweepAxis(const Aabb& box, int axis, f32 delta, const SolidQuery& isSolid, bool& blocked) {
+f32 sweepAxis(const Aabb& box, int axis, f32 delta, const CollisionQuery& query, bool& blocked) {
     blocked = false;
-    if (delta > 0.0f) {
-        const i32 first = ceilI(box.max[axis] - kEps);
-        const i32 last = ceilI(box.max[axis] + delta - kEps) - 1;
-        for (i32 layer = first; layer <= last; ++layer)
-            if (layerBlocked(box, axis, layer, isSolid)) {
+    if (delta == 0.0f)
+        return 0.0f;
+    const int a1 = (axis + 1) % 3;
+    const int a2 = (axis + 2) % 3;
+    Aabb swept = box;
+    if (delta > 0.0f)
+        swept.max[axis] += delta;
+    else
+        swept.min[axis] += delta;
+    f32 allowed = delta;
+    forEachBox(swept, query, [&](const Aabb& b) {
+        if (!overlapsOn(box, b, a1) || !overlapsOn(box, b, a2))
+            return;
+        if (delta > 0.0f && b.min[axis] >= box.max[axis] - kEps) {
+            const f32 gap = std::max(b.min[axis] - box.max[axis], 0.0f);
+            if (gap < allowed) {
+                allowed = gap;
                 blocked = true;
-                return std::clamp(static_cast<f32>(layer) - box.max[axis], 0.0f, delta);
             }
-    } else if (delta < 0.0f) {
-        const i32 first = floorI(box.min[axis] + kEps) - 1;
-        const i32 last = floorI(box.min[axis] + delta + kEps);
-        for (i32 layer = first; layer >= last; --layer)
-            if (layerBlocked(box, axis, layer, isSolid)) {
+        } else if (delta < 0.0f && b.max[axis] <= box.min[axis] + kEps) {
+            const f32 gap = std::min(b.max[axis] - box.min[axis], 0.0f);
+            if (gap > allowed) {
+                allowed = gap;
                 blocked = true;
-                return std::clamp(static_cast<f32>(layer + 1) - box.min[axis], delta, 0.0f);
             }
-    }
-    return delta;
+        }
+    });
+    return allowed;
 }
 
-bool boxBlocked(const Aabb& box, const SolidQuery& isSolid) {
-    i32 lo[3], hi[3];
-    for (int a = 0; a < 3; ++a)
-        coverRange(box, a, lo[a], hi[a]);
-    for (i32 y = lo[1]; y <= hi[1]; ++y)
-        for (i32 z = lo[2]; z <= hi[2]; ++z)
-            for (i32 x = lo[0]; x <= hi[0]; ++x)
-                if (isSolid({x, y, z}))
+bool boxBlocked(const Aabb& box, const CollisionQuery& query) {
+    bool hit = false;
+    forEachBox(box, query, [&](const Aabb& b) {
+        hit = hit || (overlapsOn(box, b, 0) && overlapsOn(box, b, 1) && overlapsOn(box, b, 2));
+    });
+    return hit;
+}
+
+bool touchesClimbable(const Aabb& box, const CollisionQuery& query) {
+    const ivec3 lo(floorI(box.min.x + kEps), floorI(box.min.y + kEps), floorI(box.min.z + kEps));
+    const ivec3 hi(floorI(box.max.x - kEps), floorI(box.max.y - kEps), floorI(box.max.z - kEps));
+    for (i32 y = lo.y; y <= hi.y; ++y)
+        for (i32 z = lo.z; z <= hi.z; ++z)
+            for (i32 x = lo.x; x <= hi.x; ++x)
+                if (query({x, y, z}).climbable)
                     return true;
     return false;
 }
@@ -96,21 +116,15 @@ f32 approach(f32 current, f32 target, f32 maxDelta) {
     return std::max(current - maxDelta, target);
 }
 
-} // namespace
-
-Aabb playerBounds(const MoveState& s, const PlayerShape& shape) {
-    const f32 h = s.crouching ? shape.crouchHeight : shape.height;
-    return {s.position - vec3(shape.halfWidth, 0.0f, shape.halfWidth),
-            s.position + vec3(shape.halfWidth, h, shape.halfWidth)};
+// Moves X then Z from `s`; returns which axes were blocked.
+void moveHorizontal(MoveState& s, const PlayerShape& shape, const CollisionQuery& q, f32 dt, bool& bx,
+                    bool& bz) {
+    s.position.x += sweepAxis(playerBounds(s, shape), 0, s.velocity.x * dt, q, bx);
+    s.position.z += sweepAxis(playerBounds(s, shape), 2, s.velocity.z * dt, q, bz);
 }
 
-MoveState stepMovement(const MoveState& state, const MoveInput& input, const SolidQuery& isSolid, f32 dt,
-                       const PlayerShape& shape, const MoveTuning& tuning) {
-    return stepMovement(state, input, isSolid, FluidQuery{}, dt, shape, tuning);
-}
-
-MoveState stepMovement(const MoveState& state, const MoveInput& input, const SolidQuery& isSolid,
-                       const FluidQuery& fluidAt, f32 dt, const PlayerShape& shape, const MoveTuning& tuning) {
+MoveState stepImpl(const MoveState& state, const MoveInput& input, const CollisionQuery& query,
+                   const FluidQuery& fluidAt, f32 dt, const PlayerShape& shape, const MoveTuning& tuning) {
     MoveState s = state;
     if (!(dt > 0.0f))
         return s;
@@ -121,7 +135,7 @@ MoveState stepMovement(const MoveState& state, const MoveInput& input, const Sol
     } else if (s.crouching) {
         MoveState standing = s;
         standing.crouching = false;
-        if (!boxBlocked(playerBounds(standing, shape), isSolid))
+        if (!boxBlocked(playerBounds(standing, shape), query))
             s.crouching = false;
     }
 
@@ -144,7 +158,9 @@ MoveState stepMovement(const MoveState& state, const MoveInput& input, const Sol
         (s.crouching ? tuning.crouchSpeed : (input.sprint ? tuning.sprintSpeed : tuning.walkSpeed)) * wade;
     const vec3 wish = (right * move.x + forward * move.y) * speed;
 
-    const f32 accel = (s.onGround || input.fly ? tuning.groundAccel : tuning.airAccel) * dt;
+    s.onLadder = !input.fly && swim != detail::SwimMode::Swimming && touchesClimbable(playerBounds(s, shape), query);
+
+    const f32 accel = (s.onGround || input.fly || s.onLadder ? tuning.groundAccel : tuning.airAccel) * dt;
     if (swim != detail::SwimMode::Swimming) {
         s.velocity.x = approach(s.velocity.x, wish.x, accel);
         s.velocity.z = approach(s.velocity.z, wish.z, accel);
@@ -155,6 +171,14 @@ MoveState stepMovement(const MoveState& state, const MoveInput& input, const Sol
     } else if (input.fly) {
         const f32 up = (input.jump ? 1.0f : 0.0f) - (input.crouch ? 1.0f : 0.0f);
         s.velocity.y = approach(s.velocity.y, up * speed, tuning.groundAccel * dt);
+    } else if (s.onLadder) {
+        // Jump or walk forward climbs, crouch holds on, otherwise slide down.
+        if (input.jump || move.y > 0.1f)
+            s.velocity.y = tuning.climbSpeed;
+        else if (input.crouch)
+            s.velocity.y = 0.0f;
+        else
+            s.velocity.y = -tuning.climbSpeed;
     } else {
         if (input.jump && s.onGround)
             s.velocity.y = tuning.jumpVelocity;
@@ -163,25 +187,62 @@ MoveState stepMovement(const MoveState& state, const MoveInput& input, const Sol
 
     // Move Y first so landing is resolved before sliding along walls.
     bool blocked = false;
-    bool hitWall = false;
-    ivec3 wallDir{0};
     const f32 vyBefore = s.velocity.y;
     s.onGround = false;
-    static constexpr int kAxes[3] = {1, 0, 2};
-    for (int axis : kAxes) {
-        const f32 delta = s.velocity[axis] * dt;
-        const f32 moved = sweepAxis(playerBounds(s, shape), axis, delta, isSolid, blocked);
-        s.position[axis] += moved;
+    {
+        const f32 delta = s.velocity.y * dt;
+        s.position.y += sweepAxis(playerBounds(s, shape), 1, delta, query, blocked);
         if (blocked) {
-            if (axis == 1 && delta < 0.0f)
+            if (delta < 0.0f)
                 s.onGround = true;
-            if (axis != 1) {
-                hitWall = true;
-                wallDir[axis] = delta > 0.0f ? 1 : -1;
-            }
-            s.velocity[axis] = 0.0f;
+            s.velocity.y = 0.0f;
         }
     }
+    // Standing still on the ground still counts as grounded (no downward motion this step).
+    auto probeGround = [&](MoveState& m) {
+        if (!m.onGround && !input.fly && m.velocity.y <= 0.0f) {
+            bool below = false;
+            sweepAxis(playerBounds(m, shape), 1, -2.0f * kEps, query, below);
+            m.onGround = below;
+        }
+    };
+    probeGround(s);
+
+    const MoveState beforeHorizontal = s;
+    bool bx = false, bz = false;
+    moveHorizontal(s, shape, query, dt, bx, bz);
+
+    // Step up: retry the horizontal move from up to stepHeight higher, then
+    // settle back down, and keep it if it got further.
+    if ((bx || bz) && beforeHorizontal.onGround && tuning.stepHeight > 0.0f && !input.fly) {
+        MoveState up = beforeHorizontal;
+        bool b = false;
+        up.position.y += sweepAxis(playerBounds(up, shape), 1, tuning.stepHeight, query, b);
+        bool ux = false, uz = false;
+        moveHorizontal(up, shape, query, dt, ux, uz);
+        const f32 drop = up.position.y - beforeHorizontal.position.y;
+        up.position.y += sweepAxis(playerBounds(up, shape), 1, -drop, query, b);
+        auto dist2 = [&](const MoveState& m) {
+            const vec2 d(m.position.x - beforeHorizontal.position.x, m.position.z - beforeHorizontal.position.z);
+            return glm::dot(d, d);
+        };
+        if (dist2(up) > dist2(s) + kEps * kEps) {
+            s.position = up.position;
+            bx = ux;
+            bz = uz;
+        }
+    }
+    const bool hitWall = bx || bz;
+    ivec3 wallDir{0};
+    if (bx) {
+        wallDir.x = s.velocity.x > 0.0f ? 1 : -1;
+        s.velocity.x = 0.0f;
+    }
+    if (bz) {
+        wallDir.z = s.velocity.z > 0.0f ? 1 : -1;
+        s.velocity.z = 0.0f;
+    }
+    auto isSolid = [&](ivec3 v) { return query(v).count > 0; };
     // Swimming at the surface into a ledge climbs out of the water, with jump
     // held or just pushing toward it: only a real swim (not wading), only near
     // the surface, at any water depth below, only once per climb (not while
@@ -211,20 +272,80 @@ MoveState stepMovement(const MoveState& state, const MoveInput& input, const Sol
             s.velocity.y = std::max(s.velocity.y, v);
         }
     }
-    // Standing still on the ground still counts as grounded (no downward motion this step).
-    if (!s.onGround && !input.fly && s.velocity.y <= 0.0f) {
-        bool below = false;
-        sweepAxis(playerBounds(s, shape), 1, -2.0f * kEps, isSolid, below);
-        s.onGround = below;
-    }
+    s.onGround = false;
+    if (s.velocity.y <= 0.0f)
+        probeGround(s);
     return s;
+}
+
+CollisionQuery fromSolid(const SolidQuery& isSolid) {
+    return [&isSolid](ivec3 v) { return isSolid(v) ? fullCube() : VoxelCollision{}; };
+}
+
+} // namespace
+
+Aabb playerBounds(const MoveState& s, const PlayerShape& shape) {
+    const f32 h = s.crouching ? shape.crouchHeight : shape.height;
+    return {s.position - vec3(shape.halfWidth, 0.0f, shape.halfWidth),
+            s.position + vec3(shape.halfWidth, h, shape.halfWidth)};
+}
+
+MoveState stepMovement(const MoveState& state, const MoveInput& input, const SolidQuery& isSolid, f32 dt,
+                       const PlayerShape& shape, const MoveTuning& tuning) {
+    return stepImpl(state, input, fromSolid(isSolid), FluidQuery{}, dt, shape, tuning);
+}
+
+MoveState stepMovement(const MoveState& state, const MoveInput& input, const SolidQuery& isSolid,
+                       const FluidQuery& fluidAt, f32 dt, const PlayerShape& shape, const MoveTuning& tuning) {
+    return stepImpl(state, input, fromSolid(isSolid), fluidAt, dt, shape, tuning);
+}
+
+MoveState stepMovement(const MoveState& state, const MoveInput& input, const CollisionQuery& collision, f32 dt,
+                       const PlayerShape& shape, const MoveTuning& tuning) {
+    return stepImpl(state, input, collision, FluidQuery{}, dt, shape, tuning);
+}
+
+MoveState stepMovement(const MoveState& state, const MoveInput& input, const CollisionQuery& collision,
+                       const FluidQuery& fluidAt, f32 dt, const PlayerShape& shape, const MoveTuning& tuning) {
+    return stepImpl(state, input, collision, fluidAt, dt, shape, tuning);
+}
+
+VoxelCollision voxelCollision(const World& world, ivec3 voxel) {
+    const BlockRegistry& reg = world.registry();
+    const BlockId id = world.getBlock(voxel);
+    if (id >= reg.size())
+        return fullCube();
+    const BlockInfo& info = reg.info(id);
+    VoxelCollision c;
+    c.climbable = info.climbable;
+    if (!info.solid)
+        return c;
+    if (info.shape == BlockShape::Cube) {
+        c.boxes[0] = {vec3(0.0f), vec3(1.0f)};
+        c.count = 1;
+        return c;
+    }
+    u8 links = 0;
+    if (info.shape == BlockShape::Fence) {
+        auto at = [&](ivec3 d) {
+            const ivec3 n = voxel + d;
+            return world.hasChunk(chunkOf(n)) && fenceLinksTo(reg, world.getBlock(n));
+        };
+        links = static_cast<u8>((at({1, 0, 0}) ? kLinkPosX : 0) | (at({-1, 0, 0}) ? kLinkNegX : 0) |
+                                (at({0, 0, 1}) ? kLinkPosZ : 0) | (at({0, 0, -1}) ? kLinkNegZ : 0));
+    }
+    const ShapeBoxes sb = shapeBoxes(info, links, true);
+    c.count = std::min<u32>(sb.count, static_cast<u32>(c.boxes.size()));
+    for (u32 i = 0; i < c.count; ++i)
+        c.boxes[i] = sb.boxes[i];
+    return c;
 }
 
 MoveState stepMovement(const MoveState& state, const MoveInput& input, const World& world, f32 dt,
                        const PlayerShape& shape, const MoveTuning& tuning) {
     const BlockRegistry& reg = world.registry();
-    return stepMovement(
-        state, input, [&](ivec3 v) { return reg.isSolid(world.getBlock(v)); },
+    return stepImpl(
+        state, input, [&](ivec3 v) { return voxelCollision(world, v); },
         [&](ivec3 v) { return reg.fluid(world.getBlock(v)); }, dt, shape, tuning);
 }
 

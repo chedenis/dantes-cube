@@ -28,10 +28,25 @@ TextureId BlockRegistry::internTexture(const std::string& stem) {
 BlockId BlockRegistry::add(const BlockDesc& desc) {
     if (desc.name.empty() || m_byName.contains(desc.name) || m_blocks.size() >= kInvalidBlock)
         return kInvalidBlock;
+    const auto id = static_cast<BlockId>(m_blocks.size());
+    BlockId family = id;
+    if (!desc.family.empty() && desc.family != desc.name) {
+        const auto f = find(desc.family);
+        if (!f)
+            return kInvalidBlock;
+        family = *f;
+    }
     BlockInfo info;
     info.name = desc.name;
     info.solid = desc.solid;
-    info.opaque = desc.opaque;
+    // Only full cubes hide their neighbours' faces; shapes leave gaps.
+    info.opaque = desc.opaque && desc.shape == BlockShape::Cube;
+    info.shape = desc.shape;
+    info.facing = desc.facing;
+    info.top = desc.top;
+    info.climbable = desc.climbable;
+    info.cutout = desc.cutout;
+    info.family = family;
     info.hardness = desc.hardness;
     info.lightEmission = desc.lightEmission;
     info.fluid = desc.fluid;
@@ -39,7 +54,6 @@ BlockId BlockRegistry::add(const BlockDesc& desc) {
     info.fluidSource = desc.fluid != Fluid::None && desc.fluidSource;
     for (u32 f = 0; f < kFaceCount; ++f)
         info.faceTexture[f] = internTexture(desc.faceTextures[f].empty() ? desc.name : desc.faceTextures[f]);
-    const auto id = static_cast<BlockId>(m_blocks.size());
     m_blocks.push_back(std::move(info));
     m_byName.emplace(desc.name, id);
     return id;
