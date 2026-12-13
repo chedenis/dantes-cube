@@ -44,12 +44,23 @@ TEST(Server, RunsFixedTicks) {
 // ---- Authoritative edits and movement ---------------------------------------
 
 namespace {
+// Flat, cave-free terrain: top block at y = -1, players spawn at y = 0.
+inline dc::worldgen::GeneratorParams flatTerrain() {
+    dc::worldgen::GeneratorParams g;
+    g.seaLevel = -1;
+    g.surfaceAmplitude = 0;
+    g.caveDensity = 0.0f;
+    g.oreDensity = 0.0f;
+    return g;
+}
+
 struct SimFixture {
     world::BlockRegistry r;
     world::CoreBlocks b = world::registerCoreBlocks(r);
     Sim sim{r, [] {
                 SimConfig c;
                 c.viewRadiusChunks = 2;
+                c.generator = flatTerrain();
                 return c;
             }()};
     net::PlayerId p = sim.addPlayer("Dante");

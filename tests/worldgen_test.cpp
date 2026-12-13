@@ -56,7 +56,8 @@ TEST(Generator, DifferentSeedsDiffer) {
 // Golden values: generation must be bit-identical on every platform, compiler
 // and SIMD level (server and clients both generate). If this fails after an
 // intentional change to generation, update the constant in the same PR and say
-// so: it changes every existing world.
+// so: it changes every existing world. The hash covers encodeChunk() output, so a
+// change to the chunk encoding (WS2 palette format) changes it too.
 TEST(Generator, MatchesGoldenHash) {
     Blocks b;
     Generator g(b.registry, Seed{0xD47E5C0BEull});
@@ -65,7 +66,7 @@ TEST(Generator, MatchesGoldenHash) {
                                 world::ChunkCoord(2, -3, -2), world::ChunkCoord(1, -8, 1), world::ChunkCoord(-3, -17, 4),
                                 world::ChunkCoord(7, -30, -7), world::ChunkCoord(-1000, -200, 1000)})
         h = fnv1a(world::encodeChunk(g.generate(c)), h);
-    EXPECT_EQ(h, 0xe5b7e605d621d541ull) << std::hex << "actual 0x" << h;
+    EXPECT_EQ(h, 0xab9c1e6e4941212aull) << std::hex << "actual 0x" << h;
 }
 
 TEST(Generator, SkyIsAirAndUndergroundIsMostlySolid) {

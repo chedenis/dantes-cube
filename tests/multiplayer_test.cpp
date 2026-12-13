@@ -18,6 +18,16 @@ namespace {
 
 constexpr f64 kTick = 1.0 / 30.0;
 
+// Flat, cave-free terrain: top block at y = -1, players spawn at y = 0.
+inline dc::worldgen::GeneratorParams flatTerrain() {
+    dc::worldgen::GeneratorParams g;
+    g.seaLevel = -1;
+    g.surfaceAmplitude = 0;
+    g.caveDensity = 0.0f;
+    g.oreDensity = 0.0f;
+    return g;
+}
+
 struct Fixture {
     world::BlockRegistry registry;
     world::CoreBlocks blocks = world::registerCoreBlocks(registry);
@@ -25,11 +35,12 @@ struct Fixture {
     static sim::ServerConfig config() {
         sim::ServerConfig c;
         c.sim.viewRadiusChunks = 2; // keeps the tests fast
+        c.sim.generator = flatTerrain();
         return c;
     }
 };
 
-// Surface is grass at y = -1 (stub generator); players spawn at (0.5, 0, 0.5).
+// Flat terrain: the top block (grass or beach sand) is at y = -1; players spawn at (0.5, 0, 0.5).
 const ivec3 kGround{3, -1, 0};
 const ivec3 kPlaced = kGround + ivec3(0, 1, 0);
 
@@ -100,7 +111,7 @@ TEST(Multiplayer, LoopbackEditReplicatesToOtherClient) {
                             [&] { return a.welcomed() && b.welcomed() && hasGround(a) && hasGround(b); }));
     EXPECT_EQ(server.stats().clients, 2u);
     EXPECT_EQ(server.stats().players, 2u);
-    EXPECT_EQ(b.world().world().getBlock(kGround), f.blocks.grass);
+    EXPECT_NE(b.world().world().getBlock(kGround), world::kAir);
 
     // A places stone; B sees it.
     a.tick(place(f.blocks.stone));

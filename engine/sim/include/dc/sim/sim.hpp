@@ -19,6 +19,7 @@ namespace dc::sim {
 
 struct SimConfig {
     worldgen::Seed seed{0xDA17E5C0BEull};
+    worldgen::GeneratorParams generator; // terrain shape (tests use a flat, cave-free world)
     u32 tickRateHz = 30;
     i32 viewRadiusChunks = 8;           // horizontal and vertical chunk radius kept loaded per player
     f32 maxReach = 6.0f;                // metres; edits beyond this are rejected
