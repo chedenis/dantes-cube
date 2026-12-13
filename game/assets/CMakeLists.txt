@@ -1,0 +1,23 @@
+# Block textures: pack game/assets/textures/blocks into the array file, manifest
+# and PNG copies next to the executables (bin/assets/textures/blocks), where
+# the client's Renderer::loadBlockTextures() looks for them.
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+
+set(DC_BLOCK_TEXTURE_SRC ${CMAKE_CURRENT_SOURCE_DIR}/textures/blocks)
+set(DC_BLOCK_TEXTURE_DIR ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/textures/blocks
+    CACHE INTERNAL "Packed block textures (block_textures.dcta, manifest, PNGs)")
+
+file(GLOB block_texture_pngs CONFIGURE_DEPENDS ${DC_BLOCK_TEXTURE_SRC}/*.png)
+set(texgen_dir ${PROJECT_SOURCE_DIR}/tools/texgen)
+
+add_custom_command(
+    OUTPUT ${DC_BLOCK_TEXTURE_DIR}/block_textures.dcta ${DC_BLOCK_TEXTURE_DIR}/block_textures.json
+    COMMAND Python3::Interpreter -B ${texgen_dir}/pack_block_textures.py
+            --src ${DC_BLOCK_TEXTURE_SRC} --out ${DC_BLOCK_TEXTURE_DIR}
+    DEPENDS ${DC_BLOCK_TEXTURE_SRC}/textures.json ${block_texture_pngs}
+            ${texgen_dir}/pack_block_textures.py ${texgen_dir}/pngio.py
+    COMMENT "Packing block textures"
+    VERBATIM)
+add_custom_target(block_textures ALL
+    DEPENDS ${DC_BLOCK_TEXTURE_DIR}/block_textures.dcta ${DC_BLOCK_TEXTURE_DIR}/block_textures.json)
+set_target_properties(block_textures PROPERTIES FOLDER "assets")

@@ -35,13 +35,11 @@
     },
     "profiling": {
       "description": "WS6: Tracy profiler",
-      "dependencies": [ "tracy" ]
+      "dependencies": [ { "name": "tracy", "features": [ "on-demand" ] } ]
     },
     "debug-ui": {
-      "description": "WS6: Dear ImGui overlay (SDL3 + Vulkan backends)",
-      "dependencies": [
-        { "name": "imgui", "features": [ "sdl3-binding", "vulkan-binding" ] }
-      ]
+      "description": "WS6: Dear ImGui overlay. WS1/WS4 add the sdl3-binding and vulkan-binding features when they draw it",
+      "dependencies": [ "imgui" ]
     }
   }
 }

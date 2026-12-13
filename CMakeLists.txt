@@ -22,8 +22,8 @@ option(DC_BUILD_BENCHMARKS   "Build benchmarks (Google Benchmark)" ON)
 option(DC_WITH_SDL      "platform: SDL3 window and input (vcpkg feature 'platform')" OFF)
 option(DC_WITH_VULKAN   "renderer: Vulkan backend (vcpkg feature 'render')" OFF)
 option(DC_WITH_GNS      "net: GameNetworkingSockets transport (vcpkg feature 'net')" OFF)
-option(DC_WITH_TRACY    "core: Tracy profiler zones (vcpkg feature 'profiling')" OFF)
-option(DC_WITH_IMGUI    "tools: Dear ImGui debug overlay (vcpkg feature 'debug-ui')" OFF)
+option(DC_WITH_TRACY    "core: Tracy profiler zones (vcpkg feature 'profiling')" ON)
+option(DC_WITH_IMGUI    "tools: Dear ImGui debug overlay (vcpkg feature 'debug-ui')" ON)
 
 list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/cmake)
 include(DcBuildOptions)
@@ -31,6 +31,7 @@ include(DcModule)
 
 # ---- Third-party ----------------------------------------------------------
 find_package(glm CONFIG REQUIRED)
+include(DcThirdParty) # enkiTS, Tracy, ImGui (WS6)
 
 # ---- Engine modules (order follows the dependency graph) ------------------
 add_subdirectory(engine/core)

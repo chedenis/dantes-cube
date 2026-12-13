@@ -48,13 +48,19 @@ needs it. Stub bodies are marked `TODO(WSn)` with the owning workstream.
   functions `camelCase`; members `m_name`.
 * No heap allocation per frame on hot paths (FrameArena), chunk data holds no
   pointers, and every hot path gets a benchmark.
+* Jobs: one `JobSystem` per process, created on the main thread. Only that
+  thread and its workers may submit or wait. Put `DC_PROFILE_ZONE()` at the top
+  of anything that runs as a job so it shows up per worker in Tracy.
+* Debug UI: register a panel by name with `dc::tools::registerPanel`; wrap the
+  ImGui calls in `#if DC_WITH_IMGUI`. Built-in panels: Frame stats, Network, Profiler.
 * The `sim` and `game/server` targets must never link platform, render or client.
 
 ## Optional backends
 
 Real backends are behind CMake options so CI stays fast until they exist:
 `DC_WITH_SDL` (WS4), `DC_WITH_VULKAN` (WS1), `DC_WITH_GNS` (WS8),
-`DC_WITH_TRACY` and `DC_WITH_IMGUI` (WS6). When a workstream turns its option
+`DC_WITH_TRACY` and `DC_WITH_IMGUI` (WS6, both ON by default). The job system
+always uses enkiTS (vcpkg feature `runtime`). When a workstream turns its option
 on by default, it also adds the matching vcpkg feature (`platform`, `render`,
 `net`, `sim`, `runtime`, `profiling`, `debug-ui`) to `VCPKG_MANIFEST_FEATURES`
 in the `vcpkg` preset. FastNoise2 is not in vcpkg; WS5 adds it with
