@@ -25,6 +25,7 @@ endforeach()
 
 dc_add_module(worldgen
     SOURCES
+        src/biome.cpp
         src/blocks.cpp
         src/generator.cpp
         src/noise.cpp
