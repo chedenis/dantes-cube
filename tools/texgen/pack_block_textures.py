@@ -24,8 +24,10 @@ DCTA v2 (little endian):
   rows top to bottom. Mips are 2x2 box filters in linear light, alpha-weighted
   for cutouts; tint-mask layers average colour and mask separately.
 
-Checks: every layer is size x size; every texel uses palette.json's ramps (if it
-has any); only 'cutout' layers have see-through texels and only 'translucent' ones partial
+Checks: every layer is size x size; every texel uses palette.json's ramps (except
+layers listed under 'painted', which are full-colour painted art, and every layer
+when palette.json has no ramps: a local DC_BLOCK_TEXTURE_SRC folder); only
+'cutout' layers have see-through texels and only 'translucent' ones partial
 alpha (no X-ray); every face, tint,
 variant and flag names a real layer.
 
@@ -157,6 +159,7 @@ def main():
                 fail(f"variant '{e['stem']}' of '{base}' is not in 'layers'")
             variant_table.append((index[e["stem"]], int(e["weight"])))
 
+    painted = set(spec.get("painted", []))  # full-colour painted layers (make_texture_source.py)
     for stem, px in zip(layers, images):
         flags = flags_by.get(stem, 0)
         for row in px:
@@ -167,7 +170,7 @@ def main():
                     continue
                 if p[3] not in (0, 255) and flags & 16 == 0:
                     fail(f"{stem}.png has partial alpha {p[3]}; use 0 or 255")
-                if allowed is not None and tuple(p[:3]) not in allowed:
+                if allowed is not None and stem not in painted and tuple(p[:3]) not in allowed:
                     fail(f"{stem}.png uses #{p[0]:02x}{p[1]:02x}{p[2]:02x}, which is not in palette.json")
 
     stray = sorted(f[:-4] for f in os.listdir(args.src) if f.endswith(".png") and f[:-4] not in index)

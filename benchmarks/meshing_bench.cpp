@@ -2,6 +2,7 @@
 #include "dc/world/world.hpp"
 #include "support/meshing_fixtures.hpp"
 
+#include <algorithm>
 #include <benchmark/benchmark.h>
 
 using namespace dc;
@@ -60,6 +61,20 @@ static void BM_MeshTerrainSurfaceNaive(benchmark::State& state) {
     runMesher(state, fixtures::terrainNeighborhood(blocks().b, world::ChunkCoord(0, 0, 0)), {false, true});
 }
 BENCHMARK(BM_MeshTerrainSurfaceNaive);
+
+// Same chunk with a light field (sky falling off with depth, block light spots):
+// smooth light averaging adds per-face work and can block some merges.
+static void BM_MeshTerrainSurfaceLit(benchmark::State& state) {
+    auto n = fixtures::terrainNeighborhood(blocks().b, world::ChunkCoord(0, 0, 0));
+    n.light.resize(world::ChunkNeighborhood::kVolume);
+    for (i32 y = -1; y <= world::kChunkSize; ++y)
+        for (i32 z = -1; z <= world::kChunkSize; ++z)
+            for (i32 x = -1; x <= world::kChunkSize; ++x)
+                n.light[world::ChunkNeighborhood::index(x, y, z)] =
+                    static_cast<u8>((std::clamp(y - 4, 0, 15) << 4) | ((x * 7 + z) % 11 == 0 ? 12 : 0));
+    runMesher(state, n);
+}
+BENCHMARK(BM_MeshTerrainSurfaceLit);
 
 // Underground: stone with caves and ore.
 static void BM_MeshTerrainCaves(benchmark::State& state) {

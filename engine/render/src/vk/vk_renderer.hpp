@@ -7,8 +7,9 @@
 //   3. per view: cull (early) -> draw -> build HiZ -> cull (late) -> draw
 //      (one vkCmdDrawIndexedIndirectCount per phase; draws come from the GPU)
 //   4. per view: fluid surfaces (CPU-culled, back to front, blended), then
-//      debug lines, crosshair, highlight box
-//   5. copy counters for stats, present (window) or keep (offscreen)
+//      world quads (item pickups, cracks), debug lines, crosshair, highlight box
+//   5. game UI quads over the whole target (dc/render/ui.hpp)
+//   6. copy counters for stats, present (window) or keep (offscreen)
 
 #include <array>
 #include <memory>
@@ -16,6 +17,7 @@
 
 #include "chunk_table.hpp"
 #include "render_internal.hpp"
+#include "texture_pack.hpp"
 #include "view_math.hpp"
 #include "vk_device.hpp"
 
@@ -54,6 +56,8 @@ public:
     void resize(u32 width, u32 height) override;
     RenderStats stats() const override;
     bool isNull() const override { return false; }
+    void setUiQuads(std::span<const UiQuad> quads) override;
+    void setWorldQuads(std::span<const WorldQuad> quads) override;
 
     // RendererInternal
     void debugLine(vec3 a, vec3 b, u32 rgba) override;
@@ -70,6 +74,8 @@ private:
     static constexpr u32 kQuadBytes = 4 * 8; // 4 PackedVertex
     static constexpr u32 kMaxQuadsPerDraw = world::kChunkVolume; // one face group can never exceed this
     static constexpr u32 kCountersPerView = 16;
+    static constexpr u32 kMaxUiQuads = 16384;    // per frame; the quad index buffer covers kMaxQuadsPerDraw
+    static constexpr u32 kMaxWorldQuads = 8192;
     static constexpr u32 kDrawCmdBytes = 20; // VkDrawIndexedIndirectCommand
 
     struct Frame {
@@ -84,6 +90,10 @@ private:
         Buffer entities; // EntityBox[RendererDesc::maxEntityBoxes]
         Buffer models;   // ModelInstance[RendererDesc::maxModelInstances], sorted by model
         Buffer counters; // readback copy of the GPU counters
+        Buffer ui;       // UiQuad[kMaxUiQuads]
+        Buffer worldQuads; // WorldQuad[kMaxWorldQuads]
+        u32 uiCount = 0;
+        u32 worldQuadCount = 0;
         VkDeviceSize stagingUsed = 0;
         bool submitted = false;
         bool waited = true;
@@ -124,7 +134,10 @@ private:
     bool ensureHiZ(u32 view, uvec2 size);
     void destroyHiZ(HiZ& h);
     bool createDefaultTextures();
-    bool uploadTextureArray(const std::vector<u8>& rgba, u32 width, u32 height, u32 layers);
+    bool createFontAtlas();
+    // providedMips > 1: rgba holds that many mips (largest first, each all layers); else mips are blitted.
+    bool uploadTextureArray(const std::vector<u8>& rgba, u32 width, u32 height, u32 layers, u32 providedMips = 1);
+    bool uploadTextureMeta(const TexturePack* pack, u32 layers);
 
     Frame& currentFrame() { return m_frames[m_frameIndex]; }
     void waitForFrame(Frame& f);
@@ -147,6 +160,8 @@ private:
     bool uploadModelTexture(Image& out, std::span<const u8> rgba, u32 width, u32 height);
     // Inside an active rendering pass for the view.
     void recordFluids(VkCommandBuffer cmd, Frame& f, u32 view, const View& v);
+    void recordWorldQuads(VkCommandBuffer cmd, Frame& f, u32 view, bool reverseZ);
+    void recordUi(VkCommandBuffer cmd, Frame& f, VkImageView colorView);
 
     std::unique_ptr<Device> m_device;
     RendererDesc m_desc;
@@ -180,9 +195,12 @@ private:
     u32 m_maxDraws = 0; // per view
     std::array<HiZ, kMaxViews> m_hiz{};
     Image m_textures;
+    Buffer m_textureMeta;     // GpuTextureMeta: tints + per-layer info
+    Buffer m_textureVariants; // variant table
     u32 m_textureLayers = 1;
     VkSampler m_textureSampler = VK_NULL_HANDLE;
     VkSampler m_pointSampler = VK_NULL_HANDLE;
+    Image m_font; // UI font atlas, white glyphs with alpha
 
     VkDescriptorSetLayout m_chunkLayout = VK_NULL_HANDLE;
     VkDescriptorSetLayout m_cullLayout = VK_NULL_HANDLE;
@@ -190,12 +208,16 @@ private:
     VkDescriptorSetLayout m_lineLayout = VK_NULL_HANDLE;
     VkDescriptorSetLayout m_entityLayout = VK_NULL_HANDLE;
     VkDescriptorSetLayout m_modelLayout = VK_NULL_HANDLE;
+    VkDescriptorSetLayout m_uiLayout = VK_NULL_HANDLE;
+    VkDescriptorSetLayout m_worldQuadLayout = VK_NULL_HANDLE;
     VkPipelineLayout m_chunkPipeLayout = VK_NULL_HANDLE;
     VkPipelineLayout m_cullPipeLayout = VK_NULL_HANDLE;
     VkPipelineLayout m_hizPipeLayout = VK_NULL_HANDLE;
     VkPipelineLayout m_linePipeLayout = VK_NULL_HANDLE;
     VkPipelineLayout m_entityPipeLayout = VK_NULL_HANDLE;
     VkPipelineLayout m_modelPipeLayout = VK_NULL_HANDLE;
+    VkPipelineLayout m_uiPipeLayout = VK_NULL_HANDLE;
+    VkPipelineLayout m_worldQuadPipeLayout = VK_NULL_HANDLE;
     VkPipeline m_chunkPipe = VK_NULL_HANDLE;
     VkPipeline m_fluidPipe = VK_NULL_HANDLE;
     VkPipeline m_skyPipe = VK_NULL_HANDLE;
@@ -204,6 +226,8 @@ private:
     VkPipeline m_linePipe = VK_NULL_HANDLE;
     VkPipeline m_entityPipe = VK_NULL_HANDLE;
     VkPipeline m_modelPipe = VK_NULL_HANDLE;
+    VkPipeline m_uiPipe = VK_NULL_HANDLE;
+    VkPipeline m_worldQuadPipe = VK_NULL_HANDLE;
 
     // Frames
     std::vector<Frame> m_frames;
@@ -230,6 +254,8 @@ private:
     std::vector<ModelInstance> m_modelInstances; // for the next frame, sorted by model
     std::vector<ModelRange> m_modelRanges;       // runs of m_modelInstances per model
     u32 m_frameModelInstances = 0;
+    std::vector<UiQuad> m_uiQuads;       // for the next frame
+    std::vector<WorldQuad> m_worldQuads;
 
     RenderStats m_stats;
     CullStats m_cullStats;

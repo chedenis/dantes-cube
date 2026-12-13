@@ -28,7 +28,9 @@
 #include "dc/tools/debug_ui.hpp"
 #include "dc/world/physics.hpp"
 #include "avatar.hpp"
+#include "figures.hpp"
 #include "entity_view.hpp"
+#include "item_quads.hpp"
 #include "mesh_scheduler.hpp"
 
 #include <algorithm>
@@ -110,6 +112,9 @@ struct LocalPlayer {
     vec3 lastFeet{0.0f};
     bool hasLastFeet = false;
     f32 walkPhase = 0.0f;        // radians, for the avatar's steps
+    // Survival mining: Break held on one block for its hardness in seconds.
+    std::optional<ivec3> mining;
+    f32 miningSeconds = 0.0f;
 };
 
 constexpr f32 kWalkPhasePerMetre = 7.0f; // same cadence as creatures::EntityInterpolator
@@ -133,6 +138,7 @@ struct Client::Impl {
     std::vector<net::PlayerId> localIds;
     std::vector<vec3> cameraPositions;
     Avatar avatar;                                   // ClientConfig::avatarModel, if it loaded
+    FigureModels figures;                            // ClientConfig::figureModels (townsfolk, chickens)
     std::vector<render::ModelInstance> avatarInstances;
     f32 avatarTime = 0.0f;
     ClientState state = ClientState::Connecting;
@@ -140,6 +146,9 @@ struct Client::Impl {
     f32 tickSeconds = 1.0f / 30.0f;
     u32 sequence = 0;
     bool survival = false; // server runs inventories: place from the hotbar slot's item
+    f32 frameDt = 0.0f;
+    f64 time = 0.0;        // seconds since start, for item pickups spinning
+    std::vector<render::WorldQuad> worldQuads;
 
     explicit Impl(ClientDeps d, const ClientConfig& c) : deps(std::move(d)), config(c), world(*deps.registry) {}
 
@@ -176,8 +185,9 @@ struct Client::Impl {
     // the replicated, interpolated entity.
     void buildAvatars(f32 dt, f32 maxDistance) {
         avatarInstances.clear();
+        const std::span<const render::ModelInstance> creatureModels = entityView.models();
         if (!avatar.loaded()) {
-            deps.renderer->setModelInstances({});
+            deps.renderer->setModelInstances(creatureModels);
             return;
         }
         avatarTime = std::fmod(avatarTime + std::max(dt, 0.0f), 3600.0f);
@@ -221,6 +231,7 @@ struct Client::Impl {
             pose.time = avatarTime + static_cast<f32>(e.owner % 17u) * 0.7f;
             avatarInstances.push_back(poseAvatar(avatar.model(), pose, avatar.height(), insideMask(e.position, ~0u)));
         }
+        avatarInstances.insert(avatarInstances.end(), creatureModels.begin(), creatureModels.end());
         deps.renderer->setModelInstances(avatarInstances);
     }
 
@@ -397,6 +408,9 @@ void Client::Impl::handleClicks(LocalPlayer& p) {
         p.slot = (p.slot + 1) % static_cast<u32>(hotbar.size());
     if (in.wasPressed(platform::Action::PrevItem) && !hotbar.empty())
         p.slot = (p.slot + static_cast<u32>(hotbar.size()) - 1) % static_cast<u32>(hotbar.size());
+    for (u32 i = 0; i < 9 && i < hotbar.size(); ++i)
+        if (in.wasPressed(static_cast<platform::Action>(static_cast<u32>(platform::Action::Hotbar1) + i)))
+            p.slot = i;
     if (in.wasPressed(platform::Action::PickBlock) && p.target) {
         auto it = std::find(hotbar.begin(), hotbar.end(), p.target->id);
         if (it != hotbar.end())
@@ -482,6 +496,9 @@ void Client::Impl::handleSurvivalClicks(LocalPlayer& p) {
         p.slot = (p.slot + 1) % kSlots;
     if (in.wasPressed(platform::Action::PrevItem))
         p.slot = (p.slot + kSlots - 1) % kSlots;
+    for (u32 i = 0; i < kSlots; ++i)
+        if (in.wasPressed(static_cast<platform::Action>(static_cast<u32>(platform::Action::Hotbar1) + i)))
+            p.slot = i;
     if (in.wasPressed(platform::Action::PickBlock) && p.target && deps.content) {
         const items::ItemId want = deps.content->items.itemForBlock(deps.content->familyOf(p.target->id));
         if (const net::InventorySnapshot* inv = world.inventory(p.id))
@@ -491,13 +508,29 @@ void Client::Impl::handleSurvivalClicks(LocalPlayer& p) {
                     break;
                 }
     }
+    if (!p.target || !in.isDown(platform::Action::Break)) {
+        p.mining.reset();
+        p.miningSeconds = 0.0f;
+    }
     if (!p.target)
         return;
     const world::RayHit& hit = *p.target;
     world::World& w = world.world();
-    if (in.wasPressed(platform::Action::Break)) {
-        if (hit.id == world::kAir || deps.registry->info(hit.id).hardness < 0.0f)
+    if (in.isDown(platform::Action::Break)) {
+        // Hold to break: each block takes its hardness in seconds by hand
+        // (tools will shorten it). Looking away starts over.
+        const f32 hardness = deps.registry->info(hit.id).hardness;
+        if (hit.id == world::kAir || hardness < 0.0f)
             return;
+        if (p.mining != hit.block) {
+            p.mining = hit.block;
+            p.miningSeconds = 0.0f;
+        }
+        p.miningSeconds += frameDt;
+        if (p.miningSeconds < hardness)
+            return;
+        p.mining.reset();
+        p.miningSeconds = 0.0f;
         p.edits.push_back({net::EditKind::Break, hit.block, hit.normal, world::kAir});
         // Waterlogged plants leave water, exactly as the server does.
         const world::BlockId left =
@@ -586,6 +619,9 @@ Client::Client(ClientDeps deps, const ClientConfig& config)
     if (!config.avatarModel.empty())
         s.avatar.load(*s.deps.renderer, config.avatarModel, config.avatarHeight, config.avatarYawDegrees);
     s.entityView.setPlayerBoxes(!s.avatar.loaded());
+    s.entityView.setItemBoxes(s.deps.content == nullptr); // survival: textured pickups (item_quads)
+    if (!config.figureModels.empty() && s.figures.load(*s.deps.renderer, config.figureModels) > 0)
+        s.entityView.setFigures(&s.figures);
     for (world::BlockId id = 1; id < s.deps.registry->size(); ++id) {
         const world::BlockInfo& info = s.deps.registry->info(id);
         if (info.solid && info.hardness >= 0.0f)
@@ -611,6 +647,8 @@ std::span<const render::View> Client::frame(f32 dt, std::span<const platform::In
     s.receive();
     s.reconcile();
     s.rollBackUnconfirmedEdits();
+    s.frameDt = std::clamp(dt, 0.0f, 0.25f);
+    s.time += static_cast<f64>(s.frameDt);
 
     // Look, targets and clicks every frame, so aiming and editing never wait for a tick.
     const world::World& w = s.world.world();
@@ -694,6 +732,23 @@ std::span<const render::View> Client::frame(f32 dt, std::span<const platform::In
         s.views.push_back(v);
     }
     s.buildAvatars(dt, entityDistance); // after the views: hiding uses the real camera positions
+
+    // Item pickups lying in the world, and cracks on blocks being mined.
+    if (s.deps.renderer && s.deps.content) {
+        s.worldQuads.clear();
+        const f32 t = static_cast<f32>(std::fmod(s.time, 3600.0));
+        for (const net::EntityState& e : s.entityView.items())
+            appendItemPickup(s.worldQuads, *s.deps.content, *s.deps.registry, e.item, e.count, e.position, t);
+        for (u32 i = 0; i < n; ++i) {
+            const LocalPlayer& p = s.players[i];
+            if (!p.mining || !p.target)
+                continue;
+            const f32 hardness = s.deps.registry->info(p.target->id).hardness;
+            if (hardness > 0.0f)
+                appendCracks(s.worldQuads, *p.mining, p.miningSeconds / hardness, 1u << i);
+        }
+        s.deps.renderer->setWorldQuads(s.worldQuads);
+    }
 
     tools::FrameStats stats = tools::latestFrameStats();
     const MeshSchedulerStats ms = s.mesher->stats();

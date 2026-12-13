@@ -38,6 +38,20 @@ struct ModelMesh {
     f32 footHeight = 0.0f;
 };
 
+// Texture alpha (0..255) marks recolourable texels; colour channels hold
+// the default colour, and the low 6 bits of alpha the texel's brightness
+// relative to the material's base colour: shade = 0.5 + (alpha & 63) / 63.
+// Alpha 255 (and anything outside these ranges) is ordinary opaque texture.
+inline constexpr u32 kModelSkinAlpha = 64;  // 64..127: skin
+inline constexpr u32 kModelHairAlpha = 128; // 128..191: hair, beards, eyebrows
+
+// RGB565 from 8-bit sRGB channels, for ModelInstance::recolor. Never 0 (pure
+// black becomes the darkest blue step) so it can't be mistaken for "keep".
+constexpr u32 packRgb565(u32 r, u32 g, u32 b) {
+    const u32 c = ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3);
+    return c == 0 ? 1u : c;
+}
+
 using ModelId = u32;
 inline constexpr ModelId kNoModel = 0;
 
@@ -52,7 +66,11 @@ struct ModelInstance {
     f32 walkPhase = 0.0f;    // radians, advanced by distance walked
     f32 stepHeight = 0.0f;   // metres of foot lift at the top of a step; 0 = feet still
     f32 emissive = 0.0f;     // 0 = lit like blocks, 1 = full bright
-    u32 reserved = 0u;
+    // Skin and hair recolouring for texels the model marks as skin or hair
+    // (texture alpha, see kModelSkinAlpha): skin colour as RGB565 (sRGB) in
+    // the low 16 bits, hair in the high 16. A zero half keeps the texture's
+    // own colour.
+    u32 recolor = 0u;
 };
 static_assert(sizeof(ModelInstance) == 64, "ModelInstance must match the std430 layout in model.vert");
 

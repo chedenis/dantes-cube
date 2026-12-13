@@ -93,6 +93,27 @@ builds one small site per band (`src/lit_scene.*`) from real voxels. Each site
 is lit by the light propagation and meshed by a simple per-face reference
 mesher that bakes AO and light. It writes one PNG per site.
 
+## Block textures
+
+`loadBlockTextures(names, dir)` uses `dir/block_textures.dcta` when it holds
+every name. The pack's layers are reordered to the registry's texture ids, and
+its other layers (variants) go after them. It falls back to `<name>.png`
+files. The pack's per-layer metadata (`src/texture_pack.*`, format in
+`docs/textures.md`) goes to two storage buffers, and `chunk.frag` applies it
+per texel:
+
+- **Variant:** the voxel cell plus the face is hashed, and a weighted variant
+  layer is picked.
+- **Rotate:** the in-voxel UV turns by `(hash >> 8) & 3` quarter turns.
+- **Tint:** `rgb *= tint / mid` (linear). Tint-mask layers (`grass_side`) mix
+  by alpha and stay opaque.
+- **Cutout:** discard when alpha < 0.5.
+
+Sampling uses `textureGrad` with the continuous UV's derivatives, so mips don't
+break at voxel edges. Magnification is nearest. The PNG path has no metadata,
+and it fills see-through texels with a dark shade of the texture's colour,
+keeping alpha.
+
 ## Internals for tools and tests
 
 `src/render_internal.hpp` (`RendererInternal`) adds what the frozen header does

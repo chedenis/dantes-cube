@@ -23,6 +23,10 @@
 #include "lines_vert.spv.h"
 #include "sky_frag.spv.h"
 #include "sky_vert.spv.h"
+#include "ui_frag.spv.h"
+#include "ui_vert.spv.h"
+#include "world_quad_frag.spv.h"
+#include "world_quad_vert.spv.h"
 
 namespace dc::render {
 
@@ -54,6 +58,11 @@ struct HizPush {
 };
 struct DrawPush {
     u32 viewIndex, extra;
+};
+
+struct UiPush {
+    vec2 invExtent;
+    u32 layerCount, pad;
 };
 
 void memoryBarrier(VkCommandBuffer cmd, VkPipelineStageFlags2 srcStage, VkAccessFlags2 srcAccess,
@@ -140,7 +149,7 @@ struct GraphicsDesc {
     VkCullModeFlags cull;
     bool depthWrite;
     bool vertexInput; // LineVertex
-    bool blend = false; // premultiplied-free alpha blending (fluids)
+    bool blend = false; // non-premultiplied "over" alpha blending (fluids, UI)
 };
 
 VkPipeline makeGraphics(VkDevice dev, const GraphicsDesc& d) {
@@ -391,7 +400,11 @@ bool VulkanRenderer::init(platform::Window* window, uvec2 offscreenSize) {
             !dev.createBuffer(f.models, sizeof(ModelInstance) * std::max<VkDeviceSize>(1, m_desc.maxModelInstances),
                               VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemoryUse::Upload, "model instances") ||
             !dev.createBuffer(f.counters, kMaxViews * kCountersPerView * sizeof(u32), VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                              MemoryUse::Readback, "counter readback"))
+                              MemoryUse::Readback, "counter readback") ||
+            !dev.createBuffer(f.ui, sizeof(UiQuad) * kMaxUiQuads, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                              MemoryUse::Upload, "ui quads") ||
+            !dev.createBuffer(f.worldQuads, sizeof(WorldQuad) * kMaxWorldQuads, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                              MemoryUse::Upload, "world quads"))
             return false;
     }
 
@@ -409,6 +422,8 @@ bool VulkanRenderer::init(platform::Window* window, uvec2 offscreenSize) {
     m_lineScratch.reserve(kMaxLineVertices);
     m_entityBoxes.reserve(m_desc.maxEntityBoxes);
     m_modelInstances.reserve(m_desc.maxModelInstances);
+    m_uiQuads.reserve(1024);
+    m_worldQuads.reserve(256);
 
     // Samplers.
     VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
@@ -423,7 +438,7 @@ bool VulkanRenderer::init(platform::Window* window, uvec2 offscreenSize) {
     si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     DC_VK_TRY(vkCreateSampler(dev.device(), &si, nullptr, &m_pointSampler), false);
 
-    if (!createDefaultTextures())
+    if (!createDefaultTextures() || !createFontAtlas())
         return false;
     if (!createTarget(offscreenSize))
         return false;
@@ -449,22 +464,29 @@ VulkanRenderer::~VulkanRenderer() {
         m_device->destroy(f.entities);
         m_device->destroy(f.models);
         m_device->destroy(f.counters);
+        m_device->destroy(f.ui);
+        m_device->destroy(f.worldQuads);
     }
     for (GpuModel& m : m_models) {
         m_device->destroy(m.vertices);
         m_device->destroy(m.indices);
         m_device->destroy(m.texture);
     }
-    for (VkPipeline p : {m_chunkPipe, m_skyPipe, m_cullPipe, m_hizPipe, m_linePipe, m_entityPipe, m_modelPipe, m_fluidPipe})
+    for (VkPipeline p : {m_chunkPipe, m_skyPipe, m_cullPipe, m_hizPipe, m_linePipe, m_entityPipe, m_modelPipe, m_fluidPipe,
+                         m_uiPipe, m_worldQuadPipe})
         vkDestroyPipeline(dev, p, nullptr);
     for (VkPipelineLayout l : {m_chunkPipeLayout, m_cullPipeLayout, m_hizPipeLayout, m_linePipeLayout, m_entityPipeLayout,
-                                 m_modelPipeLayout})
+                               m_modelPipeLayout, m_uiPipeLayout, m_worldQuadPipeLayout})
         vkDestroyPipelineLayout(dev, l, nullptr);
-    for (VkDescriptorSetLayout l : {m_chunkLayout, m_cullLayout, m_hizLayout, m_lineLayout, m_entityLayout, m_modelLayout})
+    for (VkDescriptorSetLayout l : {m_chunkLayout, m_cullLayout, m_hizLayout, m_lineLayout, m_entityLayout, m_modelLayout,
+                                    m_uiLayout, m_worldQuadLayout})
         vkDestroyDescriptorSetLayout(dev, l, nullptr);
+    m_device->destroy(m_font);
     vkDestroySampler(dev, m_textureSampler, nullptr);
     vkDestroySampler(dev, m_pointSampler, nullptr);
     m_device->destroy(m_textures);
+    m_device->destroy(m_textureMeta);
+    m_device->destroy(m_textureVariants);
     for (Buffer* b : {&m_arena, &m_chunks, &m_indices, &m_visibility, &m_draws, &m_counters})
         m_device->destroy(*b);
 }
@@ -573,6 +595,8 @@ bool VulkanRenderer::createPipelines() {
         {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr},
         {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr},
         {3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+        {4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+        {5, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
     };
     const VkDescriptorSetLayoutBinding cullBindings[] = {
         {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, cs, nullptr},
@@ -607,10 +631,26 @@ bool VulkanRenderer::createPipelines() {
     };
     m_modelLayout = makePushLayout(dev, modelBindings);
     m_modelPipeLayout = makePipeLayout(dev, m_modelLayout, sizeof(DrawPush), vf);
+    const VkShaderStageFlags fs = VK_SHADER_STAGE_FRAGMENT_BIT;
+    const VkDescriptorSetLayoutBinding uiBindings[] = {
+        {0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr},
+        {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, fs, nullptr},
+        {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, fs, nullptr},
+    };
+    const VkDescriptorSetLayoutBinding worldQuadBindings[] = {
+        {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, vf, nullptr},
+        {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr},
+        {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, fs, nullptr},
+        {3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, fs, nullptr},
+    };
+    m_uiLayout = makePushLayout(dev, uiBindings);
+    m_worldQuadLayout = makePushLayout(dev, worldQuadBindings);
     m_chunkPipeLayout = makePipeLayout(dev, m_chunkLayout, sizeof(DrawPush), vf);
     m_cullPipeLayout = makePipeLayout(dev, m_cullLayout, sizeof(CullPush), cs);
     m_hizPipeLayout = makePipeLayout(dev, m_hizLayout, sizeof(HizPush), cs);
     m_linePipeLayout = makePipeLayout(dev, m_lineLayout, sizeof(DrawPush), VK_SHADER_STAGE_VERTEX_BIT);
+    m_uiPipeLayout = makePipeLayout(dev, m_uiLayout, sizeof(UiPush), VK_SHADER_STAGE_VERTEX_BIT);
+    m_worldQuadPipeLayout = makePipeLayout(dev, m_worldQuadLayout, sizeof(DrawPush), vf);
 
     VkShaderModule chunkVert = makeShader(dev, k_chunk_vert);
     VkShaderModule chunkFrag = makeShader(dev, k_chunk_frag);
@@ -625,6 +665,10 @@ bool VulkanRenderer::createPipelines() {
     VkShaderModule modelFrag = makeShader(dev, k_model_frag);
     VkShaderModule skyVert = makeShader(dev, k_sky_vert);
     VkShaderModule skyFrag = makeShader(dev, k_sky_frag);
+    VkShaderModule uiVert = makeShader(dev, k_ui_vert);
+    VkShaderModule uiFrag = makeShader(dev, k_ui_frag);
+    VkShaderModule wqVert = makeShader(dev, k_world_quad_vert);
+    VkShaderModule wqFrag = makeShader(dev, k_world_quad_frag);
 
     m_chunkPipe = makeGraphics(dev, {chunkVert, chunkFrag, m_chunkPipeLayout, m_colorFormat,
                                      VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, VK_CULL_MODE_BACK_BIT, true, false});
@@ -644,10 +688,16 @@ bool VulkanRenderer::createPipelines() {
     m_cullPipe = makeCompute(dev, m_cullPipeLayout, cull);
     m_hizPipe = makeCompute(dev, m_hizPipeLayout, hiz);
 
+    m_uiPipe = makeGraphics(dev, {uiVert, uiFrag, m_uiPipeLayout, m_colorFormat, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+                                  VK_CULL_MODE_NONE, false, false, true});
+    m_worldQuadPipe = makeGraphics(dev, {wqVert, wqFrag, m_worldQuadPipeLayout, m_colorFormat,
+                                         VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, VK_CULL_MODE_BACK_BIT, true, false});
+
     for (VkShaderModule m : {chunkVert, chunkFrag, cull, hiz, lineVert, lineFrag, skyVert, skyFrag, entityVert, entityFrag,
-                           modelVert, modelFrag, fluidFrag})
+                           modelVert, modelFrag, fluidFrag, uiVert, uiFrag, wqVert, wqFrag})
         vkDestroyShaderModule(dev, m, nullptr);
-    if (!m_chunkPipe || !m_skyPipe || !m_linePipe || !m_cullPipe || !m_hizPipe || !m_entityPipe || !m_modelPipe || !m_fluidPipe) {
+    if (!m_chunkPipe || !m_skyPipe || !m_linePipe || !m_cullPipe || !m_hizPipe || !m_entityPipe || !m_modelPipe || !m_fluidPipe ||
+        !m_uiPipe || !m_worldQuadPipe) {
         DC_LOG_ERROR("render: pipeline creation failed");
         return false;
     }
@@ -858,6 +908,15 @@ void VulkanRenderer::debugLine(vec3 a, vec3 b, u32 rgba) {
         return;
     m_lines.push_back({a, rgba});
     m_lines.push_back({b, rgba});
+}
+
+void VulkanRenderer::setUiQuads(std::span<const UiQuad> quads) {
+    m_uiQuads.assign(quads.begin(), quads.begin() + static_cast<std::ptrdiff_t>(std::min<usize>(quads.size(), kMaxUiQuads)));
+}
+
+void VulkanRenderer::setWorldQuads(std::span<const WorldQuad> quads) {
+    m_worldQuads.assign(quads.begin(),
+                        quads.begin() + static_cast<std::ptrdiff_t>(std::min<usize>(quads.size(), kMaxWorldQuads)));
 }
 
 void VulkanRenderer::setEntityBoxes(std::span<const EntityBox> boxes) {
@@ -1109,11 +1168,15 @@ void VulkanRenderer::recordChunkDraw(VkCommandBuffer cmd, Frame& f, u32 view, co
     VkDescriptorBufferInfo chunks = bufferInfo(m_chunks);
     VkDescriptorBufferInfo arena = bufferInfo(m_arena);
     VkDescriptorImageInfo tex{m_textureSampler, m_textures.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    VkDescriptorBufferInfo texMeta = bufferInfo(m_textureMeta);
+    VkDescriptorBufferInfo texVariants = bufferInfo(m_textureVariants);
     const VkWriteDescriptorSet writes[] = {
         writeBuffer(0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, &views),
         writeBuffer(1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &chunks),
         writeBuffer(2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &arena),
         writeImage(3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &tex),
+        writeBuffer(4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &texMeta),
+        writeBuffer(5, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &texVariants),
     };
     vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_chunkPipeLayout, 0,
                               static_cast<u32>(std::size(writes)), writes);
@@ -1294,6 +1357,16 @@ void VulkanRenderer::render(std::span<const View> allViews) {
         if (!m_hiz[v].image.image && !ensureHiZ(v, uvec2(1)))
             return; // descriptors need a valid pyramid even for unused views
     vmaFlushAllocation(m_device->allocator(), f.views.allocation, 0, VK_WHOLE_SIZE);
+    f.uiCount = static_cast<u32>(m_uiQuads.size());
+    f.worldQuadCount = static_cast<u32>(m_worldQuads.size());
+    if (f.uiCount > 0) {
+        std::memcpy(f.ui.mapped, m_uiQuads.data(), m_uiQuads.size() * sizeof(UiQuad));
+        vmaFlushAllocation(m_device->allocator(), f.ui.allocation, 0, VK_WHOLE_SIZE);
+    }
+    if (f.worldQuadCount > 0) {
+        std::memcpy(f.worldQuads.mapped, m_worldQuads.data(), m_worldQuads.size() * sizeof(WorldQuad));
+        vmaFlushAllocation(m_device->allocator(), f.worldQuads.allocation, 0, VK_WHOLE_SIZE);
+    }
 
     // Record.
     vkResetCommandPool(dev, f.pool, 0);
@@ -1462,6 +1535,7 @@ void VulkanRenderer::recordFrame(VkCommandBuffer cmd, Frame& f, std::span<const 
                             static_cast<f32>(rect.height), 0.0f, 1.0f};
         vkCmdSetViewport(cmd, 0, 1, &vp);
         vkCmdSetScissor(cmd, 0, 1, &ri.renderArea);
+        recordWorldQuads(cmd, f, v, isReverseZ(views[v].projMatrix));
         recordEntities(cmd, f, v, isReverseZ(views[v].projMatrix));
         recordModels(cmd, f, v, isReverseZ(views[v].projMatrix));
         recordFluids(cmd, f, v, views[v]);
@@ -1492,6 +1566,7 @@ void VulkanRenderer::recordFrame(VkCommandBuffer cmd, Frame& f, std::span<const 
         }
         vkCmdEndRendering(cmd);
     }
+    recordUi(cmd, f, colorView);
 
     // Hand the image over and copy the counters out for stats().
     if (m_offscreen)
@@ -1509,6 +1584,75 @@ void VulkanRenderer::recordFrame(VkCommandBuffer cmd, Frame& f, std::span<const 
     vkCmdCopyBuffer(cmd, m_counters.buffer, f.counters.buffer, 1, &counters);
     memoryBarrier(cmd, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_HOST_BIT,
                   VK_ACCESS_2_HOST_READ_BIT);
+}
+
+void VulkanRenderer::recordWorldQuads(VkCommandBuffer cmd, Frame& f, u32 view, bool reverseZ) {
+    if (f.worldQuadCount == 0)
+        return;
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_worldQuadPipe);
+    const VkDescriptorBufferInfo viewsInfo = bufferInfo(f.views);
+    const VkDescriptorBufferInfo quadsInfo = bufferInfo(f.worldQuads);
+    const VkDescriptorImageInfo blocks{m_pointSampler, m_textures.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    const VkDescriptorImageInfo font{m_pointSampler, m_font.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    const VkWriteDescriptorSet w[] = {
+        writeBuffer(0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, &viewsInfo),
+        writeBuffer(1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &quadsInfo),
+        writeImage(2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &blocks),
+        writeImage(3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &font),
+    };
+    vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_worldQuadPipeLayout, 0,
+                              static_cast<u32>(std::size(w)), w);
+    vkCmdSetDepthCompareOp(cmd, reverseZ ? VK_COMPARE_OP_GREATER_OR_EQUAL : VK_COMPARE_OP_LESS_OR_EQUAL);
+    vkCmdSetDepthTestEnable(cmd, VK_TRUE);
+    const DrawPush push{view, m_textureLayers};
+    vkCmdPushConstants(cmd, m_worldQuadPipeLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+                       sizeof(push), &push);
+    vkCmdBindIndexBuffer(cmd, m_indices.buffer, 0, VK_INDEX_TYPE_UINT32);
+    vkCmdDrawIndexed(cmd, f.worldQuadCount * 6, 1, 0, 0, 0);
+}
+
+void VulkanRenderer::recordUi(VkCommandBuffer cmd, Frame& f, VkImageView colorView) {
+    if (f.uiCount == 0)
+        return;
+    VkRenderingAttachmentInfo color{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    color.imageView = colorView;
+    color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    color.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+    color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    VkRenderingAttachmentInfo depth{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    depth.imageView = m_depth.view;
+    depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+    depth.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+    depth.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
+    ri.renderArea = {{0, 0}, {m_extent.x, m_extent.y}};
+    ri.layerCount = 1;
+    ri.colorAttachmentCount = 1;
+    ri.pColorAttachments = &color;
+    ri.pDepthAttachment = &depth;
+    vkCmdBeginRendering(cmd, &ri);
+    const VkViewport vp{0.0f, 0.0f, static_cast<f32>(m_extent.x), static_cast<f32>(m_extent.y), 0.0f, 1.0f};
+    vkCmdSetViewport(cmd, 0, 1, &vp);
+    vkCmdSetScissor(cmd, 0, 1, &ri.renderArea);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_uiPipe);
+    vkCmdSetDepthTestEnable(cmd, VK_FALSE);
+    vkCmdSetDepthCompareOp(cmd, VK_COMPARE_OP_ALWAYS);
+    const VkDescriptorBufferInfo quadsInfo = bufferInfo(f.ui);
+    const VkDescriptorImageInfo blocks{m_pointSampler, m_textures.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    const VkDescriptorImageInfo font{m_pointSampler, m_font.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    const VkWriteDescriptorSet w[] = {
+        writeBuffer(0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &quadsInfo),
+        writeImage(1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &blocks),
+        writeImage(2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &font),
+    };
+    vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_uiPipeLayout, 0, static_cast<u32>(std::size(w)),
+                              w);
+    const UiPush push{vec2(1.0f / static_cast<f32>(m_extent.x), 1.0f / static_cast<f32>(m_extent.y)),
+                      m_textureLayers, 0};
+    vkCmdPushConstants(cmd, m_uiPipeLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(push), &push);
+    vkCmdBindIndexBuffer(cmd, m_indices.buffer, 0, VK_INDEX_TYPE_UINT32);
+    vkCmdDrawIndexed(cmd, f.uiCount * 6, 1, 0, 0, 0);
+    vkCmdEndRendering(cmd);
 }
 
 bool VulkanRenderer::readback(std::vector<u8>& rgba, uvec2& size) {
