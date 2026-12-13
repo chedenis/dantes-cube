@@ -18,7 +18,7 @@
       "inherits": "base",
       "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
       "cacheVariables": {
-        "VCPKG_MANIFEST_FEATURES": "tests"
+        "VCPKG_MANIFEST_FEATURES": "tests;runtime;profiling;debug-ui"
       }
     },
     {
@@ -90,6 +90,12 @@
         "CMAKE_CXX_COMPILER": "g++",
         "DC_WARNINGS_AS_ERRORS": "ON"
       }
+    },
+    {
+      "name": "system-deps-release",
+      "displayName": "Linux, system packages, Release (benchmark gate)",
+      "inherits": [ "system-deps" ],
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
     }
   ],
   "buildPresets": [
@@ -100,7 +106,8 @@
     { "name": "ci-linux", "configurePreset": "ci-linux" },
     { "name": "ci-linux-debug", "configurePreset": "ci-linux-debug" },
     { "name": "ci-windows", "configurePreset": "ci-windows" },
-    { "name": "system-deps", "configurePreset": "system-deps" }
+    { "name": "system-deps", "configurePreset": "system-deps" },
+    { "name": "system-deps-release", "configurePreset": "system-deps-release" }
   ],
   "testPresets": [
     {
@@ -116,6 +123,7 @@
     { "name": "ci-linux", "inherits": "test-base", "configurePreset": "ci-linux" },
     { "name": "ci-linux-debug", "inherits": "test-base", "configurePreset": "ci-linux-debug" },
     { "name": "ci-windows", "inherits": "test-base", "configurePreset": "ci-windows" },
-    { "name": "system-deps", "inherits": "test-base", "configurePreset": "system-deps" }
+    { "name": "system-deps", "inherits": "test-base", "configurePreset": "system-deps" },
+    { "name": "system-deps-release", "inherits": "test-base", "configurePreset": "system-deps-release" }
   ]
 }
