@@ -32,6 +32,10 @@
 
 #include "dc/core/profile.hpp"
 
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <intrin.h>
+#endif
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -88,6 +92,18 @@ constexpr std::array<u8, 512> makeAoTable() {
     return t;
 }
 constexpr std::array<u8, 512> kAoTable = makeAoTable();
+
+// Index of the lowest set bit (x != 0). MSVC's std::countr_zero checks the
+// CPU for tzcnt on every call; BitScanForward needs no check.
+inline i32 lowestBit(u32 x) {
+#if defined(_MSC_VER) && !defined(__clang__)
+    unsigned long i;
+    _BitScanForward(&i, x);
+    return static_cast<i32>(i);
+#else
+    return std::countr_zero(x);
+#endif
+}
 
 constexpr u32 aoCorner(u32 ao, u32 k) {
     return (ao >> (2 * k)) & 3u;
@@ -239,7 +255,7 @@ template <Face F> u32 meshFaceGroup(const Context& cx) {
             }
             auto& keyRow = keys[static_cast<usize>(v)];
             while (bits) {
-                const i32 u = std::countr_zero(bits);
+                const i32 u = lowestBit(bits);
                 bits &= bits - 1;
                 const BlockId id = ids[T::voxelIndex(c, u, v)];
                 const u32 tex =
@@ -255,11 +271,19 @@ template <Face F> u32 meshFaceGroup(const Context& cx) {
             }
         }
 
-        // 4. Greedy merge (or 1x1 quads).
+        // 4. Greedy merge (or 1x1 quads). Grow the output once per slice by
+        // the face count (an upper bound on quads), then trim.
+        u32 faceCount = 0;
+        for (u32 r : rows)
+            faceCount += static_cast<u32>(std::popcount(r));
+        auto& verts = cx.mesh.vertices;
+        const usize start = verts.size();
+        verts.resize(start + usize{faceCount} * 4);
+        PackedVertex* dst = verts.data() + start;
         for (i32 v = 0; v < kN; ++v) {
             u32& row = rows[static_cast<usize>(v)];
             while (row) {
-                const i32 u = std::countr_zero(row);
+                const i32 u = lowestBit(row);
                 const u32 key = keys[static_cast<usize>(v)][static_cast<usize>(u)];
                 const u32 ao = key >> 16;
                 i32 w = 1, h = 1;
@@ -288,12 +312,13 @@ template <Face F> u32 meshFaceGroup(const Context& cx) {
                     }
                 }
                 row &= ~spanMask(u, w);
-                const usize at = cx.mesh.vertices.size();
-                cx.mesh.vertices.resize(at + 4);
-                T::emit(&cx.mesh.vertices[at], c, u, v, w, h, key & 0xFFFFu, ao);
-                ++quads;
+                T::emit(dst, c, u, v, w, h, key & 0xFFFFu, ao);
+                dst += 4;
             }
         }
+        const usize written = static_cast<usize>(dst - (verts.data() + start));
+        verts.resize(start + written);
+        quads += static_cast<u32>(written / 4);
     }
     return quads;
 }
