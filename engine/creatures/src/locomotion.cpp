@@ -72,7 +72,23 @@ void walk(const Env& w, const ArchetypeDesc& a, Motion& m, Brain& b, Nav& nav, f
         b.hasGoal = false;
     }
 
-    bool stepAhead = m.blocked && moving;
+    // Blocked: jump only if what stopped us is a one-block step we fit on top
+    // of. Sliding along a wall or a tree trunk also reports blocked, and
+    // jumping there just bounces in place.
+    bool stepAhead = false;
+    if (m.blocked && moving) {
+        vec2 dir(target.x - m.pos.x, target.z - m.pos.z);
+        const f32 len = glm::length(dir);
+        if (len > 1e-3f) {
+            dir /= len;
+            const vec2 probe = vec2(m.pos.x, m.pos.z) + dir * (a.halfWidth + 0.35f);
+            const ivec3 c(static_cast<i32>(std::floor(probe.x)), feet.y, static_cast<i32>(std::floor(probe.y)));
+            const i32 cells = shapeOf(a).heightCells;
+            stepAhead = w.at(c) == Medium::Solid && w.at(feet + ivec3(0, cells, 0)) != Medium::Solid;
+            for (i32 h = 1; h <= cells && stepAhead; ++h)
+                stepAhead = w.at(c + ivec3(0, h, 0)) != Medium::Solid;
+        }
+    }
     if (moving && !stepAhead && nav.next < nav.path.size() && nav.path[nav.next].y > feet.y) {
         // Distance from our box to the near edge of the higher cell.
         const ivec3 c = nav.path[nav.next];
