@@ -28,6 +28,7 @@ add_executable(dc_tests
     gltf_test.cpp
     avatar_test.cpp
     client_game_test.cpp
+    mesh_scheduler_test.cpp
     vertex_test.cpp
     fluid_test.cpp
     creatures_test.cpp
