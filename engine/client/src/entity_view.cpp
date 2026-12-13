@@ -65,6 +65,7 @@ std::span<const render::EntityBox> EntityView::build(f32 dt, f32 tickRateHz, std
     m_interp.update(dt, tickRateHz, m_smoothed);
     m_posed.clear();
     m_players.clear();
+    m_items.clear();
     m_models.clear();
     const creatures::Catalog& catalog = creatures::defaultCatalog();
     const f32 max2 = maxDistance * maxDistance;
@@ -84,7 +85,9 @@ std::span<const render::EntityBox> EntityView::build(f32 dt, f32 tickRateHz, std
         if (!visible)
             continue;
         if (e.kind == net::EntityKind::Item) {
-            addItem(s);
+            m_items.push_back(e);
+            if (m_itemBoxes)
+                addItem(s);
             continue;
         }
         creatures::PoseInput pose;

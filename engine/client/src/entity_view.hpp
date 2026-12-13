@@ -47,6 +47,11 @@ public:
     std::span<const PlayerSighting> players() const { return m_players; }
     void setPlayerBoxes(bool enabled) { m_playerBoxes = enabled; }
 
+    // Dropped items seen by the last build() (smoothed, distance culled). With
+    // item boxes off, build() leaves them out of the boxes so the client can
+    // draw them textured (item_quads.hpp) instead.
+    std::span<const net::EntityState> items() const { return m_items; }
+    void setItemBoxes(bool enabled) { m_itemBoxes = enabled; }
     // Creatures that have a loaded figure model (townsfolk, chickens) are
     // drawn as model instances instead of boxes; models() holds them after
     // build(). Null: everything is boxes.
@@ -67,9 +72,11 @@ private:
     std::vector<creatures::PosedBox> m_posed;
     std::vector<render::EntityBox> m_boxes;
     std::vector<PlayerSighting> m_players;
+    std::vector<net::EntityState> m_items;
     std::vector<render::ModelInstance> m_models;
     const FigureModels* m_figures = nullptr;
     bool m_playerBoxes = true;
+    bool m_itemBoxes = true;
     f32 m_time = 0.0f;
 };
 
