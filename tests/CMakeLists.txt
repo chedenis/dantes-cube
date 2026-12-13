@@ -81,3 +81,8 @@ endforeach()
 add_library(dc_header_selfcontained OBJECT ${selfcontained_sources})
 target_link_libraries(dc_header_selfcontained PRIVATE
     dc::build_options dc::core dc::platform dc::world dc::items dc::meshing dc::worldgen dc::net dc::creatures dc::sim dc::assets dc::render dc::tools dc::client)
+
+# Painted texture set: build a -DDC_BLOCK_TEXTURE_SRC folder with Ches's painted layers and pack it.
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+add_test(NAME texgen.painted_source
+         COMMAND Python3::Interpreter -B ${PROJECT_SOURCE_DIR}/tools/texgen/test_texture_source.py)
