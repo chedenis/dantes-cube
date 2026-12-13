@@ -9,8 +9,8 @@
 // generated first.
 //
 // The home town is always centred on the origin (where the Sim spawns players)
-// and its plaza sits at Generator::surfaceHeight(0, 0), so spawning still lands
-// on open ground.
+// and its plaza sits at max(Generator::surfaceHeight(0, 0), seaLevel + 1): dry,
+// level and open to the sky, so the spawn lands on it.
 
 #include <memory>
 #include <optional>

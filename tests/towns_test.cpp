@@ -3,6 +3,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <memory>
 #include <set>
 
@@ -63,13 +64,18 @@ TEST(Towns, HomeTownSitsOnTheSpawnPoint) {
     ASSERT_TRUE(home.has_value());
     EXPECT_EQ(home->centre.x, 0);
     EXPECT_EQ(home->centre.z, 0);
-    EXPECT_EQ(home->centre.y, w.gen.surfaceHeight(0, 0));
+    const i32 h = std::max(w.gen.surfaceHeight(0, 0), w.gen.params().seaLevel + 1);
+    EXPECT_EQ(home->centre.y, h);
     EXPECT_EQ(home->style, game::TownStyle::Timber);
-    // The Sim spawns at surfaceHeight + 1: plaza underfoot, open air above.
-    const i32 h = w.gen.surfaceHeight(0, 0);
+    // The spawn: plaza underfoot, open air above, level all round.
     EXPECT_EQ(w.at({0, h, 0}), *w.b.registry.find("cobblestone")); // plaza fallback without town blocks
     for (i32 y = h + 1; y <= h + 3; ++y)
         EXPECT_EQ(w.at({0, y, 0}), world::kAir);
+    for (i32 z = -2; z <= 2; ++z)
+        for (i32 x = -2; x <= 2; ++x) {
+            EXPECT_NE(w.at({x, h, z}), world::kAir);
+            EXPECT_EQ(w.at({x, h + 2, z}), world::kAir);
+        }
     // Every kind of point of interest is present.
     std::set<game::PoiKind> kinds;
     for (const auto& p : home->pois)

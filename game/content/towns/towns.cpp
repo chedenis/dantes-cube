@@ -175,14 +175,15 @@ std::shared_ptr<const Town> TownPass::Impl::plan(const TownPass& pass, const wor
 
     // Site: try up to 12 centres and keep the first on dry, gentle ground. The
     // plaza sits at the mean height of the samples; the home town uses the
-    // natural height at the origin, so the Sim's spawn point lands on the plaza.
+    // natural height at the origin (at least seaLevel + 1), so the spawn lands on the plaza.
     ivec2 c2{0};
     i32 base = 0;
     bool found = false;
     for (u32 attempt = 0; attempt < 12u && !found; ++attempt) {
         c2 = candidateCentre(g, P, cell, attempt);
         if (home) {
-            base = g.surfaceHeight(0, 0);
+            // Never below sea level + 1, so the plaza (and the spawn on it) stays dry.
+            base = std::max(g.surfaceHeight(0, 0), GP.seaLevel + 1);
             found = true;
             break;
         }
@@ -358,7 +359,7 @@ std::shared_ptr<const Town> TownPass::Impl::plan(const TownPass& pass, const wor
     {
         const usize well = addTemplate(buildWell());
         const i32 q = S.plaza >= 6 ? 4 : 3;
-        tryPlace(well, C + ivec3(q, 0, q + 2), 0, S.radius, true);
+        tryPlace(well, C + ivec3(q + 1, 0, q + 3), 0, S.radius, true); // keeps the 5 x 5 round the spawn open
         if (S.plaza >= 6) {
             const usize stall = addTemplate(buildStall(rng.next()));
             const usize stall2 = addTemplate(buildStall(rng.next()));

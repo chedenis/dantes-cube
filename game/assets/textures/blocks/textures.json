@@ -83,6 +83,7 @@
     "door_top",
     "trapdoor",
     "vines",
+    "water_lagoon",
     "snow",
     "snowy_grass_side",
     "podzol_top",
@@ -140,7 +141,6 @@
     "pine_needles": "pine",
     "tall_grass": "grass",
     "vines": "foliage",
-    "water": "water",
     "jungle_leaves": "foliage",
     "acacia_leaves": "foliage",
     "dark_oak_leaves": "foliage",
@@ -185,7 +185,8 @@
     "bamboo"
   ],
   "translucent": [
-    "water"
+    "water",
+    "water_lagoon"
   ],
   "rotate": [
     "lava"
