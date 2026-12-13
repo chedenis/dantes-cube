@@ -9,6 +9,7 @@ files as painted-src/). Output: game/assets/textures/painted/<stem>.png at
     the middle), so the edges still meet after filtering.
   * Log ends are square-cropped: the ragged rim is cut off and replaced by
     a clean bark border taken from the bark texture.
+  * grass_side is derived from the prepared grass_top and dirt layers.
   * Some tiles are rolled first (ROLL) so the wrap edge is not on a grout line.
   * Pine needles and oak leaves get a cutout: the dark gaps between needle clusters become
     alpha 0 (alpha is 0 or 255 only), small holes and specks are cleaned up.
@@ -20,6 +21,7 @@ Add --only STEM... to redo some layers when you have only their originals.
 
 import argparse
 import json
+import math
 import os
 
 from PIL import Image, ImageChops, ImageFilter
@@ -57,6 +59,9 @@ SOURCES = {  # stem -> source file name in --src
     "brimstone": "brimstone.png",
 }
 CUTOUT = {"pine_needles", "oak_leaves"}
+# derived layers, built from other painted layers (no source of their own)
+DERIVED = {"grass_side": ("grass_top", "dirt")}
+GRASS_DEPTH = 0.26  # share of the side face covered by the grass lip, on average
 LOG_ENDS = {"pine_log_top": "pine_log", "oak_log_top": "oak_log"}  # end grain -> its bark layer
 # (dx, dy) source pixels to shift a tile by before resizing, so its wrap edge
 # falls mid-tile instead of on a dark grout line (still tiles: it's a roll)
@@ -92,6 +97,32 @@ def log_end(src, bark, size):
         for (x, y, k) in ((i, rim, 0.8), (rim, i, 0.8), (i, size - rim - 1, 0.65), (size - rim - 1, i, 0.65)):
             r, g, b = px[x, y][:3]
             px[x, y] = (int(r * k), int(g * k), int(b * k))
+    return out
+
+
+def grass_side(grass, dirt, size):
+    """Dirt with a grass lip along the top: a wavy fringe that wraps left to
+    right, a darker dirt line under it and a lighter rim on top (top-left light)."""
+    out = dirt.copy()
+    g, px = grass.load(), out.load()
+    k = size / 128
+    depth = [GRASS_DEPTH * size + k * (4 * math.sin(2 * math.pi * 3 * x / size)
+                                         + 2.5 * math.sin(2 * math.pi * 7 * x / size + 1.3)
+                                         + 1.5 * math.sin(2 * math.pi * 13 * x / size + 0.4)) for x in range(size)]
+    for x in range(size):
+        d = int(round(depth[x]))
+        for y in range(size):
+            r, gg, b = px[x, y][:3]
+            if y < d:
+                r, gg, b = g[x, y][:3]
+                if y < max(1, int(2 * k)):  # sunlit rim
+                    r, gg, b = (min(255, int(c * 1.12)) for c in (r, gg, b))
+                elif y >= d - max(1, int(2 * k)):  # the fringe darkens where it overhangs
+                    r, gg, b = (int(c * 0.82) for c in (r, gg, b))
+            elif y < d + max(1, int(3 * k)):  # shade cast on the dirt
+                f = 0.6 + 0.4 * (y - d) / max(1, int(3 * k))
+                r, gg, b = (int(c * f) for c in (r, gg, b))
+            px[x, y] = (r, gg, b)
     return out
 
 
@@ -141,12 +172,19 @@ def main():
             img = wrap_resize(src, args.size)
         img.save(os.path.join(OUT, stem + ".png"), optimize=True)
         print(f"wrote {stem}.png")
+    for stem, (top, side) in DERIVED.items():
+        if args.only and stem not in args.only:
+            continue
+        g = Image.open(os.path.join(OUT, top + ".png")).convert("RGB")
+        d = Image.open(os.path.join(OUT, side + ".png")).convert("RGB")
+        grass_side(g, d, args.size).save(os.path.join(OUT, stem + ".png"), optimize=True)
+        print(f"wrote {stem}.png")
     meta = {
         "comment": "Painted block textures by Ches (made with Midjourney), prepared by tools/texgen/prepare_painted.py. "
                    "tools/texgen/make_texture_source.py lays them over the pixel-art set to build a texture folder "
                    "for -DDC_BLOCK_TEXTURE_SRC. Painted layers are full colour: never tinted.",
         "size": args.size,
-        "layers": sorted(SOURCES),
+        "layers": sorted(set(SOURCES) | set(DERIVED)),
         "cutout": sorted(CUTOUT),
     }
     with open(os.path.join(OUT, "painted.json"), "w", encoding="utf-8") as f:
