@@ -35,7 +35,7 @@ layout(push_constant) uniform Push { uint viewIndex; float footHeight; } pc;
 
 layout(location = 0) out vec2 outUv;
 layout(location = 1) out vec3 outNormal;
-layout(location = 2) out float outDistance;
+layout(location = 2) out vec3 outRel;       // camera-relative position
 layout(location = 3) out vec4 outTint;     // rgb linear tint, a = hurt
 layout(location = 4) out float outEmissive;
 
@@ -68,7 +68,7 @@ void main() {
     gl_Position = view.viewProj * vec4(rel, 1.0);
     outUv = vec2(mv.u, mv.v);
     outNormal = rotate(inst.rotation, mv.normal);
-    outDistance = length(rel);
+    outRel = rel;
     outTint = vec4(pow(unpackUnorm4x8(inst.tint).rgb, vec3(2.2)), clamp(inst.hurt, 0.0, 1.0));
     outEmissive = inst.emissive;
 }
