@@ -3,6 +3,9 @@ dc_add_executable(dantes_cube
     DEPS core platform world meshing worldgen net sim render tools client)
 target_include_directories(dantes_cube PRIVATE content)
 
+add_subdirectory(assets)
+add_dependencies(dantes_cube block_textures)
+
 # Headless dedicated server: must never link platform, render or client.
 dc_add_executable(dantes_cube_server
     SOURCES server/main.cpp content/blocks.cpp
