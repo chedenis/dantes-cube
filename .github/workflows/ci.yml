@@ -65,6 +65,12 @@ jobs:
         with:
           arch: x64
 
+      # msvc-dev-cmd points VCPKG_ROOT at Visual Studio's bundled vcpkg; restore the pinned checkout.
+      - name: Use the pinned vcpkg
+        if: runner.os == 'Windows'
+        shell: bash
+        run: echo "VCPKG_ROOT=$GITHUB_WORKSPACE/.vcpkg" >> "$GITHUB_ENV"
+
       - name: Restore vcpkg binary cache
         uses: actions/cache@v4
         with:
@@ -136,7 +142,9 @@ jobs:
         with:
           fetch-depth: 0
       - name: Install dependencies
-        run: sudo apt-get update -q && sudo apt-get install -y -q ninja-build libglm-dev libgtest-dev libbenchmark-dev
+        run: >
+          sudo apt-get update -q && sudo apt-get install -y -q ninja-build libglm-dev libgtest-dev libbenchmark-dev
+          libzstd-dev libvulkan-dev libvulkan-volk-dev libvulkan-memory-allocator-dev glslang-tools libstb-dev
       - name: Build this change (Release)
         run: |
           cmake --preset system-deps-release -DDC_BUILD_TESTS=OFF -DCMAKE_CXX_FLAGS="$BENCH_CXX_FLAGS"
