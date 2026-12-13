@@ -2,6 +2,7 @@
 // Game block content: the core set plus game-specific blocks.
 #include "dc/world/block.hpp"
 #include "dc/worldgen/generator.hpp"
+#include "biome_blocks.hpp"
 #include "crafting_blocks.hpp"
 #include "shaped_blocks.hpp"
 #include "surface_blocks.hpp"
@@ -15,7 +16,8 @@ struct GameBlocks {
     TownBlocks town;                   // masonry, roofs, worked wood, glass, lights, props
     worldgen::WorldgenBlocks worldgen; // ores, deep rock, hell materials, lava
     CraftingBlocks crafting;           // workbench, furnace
-    ShapedBlocks shaped;               // stairs, slabs, fences, ladder, plants (registered last)
+    ShapedBlocks shaped;               // stairs, slabs, fences, ladder, plants
+    BiomeBlocks biome;                 // biome surfaces, woods and plants
 };
 
 GameBlocks registerGameBlocks(world::BlockRegistry& registry);

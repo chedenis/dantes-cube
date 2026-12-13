@@ -10,6 +10,7 @@ add_executable(dc_tests
     world_test.cpp
     meshing_test.cpp
     worldgen_test.cpp
+    biomes_test.cpp
     net_test.cpp
     physics_test.cpp
     multiplayer_test.cpp

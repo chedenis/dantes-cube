@@ -9,6 +9,8 @@
 #include "blocks.hpp"
 
 #include <gtest/gtest.h>
+
+#include <algorithm>
 #include <map>
 #include <numbers>
 #include <tuple>
@@ -401,11 +403,12 @@ TEST(Shapes, GameRegistersAgreedNames) {
     // Stairs look like their material.
     const BlockId oakStairs = *r.find("oak_stairs");
     EXPECT_EQ(r.texture(oakStairs, Face::PosX), r.texture(g.surface.oakPlanks, Face::PosX));
-    // New layers only at the end: plants, then ladder.
+    // New layers appended together: plants, then ladder (biome blocks register after them).
     const auto names = r.textureNames();
-    ASSERT_GE(names.size(), 4u);
-    EXPECT_EQ(names[names.size() - 4], "tall_grass");
-    EXPECT_EQ(names.back(), "ladder");
+    const auto ladder = std::find(names.begin(), names.end(), "ladder");
+    ASSERT_NE(ladder, names.end());
+    ASSERT_GE(ladder - names.begin(), 3);
+    EXPECT_EQ(*(ladder - 3), "tall_grass");
 }
 
 TEST(Shapes, CutoutCubesMeshTheirOuterShell) {

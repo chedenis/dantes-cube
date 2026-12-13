@@ -90,8 +90,10 @@ bool VulkanRenderer::uploadTextureMeta(const TexturePack* pack, u32 layers) {
     vkDeviceWaitIdle(dev.device());
     dev.destroy(m_textureMeta);
     dev.destroy(m_textureVariants);
-    const GpuTextureMeta meta = buildTextureMeta(pack, layers);
-    const usize tintBytes = sizeof(meta.tints);
+    GpuTextureMeta meta = buildTextureMeta(pack, layers);
+    m_waterLayers = waterLayersOf(pack);
+    meta.climate = gpuClimate(m_climateTint, m_waterLayers);
+    const usize tintBytes = sizeof(meta.tints) + sizeof(meta.climate);
     const usize layerBytes = meta.layers.size() * sizeof(glm::uvec4);
     const usize variantBytes = meta.variants.size() * sizeof(glm::uvec2);
     if (!dev.createBuffer(m_textureMeta, tintBytes + layerBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemoryUse::Upload,
@@ -100,7 +102,8 @@ bool VulkanRenderer::uploadTextureMeta(const TexturePack* pack, u32 layers) {
                           "texture variants"))
         return false;
     auto* dst = static_cast<u8*>(m_textureMeta.mapped);
-    std::memcpy(dst, meta.tints.data(), tintBytes);
+    std::memcpy(dst, meta.tints.data(), sizeof(meta.tints));
+    std::memcpy(dst + sizeof(meta.tints), &meta.climate, sizeof(meta.climate));
     std::memcpy(dst + tintBytes, meta.layers.data(), layerBytes);
     std::memcpy(m_textureVariants.mapped, meta.variants.data(), variantBytes);
     vmaFlushAllocation(dev.allocator(), m_textureMeta.allocation, 0, VK_WHOLE_SIZE);
@@ -109,6 +112,16 @@ bool VulkanRenderer::uploadTextureMeta(const TexturePack* pack, u32 layers) {
 }
 
 
+
+void VulkanRenderer::setClimateTint(const ClimateTint& tint) {
+    m_climateTint = tint;
+    if (!m_textureMeta.mapped)
+        return; // applied when the texture metadata is uploaded
+    vkDeviceWaitIdle(m_device->device());
+    const GpuClimate g = gpuClimate(tint, m_waterLayers);
+    std::memcpy(static_cast<u8*>(m_textureMeta.mapped) + sizeof(GpuTextureMeta::tints), &g, sizeof(g));
+    vmaFlushAllocation(m_device->allocator(), m_textureMeta.allocation, 0, VK_WHOLE_SIZE);
+}
 
 bool VulkanRenderer::loadBlockTextures(std::span<const std::string> names, const std::filesystem::path& dir) {
     const u32 maxLayers = m_device->properties().limits.maxImageArrayLayers;

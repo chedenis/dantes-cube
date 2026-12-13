@@ -9,7 +9,8 @@ GameBlocks registerGameBlocks(world::BlockRegistry& registry) {
     b.town = registerTownBlocks(registry);       // after surface, before worldgen: texture layer order
     b.worldgen = worldgen::registerWorldgenBlocks(registry);
     b.crafting = registerCraftingBlocks(registry);
-    b.shaped = registerShapedBlocks(registry); // last: reuses earlier textures, adds plants + ladder layers
+    b.shaped = registerShapedBlocks(registry); // reuses earlier textures, adds plants + ladder layers
+    b.biome = registerBiomeBlocks(registry);     // last: texture layer order (docs/textures.md)
     return b;
 }
 

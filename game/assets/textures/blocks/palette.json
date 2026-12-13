@@ -1,6 +1,30 @@
 {
  "comment": "Shared palette, written by tools/texgen/gen_block_textures.py. Every opaque texel of every layer is one of these colours (pack_block_textures.py checks). Ramps run dark to light, with cool shadows and warm highlights. 'tint' holds the greys of tinted layers; in game out = texel * tint / tintMid, and the default tints reproduce the painted colours.",
  "ramps": {
+  "acacia_bark": [
+   "64584f",
+   "776a61",
+   "897e71",
+   "988f82",
+   "a69f94",
+   "b5b0a4"
+  ],
+  "acacia_leaf": [
+   "4b8719",
+   "599c1d",
+   "68b21f",
+   "79c622",
+   "8cd729",
+   "9ed742"
+  ],
+  "acacia_wood": [
+   "e32f06",
+   "f64810",
+   "f36b2e",
+   "ef884b",
+   "f3a260",
+   "fcb96d"
+  ],
   "ash": [
    "22201f",
    "2f2d2b",
@@ -9,12 +33,44 @@
    "63605c",
    "7a766f"
   ],
+  "bamboo": [
+   "4ead11",
+   "66c517",
+   "82df1c",
+   "9ee237",
+   "b4df58",
+   "cae574"
+  ],
   "beam": [
    "4b2c21",
    "573627",
    "63422e",
    "715134",
    "80613b"
+  ],
+  "birch_bark": [
+   "564e47",
+   "70685e",
+   "b0aba4",
+   "cec9c1",
+   "e2ded5",
+   "f0ede6"
+  ],
+  "birch_leaf": [
+   "46812d",
+   "539831",
+   "63ad37",
+   "78c040",
+   "8dc659",
+   "a2cb73"
+  ],
+  "birch_wood": [
+   "c39d70",
+   "cdb184",
+   "dbc292",
+   "e6d3a0",
+   "eee0ae",
+   "f5edbc"
   ],
   "black_bark": [
    "0c0809",
@@ -71,6 +127,42 @@
    "e5a32e",
    "e9c45a",
    "ffec88"
+  ],
+  "cactus": [
+   "188a1b",
+   "1ea11e",
+   "2ab825",
+   "39cf2d",
+   "5ad345",
+   "7ed361"
+  ],
+  "cactus_spine": [
+   "c8c19a",
+   "e8e2c4"
+  ],
+  "cherry_bark": [
+   "65283a",
+   "74313e",
+   "833a45",
+   "904348",
+   "9e4c4f",
+   "a95a58"
+  ],
+  "cherry_leaf": [
+   "c94388",
+   "cd6593",
+   "d87fa2",
+   "e893b1",
+   "f4abc0",
+   "fec4d2"
+  ],
+  "cherry_wood": [
+   "b6767b",
+   "bf8a8a",
+   "ce9b96",
+   "dcaba3",
+   "e7bcb0",
+   "efccbe"
   ],
   "clay": [
    "848995",
@@ -147,6 +239,30 @@
    "f2de5a",
    "fff2a0"
   ],
+  "dark_oak_bark": [
+   "5f341c",
+   "6c4021",
+   "794b27",
+   "855b2e",
+   "916737",
+   "9f773d"
+  ],
+  "dark_oak_leaf": [
+   "267613",
+   "2f8715",
+   "389916",
+   "42aa1a",
+   "4db91f",
+   "5cc924"
+  ],
+  "dark_oak_wood": [
+   "833f1b",
+   "944b1e",
+   "a75e1e",
+   "b67023",
+   "c58429",
+   "d19632"
+  ],
   "deep": [
    "121319",
    "1b1e29",
@@ -162,6 +278,14 @@
    "ad6f3f",
    "ba854d",
    "bd9a67"
+  ],
+  "dry": [
+   "b77f1f",
+   "d59d22",
+   "deb43a",
+   "ddc45a",
+   "e4d372",
+   "f0e284"
   ],
   "ember": [
    "7a100a",
@@ -253,6 +377,30 @@
    "cf9c74",
    "e6c4a0"
   ],
+  "jungle_bark": [
+   "7c471e",
+   "905623",
+   "a36a2a",
+   "b67f31",
+   "c89838",
+   "caa94f"
+  ],
+  "jungle_leaf": [
+   "1d8d0e",
+   "21a312",
+   "2aba16",
+   "34d11c",
+   "48dd2c",
+   "6adc4a"
+  ],
+  "jungle_wood": [
+   "c55829",
+   "cf6c3d",
+   "d08659",
+   "d39c72",
+   "dfb081",
+   "e9c28f"
+  ],
   "lagoon": [
    "1f7f95",
    "2690a5",
@@ -288,6 +436,14 @@
    "5aa62a",
    "79c030",
    "9bce41"
+  ],
+  "mud": [
+   "594036",
+   "674c3d",
+   "755844",
+   "83684e",
+   "8f7658",
+   "9d8562"
   ],
   "oak_bark": [
    "704125",
@@ -329,6 +485,24 @@
    "b89d78",
    "c5b18b"
   ],
+  "petal_blue": [
+   "0b1fc7",
+   "1948f0",
+   "598cea",
+   "89bbfd"
+  ],
+  "petal_pink": [
+   "d44190",
+   "da73a2",
+   "f590b3",
+   "ffbacb"
+  ],
+  "petal_purple": [
+   "5f1abc",
+   "892edc",
+   "ad69d9",
+   "d391ee"
+  ],
   "pine_bark": [
    "5e3232",
    "723d36",
@@ -361,11 +535,27 @@
    "e8e4d8",
    "f0eee3"
   ],
+  "podzol": [
+   "6e3a25",
+   "7c472c",
+   "8c5532",
+   "9b6539",
+   "a97741",
+   "b68a4b"
+  ],
   "red_petals": [
    "ca0026",
    "ff0925",
    "f34c4d",
    "ff8f7a"
+  ],
+  "red_sand": [
+   "a33b24",
+   "bd4d2b",
+   "ce6839",
+   "cf8455",
+   "d59e6d",
+   "e2b57f"
   ],
   "road": [
    "6e6259",
@@ -420,6 +610,14 @@
    "5e7085",
    "6b7f95"
   ],
+  "snow": [
+   "a0abc5",
+   "b6c4d9",
+   "cbd8e7",
+   "dde7f0",
+   "ebf3f8",
+   "f7fbfd"
+  ],
   "soil": [
    "562d1b",
    "643b21",
@@ -466,6 +664,38 @@
    "eee278",
    "fbf5c4"
   ],
+  "tc_brown": [
+   "4c2c22",
+   "5a392c",
+   "6a4635",
+   "78543d",
+   "866347",
+   "947351"
+  ],
+  "tc_orange": [
+   "903d1d",
+   "a95028",
+   "c06833",
+   "c98249",
+   "ce9a62",
+   "dbb073"
+  ],
+  "tc_plain": [
+   "783e30",
+   "8c4e3b",
+   "9e6047",
+   "ae7354",
+   "b3886b",
+   "be9a7c"
+  ],
+  "tc_white": [
+   "998881",
+   "ab9c95",
+   "bdafa6",
+   "cdc1b7",
+   "dad0c5",
+   "e5ded3"
+  ],
   "terracotta": [
    "921d14",
    "b52c15",
@@ -473,6 +703,12 @@
    "e2622d",
    "e18450",
    "eda366"
+  ],
+  "twig": [
+   "853f1c",
+   "995b2a",
+   "b17934",
+   "c29744"
   ],
   "twine": [
    "823711",
@@ -486,26 +722,48 @@
    "8cb6ea"
   ],
   "tint": [
+   "545454",
+   "6c6c6c",
    "707070",
    "767676",
+   "797979",
+   "7c7c7c",
    "828282",
+   "888888",
    "8b8b8b",
+   "8c8c8c",
+   "8e8e8e",
    "939393",
    "949494",
    "9c9c9c",
+   "9e9e9e",
+   "9f9f9f",
    "a0a0a0",
+   "a1a1a1",
    "a6a6a6",
+   "acacac",
+   "afafaf",
+   "b4b4b4",
+   "b6b6b6",
    "b7b7b7",
    "b8b8b8",
    "b9b9b9",
    "c4c4c4",
+   "c7c7c7",
    "cbcbcb",
    "d0d0d0",
+   "d8d8d8",
+   "dddddd",
    "dfdfdf",
-   "e4e4e4"
+   "e0e0e0",
+   "e4e4e4",
+   "ebebeb",
+   "f5f5f5",
+   "ffffff"
   ]
  },
  "tints": {
+  "birch": "62a23a",
   "foliage": "4d9a25",
   "grass": "65b62c",
   "pine": "338658"

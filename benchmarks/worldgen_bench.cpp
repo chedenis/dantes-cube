@@ -43,3 +43,25 @@ BENCHMARK(BM_GenerateDeep);
 BENCHMARK(BM_GenerateHellBoundary);
 BENCHMARK(BM_GenerateHell);
 BENCHMARK(BM_GenerateSurface)->Threads(4)->UseRealTime();
+
+// Surface biomes: one climate sample (fBm + warp, uncached) and the cached
+// biomeAt() that tools, spawning and towns call per column.
+static void BM_SampleClimate(benchmark::State& state) {
+    const worldgen::ClimateField field = worldgen::climateFieldFor(worldgen::Seed{1});
+    f32 x = 0.0f;
+    for (auto _ : state) {
+        benchmark::DoNotOptimize(worldgen::sampleClimate(field, x, 37.0f));
+        x += 13.0f;
+    }
+}
+BENCHMARK(BM_SampleClimate);
+
+static void BM_BiomeAt(benchmark::State& state) {
+    static Fixture f;
+    i32 x = 0;
+    for (auto _ : state) {
+        benchmark::DoNotOptimize(f.gen.biomeAt(x, 91));
+        x += 3;
+    }
+}
+BENCHMARK(BM_BiomeAt);

@@ -104,6 +104,15 @@ Palette makePalette(const world::CoreBlocks& core, const WorldgenBlocks& x) {
         p.coralBlock[i] = pick(x.coralBlock[i], p.sand);
         p.coralFan[i] = pick(x.coralFan[i], p.water);
     }
+    p.snow = pick(x.snow, p.stone);
+    p.snowyGrass = pick(x.snowyGrass, pick(x.snow, p.grass));
+    p.podzol = pick(x.podzol, p.grass);
+    p.mud = pick(x.mud, pick(x.clay, p.dirt));
+    p.sandstone = pick(x.sandstone, p.sand);
+    p.redSand = pick(x.redSand, p.sand);
+    p.terracotta[0] = pick(x.terracotta[0], p.sandstone);
+    for (usize i = 1; i < 4; ++i)
+        p.terracotta[i] = pick(x.terracotta[i], p.terracotta[0]);
     return p;
 }
 

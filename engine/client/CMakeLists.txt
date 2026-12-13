@@ -6,6 +6,7 @@ dc_add_module(client
         src/avatar.cpp
         src/figures.cpp
         src/client.cpp
+        src/climate_tint.cpp
         src/entity_view.cpp
         src/block_effects.cpp
         src/item_quads.cpp
@@ -17,6 +18,7 @@ dc_add_module(client
         items
         meshing
         net
+        worldgen
         creatures
         assets
         render

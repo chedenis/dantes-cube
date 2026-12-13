@@ -150,7 +150,7 @@ void stampBowl(std::span<BlockId> blocks, ivec3 o, const Bowl& b, const Columns&
 void placeBowls(std::span<BlockId> blocks, ivec3 o, const Generator& gen, const Palette& pal, const Columns& cols) {
     const GeneratorParams& P = gen.params();
     // Bowls sit between seaLevel and the highest hill; skip chunks far from that band.
-    if (o.y > P.seaLevel + P.surfaceAmplitude + 1 || o.y + kChunkSize < P.seaLevel - P.surfaceAmplitude - 8)
+    if (o.y > gen.maxSurfaceHeight() + 1 || o.y + kChunkSize < P.seaLevel - P.surfaceAmplitude - 8)
         return;
     const i32 reach = kLakeMaxRadius + kBankWidth + 2;
     const i32 cx0 = floorDiv(o.x - reach, kLakeCell), cx1 = floorDiv(o.x + kChunkSize + reach, kLakeCell);
@@ -164,7 +164,9 @@ void placeBowls(std::span<BlockId> blocks, ivec3 o, const Generator& gen, const 
             if (b.centre.x + b.radius < o.x || b.centre.x - b.radius >= o.x + kChunkSize ||
                 b.centre.z + b.radius < o.z || b.centre.z - b.radius >= o.z + kChunkSize)
                 continue;
-            if (b.centre.y - b.depth - 1 >= o.y + kChunkSize || b.centre.y + P.surfaceAmplitude < o.y)
+            // Banks are cut down from at most 6 m above the rim, plus the hill's own rise.
+            if (b.centre.y - b.depth - 1 >= o.y + kChunkSize ||
+                b.centre.y + P.surfaceAmplitude + (gen.maxSurfaceHeight() - P.seaLevel - P.surfaceAmplitude) < o.y)
                 continue;
             stampBowl(blocks, o, b, cols, pal);
         }
@@ -274,3 +276,23 @@ void placeWaterFeatures(std::span<BlockId> blocks, ChunkCoord coord, const Gener
 }
 
 } // namespace dc::worldgen::detail
+
+namespace dc::worldgen {
+
+bool Generator::nearWaterFeature(i32 x, i32 z, i32 margin) const {
+    using namespace detail;
+    const Palette pal = makePalette(m_blocks, m_extra);
+    const i32 reach = kLakeMaxRadius + kBankWidth + margin;
+    for (i32 cz = floorDiv(z - reach, kLakeCell); cz <= floorDiv(z + reach, kLakeCell); ++cz)
+        for (i32 cx = floorDiv(x - reach, kLakeCell); cx <= floorDiv(x + reach, kLakeCell); ++cx) {
+            Bowl b;
+            if (!siteBowl(*this, pal, cx, cz, b))
+                continue;
+            const i32 dx = x - b.centre.x, dz = z - b.centre.z, r = b.radius + kBankWidth + margin;
+            if (dx * dx + dz * dz <= r * r)
+                return true;
+        }
+    return false;
+}
+
+} // namespace dc::worldgen

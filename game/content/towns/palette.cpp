@@ -158,6 +158,60 @@ TownPalette makeTownPalette(const BlockRegistry& reg, TownStyle style) {
         setAll(p, Role::FlowerAlt, kInvalidBlock);
         break;
     }
+    case TownStyle::Desert: {
+        const BlockId sandstone = R.pick({"sandstone"}, R.core("sand"));
+        const BlockId planks = R.pick({"acacia_planks", "jungle_planks"}, oakPlanks);
+        const BlockId sand = R.pick({"sand"}, dirt);
+        setAll(p, Role::Ground, sand);
+        setAll(p, Role::Soil, sand);
+        setAll(p, Role::Foundation, sandstone);
+        setAll(p, Role::Floor, planks);
+        setAll(p, Role::Wall, sandstone);
+        setAll(p, Role::WallAlt, R.pick({"red_sandstone", "orange_terracotta", "terracotta"}, sandstone));
+        setAll(p, Role::Beam, R.pick({"acacia_log"}, oakLog));
+        const BlockId roof = R.pick({"clay_tiles", "terracotta"}, planks);
+        setAll(p, Role::Roof, roof);
+        setStairs(p, R, Role::RoofStair, {"clay_tiles"}, roof);
+        setAll(p, Role::Gable, sandstone);
+        setAll(p, Role::Road, R.pick({"red_sand", "gravel"}, sandstone));
+        setAll(p, Role::Plaza, R.pick({"flagstones", "cobbled_road"}, sandstone));
+        setAll(p, Role::Post, R.pick({"acacia_fence", "oak_fence"}, R.pick({"acacia_log"}, oakLog)));
+        setAll(p, Role::Fence, R.pick({"acacia_fence", "oak_fence"}, kInvalidBlock));
+        setStairs(p, R, Role::Bench, {"acacia", "oak"}, planks);
+        setAll(p, Role::ClothA, R.pick({"cloth_red"}, planks));
+        setAll(p, Role::ClothB, R.pick({"cloth_white"}, sandstone));
+        setAll(p, Role::Trunk, R.pick({"acacia_log"}, oakLog));
+        setAll(p, Role::Hedge, R.pick({"acacia_leaves"}, kInvalidBlock));
+        setAll(p, Role::Flower, R.pick({"dead_bush"}, kInvalidBlock));
+        setAll(p, Role::FlowerAlt, R.pick({"dry_grass"}, kInvalidBlock));
+        break;
+    }
+    case TownStyle::Alpine: {
+        const BlockId pinePlanks = R.pick({"pine_planks"}, oakPlanks);
+        const BlockId pineLog = R.pick({"pine_log"}, oakLog);
+        setAll(p, Role::Ground, R.pick({"snowy_grass"}, grass));
+        setAll(p, Role::Foundation, cobble);
+        setAll(p, Role::Floor, pinePlanks);
+        setAll(p, Role::Wall, pineLog);
+        setAll(p, Role::WallAlt, pinePlanks);
+        setAll(p, Role::Beam, pineLog);
+        const BlockId roof = R.pick({"wood_shingles"}, pinePlanks);
+        setAll(p, Role::Roof, roof);
+        setStairs(p, R, Role::RoofStair, {"wood_shingles", "pine"}, roof);
+        setAll(p, Role::Gable, pinePlanks);
+        setAll(p, Role::Road, R.pick({"gravel"}, dirt));
+        setAll(p, Role::Plaza, R.pick({"cobbled_road", "flagstones"}, cobble));
+        setAll(p, Role::Post, R.pick({"pine_fence", "oak_fence"}, pineLog));
+        setAll(p, Role::Fence, R.pick({"pine_fence", "oak_fence"}, kInvalidBlock));
+        setStairs(p, R, Role::Bench, {"pine", "oak"}, pinePlanks);
+        setAll(p, Role::ClothA, R.pick({"cloth_red"}, pinePlanks));
+        setAll(p, Role::ClothB, R.pick({"cloth_white"}, pinePlanks));
+        setAll(p, Role::Trunk, pineLog);
+        setAll(p, Role::Hedge, R.pick({"pine_needles"}, kInvalidBlock));
+        setAll(p, Role::Flower, kInvalidBlock);
+        setAll(p, Role::FlowerAlt, kInvalidBlock);
+        break;
+    }
     }
     return p;
 }
