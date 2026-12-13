@@ -6,6 +6,7 @@
 
 #include <random>
 
+#include "atmosphere.hpp"
 #include "chunk_table.hpp"
 #include "dc/world/block.hpp"
 #include "range_allocator.hpp"
@@ -100,3 +101,16 @@ static void BM_RenderFrame10kChunks(benchmark::State& state) {
     state.counters["chunks_drawn"] = static_cast<f64>(r->stats().chunksDrawn);
 }
 BENCHMARK(BM_RenderFrame10kChunks)->Unit(benchmark::kMillisecond)->Iterations(5);
+
+// Per view, per frame: blend the depth bands at the camera's height and fill the GPU view.
+static void BM_SampleAtmosphere(benchmark::State& state) {
+    const auto bands = defaultDepthBands();
+    GpuView g;
+    f32 y = 40.0f;
+    for (auto _ : state) {
+        applyAtmosphere(g, sampleAtmosphere(bands, y));
+        benchmark::DoNotOptimize(g);
+        y = y < -1500.0f ? 40.0f : y - 3.7f;
+    }
+}
+BENCHMARK(BM_SampleAtmosphere);

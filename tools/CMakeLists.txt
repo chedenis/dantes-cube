@@ -28,3 +28,6 @@ dc_add_executable(dc_demo_capture
 target_include_directories(dc_demo_capture PRIVATE
     ${PROJECT_SOURCE_DIR}/engine/render/src ${PROJECT_SOURCE_DIR}/game/client ${PROJECT_SOURCE_DIR}/game/content)
 add_dependencies(dc_demo_capture block_textures)
+# --scene depths loads the block PNGs straight from the source tree.
+target_compile_definitions(dc_render_demo PRIVATE
+    DC_SOURCE_BLOCK_TEXTURES="${PROJECT_SOURCE_DIR}/game/assets/textures/blocks")
