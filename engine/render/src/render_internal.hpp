@@ -10,6 +10,7 @@
 #include <span>
 #include <vector>
 
+#include "atmosphere.hpp"
 #include "dc/render/renderer.hpp"
 
 namespace dc::render {
@@ -37,6 +38,10 @@ public:
 
     virtual void setOcclusionCulling(bool enabled) = 0;
     virtual void setDebugChunkBounds(bool enabled) = 0;
+
+    // Replaces the depth-band table (sorted by descending y, non-empty).
+    // Default: defaultDepthBands().
+    virtual void setDepthBands(std::span<const AtmosphereBand> bands) = 0;
 
     // Waits for the GPU and copies the last rendered image (RGBA8, sRGB,
     // top row first). Offscreen renderers only; returns false otherwise.
