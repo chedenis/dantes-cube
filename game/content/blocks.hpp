@@ -3,6 +3,7 @@
 #include "dc/world/block.hpp"
 #include "dc/worldgen/generator.hpp"
 #include "crafting_blocks.hpp"
+#include "shaped_blocks.hpp"
 #include "surface_blocks.hpp"
 #include "town_blocks.hpp"
 
@@ -14,6 +15,7 @@ struct GameBlocks {
     TownBlocks town;                   // masonry, roofs, worked wood, glass, lights, props
     worldgen::WorldgenBlocks worldgen; // ores, deep rock, hell materials, lava
     CraftingBlocks crafting;           // workbench, furnace
+    ShapedBlocks shaped;               // stairs, slabs, fences, ladder, plants (registered last)
 };
 
 GameBlocks registerGameBlocks(world::BlockRegistry& registry);

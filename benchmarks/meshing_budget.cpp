@@ -11,6 +11,7 @@
 
 #include "dc/meshing/mesher.hpp"
 #include "support/meshing_fixtures.hpp"
+#include "support/shape_fixtures.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -26,6 +27,7 @@ struct Case {
     const char* name;
     world::ChunkNeighborhood chunk;
     double budgetUs;
+    const world::BlockRegistry* reg = nullptr; // nullptr = core blocks only
 };
 
 double medianUsPerChunk(const world::ChunkNeighborhood& n, const world::BlockRegistry& reg) {
@@ -58,6 +60,10 @@ int main() {
 
     world::BlockRegistry reg;
     const auto b = world::registerCoreBlocks(reg);
+    // The game registry also has shaped blocks, which takes the slower opacity-row path.
+    world::BlockRegistry shapedReg;
+    world::registerCoreBlocks(shapedReg);
+    const auto shapes = fixtures::addShapeFamilies(shapedReg);
 
     world::ChunkNeighborhood flat;
     for (i32 y = -1; y < 16; ++y)
@@ -68,6 +74,8 @@ int main() {
     // Budgets: 100 us for a typical surface chunk (docs/performance-budgets.md).
     // The busy hillside (~3.4k quads, 1.6x typical), the cave chunk and lit
     // chunks (smooth light adds per-face work and splits some merges) get 1.5x.
+    // The village (typical terrain with ~200 stairs, slabs, fences, ladders and
+    // plants, 1.7x typical quads) gets 2x; shaped voxels are meshed one by one.
     // The same typical chunk with light, as the game meshes it.
     world::ChunkNeighborhood lit = fixtures::terrainNeighborhood(b, world::ChunkCoord(0, 0, 0));
     lit.light.resize(world::ChunkNeighborhood::kVolume);
@@ -83,17 +91,21 @@ int main() {
         {"typical, lit", lit, 150.0},
         {"busy hillside", fixtures::terrainNeighborhood(b, world::ChunkCoord(3, 0, -2)), 150.0},
         {"caves", fixtures::terrainNeighborhood(b, world::ChunkCoord(0, -2, 0)), 150.0},
+        {"typical + shape ids", fixtures::terrainNeighborhood(b, world::ChunkCoord(0, 0, 0)), 100.0, &shapedReg},
+        {"village", fixtures::villageNeighborhood(shapedReg, b, shapes, world::ChunkCoord(0, 0, 0)), 200.0,
+         &shapedReg},
     };
 
     bool ok = true;
     for (const Case& c : cases) {
         const double budget = c.budgetUs * scale;
-        double us = medianUsPerChunk(c.chunk, reg);
+        const world::BlockRegistry& r = c.reg ? *c.reg : reg;
+        double us = medianUsPerChunk(c.chunk, r);
         for (int attempt = 1; attempt < 3 && us > budget; ++attempt)
-            us = std::min(us, medianUsPerChunk(c.chunk, reg));
+            us = std::min(us, medianUsPerChunk(c.chunk, r));
         const bool pass = us <= budget;
         ok = ok && pass;
-        std::printf("%-18s %8.1f us  (budget %6.1f us)  %s\n", c.name, us, budget,
+        std::printf("%-20s %8.1f us  (budget %6.1f us)  %s\n", c.name, us, budget,
                     pass ? "ok" : "OVER BUDGET");
     }
     return ok ? 0 : 1;

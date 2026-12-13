@@ -7,6 +7,7 @@ dc_add_module(world
         src/physics.cpp
         src/fluid.cpp
         src/swim.cpp
+        src/shapes.cpp
         src/region.cpp
         src/light.cpp
     DEPS

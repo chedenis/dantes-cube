@@ -27,6 +27,7 @@
 #include "dc/net/client_world.hpp"
 #include "dc/tools/debug_ui.hpp"
 #include "dc/world/physics.hpp"
+#include "dc/world/shapes.hpp"
 #include "avatar.hpp"
 #include "block_effects.hpp"
 #include "figures.hpp"
@@ -260,6 +261,16 @@ struct Client::Impl {
         return deps.registry->isSolid(world.world().getBlock(v));
     }
     world::Fluid fluid(ivec3 v) const { return world::fluidAt(world.world(), v); }
+    // Shaped collision (slabs, stairs, fences, ladders) with the same unloaded = solid rule.
+    world::VoxelCollision collision(ivec3 v) const {
+        if (!world.world().hasChunk(world::chunkOf(v))) {
+            world::VoxelCollision c;
+            c.boxes[0] = {vec3(0.0f), vec3(1.0f)};
+            c.count = 1;
+            return c;
+        }
+        return world::voxelCollision(world.world(), v);
+    }
 
     void receive();
     void applyUpdate(const net::ServerUpdate& u);
@@ -364,8 +375,8 @@ void Client::Impl::applyUpdate(const net::ServerUpdate& u) {
 }
 
 void Client::Impl::reconcile() {
-    const auto solidFn = [this](ivec3 v) { return solid(v); };
-    const auto fluidFn = [this](ivec3 v) { return fluid(v); };
+    const world::CollisionQuery solidFn = [this](ivec3 v) { return collision(v); };
+    const world::FluidQuery fluidFn = [this](ivec3 v) { return fluid(v); };
     for (LocalPlayer& p : players) {
         const std::optional<net::CommandAck> ack = world.latestAck(p.id);
         if (!ack || ack->lastSequence <= p.lastAck)
@@ -428,7 +439,7 @@ void Client::Impl::handleClicks(LocalPlayer& p) {
         if (in.wasPressed(static_cast<platform::Action>(static_cast<u32>(platform::Action::Hotbar1) + i)))
             p.slot = i;
     if (in.wasPressed(platform::Action::PickBlock) && p.target) {
-        auto it = std::find(hotbar.begin(), hotbar.end(), p.target->id);
+        auto it = std::find(hotbar.begin(), hotbar.end(), deps.registry->info(p.target->id).family);
         if (it != hotbar.end())
             p.slot = static_cast<u32>(it - hotbar.begin());
     }
@@ -451,11 +462,13 @@ void Client::Impl::handleClicks(LocalPlayer& p) {
         mesher->voxelEdited(hit.block);
         effects.blockBroken(reg, hit.block, hit.id, true);
     } else if (in.wasPressed(platform::Action::Place) && !hotbar.empty()) {
-        const world::BlockId block = hotbar[p.slot];
+        const world::BlockId held = hotbar[p.slot];
+        // Predict the orientation the server picks for stairs, slabs and ladders.
+        const world::BlockId block = world::placementVariant(*deps.registry, held, p.camera.yaw, hit.normal);
         const ivec3 at = hit.block + hit.normal;
-        if (placeBlocked(at, block))
+        if (block == world::kInvalidBlock || placeBlocked(at, block))
             return;
-        p.edits.push_back({net::EditKind::Place, hit.block, hit.normal, block});
+        p.edits.push_back({net::EditKind::Place, hit.block, hit.normal, held});
         predicted.push_back({p.id, at, w.getBlock(at), block, 0, 0}); // air, or a fluid it displaces
         w.setBlock(at, block);
         mesher->voxelEdited(at);
@@ -565,11 +578,14 @@ void Client::Impl::handleSurvivalClicks(LocalPlayer& p) {
         mesher->voxelEdited(hit.block);
         effects.blockBroken(*deps.registry, hit.block, hit.id, true);
     } else if (in.wasPressed(platform::Action::Place)) {
-        const world::BlockId block = heldBlock(p);
+        const world::BlockId held = heldBlock(p);
+        if (held == world::kInvalidBlock)
+            return;
+        const world::BlockId block = world::placementVariant(*deps.registry, held, p.camera.yaw, hit.normal);
         const ivec3 at = hit.block + hit.normal;
         if (block == world::kInvalidBlock || placeBlocked(at, block))
             return;
-        p.edits.push_back({net::EditKind::Place, hit.block, hit.normal, block});
+        p.edits.push_back({net::EditKind::Place, hit.block, hit.normal, held});
         predicted.push_back({p.id, at, w.getBlock(at), block, 0, 0}); // air, or a fluid it displaces
         w.setBlock(at, block);
         mesher->voxelEdited(at);
@@ -579,8 +595,8 @@ void Client::Impl::handleSurvivalClicks(LocalPlayer& p) {
 void Client::Impl::tick() {
     DC_PROFILE_ZONE();
     ++sequence;
-    const auto solidFn = [this](ivec3 v) { return solid(v); };
-    const auto fluidFn = [this](ivec3 v) { return fluid(v); };
+    const world::CollisionQuery solidFn = [this](ivec3 v) { return collision(v); };
+    const world::FluidQuery fluidFn = [this](ivec3 v) { return fluid(v); };
     net::ClientCommands packet;
     for (LocalPlayer& p : players) {
         const platform::InputSnapshot& in = p.input;
@@ -648,7 +664,8 @@ Client::Client(ClientDeps deps, const ClientConfig& config)
         s.entityView.setFigures(&s.figures);
     for (world::BlockId id = 1; id < s.deps.registry->size(); ++id) {
         const world::BlockInfo& info = s.deps.registry->info(id);
-        if (info.solid && info.hardness >= 0.0f)
+        // One slot per family: orientation variants are picked when placing.
+        if (info.solid && info.hardness >= 0.0f && info.family == id)
             s.hotbar.push_back(id);
     }
     if (!s.deps.transport) {

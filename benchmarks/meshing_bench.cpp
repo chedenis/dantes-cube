@@ -1,6 +1,7 @@
 #include "dc/meshing/mesher.hpp"
 #include "dc/world/world.hpp"
 #include "support/meshing_fixtures.hpp"
+#include "support/shape_fixtures.hpp"
 
 #include <algorithm>
 #include <benchmark/benchmark.h>
@@ -103,3 +104,37 @@ static void BM_MeshRandom(benchmark::State& state) {
     runMesher(state, fixtures::randomNeighborhood(42, static_cast<f32>(state.range(0)) / 100.0f, ids, 5));
 }
 BENCHMARK(BM_MeshRandom)->Arg(10)->Arg(50)->Arg(90);
+
+// Same typical terrain, but the registry also has shaped ids (as in the game).
+static void BM_MeshTerrainSurfaceShapeIds(benchmark::State& state) {
+    static const struct V {
+        world::BlockRegistry reg;
+        world::CoreBlocks b = world::registerCoreBlocks(reg);
+        fixtures::ShapeIds s = fixtures::addShapeFamilies(reg);
+    } v;
+    const auto n = fixtures::terrainNeighborhood(v.b, world::ChunkCoord(0, 0, 0));
+    for (auto _ : state) {
+        auto m = meshing::meshChunk(n, v.reg);
+        benchmark::DoNotOptimize(m);
+    }
+}
+BENCHMARK(BM_MeshTerrainSurfaceShapeIds);
+
+// Typical terrain with stairs, slabs, fences, ladders and plants on about one
+// surface column in five (registry includes shaped ids, like the game's).
+static void BM_MeshVillage(benchmark::State& state) {
+    static const struct V {
+        world::BlockRegistry reg;
+        world::CoreBlocks b = world::registerCoreBlocks(reg);
+        fixtures::ShapeIds s = fixtures::addShapeFamilies(reg);
+    } v;
+    const auto n = fixtures::villageNeighborhood(v.reg, v.b, v.s, world::ChunkCoord(0, 0, 0));
+    u64 quads = 0;
+    for (auto _ : state) {
+        auto m = meshing::meshChunk(n, v.reg);
+        quads = m.quadCount();
+        benchmark::DoNotOptimize(m);
+    }
+    state.counters["quads"] = static_cast<double>(quads);
+}
+BENCHMARK(BM_MeshVillage);

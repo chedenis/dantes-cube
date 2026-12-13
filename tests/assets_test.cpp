@@ -136,9 +136,10 @@ TEST(BlockTextures, SurfaceBlocksUseBarkAndEndGrain) {
     EXPECT_EQ(stem(b.oakLog, world::Face::PosY), "oak_log_top");
     EXPECT_EQ(stem(b.oakLog, world::Face::NegY), "oak_log_top");
     EXPECT_EQ(stem(b.pineLog, world::Face::NegZ), "pine_log");
-    // Leaves must be opaque until cutout cubes are meshed, or they render invisible.
-    EXPECT_TRUE(registry.isOpaque(b.oakLeaves));
-    EXPECT_TRUE(registry.isOpaque(b.pineNeedles));
+    // Leaves are cutout cubes: not opaque, meshed per voxel with alpha-tested texels.
+    EXPECT_FALSE(registry.isOpaque(b.oakLeaves));
+    EXPECT_TRUE(registry.info(b.oakLeaves).cutout);
+    EXPECT_TRUE(registry.info(b.pineNeedles).cutout);
     EXPECT_TRUE(registry.isSolid(b.pineNeedles));
     EXPECT_TRUE(registry.isOpaque(b.cobblestone));
 }
