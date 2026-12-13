@@ -9,6 +9,7 @@ add_executable(dc_benchmarks
     worldgen_bench.cpp
     render_bench.cpp
     client_bench.cpp
+    block_effects_bench.cpp
     fluid_bench.cpp
     creatures_bench.cpp
     avatar_bench.cpp

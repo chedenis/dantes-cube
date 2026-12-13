@@ -119,6 +119,11 @@ MoveState stepMovement(const MoveState& state, const MoveInput& input, const Sol
 MoveState stepMovement(const MoveState& state, const MoveInput& input, const CollisionQuery& collision, f32 dt,
                        const PlayerShape& shape = {}, const MoveTuning& tuning = {});
 
+// Shaped collision and swimming together (what the sim and client prediction use).
+MoveState stepMovement(const MoveState& state, const MoveInput& input, const CollisionQuery& collision,
+                       const FluidQuery& fluidAt, f32 dt, const PlayerShape& shape = {},
+                       const MoveTuning& tuning = {});
+
 // Uses voxelCollision(world, v), so shaped blocks collide by their boxes, and
 // fluidAt(world, v) for swimming.
 MoveState stepMovement(const MoveState& state, const MoveInput& input, const World& world, f32 dt,

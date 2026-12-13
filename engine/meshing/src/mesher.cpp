@@ -24,9 +24,13 @@
 //     pair (rotating the vertex order, which keeps CCW winding), so the shared
 //     0,1,2 / 2,3,0 index buffer gives isotropic AO.
 //
-// Only opaque blocks produce geometry here. Non-opaque blocks (glass, leaves,
-// water) are empty space to this pass; fluid surfaces come from
-// fluid_mesher.cpp into MeshData::translucentVertices.
+// Only opaque cubes go through steps 1-5. Shaped blocks (slabs, stairs,
+// ladders, fences, cross plants; see dc/world/shapes.hpp) are non-opaque, so
+// the greedy pass treats them as empty space; they are marked while building
+// the opacity rows and meshed per voxel from their boxes (1/8 m grid, planar
+// uvs, no AO), appended to each face group after its greedy quads. Cutout cubes
+// (leaves) take the same per-voxel path. Fluid surfaces come from
+// fluid_mesher.cpp into MeshData::translucentVertices; glass gets no geometry yet.
 //
 // All scratch memory lives on the stack (about 45 KB), so the function is
 // pure, lock-free and safe on any worker thread. The only heap allocation is
@@ -36,6 +40,8 @@
 
 #include "dc/core/profile.hpp"
 #include "fluid_mesher.hpp"
+#include "dc/world/light.hpp"
+#include "dc/world/shapes.hpp"
 
 #if defined(_MSC_VER) && !defined(__clang__)
 #include <intrin.h>
@@ -297,8 +303,11 @@ template <Face F> struct FaceTraits {
     }
 };
 
+using ShapedRows = std::array<std::array<u32, kN>, kN>; // [y][z] bits over x, local voxels
+
 struct Context {
     const ChunkNeighborhood& n;
+    const world::BlockRegistry& registry;
     const u16* faceTex; // faceTex[id * 6 + face]; ids >= idCount were clamped to idCount
     u32 maxId;
     const MeshOptions& options;
@@ -428,6 +437,152 @@ template <Face F> u32 meshFaceGroup(const Context& cx) {
     return quads;
 }
 
+
+// ---- Shaped blocks -----------------------------------------------------------
+
+// Sets a vertex's light bits from a packed light byte (sky << 4 | block), the
+// same encoding PackedVertex::make uses.
+constexpr PackedVertex withLight(PackedVertex v, u8 light) {
+    v.word0 = (v.word0 & ~(0xFFu << 23)) | (((15u - world::skyLightOf(light)) & 15u) << 23) |
+              ((world::blockLightOf(light) & 15u) << 27);
+    return v;
+}
+
+// Emits one quad of a box face, corners given in eighths. CCW seen from the
+// face's outside, like the greedy quads. Shaped blocks are not opaque, so light
+// reaches into their voxel: every corner takes that voxel's light.
+template <Face F>
+void emitShapedQuad(std::vector<PackedVertex>& out, const u32 lo[3], const u32 hi[3], u32 tex, bool cutout,
+                    u8 light) {
+    using T = FaceTraits<F>;
+    const u32 plane = T::kPos ? hi[T::D] : lo[T::D];
+    auto corner = [&](bool du, bool dv) {
+        u32 p[3];
+        p[T::D] = plane;
+        p[T::kU] = du ? hi[T::kU] : lo[T::kU];
+        p[T::kV] = dv ? hi[T::kV] : lo[T::kV];
+        return withLight(PackedVertex::makePlanar(p[0], p[1], p[2], F, 3u, static_cast<world::TextureId>(tex), cutout),
+                         light);
+    };
+    const PackedVertex c0 = corner(false, false), c1 = corner(true, false), c2 = corner(true, true),
+                       c3 = corner(false, true);
+    out.push_back(c0);
+    out.push_back(T::kReverse ? c3 : c1);
+    out.push_back(c2);
+    out.push_back(T::kReverse ? c1 : c3);
+}
+
+// Two crossed, double-sided quads across the voxel diagonals (PosY group,
+// explicit 0..1 uvs, cutout). Corners are whole voxels. Returns the quad count.
+u32 emitCross(std::vector<PackedVertex>& out, u32 x, u32 y, u32 z, u32 tex, u8 light) {
+    struct P {
+        u32 x, z;
+    };
+    static constexpr P kDiag[2][2] = {{{0, 0}, {1, 1}}, {{1, 0}, {0, 1}}};
+    for (const auto& d : kDiag) {
+        auto v = [&](P p, u32 dy, u32 tu, u32 tv) {
+            PackedVertex pv = PackedVertex::make(x + p.x, y + dy, z + p.z, Face::PosY, 3u,
+                                                 static_cast<world::TextureId>(tex), tu, tv,
+                                                 world::skyLightOf(light), world::blockLightOf(light));
+            pv.word1 |= PackedVertex::kCutout;
+            return pv;
+        };
+        const PackedVertex a0 = v(d[0], 0, 0, 1), a1 = v(d[1], 0, 1, 1), a2 = v(d[1], 1, 1, 0), a3 = v(d[0], 1, 0, 0);
+        out.insert(out.end(), {a0, a1, a2, a3}); // one side
+        out.insert(out.end(), {a0, a3, a2, a1}); // the other
+    }
+    return 4;
+}
+
+// One shaped voxel, resolved once and then emitted per face group.
+struct ShapedVoxel {
+    u8 x, y, z;
+    u8 boxCount;  // 0 for cross plants
+    bool cross;
+    bool cutout;
+    u8 hiddenFaces; // bit f: an opaque neighbour hides box faces on that voxel side
+    u8 light;       // packed sky << 4 | block light of this voxel
+    std::array<u16, world::kFaceCount> tex;
+    std::array<std::array<u8, 6>, world::kMaxShapeBoxes> box; // lo xyz, hi xyz in eighths of this voxel
+};
+
+void gatherShaped(const Context& cx, const ShapedRows& shaped, std::vector<ShapedVoxel>& out) {
+    const auto& n = cx.n;
+    const auto& reg = cx.registry;
+    auto opaque = [&](BlockId id) { return id < cx.maxId && reg.isOpaque(id); };
+    for (i32 y = 0; y < kN; ++y)
+        for (i32 z = 0; z < kN; ++z) {
+            u32 bits = shaped[static_cast<usize>(y)][static_cast<usize>(z)];
+            while (bits) {
+                const i32 x = lowestBit(bits);
+                bits &= bits - 1;
+                const BlockId id = n.at(x, y, z);
+                const world::BlockInfo& info = reg.info(id);
+                ShapedVoxel v{};
+                v.x = static_cast<u8>(x);
+                v.y = static_cast<u8>(y);
+                v.z = static_cast<u8>(z);
+                v.cutout = info.cutout;
+                v.cross = info.shape == world::BlockShape::Cross;
+                v.light = n.lightAt(x, y, z);
+                for (u32 f = 0; f < world::kFaceCount; ++f)
+                    v.tex[f] = cx.faceTex[std::min<u32>(id, cx.maxId) * world::kFaceCount + f];
+                if (!v.cross) {
+                    u8 links = 0;
+                    if (info.shape == world::BlockShape::Fence)
+                        links = static_cast<u8>((world::fenceLinksTo(reg, n.at(x + 1, y, z)) ? world::kLinkPosX : 0) |
+                                                (world::fenceLinksTo(reg, n.at(x - 1, y, z)) ? world::kLinkNegX : 0) |
+                                                (world::fenceLinksTo(reg, n.at(x, y, z + 1)) ? world::kLinkPosZ : 0) |
+                                                (world::fenceLinksTo(reg, n.at(x, y, z - 1)) ? world::kLinkNegZ : 0));
+                    const world::ShapeBoxes boxes = world::shapeBoxes(info, links);
+                    v.boxCount = static_cast<u8>(boxes.count);
+                    for (u32 b = 0; b < boxes.count; ++b)
+                        for (int k = 0; k < 3; ++k) {
+                            v.box[b][static_cast<usize>(k)] = static_cast<u8>(boxes.boxes[b].min[k] * 8.0f + 0.5f);
+                            v.box[b][static_cast<usize>(k + 3)] = static_cast<u8>(boxes.boxes[b].max[k] * 8.0f + 0.5f);
+                        }
+                    // Cutout cubes (leaves) also hide faces against the same block, so a
+                    // tree draws its outer shell rather than every inner face.
+                    const bool cube = info.shape == world::BlockShape::Cube;
+                    auto hides = [&](BlockId nb) { return opaque(nb) || (cube && nb == id); };
+                    v.hiddenFaces = static_cast<u8>(
+                        (hides(n.at(x + 1, y, z)) ? 1 : 0) | (hides(n.at(x - 1, y, z)) ? 2 : 0) |
+                        (hides(n.at(x, y + 1, z)) ? 4 : 0) | (hides(n.at(x, y - 1, z)) ? 8 : 0) |
+                        (hides(n.at(x, y, z + 1)) ? 16 : 0) | (hides(n.at(x, y, z - 1)) ? 32 : 0));
+                }
+                out.push_back(v);
+            }
+        }
+}
+
+// Appends the face-F quads of every shaped voxel. Returns the quad count.
+template <Face F> u32 meshShapedFaces(const Context& cx, const std::vector<ShapedVoxel>& voxels) {
+    using T = FaceTraits<F>;
+    auto& out = cx.mesh.vertices;
+    constexpr u32 fi = static_cast<u32>(F);
+    u32 quads = 0;
+    for (const ShapedVoxel& v : voxels) {
+        if (v.cross) {
+            if constexpr (F == Face::PosY)
+                quads += emitCross(out, v.x, v.y, v.z, v.tex[fi], v.light);
+            continue;
+        }
+        const bool hidden = (v.hiddenFaces >> fi) & 1u;
+        const u32 base[3] = {u32{v.x} * 8, u32{v.y} * 8, u32{v.z} * 8};
+        for (u32 b = 0; b < v.boxCount; ++b) {
+            const auto& bx = v.box[b];
+            // Box faces on the voxel boundary behind an opaque neighbour are hidden.
+            if (hidden && (T::kPos ? bx[T::D + 3] == 8 : bx[T::D] == 0))
+                continue;
+            const u32 lo[3] = {base[0] + bx[0], base[1] + bx[1], base[2] + bx[2]};
+            const u32 hi[3] = {base[0] + bx[3], base[1] + bx[4], base[2] + bx[5]};
+            emitShapedQuad<F>(out, lo, hi, v.tex[fi], v.cutout, v.light);
+            ++quads;
+        }
+    }
+    return quads;
+}
+
 } // namespace
 
 namespace {
@@ -444,7 +599,7 @@ MeshData meshOpaque(const world::ChunkNeighborhood& neighborhood, const world::B
     // that every id outside the registry maps to.
     const usize idCount = registry.size();
     constexpr usize kSmall = 256;
-    std::array<u8, kSmall> smallOpaque{};
+    std::array<u8, kSmall> smallOpaque{}; // bit 0 opaque, bit 1 shaped
     std::array<u16, kSmall * world::kFaceCount> smallTex{};
     std::vector<u8> bigOpaque;
     std::vector<u16> bigTex;
@@ -456,13 +611,22 @@ MeshData meshOpaque(const world::ChunkNeighborhood& neighborhood, const world::B
         opaqueOf = bigOpaque.data();
         faceTex = bigTex.data();
     }
+    // Shaped ids are usually registered last, so a row whose largest id is
+    // below the first shaped id (all natural terrain) skips the shape lookups.
+    u32 minShapedId = 0xFFFFFFFFu;
     for (usize i = 0; i < idCount; ++i) {
         const auto id = static_cast<BlockId>(i);
-        opaqueOf[i] = registry.isOpaque(id) ? 1 : 0;
+        // Shapes, plus cutout cubes (leaves): both are non-opaque and meshed per voxel.
+        const bool shaped = registry.shape(id) != world::BlockShape::Cube ||
+                            (registry.info(id).cutout && !registry.isOpaque(id));
+        if (shaped && minShapedId == 0xFFFFFFFFu)
+            minShapedId = static_cast<u32>(i);
+        opaqueOf[i] = static_cast<u8>((registry.isOpaque(id) ? 1 : 0) | (shaped ? 2 : 0));
         for (u32 f = 0; f < world::kFaceCount; ++f)
             faceTex[i * world::kFaceCount + f] = registry.texture(id, static_cast<Face>(f));
     }
     opaqueOf[idCount] = 0;
+    const bool anyShapedId = minShapedId != 0xFFFFFFFFu;
     for (u32 f = 0; f < world::kFaceCount; ++f)
         faceTex[idCount * world::kFaceCount + f] = 0;
     const u32 maxId = static_cast<u32>(idCount);
@@ -470,9 +634,11 @@ MeshData meshOpaque(const world::ChunkNeighborhood& neighborhood, const world::B
     // 1. Opacity bit matrices.
     BitMatrix rowsX; // [y+1][z+1] bits over x
     BitMatrix rowsZ; // [y+1][x+1] bits over z
+    ShapedRows shaped; // only written when anyShaped
+    bool anyShaped = false;
+    u64 innerOpaque = 0;
     {
         const BlockId* ids = neighborhood.blocks.data();
-        u64 innerOpaque = 0;
         u64 allOpaque = ~u64{0};
         for (i32 y = 0; y < kS; ++y) {
             auto& layer = rowsX[static_cast<usize>(y)];
@@ -481,14 +647,31 @@ MeshData meshOpaque(const world::ChunkNeighborhood& neighborhood, const world::B
                 // Uniform rows (all air, all stone) are common: test with a
                 // vectorisable compare before doing 34 table lookups.
                 u32 diff = 0;
-                for (i32 x = 1; x < kS; ++x)
+                u32 rowMax = row[0];
+                for (i32 x = 1; x < kS; ++x) {
                     diff |= static_cast<u32>(row[x] ^ row[0]);
+                    rowMax = std::max<u32>(rowMax, row[x]);
+                }
                 u64 bits = 0;
+                u64 shapedBits = 0;
                 if (diff == 0) {
-                    bits = opaqueOf[std::min<u32>(row[0], maxId)] ? (u64{1} << kS) - 1 : 0;
-                } else {
+                    const u8 f = opaqueOf[std::min<u32>(row[0], maxId)];
+                    bits = (f & 1) ? (u64{1} << kS) - 1 : 0;
+                    shapedBits = (f & 2) ? (u64{1} << kS) - 1 : 0;
+                } else if (rowMax < minShapedId) {
                     for (i32 x = 0; x < kS; ++x)
                         bits |= static_cast<u64>(opaqueOf[std::min<u32>(row[x], maxId)]) << x;
+                } else {
+                    for (i32 x = 0; x < kS; ++x) {
+                        const u8 f = opaqueOf[std::min<u32>(row[x], maxId)];
+                        bits |= static_cast<u64>(f & 1) << x;
+                        shapedBits |= static_cast<u64>(f >> 1) << x;
+                    }
+                }
+                if (anyShapedId && y >= 1 && y <= kN && z >= 1 && z <= kN) {
+                    const u32 inner = static_cast<u32>((shapedBits & kInnerBits) >> 1);
+                    shaped[static_cast<usize>(y - 1)][static_cast<usize>(z - 1)] = inner;
+                    anyShaped = anyShaped || inner != 0;
                 }
                 layer[static_cast<usize>(z)] = bits;
                 allOpaque &= bits;
@@ -497,8 +680,8 @@ MeshData meshOpaque(const world::ChunkNeighborhood& neighborhood, const world::B
             }
             std::fill(layer.begin() + kS, layer.end(), u64{0});
         }
-        if (!innerOpaque)
-            return mesh; // nothing opaque in the chunk itself
+        if (!innerOpaque && !anyShaped)
+            return mesh; // nothing to draw in the chunk itself
         if (allOpaque == (u64{1} << kS) - 1)
             return mesh; // buried: every voxel and its border is opaque
 
@@ -513,14 +696,28 @@ MeshData meshOpaque(const world::ChunkNeighborhood& neighborhood, const world::B
     mesh.vertices.reserve(8192);
     const u8* light =
         neighborhood.light.size() == ChunkNeighborhood::kVolume ? neighborhood.light.data() : nullptr;
-    const Context cx{neighborhood, faceTex, maxId, options, rowsX, rowsZ, light, mesh};
+    const Context cx{neighborhood, registry, faceTex, maxId, options, rowsX, rowsZ, light, mesh};
     auto& counts = mesh.faceQuadCounts;
-    counts[0] = meshFaceGroup<Face::PosX>(cx);
-    counts[1] = meshFaceGroup<Face::NegX>(cx);
-    counts[2] = meshFaceGroup<Face::PosY>(cx);
-    counts[3] = meshFaceGroup<Face::NegY>(cx);
-    counts[4] = meshFaceGroup<Face::PosZ>(cx);
-    counts[5] = meshFaceGroup<Face::NegZ>(cx);
+    std::vector<ShapedVoxel> shapedVoxels; // heap only for chunks that have shapes
+    if (anyShaped) {
+        gatherShaped(cx, shaped, shapedVoxels);
+        usize faces = 0; // upper bound on shaped quads
+        for (const ShapedVoxel& v : shapedVoxels)
+            faces += v.cross ? 4u : usize{v.boxCount} * world::kFaceCount;
+        mesh.vertices.reserve(mesh.vertices.size() + faces * 4 + 8192);
+    }
+    auto group = [&]<Face F>() {
+        u32 q = innerOpaque ? meshFaceGroup<F>(cx) : 0u;
+        if (anyShaped)
+            q += meshShapedFaces<F>(cx, shapedVoxels);
+        counts[static_cast<usize>(F)] = q;
+    };
+    group.template operator()<Face::PosX>();
+    group.template operator()<Face::NegX>();
+    group.template operator()<Face::PosY>();
+    group.template operator()<Face::NegY>();
+    group.template operator()<Face::PosZ>();
+    group.template operator()<Face::NegZ>();
     return mesh;
 }
 
