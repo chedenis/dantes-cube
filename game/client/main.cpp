@@ -39,6 +39,7 @@
 #include "crafting_ui.hpp"
 #include "item_content.hpp"
 #include "nature_features.hpp"
+#include "settlements.hpp"
 #include "dc/client/client.hpp"
 #include "dc/core/file.hpp"
 #include "dc/core/jobs.hpp"
@@ -199,6 +200,11 @@ int main(int argc, char** argv) {
         sc.sim.featurePasses.push_back(game::makeNatureFeatures(blocks));
         if (args.seedSet)
             sc.sim.seed.value = args.seed;
+        { // towns after nature; their villagers live there
+            auto towns = std::make_shared<game::TownPass>(blocks);
+            sc.sim.featurePasses.push_back(towns);
+            sc.sim.settlements = game::makeTownSettlements(towns, blocks, sc.sim.seed, sc.sim.generator);
+        }
         if (args.save)
             sc.sim.saveDir = args.worldDir;
         if (args.host) {
@@ -232,6 +238,7 @@ int main(int argc, char** argv) {
     for (u32 i = 0; i < args.players; ++i)
         cc.localPlayerNames.push_back(std::format("Player {}", i + 1));
     cc.avatarModel = args.avatar.empty() ? fs::executableDir() / "assets" / "models" / "my_dude.glb" : args.avatar;
+    cc.figureModels = fs::executableDir() / "assets" / "models" / "townsfolk";
     cc.startInThirdPerson = args.thirdPerson;
     client::Client gameClient({&blocks, renderer.get(), &jobs, std::move(clientTransport), content.get()}, cc);
     std::unique_ptr<game::CraftingUi> craftingUi;

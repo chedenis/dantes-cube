@@ -28,6 +28,7 @@
 #include "dc/tools/debug_ui.hpp"
 #include "dc/world/physics.hpp"
 #include "avatar.hpp"
+#include "figures.hpp"
 #include "entity_view.hpp"
 #include "mesh_scheduler.hpp"
 
@@ -133,6 +134,7 @@ struct Client::Impl {
     std::vector<net::PlayerId> localIds;
     std::vector<vec3> cameraPositions;
     Avatar avatar;                                   // ClientConfig::avatarModel, if it loaded
+    FigureModels figures;                            // ClientConfig::figureModels (townsfolk, chickens)
     std::vector<render::ModelInstance> avatarInstances;
     f32 avatarTime = 0.0f;
     ClientState state = ClientState::Connecting;
@@ -176,8 +178,9 @@ struct Client::Impl {
     // the replicated, interpolated entity.
     void buildAvatars(f32 dt, f32 maxDistance) {
         avatarInstances.clear();
+        const std::span<const render::ModelInstance> creatureModels = entityView.models();
         if (!avatar.loaded()) {
-            deps.renderer->setModelInstances({});
+            deps.renderer->setModelInstances(creatureModels);
             return;
         }
         avatarTime = std::fmod(avatarTime + std::max(dt, 0.0f), 3600.0f);
@@ -221,6 +224,7 @@ struct Client::Impl {
             pose.time = avatarTime + static_cast<f32>(e.owner % 17u) * 0.7f;
             avatarInstances.push_back(poseAvatar(avatar.model(), pose, avatar.height(), insideMask(e.position, ~0u)));
         }
+        avatarInstances.insert(avatarInstances.end(), creatureModels.begin(), creatureModels.end());
         deps.renderer->setModelInstances(avatarInstances);
     }
 
@@ -586,6 +590,8 @@ Client::Client(ClientDeps deps, const ClientConfig& config)
     if (!config.avatarModel.empty())
         s.avatar.load(*s.deps.renderer, config.avatarModel, config.avatarHeight, config.avatarYawDegrees);
     s.entityView.setPlayerBoxes(!s.avatar.loaded());
+    if (!config.figureModels.empty() && s.figures.load(*s.deps.renderer, config.figureModels) > 0)
+        s.entityView.setFigures(&s.figures);
     for (world::BlockId id = 1; id < s.deps.registry->size(); ++id) {
         const world::BlockInfo& info = s.deps.registry->info(id);
         if (info.solid && info.hardness >= 0.0f)

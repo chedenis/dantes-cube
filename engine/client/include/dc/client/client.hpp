@@ -34,6 +34,10 @@ struct ClientConfig {
     f32 avatarYawDegrees = 180.0f;     // turn applied at load; Tripo exports face +Z, players face -Z
     bool startInThirdPerson = false;   // Action::ToggleCamera switches per player
     f32 thirdPersonDistance = 3.5f;    // metres behind the eye, shortened by walls
+    // Folder of creature models (game/assets/models/townsfolk: villager
+    // variants and animals, see docs/townsfolk.md). Empty, or a file missing:
+    // that creature is drawn as its box model.
+    std::filesystem::path figureModels;
 };
 
 struct ClientDeps {

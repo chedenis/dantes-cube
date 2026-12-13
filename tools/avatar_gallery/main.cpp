@@ -1,7 +1,10 @@
 // avatar_gallery: draws the player avatar (game/assets/models) on a small
 // grass stage with the real Vulkan renderer (offscreen) and writes PNGs: a
 // turnaround (front, side, back, walking) and, with --frames, a walk cycle.
-// For reviewing a new avatar model without running the game.
+// For reviewing a new avatar model without running the game. With the
+// townsfolk models (game/assets/models/townsfolk) next to it, also a lineup of
+// the player and every townsfolk with chickens, and with --frames a walk cycle
+// of the whole town.
 //
 //   avatar_gallery [--model FILE.glb] [--out DIR] [--size WxH] [--frames N]
 
@@ -13,6 +16,7 @@
 #include <string_view>
 
 #include "avatar.hpp"
+#include "figures.hpp"
 #include "blocks.hpp"
 #include "dc/core/file.hpp"
 #include "dc/core/log.hpp"
@@ -62,7 +66,7 @@ int main(int argc, char** argv) {
     r->loadBlockTextures(blocks.textureNames(), fs::executableDir() / "assets" / "textures" / "blocks");
     world::World w(blocks);
     for (i32 cz = -2; cz < 2; ++cz)
-        for (i32 cx = -2; cx < 2; ++cx) {
+        for (i32 cx = -3; cx < 3; ++cx) {
             world::ChunkData ground(gb.core.dirt);
             for (i32 z = 0; z < 32; ++z)
                 for (i32 x = 0; x < 32; ++x)
@@ -70,7 +74,7 @@ int main(int argc, char** argv) {
             w.insertChunk(world::ChunkCoord(cx, -1, cz), std::move(ground));
             w.insertChunk(world::ChunkCoord(cx, 0, cz), world::ChunkData(world::kAir));
         }
-    for (i32 x = -12; x < 12; x += 6) { // trees as a backdrop
+    for (i32 x = -18; x < 18; x += 6) { // trees as a backdrop
         for (i32 y = 0; y < 4; ++y)
             w.setBlock(ivec3(x, y, -7), gb.surface.oakLog);
         for (i32 dx = -1; dx <= 1; ++dx)
@@ -119,6 +123,49 @@ int main(int argc, char** argv) {
     shoot(vec3(0.0f, 1.6f, 6.5f), vec3(0.0f, 0.9f, 0.0f), "turnaround.png");
     r->setModelInstances(std::span(instances.data(), 1));
     shoot(vec3(-2.0f, 1.5f, 2.2f), vec3(-3.0f, 1.0f, 0.0f), "closeup.png");
+
+    // Townsfolk lineup: the player, then villager variants 0..9, with chickens
+    // pecking about in front.
+    client::FigureModels figures;
+    std::vector<render::ModelInstance> town;
+    if (figures.load(*r, model.parent_path() / "townsfolk") > 0) {
+        const creatures::Catalog& cat = creatures::defaultCatalog();
+        const creatures::ArchetypeId villager = *cat.find("villager"), chicken = *cat.find("chicken");
+        f32 x = -9.6f;
+        {
+            client::AvatarPose p;
+            p.feet = vec3(x, 0.0f, 0.0f);
+            p.yaw = kPi;
+            town.push_back(client::poseAvatar(avatar.model(), p, avatar.height(), 0));
+        }
+        for (u8 v = 0; v < 10; ++v) {
+            const auto* e = figures.find(villager, v);
+            if (!e)
+                continue;
+            x += v == 1 ? 2.4f : 1.6f; // room for the flower seller's cart
+            client::FigurePose p;
+            p.feet = vec3(x, 0.0f, 0.0f);
+            p.yaw = kPi;
+            town.push_back(client::poseFigure(e->model, *e->spec, p, e->height));
+        }
+        if (const auto* e = figures.find(chicken, 0)) {
+            const vec3 spots[] = {{-6.3f, 0.0f, 1.5f}, {-0.9f, 0.0f, 1.8f}, {4.2f, 0.0f, 1.4f}, {8.0f, 0.0f, 1.7f}};
+            for (usize i = 0; i < std::size(spots); ++i) {
+                client::FigurePose p;
+                p.feet = spots[i];
+                p.yaw = kPi + 0.9f * static_cast<f32>(i % 2 == 0 ? 1 : -1);
+                p.time = 0.2f + 0.25f * static_cast<f32>(i);
+                town.push_back(client::poseFigure(e->model, *e->spec, p, e->height));
+            }
+        }
+        r->setModelInstances(town);
+        shoot(vec3(-0.8f, 1.7f, 7.6f), vec3(-0.8f, 0.85f, 0.0f), "lineup.png");
+        for (usize i = 1; i + 4 < town.size(); i += 5) { // close-ups in groups of five
+            r->setModelInstances(town);
+            const vec3 c = (town[i].position + town[std::min(i + 4, town.size() - 5)].position) * 0.5f;
+            shoot(c + vec3(0.0f, 1.4f, 6.4f), c + vec3(0.0f, 0.95f, 0.0f), std::format("lineup_{}.png", i / 5));
+        }
+    }
 
     // Walk cycle: one avatar walking towards the camera's right, 15 fps.
     for (u32 f = 0; f < frames; ++f) {

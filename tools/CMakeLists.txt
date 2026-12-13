@@ -24,7 +24,8 @@ target_include_directories(dc_render_demo PRIVATE ${PROJECT_SOURCE_DIR}/engine/r
 dc_add_executable(dc_demo_capture
     SOURCES demo_capture/main.cpp ${PROJECT_SOURCE_DIR}/game/client/autopilot.cpp ${PROJECT_SOURCE_DIR}/game/content/blocks.cpp
             ${PROJECT_SOURCE_DIR}/game/content/surface_blocks.cpp ${PROJECT_SOURCE_DIR}/game/content/town_blocks.cpp ${PROJECT_SOURCE_DIR}/game/content/crafting_blocks.cpp
-    DEPS core platform world meshing worldgen net sim render client)
+            ${PROJECT_SOURCE_DIR}/game/content/nature_features.cpp
+    DEPS core platform world meshing worldgen net sim render client game_towns)
 target_include_directories(dc_demo_capture PRIVATE
     ${PROJECT_SOURCE_DIR}/engine/render/src ${PROJECT_SOURCE_DIR}/game/client ${PROJECT_SOURCE_DIR}/game/content)
 add_dependencies(dc_demo_capture block_textures models)
@@ -64,3 +65,15 @@ target_include_directories(avatar_gallery PRIVATE
     ${PROJECT_SOURCE_DIR}/engine/render/src ${PROJECT_SOURCE_DIR}/engine/client/src ${PROJECT_SOURCE_DIR}/game/content)
 add_dependencies(avatar_gallery block_textures models)
 set_target_properties(avatar_gallery PROPERTIES FOLDER "tools")
+
+# Top-down map of a generated town (headless, writes a PNG).
+dc_add_executable(town_map
+    SOURCES town_map/main.cpp ${PROJECT_SOURCE_DIR}/game/content/blocks.cpp
+            ${PROJECT_SOURCE_DIR}/game/content/surface_blocks.cpp ${PROJECT_SOURCE_DIR}/game/content/crafting_blocks.cpp
+    DEPS core world worldgen game_towns)
+target_include_directories(town_map PRIVATE ${PROJECT_SOURCE_DIR}/game/content)
+set_target_properties(town_map PROPERTIES FOLDER "tools")
+if(DC_BUILD_TESTS)
+    add_test(NAME smoke.town_map
+        COMMAND town_map --size 40 --scale 1 --out ${CMAKE_CURRENT_BINARY_DIR}/smoke_town.png)
+endif()

@@ -27,12 +27,14 @@ add_executable(dc_tests
     vertex_test.cpp
     gltf_test.cpp
     avatar_test.cpp
+    figures_test.cpp
     client_game_test.cpp
     vertex_test.cpp
     fluid_test.cpp
     creatures_test.cpp
     items_test.cpp
     crafting_test.cpp
+    towns_test.cpp
     ${PROJECT_SOURCE_DIR}/game/content/surface_blocks.cpp
     ${PROJECT_SOURCE_DIR}/game/content/town_blocks.cpp
     ${PROJECT_SOURCE_DIR}/game/content/blocks.cpp
@@ -44,6 +46,7 @@ target_link_libraries(dc_tests PRIVATE
     dc::build_options
     dc::core dc::platform dc::world dc::items dc::meshing dc::worldgen dc::net dc::creatures dc::sim dc::assets dc::render dc::tools dc::client
     dc_camera_sandbox_lib
+    dc::game_towns
     GTest::gtest)
 # White-box tests of dc::platform's input router and the renderer (allocator,
 # culling maths, Vulkan offscreen) see the modules' private src/ headers.
@@ -55,7 +58,8 @@ if(DC_WITH_GNS)
 endif()
 target_compile_definitions(dc_tests PRIVATE DC_BLOCK_TEXTURE_DIR="${DC_BLOCK_TEXTURE_DIR}"
     DC_CONTENT_FILE="${PROJECT_SOURCE_DIR}/game/assets/data/content.dcc"
-    DC_AVATAR_GLB="${PROJECT_SOURCE_DIR}/game/assets/models/my_dude.glb")
+    DC_AVATAR_GLB="${PROJECT_SOURCE_DIR}/game/assets/models/my_dude.glb"
+    DC_TOWNSFOLK_DIR="${PROJECT_SOURCE_DIR}/game/assets/models/townsfolk")
 add_dependencies(dc_tests block_textures models)
 target_include_directories(dc_tests PRIVATE ${PROJECT_SOURCE_DIR}/game/content)
 gtest_discover_tests(dc_tests DISCOVERY_TIMEOUT 60)
