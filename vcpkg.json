@@ -13,8 +13,18 @@
       "dependencies": [ "gtest", "benchmark" ]
     },
     "platform": {
-      "description": "WS4: SDL3 window, keyboard, mouse and gamepads",
-      "dependencies": [ "sdl3" ]
+      "description": "WS4: SDL3 window, keyboard, mouse and gamepads. X11 on Linux (Wayland desktops and Steam Deck run it through XWayland/gamescope); audio comes later",
+      "dependencies": [
+        {
+          "name": "sdl3",
+          "default-features": false,
+          "features": [
+            "vulkan",
+            { "name": "x11", "platform": "linux" },
+            { "name": "udev", "platform": "linux" }
+          ]
+        }
+      ]
     },
     "render": {
       "description": "WS1: Vulkan 1.3 renderer",
