@@ -25,6 +25,7 @@ enum class Action : u8 {
     Inventory,
     Pause,
     ToggleDebugOverlay,
+    ToggleCamera, // first person <-> third person (F5 / right stick click)
     Count
 };
 inline constexpr usize kActionCount = static_cast<usize>(Action::Count);

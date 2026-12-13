@@ -1,0 +1,591 @@
+// The creature system: owns the EnTT registry and runs, each tick,
+//   1. bookkeeping: which creatures are near a player (active) or far (frozen/despawn)
+//   2. spawning (capped per player and category) and settlement villagers
+//   3. thinking (staggered, at each archetype's rate) -> goals
+//   4. path searches within the per-tick node budget
+//   5. movement, hazards (lava, suffocation) and attacks
+//   6. animation state for the client
+
+#include "dc/creatures/system.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <deque>
+#include <unordered_map>
+#include <unordered_set>
+
+#include "dc/core/assert.hpp"
+#include "dc/core/hash.hpp"
+#include "dc/core/log.hpp"
+#include "dc/core/profile.hpp"
+#include "internal.hpp"
+
+namespace dc::creatures {
+namespace detail {
+
+u64 Rng::next() {
+    state += 0x9E3779B97F4A7C15ull;
+    u64 z = state;
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+    return z ^ (z >> 31);
+}
+f32 Rng::uniform() { return static_cast<f32>(next() >> 40) * (1.0f / 16777216.0f); }
+f32 Rng::range(f32 lo, f32 hi) { return lo + (hi - lo) * uniform(); }
+i32 Rng::rangeInt(i32 lo, i32 hi) {
+    if (hi <= lo)
+        return lo;
+    return lo + static_cast<i32>(next() % static_cast<u64>(hi - lo + 1));
+}
+
+usize IVec3Hash::operator()(ivec3 v) const { return static_cast<usize>(hashIvec3(v.x, v.y, v.z)); }
+
+WalkerShape shapeOf(const ArchetypeDesc& a) {
+    WalkerShape s;
+    s.heightCells = std::max(1, static_cast<i32>(std::ceil(a.height - 0.01f)));
+    s.maxDrop = 3;
+    s.canSwim = a.canSwim;
+    return s;
+}
+bool isSwimmerLike(const ArchetypeDesc& a) {
+    return a.locomotion == Locomotion::Swimmer || a.locomotion == Locomotion::Flier;
+}
+Medium homeMedium(const ArchetypeDesc& a) {
+    if (a.locomotion == Locomotion::Swimmer)
+        return a.breathes == Medium::Lava ? Medium::Lava : Medium::Water;
+    return Medium::Air;
+}
+
+} // namespace detail
+
+using namespace detail;
+
+namespace {
+
+constexpr u16 kDeathTicks = 20;
+constexpr u32 kSettlementScanTicks = 40;
+constexpr f32 kSettlementQueryRadius = 128.0f;
+constexpr f32 kNeighbourCell = 4.0f;
+// Schoolmates further than this lose each other (steering and goals).
+constexpr f32 kSchoolRadius = 8.0f;
+
+u64 cellKey(vec3 p) {
+    const ivec3 c(glm::floor(p / kNeighbourCell));
+    return hashIvec3(c.x, c.y, c.z);
+}
+
+Anim animFor(const ArchetypeDesc& a, const Motion& m, const Brain& b, const Vitals& v) {
+    if (v.deadTicks > 0)
+        return Anim::Dead;
+    const f32 speed = glm::length(vec2(m.vel.x, m.vel.z));
+    switch (a.locomotion) {
+    case Locomotion::Swimmer:
+        if (m.medium != homeMedium(a))
+            return Anim::Hop; // flopping
+        return b.behaviour == Behaviour::Hide ? Anim::Hide : Anim::Swim;
+    case Locomotion::Flier:
+        return b.behaviour == Behaviour::Roost && glm::length(m.vel) < 0.05f ? Anim::Roost : Anim::Fly;
+    default: break;
+    }
+    if (b.behaviour == Behaviour::Hide)
+        return Anim::Hide;
+    if (b.behaviour == Behaviour::Attack)
+        return Anim::Attack;
+    if (m.medium == Medium::Water || m.medium == Medium::Lava)
+        return Anim::Swim;
+    if (a.locomotion == Locomotion::Hopper && (!m.onGround || speed > 0.2f))
+        return Anim::Hop;
+    if (speed > a.walkSpeed * 1.25f)
+        return Anim::Run;
+    if (speed > 0.15f)
+        return Anim::Walk;
+    if (b.behaviour == Behaviour::Graze)
+        return Anim::Graze;
+    if (b.behaviour == Behaviour::Socialize && b.hasLookAt)
+        return Anim::Talk;
+    return Anim::Idle;
+}
+
+} // namespace
+
+struct CreatureSystem::Impl {
+    Impl(CreatureEnv e, const CreatureConfig& c)
+        : env(std::move(e)), config(c), catalog(c.catalog ? *c.catalog : defaultCatalog()),
+          media(env.world->registry()), w{*env.world, media} {
+        rng.state = mix64(env.seed ^ 0xC2EA7u);
+    }
+
+    CreatureEnv env;
+    CreatureConfig config;
+    const Catalog& catalog;
+    MediumTable media;
+    Env w;
+    entt::registry reg;
+    std::unordered_map<net::EntityId, entt::entity> byId;
+    std::vector<net::EntityId> despawned;
+    std::deque<net::EntityId> pathQueue;
+    Pathfinder pathfinder;
+    Rng rng;
+    CreatureStats stats;
+    net::Tick tick = 0;
+    std::unordered_map<ivec3, SettlementRecord, IVec3Hash> settlements;
+
+    // Per tick scratch.
+    std::vector<std::pair<u64, entt::entity>> grid; // sorted by cell key
+    std::vector<Neighbour> neighbours;
+    std::vector<entt::entity> doomed;
+
+    net::EntityId create(ArchetypeId archetype, vec3 pos, u8 variant, SpawnCategory category) {
+        if (archetype == kNoArchetype || archetype >= catalog.size() || !env.allocateId)
+            return net::kInvalidEntity;
+        const ArchetypeDesc& a = catalog.get(archetype);
+        const net::EntityId id = env.allocateId();
+        const entt::entity e = reg.create();
+        Identity& ident = reg.emplace<Identity>(e);
+        ident.id = id;
+        ident.archetype = archetype;
+        ident.category = category;
+        ident.variant = a.model.palettes.empty() ? 0 : static_cast<u8>(variant % a.model.palettes.size());
+        Motion& m = reg.emplace<Motion>(e);
+        m.pos = pos;
+        Brain& b = reg.emplace<Brain>(e);
+        b.rng.state = mix64(env.seed ^ (static_cast<u64>(id) << 20) ^ 0xB4A1u);
+        m.yaw = b.rng.range(-3.14159f, 3.14159f);
+        b.nextThink = tick + static_cast<net::Tick>(b.rng.rangeInt(0, 10));
+        Vitals& v = reg.emplace<Vitals>(e);
+        v.health = v.maxHealth = std::max<u16>(1, a.maxHealth);
+        reg.emplace<Nav>(e);
+        m.medium = w.at(m.pos + vec3(0.0f, a.height * 0.5f, 0.0f));
+        byId[id] = e;
+        ++stats.spawnedTotal;
+        return id;
+    }
+
+    void destroy(entt::entity e) {
+        const Identity& ident = reg.get<Identity>(e);
+        despawned.push_back(ident.id);
+        byId.erase(ident.id);
+        if (const Home* h = reg.try_get<Home>(e)) {
+            auto it = settlements.find(h->settlement);
+            if (it != settlements.end()) {
+                std::erase(it->second.villagers, ident.id);
+                if (it->second.villagers.empty())
+                    settlements.erase(it); // repopulates when a player comes back
+            }
+        }
+        reg.destroy(e);
+        ++stats.despawnedTotal;
+    }
+
+    void kill(entt::entity e) {
+        Vitals& v = reg.get<Vitals>(e);
+        if (v.deadTicks == 0)
+            v.deadTicks = 1;
+    }
+
+    bool hurt(entt::entity e, u16 amount, vec3 from) {
+        Vitals& v = reg.get<Vitals>(e);
+        if (v.deadTicks > 0)
+            return true;
+        v.health = amount >= v.health ? 0 : static_cast<u16>(v.health - amount);
+        v.panic = 3.0f;
+        v.panicFrom = from;
+        reg.get<Brain>(e).nextThink = tick; // react now
+        if (v.health == 0)
+            kill(e);
+        return true;
+    }
+
+    void buildGrid() {
+        grid.clear();
+        for (auto [e, m] : reg.view<Motion>().each())
+            grid.emplace_back(cellKey(m.pos), e);
+        std::sort(grid.begin(), grid.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    }
+
+    // Creatures within radius (any archetype unless `only` is set), excluding self.
+    void gather(entt::entity self, vec3 pos, f32 radius, ArchetypeId only, std::vector<Neighbour>& out) {
+        out.clear();
+        const ivec3 c(glm::floor(pos / kNeighbourCell));
+        for (i32 dz = -1; dz <= 1; ++dz)
+            for (i32 dy = -1; dy <= 1; ++dy)
+                for (i32 dx = -1; dx <= 1; ++dx) {
+                    const u64 key = hashIvec3(c.x + dx, c.y + dy, c.z + dz);
+                    auto it = std::lower_bound(grid.begin(), grid.end(), key,
+                                               [](const auto& a, u64 k) { return a.first < k; });
+                    for (; it != grid.end() && it->first == key; ++it) {
+                        if (it->second == self)
+                            continue;
+                        if (only != kNoArchetype && reg.get<Identity>(it->second).archetype != only)
+                            continue;
+                        const Motion& o = reg.get<Motion>(it->second);
+                        if (glm::distance(o.pos, pos) <= radius && out.size() < 16)
+                            out.push_back({o.pos, o.vel});
+                    }
+                }
+    }
+
+    void spawnNatural(std::span<const Observer> players) {
+        if (players.empty() || reg.storage<Identity>().size() >= config.maxCreatures)
+            return;
+        // Counts per category around each player.
+        std::vector<std::array<u32, kSpawnCategoryCount>> counts(players.size());
+        const f32 r2 = config.spawnMaxDistance * config.spawnMaxDistance * 2.25f;
+        for (auto [e, ident, m] : reg.view<Identity, Motion>().each())
+            for (usize i = 0; i < players.size(); ++i) {
+                const vec3 d = m.pos - players[i].position;
+                if (glm::dot(d, d) < r2)
+                    ++counts[i][static_cast<usize>(ident.category)];
+            }
+        for (u32 attempt = 0; attempt < config.spawnAttemptsPerTick; ++attempt) {
+            const usize pi = static_cast<usize>(rng.rangeInt(0, static_cast<i32>(players.size()) - 1));
+            // A category with room, chosen at random so every pool fills.
+            SpawnCategory open[kSpawnCategoryCount];
+            usize n = 0;
+            for (usize c = 1; c < kSpawnCategoryCount; ++c)
+                if (c != static_cast<usize>(SpawnCategory::Settlement) && counts[pi][c] < config.capPerPlayer[c])
+                    open[n++] = static_cast<SpawnCategory>(c);
+            if (n == 0)
+                continue;
+            const SpawnCategory cat = open[static_cast<usize>(rng.rangeInt(0, static_cast<i32>(n) - 1))];
+            const std::optional<SpawnSpot> spot = findSpawn(w, env.generator, catalog, cat, players[pi].position,
+                                                            config.spawnMinDistance, config.spawnMaxDistance, rng);
+            if (!spot)
+                continue;
+            bool tooClose = false;
+            for (const Observer& o : players)
+                tooClose |= glm::distance(o.position, spot->pos) < config.spawnMinDistance * 0.75f;
+            if (tooClose)
+                continue;
+            const ArchetypeDesc& a = catalog.get(spot->archetype);
+            const u8 variant = static_cast<u8>(rng.rangeInt(0, 255));
+            for (u8 g = 0; g < spot->group; ++g) {
+                vec3 pos = spot->pos;
+                if (g > 0) {
+                    const std::optional<vec3> p = groupSpot(w, a, spot->pos, rng);
+                    if (!p)
+                        continue;
+                    pos = *p;
+                }
+                // Herds share a look; schools of reef fish mix a little.
+                const u8 v = a.schools && rng.uniform() < 0.3f ? static_cast<u8>(rng.rangeInt(0, 255)) : variant;
+                create(spot->archetype, pos, v, cat);
+                ++counts[pi][static_cast<usize>(cat)];
+            }
+        }
+    }
+
+    void populateSettlements(std::span<const Observer> players) {
+        if (!env.settlements || players.empty() || tick % kSettlementScanTicks != 0)
+            return;
+        const std::optional<ArchetypeId> villager = catalog.find("villager");
+        if (!villager)
+            return;
+        for (const Observer& o : players) {
+            const ivec2 xz(static_cast<i32>(std::floor(o.position.x)), static_cast<i32>(std::floor(o.position.z)));
+            for (Settlement& s : env.settlements->settlementsNear(xz, static_cast<i32>(kSettlementQueryRadius))) {
+                if (settlements.contains(s.centre) || !env.world->hasChunk(world::chunkOf(s.centre)))
+                    continue;
+                if (glm::distance(vec3(s.centre), o.position) > config.activeRadius)
+                    continue;
+                std::vector<ivec3> homes;
+                for (const SettlementPoi& p : s.pois)
+                    if (p.kind == PoiKind::Door)
+                        homes.push_back(p.pos);
+                if (homes.empty())
+                    homes.assign(3, s.centre + ivec3(0, 1, 0));
+                if (homes.size() > config.maxVillagersPerSettlement)
+                    homes.resize(config.maxVillagersPerSettlement);
+                SettlementRecord rec;
+                rec.data = std::move(s);
+                for (const ivec3& h : homes) {
+                    if (!env.world->hasChunk(world::chunkOf(h)))
+                        continue;
+                    const vec3 pos = vec3(h) + vec3(0.5f, 0.0f, 0.5f);
+                    const net::EntityId id =
+                        create(*villager, pos, static_cast<u8>(rng.rangeInt(0, 255)), SpawnCategory::Settlement);
+                    if (id == net::kInvalidEntity)
+                        continue;
+                    Home& home = reg.emplace<Home>(byId[id]);
+                    home.pos = pos;
+                    home.settlement = rec.data.centre;
+                    home.radius = static_cast<f32>(std::max(8, rec.data.radius));
+                    rec.villagers.push_back(id);
+                }
+                if (!rec.villagers.empty())
+                    settlements.emplace(rec.data.centre, std::move(rec));
+            }
+        }
+    }
+
+    void tickAll(net::Tick now, f32 dt, std::span<const Observer> players) {
+        tick = now;
+        stats.thinks = stats.pathSearches = stats.pathNodes = stats.frozen = 0;
+
+        // 1. Active, frozen or gone.
+        doomed.clear();
+        const f32 active2 = config.activeRadius * config.activeRadius;
+        const f32 despawn2 = config.despawnRadius * config.despawnRadius;
+        for (auto [e, ident, m, v] : reg.view<Identity, Motion, Vitals>().each()) {
+            f32 best = std::numeric_limits<f32>::max();
+            for (const Observer& o : players) {
+                const vec3 d = m.pos - o.position;
+                best = std::min(best, glm::dot(d, d));
+            }
+            const bool loaded = env.world->hasChunk(world::chunkOf(ivec3(glm::floor(m.pos))));
+            if (best > despawn2 || !loaded || (v.deadTicks > 0 && v.deadTicks >= kDeathTicks)) {
+                doomed.push_back(e);
+                continue;
+            }
+            if (best > active2)
+                reg.emplace_or_replace<Frozen>(e);
+            else
+                reg.remove<Frozen>(e);
+        }
+        for (entt::entity e : doomed)
+            destroy(e);
+
+        // 2. Spawning.
+        spawnNatural(players);
+        populateSettlements(players);
+        buildGrid();
+
+        // 3. Think.
+        for (auto [e, ident, m, b, v, nav] : reg.view<Identity, Motion, Brain, Vitals, Nav>(entt::exclude<Frozen>).each()) {
+            if (v.deadTicks > 0)
+                continue;
+            const ArchetypeDesc& a = catalog.get(ident.archetype);
+            b.behaviourTime = std::max(0.0f, b.behaviourTime - dt);
+            v.panic = std::max(0.0f, v.panic - dt);
+            const bool idleDone = !b.hasGoal && b.behaviourTime <= 0.0f;
+            if (now < b.nextThink && !idleDone)
+                continue;
+            const auto interval = static_cast<net::Tick>(std::max(1.0f, std::round(30.0f / std::max(0.5f, a.thinkHz))));
+            b.nextThink = now + interval;
+            ++stats.thinks;
+            const Home* home = reg.try_get<Home>(e);
+            const SettlementRecord* settlement = nullptr;
+            if (home) {
+                auto it = settlements.find(home->settlement);
+                if (it != settlements.end())
+                    settlement = &it->second;
+            }
+            gather(e, m.pos, 12.0f, a.temperament == Temperament::Villager || a.schools ? ident.archetype : kNoArchetype,
+                   neighbours);
+            const ThinkContext ctx{w, a, players, neighbours, settlement, home, dt};
+            if (think(ctx, m, b, v)) {
+                nav.path.clear();
+                nav.next = 0;
+                nav.progressTimer = 0.0f;
+                nav.progressPos = m.pos;
+                if (!isSwimmerLike(a)) {
+                    nav.goalCell = ivec3(glm::floor(b.goal + vec3(0.0f, 0.01f, 0.0f)));
+                    if (!nav.pending) {
+                        nav.pending = true;
+                        pathQueue.push_back(ident.id);
+                    }
+                }
+            }
+        }
+
+        // 4. Path searches within the node budget.
+        u32 budget = config.pathNodeBudgetPerTick;
+        while (!pathQueue.empty() && budget > 0) {
+            const net::EntityId id = pathQueue.front();
+            pathQueue.pop_front();
+            auto it = byId.find(id);
+            if (it == byId.end())
+                continue;
+            const entt::entity e = it->second;
+            Nav& nav = reg.get<Nav>(e);
+            nav.pending = false;
+            const Brain& b = reg.get<Brain>(e);
+            if (!b.hasGoal)
+                continue;
+            const Motion& m = reg.get<Motion>(e);
+            const ArchetypeDesc& a = catalog.get(reg.get<Identity>(e).archetype);
+            PathRequest req;
+            req.start = ivec3(glm::floor(m.pos + vec3(0.0f, 0.01f, 0.0f)));
+            req.goal = nav.goalCell;
+            req.shape = shapeOf(a);
+            req.maxNodes = std::min(budget, config.pathNodesPerSearch);
+            PathResult r = pathfinder.find(*env.world, media, req);
+            budget -= std::min(budget, std::max<u32>(r.nodesExpanded, 1));
+            ++stats.pathSearches;
+            stats.pathNodes += r.nodesExpanded;
+            nav.path = std::move(r.cells);
+            nav.next = 0;
+            if (nav.path.empty())
+                reg.get<Brain>(e).hasGoal = false; // unreachable: think again soon
+        }
+        stats.pathQueue = static_cast<u32>(pathQueue.size());
+
+        // 5. Move, hazards, attacks.
+        for (auto [e, ident, m, b, v, nav] : reg.view<Identity, Motion, Brain, Vitals, Nav>().each()) {
+            const ArchetypeDesc& a = catalog.get(ident.archetype);
+            if (reg.all_of<Frozen>(e)) {
+                ++stats.frozen;
+                continue;
+            }
+            if (v.deadTicks > 0) {
+                ++v.deadTicks;
+                b.anim = Anim::Dead;
+                m.vel = vec3(0.0f, std::max(m.vel.y - 28.0f * dt, -20.0f), 0.0f);
+                if (!isSwimmerLike(a))
+                    moveBox(w, m.pos, m.vel, a.halfWidth, a.height, m.vel * dt, m.onGround, m.blocked);
+                continue;
+            }
+            neighbours.clear();
+            if (a.schools)
+                gather(e, m.pos, kSchoolRadius, ident.archetype, neighbours);
+            moveCreature(w, a, m, b, nav, neighbours, dt);
+
+            // Stuck on the way: drop the path so the next think picks something reachable.
+            if (b.hasGoal && !isSwimmerLike(a)) {
+                nav.progressTimer += dt;
+                if (nav.progressTimer > 2.0f) {
+                    if (glm::distance(nav.progressPos, m.pos) < 0.4f) {
+                        b.hasGoal = false;
+                        nav.path.clear();
+                        b.nextThink = now;
+                    }
+                    nav.progressTimer = 0.0f;
+                    nav.progressPos = m.pos;
+                }
+            }
+
+            // Hazards.
+            v.hazardTimer = std::max(0.0f, v.hazardTimer - dt);
+            const bool inLava = m.medium == Medium::Lava || m.feetMedium == Medium::Lava;
+            // Air breathers float rather than drown (for now); fish suffocate on land.
+            const bool breathing = a.breathes == Medium::Air || m.medium == a.breathes;
+            v.outOfMedium = breathing ? 0.0f : v.outOfMedium + dt;
+            if (inLava && !a.fireproof && v.hazardTimer <= 0.0f) {
+                hurt(e, 2, m.pos);
+                v.hazardTimer = 0.5f;
+            } else if (v.outOfMedium > 4.0f && v.hazardTimer <= 0.0f) {
+                hurt(e, 1, m.pos);
+                v.hazardTimer = 1.0f;
+            }
+
+            // Hostile attacks.
+            v.attackCooldown = std::max(0.0f, v.attackCooldown - dt);
+            if (b.behaviour == Behaviour::Attack && b.target != net::kInvalidPlayer && v.attackCooldown <= 0.0f) {
+                for (const Observer& o : players)
+                    if (o.player == b.target && glm::distance(o.position, m.pos) <= a.attackReach + 0.3f) {
+                        if (env.damagePlayer)
+                            env.damagePlayer(o.player, a.attackDamage, DamageCause::Creature);
+                        v.attackCooldown = a.attackCooldown;
+                    }
+            }
+            b.anim = animFor(a, m, b, v);
+        }
+
+        // Stats.
+        stats.alive = static_cast<u32>(reg.storage<Identity>().size());
+        stats.perCategory.fill(0);
+        for (auto [e, ident] : reg.view<Identity>().each())
+            ++stats.perCategory[static_cast<usize>(ident.category)];
+    }
+};
+
+CreatureSystem::CreatureSystem(CreatureEnv env, const CreatureConfig& config)
+    : m_impl(std::make_unique<Impl>(std::move(env), config)) {
+    DC_ASSERT(m_impl->env.world);
+}
+CreatureSystem::~CreatureSystem() = default;
+
+void CreatureSystem::tick(net::Tick tick, f32 dt, std::span<const Observer> players) {
+    DC_PROFILE_ZONE();
+    m_impl->tickAll(tick, dt, players);
+}
+
+void CreatureSystem::appendStates(std::vector<net::EntityState>& out) const {
+    const Impl& s = *m_impl;
+    for (auto [e, ident, m, b, v] : s.reg.view<const Identity, const Motion, const Brain, const Vitals>().each()) {
+        const ArchetypeDesc& a = s.catalog.get(ident.archetype);
+        net::EntityState st;
+        st.id = ident.id;
+        st.kind = a.kind;
+        st.position = m.pos;
+        st.velocity = m.vel;
+        st.yaw = m.yaw;
+        st.pitch = m.pitch;
+        st.onGround = m.onGround;
+        st.archetype = ident.archetype;
+        st.variant = ident.variant;
+        st.anim = static_cast<u8>(b.anim);
+        st.health = v.health;
+        st.maxHealth = v.maxHealth;
+        out.push_back(st);
+    }
+}
+
+void CreatureSystem::drainDespawned(std::vector<net::EntityId>& out) {
+    out.insert(out.end(), m_impl->despawned.begin(), m_impl->despawned.end());
+    m_impl->despawned.clear();
+}
+
+net::EntityId CreatureSystem::spawn(ArchetypeId archetype, vec3 position, u8 variant) {
+    SpawnCategory cat = SpawnCategory::None;
+    if (archetype < m_impl->catalog.size() && !m_impl->catalog.get(archetype).spawns.empty())
+        cat = m_impl->catalog.get(archetype).spawns.front().category;
+    return m_impl->create(archetype, position, variant, cat);
+}
+
+bool CreatureSystem::damage(net::EntityId id, u16 amount, DamageCause) {
+    auto it = m_impl->byId.find(id);
+    if (it == m_impl->byId.end())
+        return false;
+    return m_impl->hurt(it->second, amount, m_impl->reg.get<Motion>(it->second).pos);
+}
+
+void CreatureSystem::despawn(net::EntityId id) {
+    auto it = m_impl->byId.find(id);
+    if (it != m_impl->byId.end())
+        m_impl->destroy(it->second);
+}
+
+void CreatureSystem::clear() {
+    std::vector<entt::entity> all;
+    for (auto [e, ident] : m_impl->reg.view<Identity>().each())
+        all.push_back(e);
+    for (entt::entity e : all)
+        m_impl->destroy(e);
+    m_impl->pathQueue.clear();
+}
+
+std::optional<CreatureInfo> CreatureSystem::info(net::EntityId id) const {
+    const Impl& s = *m_impl;
+    auto it = s.byId.find(id);
+    if (it == s.byId.end())
+        return std::nullopt;
+    const entt::entity e = it->second;
+    CreatureInfo info;
+    const Identity& ident = s.reg.get<Identity>(e);
+    const Motion& m = s.reg.get<Motion>(e);
+    const Brain& b = s.reg.get<Brain>(e);
+    const Vitals& v = s.reg.get<Vitals>(e);
+    info.state.id = ident.id;
+    info.state.kind = s.catalog.get(ident.archetype).kind;
+    info.state.position = m.pos;
+    info.state.velocity = m.vel;
+    info.state.yaw = m.yaw;
+    info.state.archetype = ident.archetype;
+    info.state.variant = ident.variant;
+    info.state.anim = static_cast<u8>(b.anim);
+    info.state.health = v.health;
+    info.state.maxHealth = v.maxHealth;
+    info.behaviour = b.behaviour;
+    info.category = ident.category;
+    info.goal = b.goal;
+    info.hasPath = !s.reg.get<Nav>(e).path.empty();
+    return info;
+}
+
+usize CreatureSystem::count() const { return m_impl->reg.storage<Identity>().size(); }
+const CreatureStats& CreatureSystem::stats() const { return m_impl->stats; }
+const Catalog& CreatureSystem::catalog() const { return m_impl->catalog; }
+const MediumTable& CreatureSystem::media() const { return m_impl->media; }
+
+} // namespace dc::creatures
