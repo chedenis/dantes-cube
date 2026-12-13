@@ -6,7 +6,8 @@ writes into <out>:
 
   block_textures.dcta   all layers and their mip chain in one file (format below)
   block_textures.json   manifest: layer -> stem, block name -> per-face layers
-  <stem>.png            copies, for Renderer::loadBlockTextures(names, dir)
+  <stem>.png            copies, for Renderer::loadBlockTextures(names, dir);
+                        tinted layers come out with their default tint applied
 
 DCTA v2 (little endian):
   char[4] magic "DCTA"; u32 version = 2; u32 width; u32 height;
@@ -39,7 +40,7 @@ import struct
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from pngio import read_png  # noqa: E402
+from pngio import read_png, write_png  # noqa: E402
 
 FACES = 6
 FORMAT_RGBA8_SRGB = 1
@@ -216,10 +217,30 @@ def main():
     _write(os.path.join(args.out, "block_textures.json"),
                       (json.dumps(manifest, indent=2) + "\n").encode("utf-8"))
 
-    for stem in layers:
+    # The PNG copies serve loaders that read one PNG per layer and know nothing
+    # of tints (Renderer::loadBlockTextures): tinted layers are written with
+    # their default tint applied, so they show the intended colours there too.
+    for stem, px in zip(layers, images):
         dst = os.path.join(args.out, stem + ".png")
-        src = os.path.join(args.src, stem + ".png")
-        shutil.copyfile(src, dst)
+        tint = spec.get("tint", {}).get(stem)
+        if not tint:
+            shutil.copyfile(os.path.join(args.src, stem + ".png"), dst)
+            continue
+        rgb = tints[tint_index[tint]]
+        masked = flags_by.get(stem, 0) & 2
+        out = []
+        for row in px:
+            orow = []
+            for p in row:
+                if masked and p[3] == 0:
+                    orow.append((p[0], p[1], p[2], 255))
+                elif p[3] == 0:
+                    orow.append(p)
+                else:
+                    orow.append(tuple(min(255, p[i] * rgb[i] // rgb[3]) for i in range(3))
+                                + (255 if masked else p[3],))
+            out.append(orow)
+        write_png(dst, out)
 
     print(f"pack_block_textures: {len(layers)} layers, {size}x{size}, {len(mips)} mips, {len(blob)} bytes")
 

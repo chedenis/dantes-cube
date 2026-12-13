@@ -4,7 +4,10 @@
   "version": "0.1.0",
   "builtin-baseline": "d07e37a8b507a250a09696253b41e1a82df0240e",
   "dependencies": [
-    "glm"
+    "cgltf",
+    "entt",
+    "glm",
+    "zstd"
   ],
   "features": {
     "tests": {
@@ -12,34 +15,43 @@
       "dependencies": [ "gtest", "benchmark" ]
     },
     "platform": {
-      "description": "WS4: SDL3 window, keyboard, mouse and gamepads",
-      "dependencies": [ "sdl3" ]
+      "description": "WS4: SDL3 window, keyboard, mouse and gamepads. X11 on Linux (Wayland desktops and Steam Deck run it through XWayland/gamescope); audio comes later",
+      "dependencies": [
+        {
+          "name": "sdl3",
+          "default-features": false,
+          "features": [
+            "vulkan",
+            { "name": "x11", "platform": "linux" },
+            { "name": "udev", "platform": "linux" }
+          ]
+        }
+      ]
     },
     "render": {
       "description": "WS1: Vulkan 1.3 renderer",
-      "dependencies": [ "vulkan-headers", "volk", "vk-bootstrap", "vulkan-memory-allocator" ]
+      "dependencies": [
+        "vulkan-headers", "volk", "vk-bootstrap", "vulkan-memory-allocator", "stb",
+        { "name": "glslang", "host": true, "features": [ "tools" ] }
+      ]
     },
     "net": {
       "description": "WS8: GameNetworkingSockets transport",
-      "dependencies": [ "gamenetworkingsockets" ]
-    },
-    "sim": {
-      "description": "WS8: entity storage for the authoritative sim",
-      "dependencies": [ "entt" ]
+      "dependencies": [
+        { "name": "gamenetworkingsockets", "default-features": false }
+      ]
     },
     "runtime": {
-      "description": "WS6: job system and chunk compression",
-      "dependencies": [ "enkits", "zstd" ]
+      "description": "WS6: job system",
+      "dependencies": [ "enkits" ]
     },
     "profiling": {
       "description": "WS6: Tracy profiler",
-      "dependencies": [ "tracy" ]
+      "dependencies": [ { "name": "tracy", "features": [ "on-demand" ] } ]
     },
     "debug-ui": {
-      "description": "WS6: Dear ImGui overlay (SDL3 + Vulkan backends)",
-      "dependencies": [
-        { "name": "imgui", "features": [ "sdl3-binding", "vulkan-binding" ] }
-      ]
+      "description": "WS6: Dear ImGui overlay. WS1/WS4 add the sdl3-binding and vulkan-binding features when they draw it",
+      "dependencies": [ "imgui" ]
     }
   }
 }

@@ -3,13 +3,17 @@
 //   dantes_cube_server [--port N] [--ticks N] [--fast] [--save DIR]
 //     --ticks N   stop after N sim ticks (0 = run forever)
 //     --fast      do not sleep between ticks (tests)
+//     --creative  no inventories: players place any block
 
 #include <charconv>
 #include <cstdlib>
 #include <string_view>
 
 #include "blocks.hpp"
+#include "item_content.hpp"
+#include "nature_features.hpp"
 #include "dc/core/log.hpp"
+#include "dc/core/profile.hpp"
 #include "dc/core/time.hpp"
 #include "dc/net/transport.hpp"
 #include "dc/sim/server.hpp"
@@ -19,6 +23,7 @@ int main(int argc, char** argv) {
     u64 ticks = 0;
     u64 port = net::kDefaultPort;
     bool fast = false;
+    bool creative = false;
     sim::ServerConfig config;
 
     for (int i = 1; i < argc; ++i) {
@@ -34,6 +39,8 @@ int main(int argc, char** argv) {
         } else if (k == "--port" && num(port) && port <= 65535) {
         } else if (k == "--fast") {
             fast = true;
+        } else if (k == "--creative") {
+            creative = true;
         } else if (k == "--save" && i + 1 < argc) {
             config.sim.saveDir = argv[++i];
         } else {
@@ -44,6 +51,14 @@ int main(int argc, char** argv) {
 
     world::BlockRegistry blocks;
     game::registerGameBlocks(blocks);
+    config.sim.featurePasses.push_back(game::makeNatureFeatures(blocks));
+    if (!creative) {
+        config.sim.content = game::loadGameContent(blocks);
+        if (!config.sim.content) {
+            DC_LOG_ERROR("cannot load item content (run with --creative to play without it)");
+            return EXIT_FAILURE;
+        }
+    }
 
     auto transport = net::createGnsServer(static_cast<u16>(port));
     if (!transport)
@@ -62,6 +77,7 @@ int main(int argc, char** argv) {
             clock.reset();
             sleepFor(step * 0.5);
         }
+        DC_PROFILE_FRAME();
     }
 
     DC_LOG_INFO("server stopped at tick {}", server.sim().currentTick());

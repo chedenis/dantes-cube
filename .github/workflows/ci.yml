@@ -45,11 +45,31 @@ jobs:
 
       - uses: lukka/get-cmake@latest # CMake + Ninja
 
+      - name: Linux packages for SDL3 (X11, udev) and its autotools-built ports
+        if: runner.os == 'Linux'
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get update -q
+          sudo apt-get install -y -q autoconf automake autoconf-archive libtool pkg-config \
+            libx11-dev libxext-dev libxcursor-dev libxi-dev libxfixes-dev libxrandr-dev \
+            libxrender-dev libxtst-dev libudev-dev
+
+      # Software Vulkan (lavapipe) + validation layers so the renderer's GPU tests
+      # run on Linux runners. Windows runners have no Vulkan driver: those tests skip.
+      - name: Vulkan runtime (lavapipe)
+        if: runner.os == 'Linux'
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get update -q && sudo apt-get install -y -q libvulkan1 mesa-vulkan-drivers vulkan-validationlayers
+
       - name: MSVC developer environment
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
+
+      # msvc-dev-cmd points VCPKG_ROOT at Visual Studio's bundled vcpkg; restore the pinned checkout.
+      - name: Use the pinned vcpkg
+        if: runner.os == 'Windows'
+        shell: bash
+        run: echo "VCPKG_ROOT=$GITHUB_WORKSPACE/.vcpkg" >> "$GITHUB_ENV"
 
       - name: Restore vcpkg binary cache
         uses: actions/cache@v4
@@ -95,10 +115,68 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install dependencies
-        run: sudo apt-get update -q && sudo apt-get install -y -q ninja-build libglm-dev libgtest-dev libbenchmark-dev
+        # vk-bootstrap has no Ubuntu package; CMake fetches the tag matching the Vulkan headers.
+        run: >
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get update -q && sudo apt-get install -y -q ninja-build libglm-dev libgtest-dev libbenchmark-dev libzstd-dev
+          libvulkan-dev libvulkan-volk-dev libvulkan-memory-allocator-dev glslang-tools libstb-dev
+          mesa-vulkan-drivers vulkan-validationlayers
       - name: Configure
         run: cmake --preset system-deps
       - name: Build
         run: cmake --build --preset system-deps
       - name: Test
         run: ctest --preset system-deps
+
+  # Fails the PR when a benchmark is over its budget (benchmarks/budgets.json)
+  # or slower than the PR's base branch built and run on the same runner.
+  bench-gate:
+    name: Benchmark gate
+    runs-on: ubuntu-24.04
+    env:
+      # Pin code alignment so unrelated changes do not move hot loops across
+      # cache-line boundaries (that alone swung BM_GenerateChunk by 45%).
+      BENCH_CXX_FLAGS: -falign-functions=64 -falign-loops=64
+      BENCH_ARGS: --benchmark_repetitions=5 --benchmark_report_aggregates_only=true --benchmark_enable_random_interleaving=true --benchmark_out_format=json
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install dependencies
+        # Vulkan packages: the renderer builds by default; lavapipe runs the render benchmarks.
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get update -q && sudo apt-get install -y -q ninja-build libglm-dev libgtest-dev libbenchmark-dev libzstd-dev \
+            libvulkan-dev libvulkan-volk-dev libvulkan-memory-allocator-dev glslang-tools libstb-dev mesa-vulkan-drivers
+      - name: Build this change (Release)
+        run: |
+          cmake --preset system-deps-release -DDC_BUILD_TESTS=OFF -DCMAKE_CXX_FLAGS="$BENCH_CXX_FLAGS"
+          cmake --build --preset system-deps-release --target dc_benchmarks
+      - name: Build the base branch (Release)
+        if: github.event_name == 'pull_request'
+        run: |
+          git worktree add -q "$RUNNER_TEMP/base" "${{ github.event.pull_request.base.sha }}"
+          cmake -S "$RUNNER_TEMP/base" -B "$RUNNER_TEMP/base-build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++ -DDC_BUILD_TESTS=OFF -DCMAKE_CXX_FLAGS="$BENCH_CXX_FLAGS"
+          cmake --build "$RUNNER_TEMP/base-build" --target dc_benchmarks
+      - name: Run benchmarks
+        run: |
+          # Alternate base and current twice each so runner drift hits both equally;
+          # the gate compares the fastest median of each side.
+          BASE="$RUNNER_TEMP/base-build/bin/dc_benchmarks"
+          CUR=build/system-deps-release/bin/dc_benchmarks
+          for i in 1 2; do
+            if [ -x "$BASE" ]; then "$BASE" $BENCH_ARGS --benchmark_out=base$i.json > /dev/null; fi
+            "$CUR" $BENCH_ARGS --benchmark_out=current$i.json
+          done
+      - name: Check budgets and regressions
+        run: |
+          baseline=()
+          for f in base1.json base2.json; do [ -f "$f" ] && baseline+=(--baseline "$f"); done
+          python3 -I tools/bench_gate.py --budgets benchmarks/budgets.json --current current1.json --current current2.json \
+            "${baseline[@]}" --summary "$GITHUB_STEP_SUMMARY"
+      - name: Upload benchmark results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmarks
+          path: '*.json'
+          if-no-files-found: ignore

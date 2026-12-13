@@ -1,26 +1,550 @@
-// WS0 stub: ticks, players and chunk-radius maths work; movement, edits and
-// chunk streaming are TODO(WS8).
+// The authoritative simulation (WS8).
+//
+// Each tick: apply player commands in sequence order (one movement step per
+// command, the same stepMovement() clients predict with), validate and apply
+// block edits, then stream chunks in around players and out when no player is
+// near. The sim never trusts a client: positions come only from its own
+// movement step and every edit is checked for reach, support and overlap.
 
 #include "dc/sim/sim.hpp"
 
-#include <algorithm>
-
+#include "dc/core/file.hpp"
+#include "dc/core/log.hpp"
+#include "dc/items/player_save.hpp"
 #include "dc/core/profile.hpp"
+#include "dc/world/physics.hpp"
+#include "dc/world/region.hpp"
+
+#include "fluid_sim.hpp"
+
+#include <algorithm>
+#include <optional>
+#include <cmath>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace dc::sim {
+namespace {
+
+constexpr u32 kMaxGeneratePerTick = 64;  // chunk generation budget per tick
+constexpr u32 kUnloadIntervalTicks = 30; // how often far chunks are dropped
+constexpr i32 kUnloadMarginChunks = 1;   // hysteresis beyond the view radius
+constexpr f32 kRestHeight = 0.01f;       // dropped items rest this far above the block below
+constexpr u32 kFluidScansPerTick = 8;    // newly loaded chunks checked for exposed fluid per tick
+constexpr u32 kDrownIntervalTicks = 30;  // one drowning hit per second at zero breath
+constexpr u16 kDrownDamage = 1;
+constexpr u32 kLavaIntervalTicks = 15;   // lava burns twice a second
+constexpr u16 kLavaDamage = 2;
+constexpr u16 kBreathRefillPerTick = 10; // a full breath refills in one second
+
+struct NearCache {
+    world::ChunkCoord centre;
+    i32 radius = -1;
+    std::vector<world::ChunkCoord> chunks;
+};
+
+bool isAxisNormal(ivec3 n) {
+    const ivec3 a = glm::abs(n);
+    return a.x <= 1 && a.y <= 1 && a.z <= 1 && a.x + a.y + a.z == 1;
+}
+
+} // namespace
 
 struct Sim::Impl {
-    Impl(const world::BlockRegistry& r, const SimConfig& c) : world(r), generator(r, c.seed) {}
+    Impl(const world::BlockRegistry& r, const SimConfig& c)
+        : registry(r), world(r), generator(r, c.seed, c.generator), fluids(r) {
+        creatures::CreatureConfig cc = c.creatures;
+        if (!c.spawnCreatures) { // creatures still live and think; only natural spawning is off
+            cc.capPerPlayer.fill(0);
+            cc.maxVillagersPerSettlement = 0;
+        }
+        creatures::CreatureEnv env;
+        env.world = &world;
+        env.generator = &generator;
+        env.allocateId = [this] { return nextEntity++; };
+        env.damagePlayer = [this](net::PlayerId id, u16 amount, creatures::DamageCause cause) {
+            if (PlayerInfo* p = findPlayer(id))
+                damagePlayer(*p, amount, cause);
+        };
+        env.settlements = c.spawnCreatures ? c.settlements.get() : nullptr;
+        env.seed = c.seed.value;
+        creatureSystem = std::make_unique<creatures::CreatureSystem>(std::move(env), cc);
+    }
+
+    const world::BlockRegistry& registry;
     world::World world;
     worldgen::Generator generator;
+    FluidSim fluids;
+    world::FluidBlocks fluidIds = world::findFluidBlocks(registry);
+    std::vector<world::ChunkCoord> fluidScan; // loaded chunks waiting for FluidSim::onChunkLoaded
     std::vector<PlayerInfo> players;
+    std::unordered_map<net::PlayerId, f32> yaw;
+    std::unordered_map<net::PlayerId, NearCache> near;
+    std::vector<net::EntityId> pendingDespawn;
+    // Chunks changed by players since they were last written. Without a save
+    // directory they stay loaded for the whole session so edits are never lost.
+    std::unordered_set<world::ChunkCoord, world::ChunkCoordHash> editedChunks;
+    std::unique_ptr<world::RegionStore> store; // null when SimConfig::saveDir is empty
+    std::vector<net::PlayerCommand> sorted; // scratch
+    std::vector<world::ChunkCoord> dirty;   // scratch
+    std::vector<net::PlayerId> inventoryDirty; // to replicate after this tick
+    struct Dropped {
+        Sim::DroppedItem item;
+        net::Tick pickableAt = 0;
+        net::Tick expiresAt = 0;
+    };
+    std::vector<Dropped> dropped;
+    // Players who left (or were loaded from the save), by name, waiting to rejoin.
+    std::unordered_map<std::string, items::SavedPlayer> savedPlayers;
     net::Tick tick = 0;
     net::PlayerId nextPlayer = 1;
     net::EntityId nextEntity = 1;
+    std::unique_ptr<creatures::CreatureSystem> creatureSystem; // after the world it reads
+    std::vector<creatures::Observer> observers;               // scratch
+
+    mutable std::optional<vec3> spawnCache;
+    // World spawn: the dry, flat spot nearest the origin (found once, from the
+    // generator alone, so every server with the same seed agrees).
+    vec3 spawnPoint() const {
+        if (!spawnCache)
+            spawnCache = findDrySpawn();
+        return *spawnCache;
+    }
+    vec3 findDrySpawn() const;
+
+    // The one damage path for players (creatures, fluids, falls). Death respawns
+    // at the world spawn with full health; the client snaps to it through its ack.
+    void damagePlayer(PlayerInfo& p, u16 amount, creatures::DamageCause cause) {
+        if (amount == 0)
+            return;
+        if (amount < p.health) {
+            p.health = static_cast<u16>(p.health - amount);
+            return;
+        }
+        ++p.deaths;
+        DC_LOG_INFO("sim: player {} died (cause {})", p.id, static_cast<int>(cause));
+        p.health = p.maxHealth;
+        p.breath = kMaxBreathTicks;
+        p.move = world::MoveState{};
+        p.move.position = spawnPoint();
+    }
+
+    PlayerInfo* findPlayer(net::PlayerId id) {
+        for (PlayerInfo& p : players)
+            if (p.id == id)
+                return &p;
+        return nullptr;
+    }
+
+    const std::vector<world::ChunkCoord>& nearList(const PlayerInfo& p, i32 radius) {
+        NearCache& c = near[p.id];
+        const world::ChunkCoord centre = world::chunkOf(world::voxelAt(p.move.position));
+        if (c.radius != radius || !(c.centre == centre)) {
+            c.centre = centre;
+            c.radius = radius;
+            c.chunks = chunksInRadius(centre, radius);
+        }
+        return c.chunks;
+    }
+
+    // Unloaded chunks are solid to the sim, so nobody falls into ungenerated space.
+    bool solid(ivec3 v) const {
+        if (!world.hasChunk(world::chunkOf(v)))
+            return true;
+        return registry.isSolid(world.getBlock(v));
+    }
+    world::Fluid fluid(ivec3 v) const { return world::fluidAt(world, v); }
+
+    void tickBreath(PlayerInfo& p, net::Tick now);
+
+    bool applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEdit& out);
+    bool applyInventory(PlayerInfo& p, const net::InventoryRequest& req);
+    bool stationNear(const PlayerInfo& p, world::BlockId station) const;
+    void markInventory(net::PlayerId id) {
+        if (std::find(inventoryDirty.begin(), inventoryDirty.end(), id) == inventoryDirty.end())
+            inventoryDirty.push_back(id);
+    }
+    const SimConfig* config = nullptr;
+
+    u32 ticksFor(f32 seconds) const { return static_cast<u32>(std::max(0.0f, seconds) * static_cast<f32>(config->tickRateHz)); }
+    void spawnDropped(vec3 at, vec3 velocity, items::ItemStack stack, f32 pickupDelaySeconds);
+    void stepDropped(f32 dt);
+    items::SavedPlayer savedFrom(const PlayerInfo& p) const {
+        items::SavedPlayer sp;
+        sp.name = p.name;
+        sp.hasPosition = true;
+        sp.position = p.move.position;
+        sp.selectedSlot = p.selectedSlot;
+        sp.inventory = p.inventory;
+        return sp;
+    }
+    std::filesystem::path playersFile() const { return config->saveDir / "players.dcp"; }
+    void streamChunks(i32 radius);
+    void unloadFarChunks(i32 radius);
 };
 
-Sim::Sim(const world::BlockRegistry& registry, const SimConfig& config)
-    : m_config(config), m_impl(std::make_unique<Impl>(registry, config)) {}
+static vec3 eyeOf(const PlayerInfo& p) {
+    const world::PlayerShape shape;
+    const f32 eyeHeight =
+        p.move.crouching ? shape.eyeHeight - (shape.height - shape.crouchHeight) : shape.eyeHeight;
+    return p.move.position + vec3(0.0f, eyeHeight, 0.0f);
+}
+
+bool Sim::Impl::stationNear(const PlayerInfo& p, world::BlockId station) const {
+    const items::Content& content = *config->content;
+    const vec3 eye = eyeOf(p);
+    const f32 reach = config->stationReach;
+    const ivec3 lo = world::voxelAt(eye - vec3(reach));
+    const ivec3 hi = world::voxelAt(eye + vec3(reach));
+    for (i32 y = lo.y; y <= hi.y; ++y)
+        for (i32 z = lo.z; z <= hi.z; ++z)
+            for (i32 x = lo.x; x <= hi.x; ++x) {
+                const ivec3 v(x, y, z);
+                if (!world.hasChunk(world::chunkOf(v)) || content.familyOf(world.getBlock(v)) != station)
+                    continue;
+                const vec3 closest = glm::clamp(eye, vec3(v), vec3(v) + vec3(1.0f));
+                if (glm::distance(eye, closest) <= reach)
+                    return true;
+            }
+    return false;
+}
+
+bool Sim::Impl::applyInventory(PlayerInfo& p, const net::InventoryRequest& req) {
+    if (!config->content)
+        return false;
+    const items::Content& content = *config->content;
+    switch (req.op) {
+    case net::InventoryOp::None:
+        return false;
+    case net::InventoryOp::MoveSlot:
+        return p.inventory.move(content.items, req.from, req.to);
+    case net::InventoryOp::Drop: {
+        if (req.from >= items::kInventorySlots)
+            return false;
+        const items::ItemStack held = p.inventory.slot(req.from);
+        if (held.empty())
+            return false;
+        const u16 n = static_cast<u16>(std::clamp<u32>(req.times, 1, held.count));
+        items::ItemStack rest = held;
+        rest.count = static_cast<u16>(held.count - n);
+        p.inventory.setSlot(req.from, rest.count == 0 ? items::ItemStack{} : rest);
+        // Thrown forward from the eye, the way the player looks.
+        auto yawIt = yaw.find(p.id);
+        const f32 yw = yawIt == yaw.end() ? 0.0f : yawIt->second;
+        const f32 cp = std::cos(p.pitch);
+        const vec3 fwd(-std::sin(yw) * cp, std::sin(p.pitch), -std::cos(yw) * cp);
+        spawnDropped(eyeOf(p) + fwd * 0.4f - vec3(0.0f, 0.3f, 0.0f), fwd * 4.0f + vec3(0.0f, 1.5f, 0.0f),
+                     {held.item, n, held.instance}, config->dropPickupDelaySeconds);
+        return true;
+    }
+    case net::InventoryOp::Craft: {
+        if (req.recipe >= content.recipes.size())
+            return false;
+        const items::Recipe& recipe = content.recipes.get(req.recipe);
+        if (recipe.stationBlock != world::kInvalidBlock && !stationNear(p, recipe.stationBlock))
+            return false;
+        u32 made = 0;
+        const u32 times = std::clamp<u32>(req.times, 1, 64);
+        while (made < times && p.inventory.craft(content.items, recipe))
+            ++made;
+        return made > 0;
+    }
+    }
+    return false;
+}
+
+void Sim::Impl::spawnDropped(vec3 at, vec3 velocity, items::ItemStack stack, f32 pickupDelaySeconds) {
+    Dropped d;
+    d.item.entity = nextEntity++;
+    d.item.position = at;
+    d.item.velocity = velocity;
+    d.item.stack = stack;
+    d.pickableAt = tick + ticksFor(pickupDelaySeconds);
+    d.expiresAt = tick + std::max(1u, ticksFor(config->itemLifetimeSeconds));
+    dropped.push_back(d);
+}
+
+// Items fall, slide to a stop and come to rest on solid ground; players
+// within reach pick them up (as much as fits); old ones despawn.
+void Sim::Impl::stepDropped(f32 dt) {
+    if (dropped.empty())
+        return;
+    const items::Content* content = config->content.get();
+    const f32 r2 = config->itemPickupRadius * config->itemPickupRadius;
+    const world::PlayerShape shape;
+    for (Dropped& d : dropped) {
+        Sim::DroppedItem& it = d.item;
+        if (!world.hasChunk(world::chunkOf(world::voxelAt(it.position))))
+            continue; // frozen until its chunk is back
+        if (solid(world::voxelAt(it.position))) {
+            // Buried by a placed block: pop out on top.
+            it.position.y = std::floor(it.position.y) + 1.0f + kRestHeight;
+            it.velocity = vec3(0.0f);
+        }
+        const bool grounded =
+            it.velocity.y <= 0.0f && solid(world::voxelAt(it.position - vec3(0.0f, 2.0f * kRestHeight, 0.0f)));
+        if (grounded) {
+            it.velocity.y = 0.0f;
+            it.velocity *= std::exp(-8.0f * dt); // ground friction
+            if (glm::dot(it.velocity, it.velocity) < 0.01f)
+                it.velocity = vec3(0.0f);
+        } else {
+            it.velocity.y = std::max(it.velocity.y - 20.0f * dt, -30.0f);
+        }
+        vec3 next = it.position + it.velocity * dt;
+        if (solid(world::voxelAt(vec3(next.x, it.position.y, it.position.z)))) {
+            next.x = it.position.x;
+            it.velocity.x = 0.0f;
+        }
+        if (solid(world::voxelAt(vec3(next.x, it.position.y, next.z)))) {
+            next.z = it.position.z;
+            it.velocity.z = 0.0f;
+        }
+        if (solid(world::voxelAt(next))) {
+            next.y = it.velocity.y < 0.0f ? std::floor(next.y) + 1.0f + kRestHeight : it.position.y;
+            it.velocity = vec3(0.0f);
+        }
+        it.position = next;
+    }
+    for (Dropped& d : dropped) {
+        if (tick < d.pickableAt || d.item.stack.empty() || !content)
+            continue;
+        for (PlayerInfo& p : players) {
+            // Distance from the item to the segment between the player's feet and eyes.
+            const vec3 feet = p.move.position;
+            const f32 y = std::clamp(d.item.position.y, feet.y, feet.y + shape.eyeHeight);
+            const vec3 delta = d.item.position - vec3(feet.x, y, feet.z);
+            if (glm::dot(delta, delta) > r2)
+                continue;
+            const u32 left = p.inventory.add(content->items, d.item.stack);
+            if (left == d.item.stack.count)
+                continue;
+            d.item.stack.count = static_cast<u16>(left);
+            markInventory(p.id);
+            if (left == 0)
+                break;
+        }
+    }
+    std::erase_if(dropped, [&](const Dropped& d) {
+        if (!d.item.stack.empty() && tick < d.expiresAt)
+            return false;
+        pendingDespawn.push_back(d.item.entity);
+        return true;
+    });
+}
+
+bool Sim::Impl::applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEdit& out) {
+    const f32 maxReach = config->maxReach;
+    const items::Content* content = config->content.get();
+    const vec3 eye = eyeOf(p);
+    const vec3 vmin(e.target);
+    const vec3 closest = glm::clamp(eye, vmin, vmin + vec3(1.0f));
+    if (glm::distance(eye, closest) > maxReach)
+        return false;
+    if (!world.hasChunk(world::chunkOf(e.target)))
+        return false;
+    const world::BlockId targetBlock = world.getBlock(e.target);
+
+    if (e.kind == net::EditKind::Break) {
+        if (targetBlock == world::kAir || registry.info(targetBlock).hardness < 0.0f)
+            return false;
+        // Breaking a waterlogged plant (seaweed, coral fan) leaves its water behind.
+        const world::BlockId remains = registry.info(targetBlock).fluid == world::Fluid::Water && fluidIds.valid()
+                                           ? fluidIds.water.source
+                                           : world::kAir;
+        world.setBlock(e.target, remains);
+        out = {e.target, remains, p.id};
+        if (content) {
+            // The block goes straight into the breaker's inventory; with no room it is lost.
+            const items::ItemStack drop = content->dropFor(targetBlock);
+            const u32 left = drop.empty() ? 0u : p.inventory.add(content->items, drop);
+            if (!drop.empty() && left != drop.count)
+                markInventory(p.id);
+            if (left > 0) // no room: it pops out of the block for later
+                spawnDropped(vec3(e.target) + vec3(0.5f, 0.25f, 0.5f), vec3(0.0f, 2.0f, 0.0f),
+                             {drop.item, static_cast<u16>(left), drop.instance}, 0.0f);
+        }
+    } else if (e.kind == net::EditKind::Place) {
+        if (!isAxisNormal(e.normal) || targetBlock == world::kAir)
+            return false;
+        if (e.block == world::kAir || e.block >= registry.size())
+            return false;
+        if (content) {
+            // Survival: the block must come from the selected hotbar slot.
+            const items::ItemStack& held = p.inventory.slot(p.selectedSlot);
+            if (held.empty() || content->items.info(held.item).block != content->familyOf(e.block))
+                return false;
+        }
+        const ivec3 at = e.target + e.normal;
+        const world::BlockId there = world.getBlock(at);
+        // Blocks go into air or replace water and lava.
+        if (!world.hasChunk(world::chunkOf(at)) || (there != world::kAir && !world::isPureFluid(registry.info(there))))
+            return false;
+        if (registry.isSolid(e.block))
+            for (const PlayerInfo& other : players)
+                if (world::overlapsVoxel(world::playerBounds(other.move), at))
+                    return false;
+        world.setBlock(at, e.block);
+        out = {at, e.block, p.id};
+        if (content) {
+            p.inventory.takeOne(p.selectedSlot);
+            markInventory(p.id);
+        }
+    } else {
+        return false;
+    }
+    editedChunks.insert(world::chunkOf(out.voxel));
+    fluids.onBlockChanged(world, out.voxel, tick);
+    return true;
+}
+
+void Sim::Impl::tickBreath(PlayerInfo& p, net::Tick now) {
+    const world::Immersion imm = world::playerImmersion(p.move, [this](ivec3 v) { return fluid(v); });
+    if (imm.eyes && imm.fluid == world::Fluid::Water) {
+        if (p.breath > 0)
+            --p.breath;
+        else if (now % kDrownIntervalTicks == 0)
+            damagePlayer(p, kDrownDamage, creatures::DamageCause::Drown);
+    } else {
+        p.breath = static_cast<u16>(std::min<u32>(kMaxBreathTicks, u32{p.breath} + kBreathRefillPerTick));
+    }
+    if (imm.feet && imm.fluid == world::Fluid::Lava && now % kLavaIntervalTicks == 0)
+        damagePlayer(p, kLavaDamage, creatures::DamageCause::Lava);
+}
+
+// Spiral out from the origin in 4 m steps (up to 512 m) for a column whose
+// ground is above sea level, flat (neighbours within one block, all above the
+// sea), solid and not fluid, with two blocks of air above (no tree, no lake,
+// no lava pool). Falls back to the origin column.
+vec3 Sim::Impl::findDrySpawn() const {
+    const i32 sea = generator.params().seaLevel;
+    std::unordered_map<world::ChunkCoord, world::ChunkData, world::ChunkCoordHash> chunks;
+    auto blockAt = [&](ivec3 v) {
+        const world::ChunkCoord c = world::chunkOf(v);
+        auto it = chunks.find(c);
+        if (it == chunks.end())
+            it = chunks.emplace(c, generator.generate(c)).first;
+        return it->second.get(world::localOf(v));
+    };
+    auto tryColumn = [&](i32 x, i32 z) -> std::optional<vec3> {
+        const i32 h = generator.surfaceHeight(x, z);
+        if (h < sea + 1)
+            return std::nullopt;
+        static constexpr i32 kAround[4][2] = {{2, 0}, {-2, 0}, {0, 2}, {0, -2}};
+        for (const auto& d : kAround) {
+            const i32 hn = generator.surfaceHeight(x + d[0], z + d[1]);
+            if (hn <= sea || std::abs(hn - h) > 1)
+                return std::nullopt;
+        }
+        // The real top (features may add or carve a little): highest non-air in h-2..h+4.
+        for (i32 y = h + 4; y >= h - 2; --y) {
+            const world::BlockId b = blockAt({x, y, z});
+            if (b == world::kAir)
+                continue;
+            const world::BlockInfo& info = registry.info(b);
+            if (!info.solid || info.fluid != world::Fluid::None || y != h)
+                return std::nullopt; // fluid, a plant, a tree or a structure on top
+            if (blockAt({x, y + 1, z}) != world::kAir || blockAt({x, y + 2, z}) != world::kAir)
+                return std::nullopt;
+            return vec3(static_cast<f32>(x) + 0.5f, static_cast<f32>(y + 1), static_cast<f32>(z) + 0.5f);
+        }
+        return std::nullopt;
+    };
+    if (auto p = tryColumn(0, 0))
+        return *p;
+    constexpr i32 kStep = 4;
+    for (i32 r = 1; r <= 128; ++r) // square rings, nearest first
+        for (i32 i = -r; i <= r; ++i)
+            for (const ivec2 c : {ivec2(i, -r), ivec2(i, r), ivec2(-r, i), ivec2(r, i)})
+                if (auto p = tryColumn(c.x * kStep, c.y * kStep))
+                    return *p;
+    return vec3(0.5f, static_cast<f32>(std::max(generator.surfaceHeight(0, 0), sea) + 1), 0.5f);
+}
+
+void Sim::Impl::streamChunks(i32 radius) {
+    // Round-robin over players, nearest chunks first, within the budget.
+    u32 budget = kMaxGeneratePerTick;
+    std::vector<usize> cursor(players.size(), 0);
+    bool progress = true;
+    while (budget > 0 && progress) {
+        progress = false;
+        for (usize i = 0; i < players.size() && budget > 0; ++i) {
+            const std::vector<world::ChunkCoord>& list = nearList(players[i], radius);
+            usize& at = cursor[i];
+            while (at < list.size() && world.hasChunk(list[at]))
+                ++at;
+            if (at < list.size()) {
+                // Saved chunks (edited in an earlier session) win over generation.
+                std::optional<world::ChunkData> saved = store ? store->loadChunk(list[at]) : std::nullopt;
+                world.insertChunk(list[at], saved ? std::move(*saved) : generator.generate(list[at]));
+                fluidScan.push_back(list[at]);
+                --budget;
+                ++at;
+                progress = true;
+            }
+        }
+    }
+}
+
+void Sim::Impl::unloadFarChunks(i32 radius) {
+    const i32 keep = radius + kUnloadMarginChunks;
+    const i32 keep2 = keep * keep;
+    std::vector<world::ChunkCoord> drop;
+    world.forEachChunk([&](world::ChunkCoord c, const world::ChunkData&) {
+        if (!store && editedChunks.contains(c))
+            return; // nowhere to write it: keep it
+        for (const PlayerInfo& p : players) {
+            const ivec3 d = c.v - world::chunkOf(world::voxelAt(p.move.position)).v;
+            if (d.x * d.x + d.y * d.y + d.z * d.z <= keep2)
+                return;
+        }
+        drop.push_back(c);
+    });
+    for (const world::ChunkCoord& c : drop) {
+        std::optional<world::ChunkData> data = world.removeChunk(c);
+        fluids.onChunkUnloaded(c);
+        std::erase(fluidScan, c);
+        if (store && data && editedChunks.erase(c) > 0)
+            store->saveChunk(c, *data);
+    }
+}
+
+Sim::Sim(const world::BlockRegistry& registry, const SimConfig& config) : m_config(config) {
+    std::unique_ptr<world::RegionStore> store;
+    net::Tick tick = 0;
+    if (!m_config.saveDir.empty()) {
+        store = world::RegionStore::open(m_config.saveDir);
+        if (!store) {
+            DC_LOG_ERROR("sim: cannot open save directory {}; this session will not be saved",
+                         m_config.saveDir.string());
+        } else if (std::optional<world::WorldMeta> meta = store->loadMeta()) {
+            // An existing world keeps its own seed, whatever the config asked for.
+            m_config.seed.value = meta->seed;
+            tick = static_cast<net::Tick>(meta->gameTick);
+            DC_LOG_INFO("sim: loaded world {} (seed {:#x}, tick {})", m_config.saveDir.string(), meta->seed, tick);
+        } else {
+            DC_LOG_INFO("sim: new world {} (seed {:#x})", m_config.saveDir.string(), m_config.seed.value);
+        }
+    }
+    m_impl = std::make_unique<Impl>(registry, m_config);
+    m_impl->config = &m_config;
+    for (const auto& pass : m_config.featurePasses)
+        m_impl->generator.addFeaturePass(pass);
+    m_impl->store = std::move(store);
+    if (m_impl->store && m_config.content) {
+        if (std::optional<std::string> text = fs::readText(m_impl->playersFile())) {
+            std::vector<std::string> warnings;
+            for (items::SavedPlayer& sp : items::decodeSavedPlayers(*text, m_config.content->items, &warnings))
+                m_impl->savedPlayers[sp.name] = std::move(sp);
+            for (const std::string& w : warnings)
+                DC_LOG_WARN("sim: players.dcp {}", w);
+            DC_LOG_INFO("sim: {} saved player(s)", m_impl->savedPlayers.size());
+        }
+    }
+    m_impl->tick = tick;
+    if (m_impl->store)
+        save(); // write the metadata now so the folder is a valid world from the start
+}
 Sim::~Sim() = default;
 
 net::PlayerId Sim::addPlayer(std::string_view name) {
@@ -28,68 +552,240 @@ net::PlayerId Sim::addPlayer(std::string_view name) {
     p.id = m_impl->nextPlayer++;
     p.entity = m_impl->nextEntity++;
     p.name = std::string(name);
-    p.move.position = vec3(0.5f, static_cast<f32>(m_impl->generator.surfaceHeight(0, 0) + 1), 0.5f);
+    p.move.position = m_impl->spawnPoint();
+    // A returning player gets their inventory and position back, unless
+    // someone with the same name is already playing (no duplicated items).
+    auto saved = m_impl->savedPlayers.find(p.name);
+    const bool nameInUse = std::any_of(m_impl->players.begin(), m_impl->players.end(),
+                                       [&](const PlayerInfo& o) { return o.name == p.name; });
+    if (m_config.content && saved != m_impl->savedPlayers.end() && !nameInUse) {
+        p.inventory = saved->second.inventory;
+        p.selectedSlot = saved->second.selectedSlot;
+        if (saved->second.hasPosition)
+            p.move.position = saved->second.position;
+        m_impl->savedPlayers.erase(saved);
+    }
     m_impl->players.push_back(std::move(p));
-    return m_impl->players.back().id;
+    const net::PlayerId id = m_impl->players.back().id;
+    if (m_config.content)
+        m_impl->markInventory(id); // the owner gets its (empty) inventory with the first update
+    return id;
 }
 
 void Sim::removePlayer(net::PlayerId id) {
+    if (PlayerInfo* p = m_impl->findPlayer(id)) {
+        m_impl->pendingDespawn.push_back(p->entity);
+        if (m_config.content)
+            m_impl->savedPlayers[p->name] = m_impl->savedFrom(*p);
+    }
     std::erase_if(m_impl->players, [&](const PlayerInfo& p) { return p.id == id; });
+    m_impl->yaw.erase(id);
+    m_impl->near.erase(id);
+    std::erase(m_impl->inventoryDirty, id);
+}
+
+u32 Sim::give(net::PlayerId id, items::ItemStack stack) {
+    PlayerInfo* p = m_impl->findPlayer(id);
+    if (!p || !m_config.content)
+        return stack.count;
+    const u32 left = p->inventory.add(m_config.content->items, stack);
+    if (left != stack.count)
+        m_impl->markInventory(id);
+    return left;
+}
+
+std::vector<Sim::DroppedItem> Sim::droppedItems() const {
+    std::vector<DroppedItem> out;
+    for (const Impl::Dropped& d : m_impl->dropped)
+        out.push_back(d.item);
+    return out;
+}
+
+net::InventorySnapshot snapshotOf(net::PlayerId player, const items::Inventory& inventory) {
+    net::InventorySnapshot s;
+    s.player = player;
+    s.slots.reserve(items::kInventorySlots);
+    for (const items::ItemStack& st : inventory.slots())
+        s.slots.push_back({st.item, st.count, st.instance});
+    return s;
 }
 
 const PlayerInfo* Sim::player(net::PlayerId id) const {
-    for (const PlayerInfo& p : m_impl->players)
-        if (p.id == id)
-            return &p;
-    return nullptr;
+    return m_impl->findPlayer(id);
 }
 
-std::span<const PlayerInfo> Sim::players() const { return m_impl->players; }
+std::span<const PlayerInfo> Sim::players() const {
+    return m_impl->players;
+}
 
 TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
     DC_PROFILE_ZONE();
+    Impl& s = *m_impl;
     TickResult r;
-    for (const net::PlayerCommand& c : commands) {
-        for (PlayerInfo& p : m_impl->players) {
-            if (p.id == c.player && c.sequence > p.lastSequence) {
-                p.lastSequence = c.sequence;
-                p.move.crouching = c.move.crouch;
-                p.pitch = c.pitch;
-                // TODO(WS8): stepMovement, edit validation (reach, overlap, permissions).
-            }
-        }
+    const f32 dt = tickSeconds();
+    const auto solid = [&s](ivec3 v) { return s.solid(v); };
+    const auto fluid = [&s](ivec3 v) { return s.fluid(v); };
+
+    // Commands in (player, sequence) order so a batch replays exactly as the client predicted it.
+    s.sorted.assign(commands.begin(), commands.end());
+    std::stable_sort(s.sorted.begin(), s.sorted.end(),
+                     [](const net::PlayerCommand& a, const net::PlayerCommand& b) {
+                         return a.player != b.player ? a.player < b.player : a.sequence < b.sequence;
+                     });
+    std::vector<net::PlayerId> commanded;
+    for (const net::PlayerCommand& c : s.sorted) {
+        PlayerInfo* p = s.findPlayer(c.player);
+        if (!p)
+            continue;
+        if (commanded.empty() || commanded.back() != p->id)
+            commanded.push_back(p->id);
+        if (c.sequence <= p->lastSequence)
+            continue;
+        p->lastSequence = c.sequence;
+        world::MoveInput move = c.move;
+        move.pitch = c.pitch; // not on the wire inside MoveInput (swimming follows the look)
+        p->move = world::stepMovement(p->move, move, solid, fluid, dt);
+        p->pitch = glm::clamp(c.pitch, -1.5707964f, 1.5707964f);
+        s.yaw[p->id] = c.move.yaw;
+        p->selectedSlot = static_cast<u8>(std::min<u32>(c.selectedSlot, items::kHotbarSlots - 1));
+        if (c.inventory.op != net::InventoryOp::None && s.applyInventory(*p, c.inventory))
+            s.markInventory(p->id);
+        net::BlockEdit edit;
+        if (c.edit.kind != net::EditKind::None && s.applyEdit(*p, c.edit, edit))
+            r.edits.push_back(edit);
     }
-    r.tick = ++m_impl->tick;
-    for (const PlayerInfo& p : m_impl->players) {
+
+    r.tick = ++s.tick;
+    for (PlayerInfo& p : s.players)
+        s.tickBreath(p, s.tick);
+    s.streamChunks(m_config.viewRadiusChunks);
+
+    // Fluids: newly loaded chunks first (a few per tick), then due flow steps.
+    const usize scans = std::min<usize>(s.fluidScan.size(), kFluidScansPerTick);
+    for (usize i = 0; i < scans; ++i)
+        s.fluids.onChunkLoaded(s.world, s.fluidScan[i], s.tick);
+    s.fluidScan.erase(s.fluidScan.begin(), s.fluidScan.begin() + static_cast<std::ptrdiff_t>(scans));
+    const usize firstFluidEdit = r.edits.size();
+    r.fluidUpdates = s.fluids.step(s.world, s.tick, m_config.fluidUpdatesPerTick, r.edits);
+    r.fluidPending = static_cast<u32>(s.fluids.pending());
+    for (usize i = firstFluidEdit; i < r.edits.size(); ++i)
+        s.editedChunks.insert(world::chunkOf(r.edits[i].voxel));
+    if (s.tick % kUnloadIntervalTicks == 0)
+        s.unloadFarChunks(m_config.viewRadiusChunks);
+    s.world.drainDirty(s.dirty); // nothing consumes the server's dirty queue until saving lands
+    s.dirty.clear();
+
+    // Creatures see every player, then think and move.
+    s.observers.clear();
+    for (const PlayerInfo& p : s.players)
+        s.observers.push_back({p.id, p.entity, p.move.position});
+    s.creatureSystem->tick(s.tick, dt, s.observers);
+
+    for (const PlayerInfo& p : s.players) {
         net::EntityState e;
         e.id = p.entity;
         e.kind = net::EntityKind::Player;
         e.owner = p.id;
         e.position = p.move.position;
         e.velocity = p.move.velocity;
-        e.yaw = 0.0f;
+        auto yaw = s.yaw.find(p.id);
+        e.yaw = yaw == s.yaw.end() ? 0.0f : yaw->second;
         e.pitch = p.pitch;
         e.onGround = p.move.onGround;
         e.crouching = p.move.crouching;
+        e.health = p.health;
+        e.maxHealth = p.maxHealth;
+        e.breath = static_cast<u8>(u32{p.breath} * 255u / kMaxBreathTicks);
         r.entities.push_back(e);
-        r.acks.push_back({p.id, p.lastSequence, p.move});
+        if (std::find(commanded.begin(), commanded.end(), p.id) != commanded.end())
+            r.acks.push_back({p.id, p.lastSequence, p.move});
     }
+    s.creatureSystem->appendStates(r.entities);
+    for (net::PlayerId id : s.inventoryDirty)
+        if (const PlayerInfo* p = s.findPlayer(id))
+            r.inventories.push_back(snapshotOf(id, p->inventory));
+    s.inventoryDirty.clear();
+    s.stepDropped(dt);
+    for (const Impl::Dropped& d : s.dropped) {
+        net::EntityState e;
+        e.id = d.item.entity;
+        e.kind = net::EntityKind::Item;
+        e.position = d.item.position;
+        e.velocity = d.item.velocity;
+        e.onGround = d.item.velocity == vec3(0.0f);
+        e.item = d.item.stack.item;
+        e.count = d.item.stack.count;
+        r.entities.push_back(e);
+    }
+    r.despawned = std::move(s.pendingDespawn);
+    s.pendingDespawn.clear();
+    s.creatureSystem->drainDespawned(r.despawned);
     return r;
 }
 
 std::vector<world::ChunkCoord> Sim::chunksNear(net::PlayerId id) const {
-    const PlayerInfo* p = player(id);
+    PlayerInfo* p = m_impl->findPlayer(id);
     if (!p)
         return {};
-    return chunksInRadius(world::chunkOf(world::voxelAt(p->move.position)), m_config.viewRadiusChunks);
+    return m_impl->nearList(*p, m_config.viewRadiusChunks);
 }
 
-const world::World& Sim::world() const { return m_impl->world; }
-const worldgen::Generator& Sim::generator() const { return m_impl->generator; }
-net::Tick Sim::currentTick() const { return m_impl->tick; }
+const world::World& Sim::world() const {
+    return m_impl->world;
+}
+const worldgen::Generator& Sim::generator() const {
+    return m_impl->generator;
+}
+creatures::CreatureSystem& Sim::creatureSystem() {
+    return *m_impl->creatureSystem;
+}
+const creatures::CreatureSystem& Sim::creatureSystem() const {
+    return *m_impl->creatureSystem;
+}
+
+void Sim::damagePlayer(net::PlayerId id, u16 amount, creatures::DamageCause cause) {
+    if (PlayerInfo* p = m_impl->findPlayer(id))
+        m_impl->damagePlayer(*p, amount, cause);
+}
+
+net::Tick Sim::currentTick() const {
+    return m_impl->tick;
+}
 
 bool Sim::save() {
-    return m_config.saveDir.empty(); // TODO(WS8/WS2): RegionStore
+    Impl& s = *m_impl;
+    if (!s.store)
+        return m_config.saveDir.empty(); // nothing to save to is only an error if saving was asked for
+    DC_PROFILE_ZONE();
+    bool ok = true;
+    usize written = 0;
+    for (const world::ChunkCoord& c : s.editedChunks)
+        if (const world::ChunkData* data = s.world.findChunk(c)) {
+            ok &= s.store->saveChunk(c, *data);
+            ++written;
+        }
+    world::WorldMeta meta;
+    meta.seed = m_config.seed.value;
+    meta.gameTick = s.tick;
+    ok &= s.store->saveMeta(meta);
+    if (m_config.content) {
+        // Everyone who has played in this world; live players win over older records.
+        std::unordered_map<std::string, items::SavedPlayer> byName = s.savedPlayers;
+        for (const PlayerInfo& p : s.players)
+            byName[p.name] = s.savedFrom(p);
+        std::vector<items::SavedPlayer> all;
+        for (auto& [name, sp] : byName)
+            all.push_back(std::move(sp));
+        std::sort(all.begin(), all.end(), [](const auto& x, const auto& y) { return x.name < y.name; });
+        ok &= fs::writeTextAtomic(s.playersFile(), items::encodeSavedPlayers(all, m_config.content->items));
+    }
+    ok &= s.store->flush();
+    if (ok)
+        s.editedChunks.clear();
+    else
+        DC_LOG_ERROR("sim: saving {} failed", m_config.saveDir.string());
+    DC_LOG_INFO("sim: saved {} chunk(s) to {}", written, m_config.saveDir.string());
+    return ok;
 }
 
 std::vector<world::ChunkCoord> chunksInRadius(world::ChunkCoord centre, i32 radius) {
