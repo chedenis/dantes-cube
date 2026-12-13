@@ -1,10 +1,17 @@
 name: CI
 
+# Merge-blocking CI is one Linux GCC build plus the test suite (Ches, 2026-12-13:
+# keep checks loose, run the heavy ones at milestones on demand). The full matrix
+# (Clang, Windows MSVC via vcpkg, Vulkan validation, Release perf budgets) and the
+# benchmark gate run only when started by hand, weekly, or on a milestone-* tag.
 on:
   push:
     branches: [main]
+    tags: ['milestone-*']
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: '0 6 * * 1' # Mondays 06:00 UTC
 
 permissions:
   contents: read
@@ -20,6 +27,8 @@ env:
 jobs:
   build:
     name: ${{ matrix.name }}
+    # Milestone-only (see the note at the top).
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/')
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -45,11 +54,31 @@ jobs:
 
       - uses: lukka/get-cmake@latest # CMake + Ninja
 
+      - name: Linux packages for SDL3 (X11, udev) and its autotools-built ports
+        if: runner.os == 'Linux'
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get update -q
+          sudo apt-get install -y -q autoconf automake autoconf-archive libtool pkg-config \
+            libx11-dev libxext-dev libxcursor-dev libxi-dev libxfixes-dev libxrandr-dev \
+            libxrender-dev libxtst-dev libudev-dev
+
+      # Software Vulkan (lavapipe) + validation layers so the renderer's GPU tests
+      # run on Linux runners. Windows runners have no Vulkan driver: those tests skip.
+      - name: Vulkan runtime (lavapipe)
+        if: runner.os == 'Linux'
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get update -q && sudo apt-get install -y -q libvulkan1 mesa-vulkan-drivers vulkan-validationlayers
+
       - name: MSVC developer environment
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
+
+      # msvc-dev-cmd points VCPKG_ROOT at Visual Studio's bundled vcpkg; restore the pinned checkout.
+      - name: Use the pinned vcpkg
+        if: runner.os == 'Windows'
+        shell: bash
+        run: echo "VCPKG_ROOT=$GITHUB_WORKSPACE/.vcpkg" >> "$GITHUB_ENV"
 
       - name: Restore vcpkg binary cache
         uses: actions/cache@v4
@@ -95,7 +124,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install dependencies
-        run: sudo apt-get update -q && sudo apt-get install -y -q ninja-build libglm-dev libgtest-dev libbenchmark-dev
+        # vk-bootstrap has no Ubuntu package; CMake fetches the tag matching the Vulkan headers.
+        run: >
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get update -q && sudo apt-get install -y -q ninja-build libglm-dev libgtest-dev libbenchmark-dev libzstd-dev
+          libvulkan-dev libvulkan-volk-dev libvulkan-memory-allocator-dev glslang-tools libstb-dev
+          mesa-vulkan-drivers
       - name: Configure
         run: cmake --preset system-deps
       - name: Build
@@ -107,6 +140,8 @@ jobs:
   # or slower than the PR's base branch built and run on the same runner.
   bench-gate:
     name: Benchmark gate
+    # Milestone-only (see the note at the top).
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-24.04
     env:
       # Pin code alignment so unrelated changes do not move hot loops across
@@ -118,7 +153,10 @@ jobs:
         with:
           fetch-depth: 0
       - name: Install dependencies
-        run: sudo apt-get update -q && sudo apt-get install -y -q ninja-build libglm-dev libgtest-dev libbenchmark-dev
+        # Vulkan packages: the renderer builds by default; lavapipe runs the render benchmarks.
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get update -q && sudo apt-get install -y -q ninja-build libglm-dev libgtest-dev libbenchmark-dev libzstd-dev \
+            libvulkan-dev libvulkan-volk-dev libvulkan-memory-allocator-dev glslang-tools libstb-dev mesa-vulkan-drivers
       - name: Build this change (Release)
         run: |
           cmake --preset system-deps-release -DDC_BUILD_TESTS=OFF -DCMAKE_CXX_FLAGS="$BENCH_CXX_FLAGS"

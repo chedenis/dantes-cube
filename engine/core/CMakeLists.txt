@@ -4,6 +4,7 @@ dc_add_module(core
         src/log.cpp
         src/arena.cpp
         src/jobs.cpp
+        src/frame_arenas.cpp
         src/file.cpp
         src/time.cpp
     PUBLIC_LIBS

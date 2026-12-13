@@ -10,6 +10,7 @@
 
 #include "dc/core/arena.hpp"
 #include "dc/core/file.hpp"
+#include "dc/core/frame_arenas.hpp"
 #include "dc/core/hash.hpp"
 #include "dc/core/jobs.hpp"
 #include "dc/core/log.hpp"
@@ -176,6 +177,54 @@ TEST(Jobs, IsDoneTurnsTrueWithoutWait) {
     while (!jobs.isDone(h))
         std::this_thread::yield();
     SUCCEED();
+}
+
+TEST(Jobs, ThreadIndexIsUniquePerThread) {
+    JobSystem jobs({.workerThreads = 3});
+    EXPECT_EQ(jobs.currentThreadIndex(), 0u);
+    std::mutex m;
+    std::set<std::pair<std::thread::id, u32>> pairs;
+    auto h = jobs.parallelFor(4096, 1, [&](u32, u32) {
+        const u32 idx = jobs.currentThreadIndex();
+        ASSERT_LT(idx, jobs.threadCount());
+        std::lock_guard lock(m);
+        pairs.insert({std::this_thread::get_id(), idx});
+    });
+    jobs.wait(h);
+    std::set<u32> indices;
+    std::set<std::thread::id> threads;
+    for (auto& [tid, idx] : pairs) {
+        indices.insert(idx);
+        threads.insert(tid);
+    }
+    EXPECT_EQ(indices.size(), threads.size()) << "one index per thread";
+    EXPECT_EQ(indices.size(), pairs.size());
+}
+
+TEST(ThreadFrameArenas, EachThreadGetsItsOwnArena) {
+    JobSystem jobs({.workerThreads = 3});
+    ThreadFrameArenas scratch(jobs, 64 * 1024);
+    ASSERT_EQ(scratch.threadCount(), jobs.threadCount());
+    std::atomic<int> failures{0};
+    auto h = jobs.parallelFor(10'000, 16, [&](u32 b, u32 e) {
+        FrameArena& a = scratch.local();
+        auto tmp = a.allocateArray<u32>(e - b);
+        if (tmp.size() != e - b)
+            failures++;
+        for (u32 i = 0; i < tmp.size(); ++i)
+            tmp[i] = b + i;
+        for (u32 i = 0; i < tmp.size(); ++i)
+            if (tmp[i] != b + i)
+                failures++;
+        a.reset(); // per-range scratch
+    });
+    jobs.wait(h);
+    EXPECT_EQ(failures.load(), 0);
+    EXPECT_GE(scratch.highWater(), 16 * sizeof(u32));
+    scratch.at(0).allocate(100);
+    scratch.resetAll();
+    for (u32 i = 0; i < scratch.threadCount(); ++i)
+        EXPECT_EQ(scratch.at(i).used(), 0u);
 }
 
 TEST(Hash, DeterministicAndSpread) {
