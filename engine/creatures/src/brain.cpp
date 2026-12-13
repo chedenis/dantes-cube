@@ -221,7 +221,18 @@ bool think(const ThinkContext& c, Motion& m, Brain& b, Vitals& v) {
         break;
     case Behaviour::Wander:
         b.behaviourTime = 0.0f;
-        goal = swimmerLike ? mediumGoal(c, b, anchor, a.wanderRadius, med) : walkGoal(c, b, anchor, a.wanderRadius);
+        if (a.schools && !c.neighbours.empty()) {
+            // A school wanders as one: every member picks its goal near the
+            // school's centre, so individual goals never pull it apart.
+            vec3 school = m.pos;
+            for (const Neighbour& n : c.neighbours)
+                school += n.position;
+            school /= static_cast<f32>(c.neighbours.size() + 1);
+            const f32 r = std::min(a.wanderRadius, 2.5f);
+            goal = swimmerLike ? mediumGoal(c, b, school, r, med) : walkGoal(c, b, school, r);
+        } else {
+            goal = swimmerLike ? mediumGoal(c, b, anchor, a.wanderRadius, med) : walkGoal(c, b, anchor, a.wanderRadius);
+        }
         break;
     case Behaviour::Flee: {
         b.running = true;
