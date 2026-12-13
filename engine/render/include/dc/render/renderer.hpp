@@ -14,6 +14,7 @@
 #include "dc/core/types.hpp"
 #include "dc/meshing/mesh.hpp"
 #include "dc/render/entity.hpp"
+#include "dc/render/model.hpp"
 #include "dc/platform/window.hpp"
 #include "dc/render/view.hpp"
 #include "dc/world/coords.hpp"
@@ -27,6 +28,7 @@ struct RendererDesc {
     u64 meshArenaBytes = 512ull << 20; // GPU memory for chunk vertices
     u32 maxChunks = 65536;
     u32 maxEntityBoxes = 16384;        // per frame, all views share them
+    u32 maxModelInstances = 1024;      // per frame, all views share them
 };
 
 struct RenderStats {
@@ -34,6 +36,7 @@ struct RenderStats {
     u32 chunksDrawn = 0;      // summed over views
     u64 quadsDrawn = 0;
     u32 entityBoxes = 0;      // boxes drawn per view last frame
+    u32 modelInstances = 0;   // model instances submitted last frame (before per-view hiding)
     u64 meshArenaUsed = 0;
     f32 gpuFrameMs = 0.0f;
     f32 cpuFrameMs = 0.0f;
@@ -59,6 +62,17 @@ public:
     // players). Copied; call once per frame before render(). Boxes beyond the
     // renderer's capacity (RendererDesc::maxEntityBoxes) are dropped.
     virtual void setEntityBoxes(std::span<const EntityBox> boxes) = 0;
+
+    // Uploads a textured model (dc/render/model.hpp) and returns its id, or
+    // kNoModel on failure. The mesh data is copied. Models live as long as
+    // the renderer.
+    virtual ModelId addModel(const ModelMesh& mesh) = 0;
+
+    // Model instances to draw in every view (minus each instance's
+    // hiddenInViews) on the next render(). Copied; call once per frame before
+    // render(). Unknown model ids are skipped; instances beyond
+    // RendererDesc::maxModelInstances are dropped.
+    virtual void setModelInstances(std::span<const ModelInstance> instances) = 0;
 
     // Draws every view into its viewport and presents.
     virtual void render(std::span<const View> views) = 0;
