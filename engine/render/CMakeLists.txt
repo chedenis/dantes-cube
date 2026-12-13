@@ -9,6 +9,7 @@ dc_add_module(render
         src/chunk_table.cpp
         src/test_scene.cpp
         src/lit_scene.cpp
+        src/texture_pack.cpp
     DEPS
         core
         platform
