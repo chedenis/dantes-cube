@@ -35,6 +35,7 @@ add_executable(dc_tests
     crafting_test.cpp
     towns_test.cpp
     inventory_ui_test.cpp
+    block_effects_test.cpp
     ${PROJECT_SOURCE_DIR}/game/client/inventory_ui.cpp
     ${PROJECT_SOURCE_DIR}/game/content/surface_blocks.cpp
     ${PROJECT_SOURCE_DIR}/game/content/town_blocks.cpp

@@ -6,6 +6,7 @@ dc_add_module(client
         src/avatar.cpp
         src/client.cpp
         src/entity_view.cpp
+        src/block_effects.cpp
         src/item_quads.cpp
         src/mesh_scheduler.cpp
     DEPS
