@@ -613,3 +613,68 @@ TEST(Swimming, ShallowWaterStepsOntoALowBlock) {
     EXPECT_GE(s.position.y, 1.0f - 1e-3f);
 }
 
+
+// Ches: "If I look underwater and press W I don't go underwater." Forward
+// swims along the look direction.
+TEST(Swimming, ForwardFollowsTheLookPitch) {
+    Pool p;
+    MoveState s;
+    s.position = {-5.5f, -1.15f, 0.5f}; // floating at the surface
+    MoveInput in;
+    in.move = {0.0f, 1.0f};
+    in.yaw = 0.0f; // along -Z, open water
+    in.pitch = -0.8f; // looking down
+    const MoveState down = swim(p, s, in, 45);
+    EXPECT_LT(down.position.y, -3.5f) << "dives";
+    EXPECT_TRUE(playerImmersion(down, p.fq()).eyes);
+    EXPECT_LT(down.position.z, s.position.z - 1.0f) << "and still moves forward";
+    in.pitch = 0.8f; // looking up from down there: back to the surface, not out of it
+    f32 top = -1e9f;
+    MoveState up = down;
+    for (int i = 0; i < 120; ++i) {
+        up = swim(p, up, in, 1);
+        top = std::max(top, up.position.y);
+    }
+    EXPECT_GT(up.position.y, -1.4f);
+    EXPECT_LT(top, -0.5f) << "never jumps out of the water";
+    in.pitch = -0.1f; // a glance just below level: stays at the surface
+    const MoveState level = swim(p, s, in, 60);
+    EXPECT_NEAR(level.position.y, s.position.y, 0.1f);
+}
+
+// Ches: "I can't get back onto land when I'm in more than 3 blocks of water."
+// Swimming into a low ledge climbs out at any depth, with W alone or W + jump.
+TEST(Swimming, ClimbsOutOfDeepWaterWithForwardAlone) {
+    for (const bool jump : {false, true}) {
+        Pool p; // 8 deep
+        MoveState s;
+        s.position = {-3.5f, -1.15f, 0.5f};
+        MoveInput in;
+        in.move = {0.0f, 1.0f};
+        in.yaw = -1.5707964f; // toward +X, the shore (top at y = 1, a block above the water)
+        in.jump = jump;
+        s = swim(p, s, in, 90);
+        s = swim(p, s, {}, 30);
+        EXPECT_GE(s.position.x, 0.0f) << "jump " << jump;
+        EXPECT_NEAR(s.position.y, 1.0f, 1e-3f) << "jump " << jump;
+    }
+}
+
+// An underwater step (a block whose top is below the surface) is not a ledge:
+// swimming over it gives no hop.
+TEST(Swimming, UnderwaterStepsGiveNoHop) {
+    auto sq = [](ivec3 v) { return v.y <= -9 || (v.x >= 0 && v.y <= -3); };
+    auto fq = [](ivec3 v) { return v.y >= -8 && v.y <= -1 && !(v.x >= 0 && v.y <= -3) ? Fluid::Water : Fluid::None; };
+    MoveState s;
+    s.position = {-2.5f, -1.15f, 0.5f};
+    MoveInput in;
+    in.move = {0.0f, 1.0f};
+    in.yaw = -1.5707964f;
+    in.pitch = -0.6f; // swimming down into the step
+    f32 top = -1e9f;
+    for (int i = 0; i < 90; ++i) {
+        s = stepMovement(s, in, sq, fq, kDt);
+        top = std::max(top, s.position.y);
+    }
+    EXPECT_LT(top, -0.5f);
+}

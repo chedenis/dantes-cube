@@ -53,6 +53,10 @@ struct MoveTuning {
 struct MoveInput {
     vec2 move{0.0f}; // x = strafe right, y = forward, each in [-1, 1]
     f32 yaw = 0.0f;  // radians, see dc/core/types.hpp for the convention
+    // Look pitch, radians, positive = up. Only swimming uses it: forward swims
+    // where the camera looks. Not on the wire: the server copies
+    // PlayerCommand::pitch into it, and client prediction does the same.
+    f32 pitch = 0.0f;
     bool jump = false;
     bool crouch = false;
     bool sprint = false;

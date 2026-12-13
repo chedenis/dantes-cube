@@ -75,12 +75,19 @@ SwimMode swimMode(const Immersion& imm, f32 depth, bool fluidBelow, const MoveIn
     return (depth >= kSwimDepth && fluidBelow) || depth >= kDeepWater ? SwimMode::Swimming : SwimMode::Wading;
 }
 
-void swimVelocity(MoveState& s, const MoveInput& input, const Immersion& imm, f32 depth, vec3 wishDir,
-                  const MoveTuning& t, f32 dt) {
+void swimVelocity(MoveState& s, const MoveInput& input, const Immersion& imm, f32 depth, vec3 right, vec3 forward,
+                  vec2 move, const MoveTuning& t, f32 dt) {
     const bool lava = imm.fluid == Fluid::Lava;
     const f32 scale = lava ? t.lavaSpeedScale : 1.0f;
     const f32 speed = t.swimSpeed * (input.sprint ? 1.4f : 1.0f) * scale;
-    const vec3 wish = wishDir * speed;
+    // Forward swims where the camera looks: down to dive, up to rise. A small
+    // dead zone around level keeps an everyday glance from diving.
+    const f32 pitch = std::clamp(input.pitch, -1.5707964f, 1.5707964f);
+    const f32 dead = 0.2f;
+    const f32 tilt = std::abs(pitch) <= dead ? 0.0f : (pitch - std::copysign(dead, pitch)) / (1.5707964f - dead) * 1.5707964f;
+    const f32 along = move.y * std::cos(tilt);
+    const f32 vertical = move.y * std::sin(tilt); // [-1, 1]
+    const vec3 wish = (right * move.x + forward * along) * speed;
     const f32 accel = t.swimAccel * dt;
     s.velocity.x = approach(s.velocity.x, wish.x, accel);
     s.velocity.z = approach(s.velocity.z, wish.z, accel);
@@ -89,13 +96,18 @@ void swimVelocity(MoveState& s, const MoveInput& input, const Immersion& imm, f3
     // surface the target shrinks with the distance to the float depth: the
     // player glides into place and rests there instead of bouncing out of
     // the water and falling back in.
+    const f32 surfaceCap = (depth - kJumpFloatDepth) * kFloatStiffness * 2.0f; // never swim up out of the water
     f32 target;
     if (input.crouch)
         target = -t.swimDownSpeed * scale;
     else if (lava)
         target = input.jump ? t.swimUpSpeed * scale : -t.floatSpeed; // lava has no buoyancy: sink slowly
     else if (input.jump)
-        target = std::min(t.swimUpSpeed, (depth - kJumpFloatDepth) * kFloatStiffness * 2.0f);
+        target = std::min(t.swimUpSpeed, surfaceCap);
+    else if (vertical < -0.05f)
+        target = vertical * speed; // looking down: dive
+    else if (vertical > 0.05f)
+        target = std::min(vertical * speed, std::max(surfaceCap, 0.0f)); // looking up: rise to the surface
     else
         target = std::clamp((depth - kFloatDepth) * kFloatStiffness, -t.floatSpeed, t.floatSpeed);
     // Climbing out onto a ledge (stepMovement's boost): a ballistic hop under

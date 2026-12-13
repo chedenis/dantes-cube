@@ -532,6 +532,7 @@ void Client::Impl::tick() {
         c.sequence = sequence;
         c.move.yaw = p.camera.yaw;
         c.pitch = p.camera.pitch;
+        c.move.pitch = c.pitch; // the server does the same with PlayerCommand::pitch
         c.selectedSlot = static_cast<u8>(std::min<u32>(p.slot, 255));
         if (in.connected) {
             c.move.move = in.move;

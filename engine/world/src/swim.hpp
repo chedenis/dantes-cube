@@ -22,7 +22,9 @@ SwimMode swimMode(const Immersion& imm, f32 depth, bool fluidBelow, const MoveIn
 
 // Replaces walking acceleration and gravity for one step in fluid. `wish` is
 // the horizontal wish direction scaled to [0, 1] (length of the move input).
-void swimVelocity(MoveState& s, const MoveInput& input, const Immersion& imm, f32 depth, vec3 wishDir,
-                  const MoveTuning& t, f32 dt);
+// `right` and `forward` are the horizontal yaw axes, `move` the stick
+// (x strafe, y forward); forward is tilted by input.pitch.
+void swimVelocity(MoveState& s, const MoveInput& input, const Immersion& imm, f32 depth, vec3 right, vec3 forward,
+                  vec2 move, const MoveTuning& t, f32 dt);
 
 } // namespace dc::world::detail

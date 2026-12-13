@@ -642,7 +642,9 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
         if (c.sequence <= p->lastSequence)
             continue;
         p->lastSequence = c.sequence;
-        p->move = world::stepMovement(p->move, c.move, solid, fluid, dt);
+        world::MoveInput move = c.move;
+        move.pitch = c.pitch; // not on the wire inside MoveInput (swimming follows the look)
+        p->move = world::stepMovement(p->move, move, solid, fluid, dt);
         p->pitch = glm::clamp(c.pitch, -1.5707964f, 1.5707964f);
         s.yaw[p->id] = c.move.yaw;
         p->selectedSlot = static_cast<u8>(std::min<u32>(c.selectedSlot, items::kHotbarSlots - 1));

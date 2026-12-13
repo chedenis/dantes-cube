@@ -151,7 +151,7 @@ MoveState stepMovement(const MoveState& state, const MoveInput& input, const Sol
     }
 
     if (swim == detail::SwimMode::Swimming) {
-        detail::swimVelocity(s, input, imm, depth, right * move.x + forward * move.y, tuning, dt);
+        detail::swimVelocity(s, input, imm, depth, right, forward, move, tuning, dt);
     } else if (input.fly) {
         const f32 up = (input.jump ? 1.0f : 0.0f) - (input.crouch ? 1.0f : 0.0f);
         s.velocity.y = approach(s.velocity.y, up * speed, tuning.groundAccel * dt);
@@ -182,12 +182,14 @@ MoveState stepMovement(const MoveState& state, const MoveInput& input, const Sol
             s.velocity[axis] = 0.0f;
         }
     }
-    // Swimming at the surface into a ledge with jump held climbs out of the
-    // water: only a real swim (not wading), only near the surface, only once
-    // per climb (not while already rising), and only when the ledge is at
-    // most one block above the water with room to stand on it. Anything else
-    // is just a wall: no boost, so holding jump can't hop up walls.
-    if (swim == detail::SwimMode::Swimming && hitWall && input.jump && vyBefore < 1.0f &&
+    // Swimming at the surface into a ledge climbs out of the water, with jump
+    // held or just pushing toward it: only a real swim (not wading), only near
+    // the surface, at any water depth below, only once per climb (not while
+    // already rising), and only onto a real ledge: its top at the waterline
+    // or one block above, with room to stand. Anything else (a taller wall,
+    // an underwater step) gives no boost, so holding jump can't hop up walls.
+    const bool pushing = wallDir != ivec3(0) && glm::dot(vec2(wish.x, wish.z), vec2(wallDir.x, wallDir.z)) > 0.3f * speed;
+    if (swim == detail::SwimMode::Swimming && hitWall && (input.jump || pushing) && vyBefore < 1.0f &&
         depth < detail::kClimbOutDepth && fluidBelow) {
         const i32 airY = static_cast<i32>(std::floor(surfaceY + 0.01f)); // first voxel above the fluid
         const Aabb box = playerBounds(s, shape);
@@ -197,7 +199,8 @@ MoveState stepMovement(const MoveState& state, const MoveInput& input, const Sol
         const i32 vx = static_cast<i32>(std::floor(ax));
         const i32 vz = static_cast<i32>(std::floor(az));
         const bool roomOnTop = !isSolid({vx, airY + 1, vz}) && !isSolid({vx, airY + 2, vz});
-        if (roomOnTop) {
+        const bool ledge = isSolid({vx, airY, vz}) || isSolid({vx, airY - 1, vz}); // not an underwater step
+        if (roomOnTop && ledge) {
             // Just enough to clear the ledge top (flush with the surface or one block up).
             const f32 ledgeTop = static_cast<f32>(airY + (isSolid({vx, airY, vz}) ? 1 : 0));
             const f32 rise = std::max(ledgeTop - s.position.y, 0.0f) + 0.4f; // margin: discrete steps lose a little
