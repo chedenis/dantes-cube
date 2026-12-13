@@ -68,6 +68,8 @@ void NatureFeatures::apply(const worldgen::Generator& g, world::ChunkCoord coord
 //     the trunk column, so trees never perch on a cliff edge or overhang;
 //   * the crown always covers the trunk: the trunk stops one block below the
 //     crown's top leaf and every trunk block in the crown has leaves around it;
+//   * never on reserved ground (see ReservedGround), whose height another
+//     pass changes after surfaceHeight() was taken;
 //   * the trunk reaches the ground: where a surface tunnel or cave opening has
 //     cut into the ground under it, the trunk grows down (up to kMaxRoot m)
 //     until it meets solid ground.
@@ -76,13 +78,24 @@ void NatureFeatures::apply(const worldgen::Generator& g, world::ChunkCoord coord
 void NatureFeatures::trees(const worldgen::Generator& g, world::ChunkCoord coord, world::ChunkData& chunk) const {
     const ivec3 o = coord.origin();
     const i32 sea = g.params().seaLevel;
-    constexpr i32 kReachXZ = 3; // crown radius + margin
     constexpr i32 kMaxRoot = 8; // how far a trunk grows down into a hole under it
     const auto floorDiv = [](i32 a, i32 b) { return a >= 0 ? a / b : -((-a + b - 1) / b); };
     const i32 cx0 = floorDiv(o.x - kReachXZ, kCell), cx1 = floorDiv(o.x + world::kChunkSize + kReachXZ, kCell);
     const i32 cz0 = floorDiv(o.z - kReachXZ, kCell), cz1 = floorDiv(o.z + world::kChunkSize + kReachXZ, kCell);
     const auto isFoliage = [&](BlockId b) {
         return b != kAir && (b == m_b.oakLeaves || b == m_b.pineNeedles || b == m_b.blackwoodLeaves);
+    };
+    std::vector<ivec3> reserved;
+    if (m_reserved)
+        reserved = m_reserved(g, ivec2(o.x - kReachXZ, o.z - kReachXZ),
+                              ivec2(o.x + world::kChunkSize - 1 + kReachXZ, o.z + world::kChunkSize - 1 + kReachXZ));
+    const auto isReserved = [&](i32 x, i32 z) {
+        for (const ivec3& d : reserved) {
+            const i64 dx = x - d.x, dz = z - d.y, r = d.z + kReachXZ;
+            if (dx * dx + dz * dz <= r * r)
+                return true;
+        }
+        return false;
     };
     const auto putTrunk = [&](ivec3 v, BlockId log) {
         const ivec3 l = v - o;
@@ -102,7 +115,7 @@ void NatureFeatures::trees(const worldgen::Generator& g, world::ChunkCoord coord
                 z >= o.z + world::kChunkSize + kReachXZ)
                 continue;
             const u32 roll = static_cast<u32>((h >> 16) % 100);
-            if (roll >= 40) // cheapest test first: most cells have no tree
+            if (roll >= 40 || isReserved(x, z)) // cheapest tests first: most cells have no tree
                 continue;
             const i32 ground = g.surfaceHeight(x, z);
             if (ground <= sea + 1) // beaches and sea floor stay bare
@@ -233,8 +246,9 @@ void NatureFeatures::pockets(const worldgen::Generator& g, world::ChunkCoord coo
         }
 }
 
-std::shared_ptr<const worldgen::FeaturePass> makeNatureFeatures(const world::BlockRegistry& registry) {
-    return std::make_shared<NatureFeatures>(NatureBlocks::find(registry));
+std::shared_ptr<const worldgen::FeaturePass> makeNatureFeatures(const world::BlockRegistry& registry,
+                                                                ReservedGround reserved) {
+    return std::make_shared<NatureFeatures>(NatureBlocks::find(registry), std::move(reserved));
 }
 
 } // namespace dc::game

@@ -191,6 +191,79 @@ TEST(NatureFeatures, TreesAreCappedRootedAndOnGentleGround) {
     EXPECT_GT(trees, 20u);
 }
 
+namespace {
+
+// Stands in for a town: after the trees, it cuts the ground in a disc down to
+// a flat plaza 6 m below the surface at its centre, clearing the terrain (but,
+// like the town pass, not what stands on it).
+struct FlattenPass final : worldgen::FeaturePass {
+    ivec3 disc; // x, z, radius
+    void apply(const worldgen::Generator& g, world::ChunkCoord coord, world::ChunkData& chunk) const override {
+        const ivec3 o = coord.origin();
+        const i32 plaza = g.surfaceHeight(disc.x, disc.y) - 6;
+        for (i32 z = 0; z < world::kChunkSize; ++z)
+            for (i32 x = 0; x < world::kChunkSize; ++x) {
+                const i32 dx = o.x + x - disc.x, dz = o.z + z - disc.y;
+                if (dx * dx + dz * dz > disc.z * disc.z)
+                    continue;
+                const i32 top = g.surfaceHeight(o.x + x, o.z + z);
+                for (i32 y = 0; y < world::kChunkSize; ++y)
+                    if (o.y + y > plaza && o.y + y <= top)
+                        chunk.set(ivec3(x, y, z), world::kAir);
+            }
+    }
+};
+
+u32 floatingLogs(const Game& g, const worldgen::Generator& gen, i32 r) {
+    const game::NatureBlocks n = game::NatureBlocks::find(g.r);
+    u32 floating = 0;
+    for (i32 cz = -r; cz < r; ++cz)
+        for (i32 cx = -r; cx < r; ++cx)
+            for (i32 cy = -2; cy < 2; ++cy) {
+                const world::ChunkData c = gen.generate(world::ChunkCoord(cx, cy, cz));
+                for (u32 i = 0; i < world::kChunkVolume; ++i) {
+                    const ivec3 l = world::localFromIndex(i);
+                    const world::BlockId b = c.get(i);
+                    if (l.y > 0 && (b == n.oakLog || b == n.pineLog || b == n.blackwoodLog) &&
+                        c.get(l - ivec3(0, 1, 0)) == world::kAir)
+                        ++floating;
+                }
+            }
+    return floating;
+}
+
+} // namespace
+
+// Ches's playtest: trees floated over the home town, whose plaza pass lowered
+// the hills after the trees were placed on them. Reserved ground keeps trees
+// off land another pass reshapes.
+TEST(NatureFeatures, NoTreesOnReservedGround) {
+    Game g;
+    const ivec3 disc(10, 5, 40);
+    const worldgen::Seed seed{0xDA17E5C0BEull};
+    auto flatten = std::make_shared<FlattenPass>();
+    flatten->disc = disc;
+    {
+        // Without the reservation the flattening strands trees in mid air.
+        worldgen::Generator gen(g.r, seed);
+        gen.addFeaturePass(game::makeNatureFeatures(g.r));
+        gen.addFeaturePass(flatten);
+        EXPECT_GT(floatingLogs(g, gen, 3), 0u);
+    }
+    u32 calls = 0;
+    worldgen::Generator gen(g.r, seed);
+    gen.addFeaturePass(game::makeNatureFeatures(g.r, [&](const worldgen::Generator&, ivec2 lo, ivec2 hi) {
+        ++calls;
+        EXPECT_LT(lo.x, hi.x);
+        EXPECT_LT(lo.y, hi.y);
+        return std::vector<ivec3>{disc};
+    }));
+    gen.addFeaturePass(flatten);
+    EXPECT_EQ(floatingLogs(g, gen, 3), 0u);
+    EXPECT_GT(checkTrees(g, gen, 3), 0u); // trees still grow outside the disc
+    EXPECT_GT(calls, 0u);
+}
+
 TEST(SurvivalSim, BreakingPicksUpTheDrop) {
     SurvivalSim s;
     s.settle();

@@ -77,6 +77,22 @@ Natural sources: worldgen places the terrain, ores and hell blocks; the game's
 nature pass (`game/content/nature_features.cpp`) adds trees, plants and
 gravel/clay pockets on the surface.
 
+Trees are placed from `Generator::surfaceHeight()`, so any pass that reshapes
+the ground afterwards (towns flattening their plaza) must reserve that ground:
+pass a `ReservedGround` callback to `makeNatureFeatures` returning the discs it
+reshapes, and no tree grows within 3 m of them. With towns:
+
+```cpp
+auto towns = std::make_shared<game::TownPass>(registry);
+auto nature = game::makeNatureFeatures(registry, [towns](const worldgen::Generator& g, ivec2 lo, ivec2 hi) {
+    std::vector<ivec3> discs;
+    const i32 reach = std::max(hi.x - lo.x, hi.y - lo.y) + 256; // > chunk half-diagonal + largest town extent
+    for (const game::TownInfo& t : towns->townsNear(g, (lo + hi) / 2, reach))
+        discs.emplace_back(t.centre.x, t.centre.z, t.radius + t.blend + 1);
+    return discs;
+});
+```
+
 | Block | Source |
 | --- | --- |
 | stone, dirt, grass, sand | terrain (stone drops cobblestone; smelt 4 cobblestone + coal for 4 stone) |
