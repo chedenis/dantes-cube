@@ -6,8 +6,9 @@ Every layer of game/assets/textures/blocks is scaled up (nearest neighbour,
 so pixel art stays crisp) to the painted size, then each painted layer from
 game/assets/textures/painted replaces its pixel-art layer. textures.json is
 copied with the new size; painted layers are marked cutout where needed and
-are never tinted (they are full colour). No palette.json is written, so the
-packer skips its pixel-art palette check for this folder.
+are never tinted (they are full colour). palette.json (default tint colours)
+is copied when the base set has one; textures.json lists the painted layers
+under "painted", which the packer exempts from its pixel-art palette check.
 
     python3 tools/texgen/make_texture_source.py --out ../my-textures
     cmake -B build -DDC_BLOCK_TEXTURE_SRC=../my-textures
@@ -73,6 +74,11 @@ def main():
         write_png(os.path.join(args.out, stem + ".png"), px)
 
     spec["size"] = size
+    spec["painted"] = sorted(overrides)
+    palette = os.path.join(args.base, "palette.json")
+    if os.path.isfile(palette):
+        with open(palette, "rb") as f, open(os.path.join(args.out, "palette.json"), "wb") as g:
+            g.write(f.read())
     for key in ("tint", "tintMask"):  # painted layers carry their own colour
         if key in spec:
             spec[key] = ({k: v for k, v in spec[key].items() if k not in overrides} if isinstance(spec[key], dict)

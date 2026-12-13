@@ -91,5 +91,6 @@ cmake -B build -DDC_BLOCK_TEXTURE_SRC=../dantes-cube-local-textures/painted
 
 The folder is the repo set scaled up to 128px (nearest neighbour), with the
 painted layers in place of their pixel-art ones; painted layers are never
-tinted. Pass `--painted DIR` again to stack another painted folder on top
+tinted and are listed under `painted` in its `textures.json`, which exempts
+them from the packer's pixel-art palette check. Pass `--painted DIR` again to stack another painted folder on top
 (later folders win). `ctest -R texgen.painted_source` checks the result.
