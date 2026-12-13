@@ -1,0 +1,42 @@
+{
+  "comment": "Block texture set. 'layers' is the texture array order and must match BlockRegistry::textureNames() (core blocks, then worldgen blocks); extra variants go at the end. 'blocks' gives each block's face textures in dc::world::Face order: +X, -X, +Y, -Y, +Z, -Z. tools/texgen/pack_block_textures.py checks both and builds the array.",
+  "size": 32,
+  "layers": [
+    "stone",
+    "dirt",
+    "grass_side",
+    "grass_top",
+    "sand",
+    "hellrock",
+    "deepstone",
+    "coal_ore",
+    "iron_ore",
+    "gold_ore",
+    "garnet_ore",
+    "obsidian",
+    "ash",
+    "brimstone",
+    "bone",
+    "lava",
+    "hellfire_ore",
+    "deepstone_top"
+  ],
+  "blocks": {
+    "stone": ["stone", "stone", "stone", "stone", "stone", "stone"],
+    "dirt": ["dirt", "dirt", "dirt", "dirt", "dirt", "dirt"],
+    "grass": ["grass_side", "grass_side", "grass_top", "dirt", "grass_side", "grass_side"],
+    "sand": ["sand", "sand", "sand", "sand", "sand", "sand"],
+    "hellrock": ["hellrock", "hellrock", "hellrock", "hellrock", "hellrock", "hellrock"],
+    "deepstone": ["deepstone", "deepstone", "deepstone", "deepstone", "deepstone", "deepstone"],
+    "coal_ore": ["coal_ore", "coal_ore", "coal_ore", "coal_ore", "coal_ore", "coal_ore"],
+    "iron_ore": ["iron_ore", "iron_ore", "iron_ore", "iron_ore", "iron_ore", "iron_ore"],
+    "gold_ore": ["gold_ore", "gold_ore", "gold_ore", "gold_ore", "gold_ore", "gold_ore"],
+    "garnet_ore": ["garnet_ore", "garnet_ore", "garnet_ore", "garnet_ore", "garnet_ore", "garnet_ore"],
+    "obsidian": ["obsidian", "obsidian", "obsidian", "obsidian", "obsidian", "obsidian"],
+    "ash": ["ash", "ash", "ash", "ash", "ash", "ash"],
+    "brimstone": ["brimstone", "brimstone", "brimstone", "brimstone", "brimstone", "brimstone"],
+    "bone": ["bone", "bone", "bone", "bone", "bone", "bone"],
+    "lava": ["lava", "lava", "lava", "lava", "lava", "lava"],
+    "hellfire_ore": ["hellfire_ore", "hellfire_ore", "hellfire_ore", "hellfire_ore", "hellfire_ore", "hellfire_ore"]
+  }
+}
