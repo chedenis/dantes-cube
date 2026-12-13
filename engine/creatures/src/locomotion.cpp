@@ -174,8 +174,11 @@ void steer(const Env& w, const ArchetypeDesc& a, Motion& m, Brain& b, std::span<
         // Idle drifting: hold position gently.
         accel -= m.vel * 1.5f;
     }
-    if (a.schools && !flockmates.empty())
-        accel += flock(centre, m.vel, flockmates, FlockParams{});
+    if (a.schools && !flockmates.empty()) {
+        FlockParams fp;
+        fp.neighbourRadius = 8.0f; // matches the school gather radius in system.cpp
+        accel += flock(centre, m.vel, flockmates, fp);
+    }
 
     // Stay inside the medium: probe ahead and around.
     const vec3 heading = glm::length(m.vel) > 0.05f ? glm::normalize(m.vel) : forwardOf(m.yaw);
