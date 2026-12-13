@@ -1,9 +1,14 @@
 // Dante's Cube client. Always runs a server: in-process over loopback for
 // single player and split screen, or a remote one over the network (WS8).
 //
-//   dantes_cube [--players N] [--frames N] [--connect host:port]
+//   dantes_cube [--players N] [--frames N] [--connect host:port] [--overlay] [--stress-jobs]
+//     --overlay      show the ImGui debug overlay from the first frame
+//     --stress-jobs  run a parallel dummy workload every frame (profiler demo)
 
+#include <atomic>
 #include <charconv>
+#include <cmath>
+#include <vector>
 #include <format>
 #include <cstdlib>
 #include <string_view>
@@ -21,12 +26,18 @@
 #include "dc/sim/server.hpp"
 #include "dc/tools/debug_ui.hpp"
 
+#if DC_WITH_IMGUI
+#include <imgui.h>
+#endif
+
 namespace {
 
 struct Args {
     dc::u32 players = 1;
     dc::u64 frames = 0; // 0 = until the window closes
     std::string connect;
+    bool overlay = false;
+    bool stressJobs = false;
 };
 
 bool parseU64(std::string_view s, dc::u64& out) {
@@ -45,6 +56,10 @@ bool parseArgs(int argc, char** argv, Args& a) {
             a.frames = v;
         else if (k == "--connect")
             a.connect = std::string(next());
+        else if (k == "--overlay")
+            a.overlay = true;
+        else if (k == "--stress-jobs")
+            a.stressJobs = true;
         else {
             DC_LOG_ERROR("unknown or invalid argument '{}'", k);
             return false;
@@ -75,6 +90,16 @@ int main(int argc, char** argv) {
     renderer->loadBlockTextures(blocks.textureNames(), fs::executableDir() / "assets" / "textures" / "blocks");
 
     JobSystem jobs;
+    DC_LOG_INFO("job system: {} threads", jobs.threadCount());
+
+    const tools::PanelId jobsPanel = tools::registerPanel("Jobs", [&] {
+#if DC_WITH_IMGUI
+        ImGui::Text("Threads: %u (main + %u workers)", jobs.threadCount(), jobs.threadCount() - 1);
+        ImGui::Checkbox("Stress workload", &args.stressJobs);
+#endif
+    });
+    tools::setOverlayVisible(args.overlay);
+    std::vector<f32> stressData(args.stressJobs ? 1u << 16 : 0u);
 
     // Local server over loopback unless connecting to a remote one.
     net::LoopbackNetwork loopback;
@@ -118,10 +143,27 @@ int main(int argc, char** argv) {
         const uvec2 fb = window->framebufferSize();
         const f32 aspect = fb.y > 0 ? static_cast<f32>(fb.x) / static_cast<f32>(fb.y) : 1.0f;
         auto views = gameClient.frame(static_cast<f32>(dt), window->inputs(), aspect);
+        if (args.stressJobs) {
+            DC_PROFILE_ZONE_NAMED("stress jobs");
+            stressData.resize(1u << 16);
+            auto h = jobs.parallelFor(static_cast<u32>(stressData.size()), 1024, [&](u32 b, u32 e) {
+                for (u32 i = b; i < e; ++i)
+                    stressData[i] = std::sin(stressData[i] + static_cast<f32>(i));
+            });
+            jobs.wait(h);
+        }
+
         renderer->render(views);
+
+        tools::FrameStats stats = tools::latestFrameStats();
+        stats.frameMs = static_cast<f32>(dt * 1000.0);
+        tools::publishFrameStats(stats);
+        DC_PROFILE_PLOT("frame ms", dt * 1000.0);
+
         tools::drawOverlay();
         DC_PROFILE_FRAME();
     }
+    tools::unregisterPanel(jobsPanel);
 
     DC_LOG_INFO("client exiting cleanly");
     return EXIT_SUCCESS;
