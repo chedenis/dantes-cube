@@ -11,5 +11,8 @@ Read `docs/architecture.md` first: module map, owners and conventions.
 - Stubs are marked `TODO(WSn)`. Replace the stub in the module your workstream owns; do not edit other
   workstreams' `src/` files.
 - Every new behaviour gets a GoogleTest in `tests/`; every hot path gets a benchmark in `benchmarks/`.
+- CI that blocks merges is only "Linux GCC (system packages)": build + tests. The Clang/Windows matrix,
+  Vulkan validation, perf budgets and the benchmark gate run on demand (workflow_dispatch), weekly, or on a
+  `milestone-*` tag. Don't spend effort chasing benchmark noise or flakes outside milestones.
 - Warnings are errors in CI (MSVC /W4, Clang/GCC -Wall -Wextra -Wconversion -Wshadow).
 - `sim` and `dantes_cube_server` must stay headless: no platform, render, client or tools dependencies.

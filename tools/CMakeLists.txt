@@ -68,8 +68,7 @@ set_target_properties(avatar_gallery PROPERTIES FOLDER "tools")
 # Top-down map of a generated town (headless, writes a PNG).
 dc_add_executable(town_map
     SOURCES town_map/main.cpp ${PROJECT_SOURCE_DIR}/game/content/blocks.cpp
-            ${PROJECT_SOURCE_DIR}/game/content/surface_blocks.cpp ${PROJECT_SOURCE_DIR}/game/content/crafting_blocks.cpp
-            ${PROJECT_SOURCE_DIR}/game/content/town_blocks.cpp
+            ${PROJECT_SOURCE_DIR}/game/content/surface_blocks.cpp ${PROJECT_SOURCE_DIR}/game/content/town_blocks.cpp ${PROJECT_SOURCE_DIR}/game/content/crafting_blocks.cpp
     DEPS core world worldgen game_towns)
 target_include_directories(town_map PRIVATE ${PROJECT_SOURCE_DIR}/game/content)
 set_target_properties(town_map PROPERTIES FOLDER "tools")
