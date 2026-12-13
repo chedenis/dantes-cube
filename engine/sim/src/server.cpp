@@ -137,6 +137,7 @@ void Server::Impl::handleHello(net::ConnectionId c, const net::ClientHello& hell
     welcome.tick = sim.currentTick();
     welcome.tickRateHz = config.sim.tickRateHz;
     welcome.worldSeed = sim.config().seed.value; // a loaded world keeps its saved seed
+    welcome.contentHash = sim.config().content ? sim.config().content->hash : 0;
     for (const std::string& name : hello.localPlayerNames) {
         const net::PlayerId p = sim.addPlayer(name);
         conn.players.push_back(p);
@@ -191,6 +192,7 @@ void Server::Impl::replicate(const TickResult& result) {
     std::vector<world::ChunkCoord> wanted;
     std::unordered_set<world::ChunkCoord, world::ChunkCoordHash> seen;
     std::vector<net::CommandAck> acks;
+    std::vector<net::InventorySnapshot> inventories;
     for (auto& [connection, conn] : clients) {
         if (!conn.welcomed)
             continue;
@@ -216,6 +218,11 @@ void Server::Impl::replicate(const TickResult& result) {
             if (std::find(conn.players.begin(), conn.players.end(), a.player) != conn.players.end())
                 acks.push_back(a);
 
+        inventories.clear();
+        for (const net::InventorySnapshot& inv : result.inventories)
+            if (std::find(conn.players.begin(), conn.players.end(), inv.player) != conn.players.end())
+                inventories.push_back(inv);
+
         net::ReplicationInput in;
         in.tick = result.tick;
         in.world = &sim.world();
@@ -223,16 +230,18 @@ void Server::Impl::replicate(const TickResult& result) {
         in.entities = result.entities;
         in.edits = result.edits;
         in.acks = acks;
+        in.inventories = inventories;
         net::ServerUpdate full = replicator.buildUpdate(connection, in);
 
         if (!full.chunks.empty() || !full.unloadChunks.empty() || !full.edits.empty() ||
-            !full.despawned.empty()) {
+            !full.despawned.empty() || !full.inventories.empty()) {
             net::ServerUpdate ordered;
             ordered.tick = full.tick;
             ordered.edits = std::move(full.edits);
             ordered.chunks = std::move(full.chunks);
             ordered.unloadChunks = std::move(full.unloadChunks);
             ordered.despawned = std::move(full.despawned);
+            ordered.inventories = std::move(full.inventories);
             send(connection, net::Channel::Reliable, ordered);
         }
         net::ServerUpdate latest;

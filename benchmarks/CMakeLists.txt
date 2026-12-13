@@ -9,10 +9,15 @@ add_executable(dc_benchmarks
     worldgen_bench.cpp
     render_bench.cpp
     client_bench.cpp
-    light_bench.cpp)
-target_include_directories(dc_benchmarks PRIVATE ${PROJECT_SOURCE_DIR}/tests)
+    light_bench.cpp
+    items_bench.cpp
+    ${PROJECT_SOURCE_DIR}/game/content/blocks.cpp
+    ${PROJECT_SOURCE_DIR}/game/content/surface_blocks.cpp
+    ${PROJECT_SOURCE_DIR}/game/content/crafting_blocks.cpp
+    ${PROJECT_SOURCE_DIR}/game/content/nature_features.cpp)
+target_include_directories(dc_benchmarks PRIVATE ${PROJECT_SOURCE_DIR}/tests ${PROJECT_SOURCE_DIR}/game/content)
 target_link_libraries(dc_benchmarks PRIVATE
-    dc::build_options dc::core dc::world dc::meshing dc::worldgen dc::net dc::sim dc::platform dc::render dc::client
+    dc::build_options dc::core dc::world dc::items dc::meshing dc::worldgen dc::net dc::sim dc::platform dc::render dc::client
     dc_camera_sandbox_lib
     benchmark::benchmark benchmark::benchmark_main)
 # Input and renderer benchmarks use module internals (platform/src, render/src).
@@ -35,7 +40,7 @@ endif()
 # code only; debug timings mean nothing).
 add_executable(dc_meshing_budget meshing_budget.cpp)
 target_include_directories(dc_meshing_budget PRIVATE ${PROJECT_SOURCE_DIR}/tests)
-target_link_libraries(dc_meshing_budget PRIVATE dc::build_options dc::core dc::world dc::meshing)
+target_link_libraries(dc_meshing_budget PRIVATE dc::build_options dc::core dc::world dc::items dc::meshing)
 if(DC_BUILD_TESTS AND CMAKE_BUILD_TYPE MATCHES "^(Release|RelWithDebInfo)$")
     add_test(NAME perf.meshing_budget COMMAND dc_meshing_budget)
     set_tests_properties(perf.meshing_budget PROPERTIES LABELS perf RUN_SERIAL TRUE)
