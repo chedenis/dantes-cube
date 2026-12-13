@@ -32,6 +32,17 @@ include(DcModule)
 # ---- Third-party ----------------------------------------------------------
 find_package(glm CONFIG REQUIRED)
 
+# zstd for region files. vcpkg and newer upstream configs export zstd::libzstd;
+# older distro configs (Ubuntu 24.04) only export the _static/_shared targets.
+find_package(zstd CONFIG REQUIRED)
+if(TARGET zstd::libzstd)
+    set(DC_ZSTD_TARGET zstd::libzstd)
+elseif(TARGET zstd::libzstd_static)
+    set(DC_ZSTD_TARGET zstd::libzstd_static)
+else()
+    set(DC_ZSTD_TARGET zstd::libzstd_shared)
+endif()
+
 # ---- Engine modules (order follows the dependency graph) ------------------
 add_subdirectory(engine/core)
 add_subdirectory(engine/platform)

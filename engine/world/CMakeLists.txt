@@ -7,4 +7,6 @@ dc_add_module(world
         src/physics.cpp
         src/region.cpp
     DEPS
-        core)
+        core
+    PRIVATE_LIBS
+        ${DC_ZSTD_TARGET})

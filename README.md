@@ -22,7 +22,7 @@ ctest --preset linux-debug
 On Windows run the presets from a "x64 Native Tools" prompt (or open the folder
 in Visual Studio / CLion, which read `CMakePresets.json` directly).
 
-No vcpkg? On Linux, `sudo apt install libglm-dev libgtest-dev libbenchmark-dev`
+No vcpkg? On Linux, `sudo apt install libglm-dev libgtest-dev libbenchmark-dev libzstd-dev`
 and use the `system-deps` preset.
 
 ## Layout
