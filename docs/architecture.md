@@ -12,7 +12,7 @@ Each module is a static library `dc::<name>` with public headers under
 | --- | --- | --- | --- |
 | core | types, log, assert, time, FrameArena/Pool, JobSystem, file IO, hashes, profiler macros | glm | WS0, then WS6 (jobs, Tracy) |
 | platform | Window, per-player InputSnapshot, gamepad assignment | core | WS4 |
-| world | BlockRegistry, ChunkData, World, raycast, player movement/collision, region saves | core | WS2 (movement: WS8) |
+| world | BlockRegistry, ChunkData, World, raycast, player movement/collision, region saves, voxel light | core | WS2 (movement: WS8, light: WS1) |
 | meshing | PackedVertex, MeshData, `meshChunk()` (pure) | core, world | WS3 |
 | worldgen | `Generator::generate()` (pure, deterministic), strata | core, world | WS5 |
 | net | protocol messages, Transport (loopback, GNS), Replicator, ClientWorld | core, world | WS8 |
@@ -48,13 +48,19 @@ needs it. Stub bodies are marked `TODO(WSn)` with the owning workstream.
   functions `camelCase`; members `m_name`.
 * No heap allocation per frame on hot paths (FrameArena), chunk data holds no
   pointers, and every hot path gets a benchmark.
+* Jobs: one `JobSystem` per process, created on the main thread. Only that
+  thread and its workers may submit or wait. Put `DC_PROFILE_ZONE()` at the top
+  of anything that runs as a job so it shows up per worker in Tracy.
+* Debug UI: register a panel by name with `dc::tools::registerPanel`; wrap the
+  ImGui calls in `#if DC_WITH_IMGUI`. Built-in panels: Frame stats, Network, Profiler.
 * The `sim` and `game/server` targets must never link platform, render or client.
 
 ## Optional backends
 
 Real backends are behind CMake options so CI stays fast until they exist:
 `DC_WITH_SDL` (WS4), `DC_WITH_VULKAN` (WS1, on by default; see [renderer.md](renderer.md)), `DC_WITH_GNS` (WS8),
-`DC_WITH_TRACY` and `DC_WITH_IMGUI` (WS6). When a workstream turns its option
+`DC_WITH_TRACY` and `DC_WITH_IMGUI` (WS6, both ON by default). The job system
+always uses enkiTS (vcpkg feature `runtime`). When a workstream turns its option
 on by default, it also adds the matching vcpkg feature (`platform`, `render`,
 `net`, `sim`, `runtime`, `profiling`, `debug-ui`) to `VCPKG_MANIFEST_FEATURES`
 in the `vcpkg` preset. FastNoise2 is not in vcpkg; WS5 adds it with

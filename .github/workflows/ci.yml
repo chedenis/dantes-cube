@@ -112,3 +112,54 @@ jobs:
         run: cmake --build --preset system-deps
       - name: Test
         run: ctest --preset system-deps
+
+  # Fails the PR when a benchmark is over its budget (benchmarks/budgets.json)
+  # or slower than the PR's base branch built and run on the same runner.
+  bench-gate:
+    name: Benchmark gate
+    runs-on: ubuntu-24.04
+    env:
+      # Pin code alignment so unrelated changes do not move hot loops across
+      # cache-line boundaries (that alone swung BM_GenerateChunk by 45%).
+      BENCH_CXX_FLAGS: -falign-functions=64 -falign-loops=64
+      BENCH_ARGS: --benchmark_repetitions=5 --benchmark_report_aggregates_only=true --benchmark_enable_random_interleaving=true --benchmark_out_format=json
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install dependencies
+        run: sudo apt-get update -q && sudo apt-get install -y -q ninja-build libglm-dev libgtest-dev libbenchmark-dev
+      - name: Build this change (Release)
+        run: |
+          cmake --preset system-deps-release -DDC_BUILD_TESTS=OFF -DCMAKE_CXX_FLAGS="$BENCH_CXX_FLAGS"
+          cmake --build --preset system-deps-release --target dc_benchmarks
+      - name: Build the base branch (Release)
+        if: github.event_name == 'pull_request'
+        run: |
+          git worktree add -q "$RUNNER_TEMP/base" "${{ github.event.pull_request.base.sha }}"
+          cmake -S "$RUNNER_TEMP/base" -B "$RUNNER_TEMP/base-build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++ -DDC_BUILD_TESTS=OFF -DCMAKE_CXX_FLAGS="$BENCH_CXX_FLAGS"
+          cmake --build "$RUNNER_TEMP/base-build" --target dc_benchmarks
+      - name: Run benchmarks
+        run: |
+          # Alternate base and current twice each so runner drift hits both equally;
+          # the gate compares the fastest median of each side.
+          BASE="$RUNNER_TEMP/base-build/bin/dc_benchmarks"
+          CUR=build/system-deps-release/bin/dc_benchmarks
+          for i in 1 2; do
+            if [ -x "$BASE" ]; then "$BASE" $BENCH_ARGS --benchmark_out=base$i.json > /dev/null; fi
+            "$CUR" $BENCH_ARGS --benchmark_out=current$i.json
+          done
+      - name: Check budgets and regressions
+        run: |
+          baseline=()
+          for f in base1.json base2.json; do [ -f "$f" ] && baseline+=(--baseline "$f"); done
+          python3 -I tools/bench_gate.py --budgets benchmarks/budgets.json --current current1.json --current current2.json \
+            "${baseline[@]}" --summary "$GITHUB_STEP_SUMMARY"
+      - name: Upload benchmark results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmarks
+          path: '*.json'
+          if-no-files-found: ignore
