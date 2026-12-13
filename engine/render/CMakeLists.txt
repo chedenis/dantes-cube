@@ -40,12 +40,19 @@ if(DC_WITH_VULKAN)
     target_compile_definitions(dc_render PRIVATE DC_WITH_VULKAN=1 VK_NO_PROTOTYPES)
 
     # ---- Shaders: GLSL -> SPIR-V -> C++ arrays embedded in the library --------
+    # vcpkg installs the compiler as a host tool, under <installed>/<host triplet>/tools/glslang;
+    # the host triplet (e.g. x64-windows) can differ from the target (x64-windows-static-md).
+    set(dc_glslang_hints)
+    foreach(dir IN ITEMS "${VCPKG_INSTALLED_DIR}" "${_VCPKG_INSTALLED_DIR}")
+        if(dir)
+            file(GLOB found LIST_DIRECTORIES true "${dir}/*/tools/glslang")
+            list(APPEND dc_glslang_hints ${found})
+        endif()
+    endforeach()
     find_program(DC_GLSLANG NAMES glslangValidator glslang
-        HINTS
-            ${VCPKG_INSTALLED_DIR}/${VCPKG_HOST_TRIPLET}/tools/glslang
-            ${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/tools/glslang
-            $ENV{VULKAN_SDK}/bin
+        HINTS ${dc_glslang_hints} $ENV{VULKAN_SDK}/bin
         REQUIRED)
+    message(STATUS "render: shader compiler ${DC_GLSLANG}")
     set(shader_dir ${CMAKE_CURRENT_SOURCE_DIR}/shaders)
     set(shader_out ${CMAKE_CURRENT_BINARY_DIR}/shaders)
     set(shaders chunk.vert chunk.frag cull.comp hiz_reduce.comp lines.vert lines.frag)

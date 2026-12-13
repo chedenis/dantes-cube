@@ -1,5 +1,6 @@
 #include "test_scene.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <functional>
