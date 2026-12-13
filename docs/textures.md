@@ -76,7 +76,9 @@ textures with no block yet, since the mesher only emits cube faces today.
 `game/assets/textures/painted/` holds full-colour painted layers at 128x128,
 made by Ches with Midjourney: `pine_log` (bark), `pine_log_top` (end grain,
 square-cropped with a bark border), `pine_planks`, `gravel` and
-`pine_needles` (cutout: the dark gaps between needle clusters are see-through).
+`pine_needles` (cutout: the dark gaps between needle clusters are see-through). A second set adds `clay` and the town materials `slate_tiles`, `clay_tiles`,
+`wood_shingles` and `plaster`. The town ones need the town block layers (PR 13);
+until those are in the base set, `make_texture_source.py` skips them with a note.
 `tools/texgen/prepare_painted.py` made them from the 1024px originals (kept in
 the project files, `textures/painted-src/`): wrap-around resizing so the tiles
 still meet at their edges, the log-end crop and the needle cutout.

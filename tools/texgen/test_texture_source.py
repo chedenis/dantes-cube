@@ -43,6 +43,8 @@ def main():
         check(spec["size"] == meta["size"], "textures.json size is the painted size")
         tint = spec.get("tint", {})
         for stem in meta["layers"]:
+            if stem not in spec["layers"]:  # skipped: the base set has no such layer yet
+                continue
             px = read_png(os.path.join(src, stem + ".png"))
             check(len(px) == meta["size"] and len(px[0]) == meta["size"], f"{stem} is {meta['size']}px")
             check(stem not in tint, f"painted {stem} is not tinted")

@@ -57,8 +57,9 @@ def main():
             sys.exit("make_texture_source: painted folders disagree on size")
         size = meta["size"]
         for stem in meta["layers"]:
-            if stem not in spec["layers"]:
-                sys.exit(f"make_texture_source: painted layer '{stem}' is not a layer of {args.base}")
+            if stem not in spec["layers"]:  # e.g. town blocks before the town textures land
+                print(f"make_texture_source: skipping painted '{stem}': not a layer of {args.base}")
+                continue
             overrides[stem] = os.path.join(d, stem + ".png")
         cutout |= set(meta.get("cutout", []))
 

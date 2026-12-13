@@ -2,11 +2,16 @@
   "comment": "Painted block textures by Ches (made with Midjourney), prepared by tools/texgen/prepare_painted.py. tools/texgen/make_texture_source.py lays them over the pixel-art set to build a texture folder for -DDC_BLOCK_TEXTURE_SRC. Painted layers are full colour: never tinted.",
   "size": 128,
   "layers": [
+    "clay",
+    "clay_tiles",
     "gravel",
     "pine_log",
     "pine_log_top",
     "pine_needles",
-    "pine_planks"
+    "pine_planks",
+    "plaster",
+    "slate_tiles",
+    "wood_shingles"
   ],
   "cutout": [
     "pine_needles"

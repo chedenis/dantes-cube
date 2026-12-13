@@ -9,6 +9,7 @@ files as painted-src/). Output: game/assets/textures/painted/<stem>.png at
     the middle), so the edges still meet after filtering.
   * The log end is square-cropped: the ragged rim is cut off and replaced by
     a clean bark border taken from the bark texture.
+  * Some tiles are rolled first (ROLL) so the wrap edge is not on a grout line.
   * Pine needles get a cutout: the dark gaps between needle clusters become
     alpha 0 (alpha is 0 or 255 only), small holes and specks are cleaned up.
 
@@ -31,8 +32,16 @@ SOURCES = {  # stem -> source file name in --src
     "pine_planks": "planks.png",
     "gravel": "gravel.png",
     "pine_needles": "needles.png",
+    "clay": "clay.png",
+    "slate_tiles": "slate_tiles.png",
+    "clay_tiles": "clay_tiles.png",
+    "wood_shingles": "wood_shingles.png",
+    "plaster": "plaster.png",
 }
 CUTOUT = {"pine_needles"}
+# (dx, dy) source pixels to shift a tile by before resizing, so its wrap edge
+# falls mid-tile instead of on a dark grout line (still tiles: it's a roll)
+ROLL = {"slate_tiles": (0, 368)}
 NEEDLE_HOLES = 0.16  # share of the tile that becomes see-through between clusters
 LOG_RIM_CUT = 0.055  # share of each side cut off the log end (its ragged painted rim)
 LOG_BARK_PX = 4      # bark border width at 128 px
@@ -100,6 +109,8 @@ def main():
     load = lambda name: Image.open(os.path.join(args.src, name)).convert("RGB")  # noqa: E731
     for stem, name in SOURCES.items():
         src = load(name)
+        if stem in ROLL:
+            src = ImageChops.offset(src, *ROLL[stem])
         if stem == "pine_log_top":
             img = log_end(src, load(SOURCES["pine_log"]), args.size)
         elif stem == "pine_needles":
