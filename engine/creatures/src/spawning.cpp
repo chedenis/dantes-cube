@@ -12,7 +12,6 @@ namespace dc::creatures::detail {
 namespace {
 
 constexpr i32 kSkyCheck = 24;   // open air this high above = sky
-constexpr i32 kCoverCheck = 24; // a solid block within this many = covered
 
 bool hasSky(const Env& w, ivec3 cell) {
     for (i32 dy = 1; dy <= kSkyCheck; ++dy)
@@ -20,6 +19,7 @@ bool hasSky(const Env& w, ivec3 cell) {
             return false;
     return true;
 }
+// Covered: a solid block within kSkyCheck above.
 bool hasCover(const Env& w, ivec3 cell) { return !hasSky(w, cell); }
 
 bool nameMatches(std::string_view block, const std::vector<std::string>& names) {
