@@ -47,6 +47,9 @@ public:
     void upload(world::ChunkCoord coord, const meshing::MeshData& mesh) override;
     void remove(world::ChunkCoord coord) override;
     void setEntityBoxes(std::span<const EntityBox> boxes) override;
+    // TODO(avatar): models land in the implementation PR (#23).
+    ModelId addModel(const ModelMesh&) override { return kNoModel; }
+    void setModelInstances(std::span<const ModelInstance>) override {}
     void render(std::span<const View> views) override;
     void resize(u32 width, u32 height) override;
     RenderStats stats() const override;
