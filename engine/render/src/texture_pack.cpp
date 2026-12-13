@@ -1,5 +1,7 @@
 #include "texture_pack.hpp"
 
+#include "dc/render/renderer.hpp"
+
 #include <cmath>
 #include <cstring>
 
@@ -246,6 +248,21 @@ GpuTextureMeta buildTextureMeta(const TexturePack* pack, u32 layerCount) {
     if (m.variants.empty())
         m.variants.emplace_back(0u, 1u);
     return m;
+}
+
+GpuClimate gpuClimate(const ClimateTint& t) {
+    GpuClimate g;
+    if (!t.enabled)
+        return g;
+    g.seedsA = glm::uvec4(t.seeds[0], t.seeds[1], t.seeds[2], t.seeds[3]);
+    g.seedsB = glm::uvec4(t.seeds[4], 1u, 0u, 0u);
+    g.cellA = vec4(t.cellSize[0], t.cellSize[1], t.cellSize[2], t.cellSize[3]);
+    g.cellB = vec4(t.cellSize[4], t.warp, t.spawnRadius, 0.0f);
+    for (usize i = 0; i < 25; ++i) {
+        g.plants[i] = vec4(t.plants[i], 1.0f);
+        g.water[i] = vec4(t.water[i], 1.0f);
+    }
+    return g;
 }
 
 } // namespace dc::render

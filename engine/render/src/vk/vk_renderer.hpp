@@ -54,7 +54,7 @@ public:
     void render(std::span<const View> views) override;
     void resize(u32 width, u32 height) override;
     RenderStats stats() const override;
-    void setClimateTint(const ClimateTint& tint) override { m_climateTint = tint; } // TODO(biomes): shader
+    void setClimateTint(const ClimateTint& tint) override;
     bool isNull() const override { return false; }
 
     // RendererInternal

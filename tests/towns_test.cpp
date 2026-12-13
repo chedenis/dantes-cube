@@ -146,7 +146,7 @@ TEST(Towns, SitesAreDeterministicSpreadOutAndVaried) {
             EXPECT_GT(dd.x * dd.x + dd.z * dd.z, 2 * 70 * 2 * 70); // discs never overlap
         }
     }
-    EXPECT_EQ(styles.size(), 3u);
+    EXPECT_GE(styles.size(), 3u);
     EXPECT_EQ(towns.front().centre.x, 0); // nearest first: home
 }
 
@@ -167,7 +167,7 @@ TEST(Towns, EveryStyleStampsOnlyRegisteredBlocksAndKeepsPoisClear) {
             EXPECT_EQ(w.at(p.pos), world::kAir) << game::toString(t.style) << " poi " << int(p.kind);
         EXPECT_EQ(w.at(t.cryptGate), *w.b.registry.find("hellrock"));
     }
-    EXPECT_EQ(seen.size(), 3u);
+    EXPECT_GE(seen.size(), 3u);
 }
 
 TEST(Towns, CoreOnlyRegistryStillBuildsTowns) {

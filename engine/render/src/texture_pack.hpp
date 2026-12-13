@@ -59,13 +59,30 @@ std::optional<TexturePack> reorderPack(const TexturePack& pack, std::span<const 
 
 // GPU tables (std430). Mirrors `TextureMeta` / `TextureVariants` in shaders/chunk.frag.
 inline constexpr u32 kMaxTints = 16;
+// Climate field and biome colour tables (Renderer::setClimateTint); mirrors
+// ClimateGpu in shaders/climate.glsl.
+struct GpuClimate {
+    glm::uvec4 seedsA{0};  // temperature, humidity, variety, mountains
+    glm::uvec4 seedsB{0};  // x = warp seed, y = enabled
+    vec4 cellA{1.0f};
+    vec4 cellB{1.0f, 0.0f, 0.0f, 0.0f}; // warp cell, warp amplitude, spawn radius
+    std::array<vec4, 25> plants{};
+    std::array<vec4, 25> water{};
+};
+static_assert(sizeof(GpuClimate) == 4 * 16 + 50 * 16);
+
 struct GpuTextureMeta {
     std::array<vec4, kMaxTints> tints{};  // linear rgb multiplier (tint / mid), w unused
+    GpuClimate climate;                   // set by setClimateTint; disabled by default
     std::vector<glm::uvec4> layers;       // x = flags | tint << 8, y = first variant, z = count, w = total weight
     std::vector<glm::uvec2> variants;     // x = layer, y = weight (at least one entry, for the descriptor)
 };
 
 // Metadata for `layerCount` layers; layers beyond the pack (or with no pack) have no flags.
 GpuTextureMeta buildTextureMeta(const TexturePack* pack, u32 layerCount);
+
+// The GPU form of a ClimateTint (colours to linear multipliers).
+struct ClimateTint;
+GpuClimate gpuClimate(const ClimateTint& tint);
 
 } // namespace dc::render

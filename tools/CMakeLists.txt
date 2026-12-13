@@ -80,3 +80,12 @@ if(DC_BUILD_TESTS)
     add_test(NAME smoke.biome_map
         COMMAND biome_map --size 64 --scale 16 --out ${CMAKE_CURRENT_BINARY_DIR}/smoke_biomes.png)
 endif()
+
+# Biome viewer: a generated biome with trees, plants and towns, rendered offscreen.
+dc_add_executable(dc_biome_shot
+    SOURCES biome_shot/main.cpp
+    DEPS core world meshing worldgen render client game_content game_towns)
+target_include_directories(dc_biome_shot PRIVATE
+    ${PROJECT_SOURCE_DIR}/engine/render/src ${PROJECT_SOURCE_DIR}/engine/client/src ${PROJECT_SOURCE_DIR}/game/content)
+add_dependencies(dc_biome_shot block_textures)
+set_target_properties(dc_biome_shot PROPERTIES FOLDER "tools")

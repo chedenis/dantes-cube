@@ -273,6 +273,8 @@ BiomeColors biomeColors(Biome biome) {
     return {0x74a83e, 0x5f9a36, 0x3279b0};
 }
 
+ClimateField climateFieldFor(Seed seed, const GeneratorParams& params) { return makeClimateField(seed.value, params); }
+
 // ---- Generator -------------------------------------------------------------
 
 i32 Generator::maxSurfaceHeight() const {

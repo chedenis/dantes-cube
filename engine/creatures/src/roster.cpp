@@ -9,6 +9,7 @@
 namespace dc::creatures {
 namespace {
 
+using worldgen::Biome;
 using worldgen::Stratum;
 
 constexpr u32 kEye = rgba(24, 20, 28);
@@ -85,7 +86,8 @@ ArchetypeDesc rabbit() {
     a.fearRadius = 7.0f;
     a.behaviours = weights({{Behaviour::Idle, 0.6f}, {Behaviour::Wander, 1.0f}, {Behaviour::Graze, 0.8f},
                             {Behaviour::Flee, 1.0f}, {Behaviour::Escape, 1.0f}});
-    SpawnRule r = rule(SpawnCategory::Ground, {Stratum::Surface}, {"grass"}, 1, 3, 1.2f);
+    // Everywhere with soft ground, snow included (no biome limit).
+    SpawnRule r = rule(SpawnCategory::Ground, {Stratum::Surface}, {"grass", "snowy_grass", "snow", "podzol"}, 1, 3, 1.2f);
     r.needsSky = true;
     a.spawns = {r};
     const vec3 head(0.0f, 0.3f, -0.16f);
@@ -124,8 +126,9 @@ ArchetypeDesc fawn() {
     a.wanderRadius = 14.0f;
     a.behaviours = weights({{Behaviour::Idle, 0.5f}, {Behaviour::Wander, 1.0f}, {Behaviour::Graze, 1.0f},
                             {Behaviour::Flee, 1.0f}, {Behaviour::Escape, 1.0f}});
-    SpawnRule r = rule(SpawnCategory::Ground, {Stratum::Surface}, {"grass"}, 2, 4, 0.8f);
+    SpawnRule r = rule(SpawnCategory::Ground, {Stratum::Surface}, {"grass", "podzol"}, 2, 4, 0.8f);
     r.needsSky = true;
+    r.biomes = {Biome::Meadow, Biome::Forest, Biome::BirchForest, Biome::DarkForest, Biome::CherryGrove, Biome::Taiga};
     a.spawns = {r};
     const vec3 head(0.0f, 0.95f, -0.38f);
     const u32 tan = rgba(201, 140, 86), spot = rgba(250, 240, 222), dark = rgba(92, 62, 44);
@@ -208,6 +211,7 @@ ArchetypeDesc hedgehog() {
                             {Behaviour::Hide, 1.2f}, {Behaviour::Escape, 1.0f}});
     SpawnRule r = rule(SpawnCategory::Ground, {Stratum::Surface}, {"grass"}, 1, 1, 0.5f);
     r.needsSky = true;
+    r.biomes = {Biome::Meadow, Biome::FlowerField, Biome::Forest, Biome::BirchForest, Biome::CherryGrove};
     a.spawns = {r};
     const vec3 head(0.0f, 0.12f, -0.14f);
     const u32 spine = rgba(118, 86, 64), spineTip = rgba(222, 204, 180), face = rgba(236, 206, 170);
@@ -237,9 +241,14 @@ ArchetypeDesc frog() {
     a.jumpVelocity = 5.0f;
     a.maxHealth = 2;
     a.behaviours = weights({{Behaviour::Idle, 1.0f}, {Behaviour::Wander, 0.7f}});
-    SpawnRule r = rule(SpawnCategory::Ground, {Stratum::Surface}, {"grass", "sand", "clay"}, 1, 2, 0.5f);
+    // Frogs: by any water in the temperate and wet biomes, crowds of them in swamps.
+    SpawnRule r = rule(SpawnCategory::Ground, {Stratum::Surface}, {"grass", "sand", "clay", "mud"}, 1, 2, 0.5f);
     r.nearBlocks = {"water"};
-    a.spawns = {r};
+    r.biomes = {Biome::Meadow, Biome::FlowerField, Biome::Forest, Biome::BirchForest, Biome::DarkForest,
+                Biome::Jungle, Biome::Beach};
+    SpawnRule swamp = rule(SpawnCategory::Ground, {Stratum::Surface}, {"grass", "mud", "clay"}, 2, 4, 1.5f);
+    swamp.biomes = {Biome::Swamp};
+    a.spawns = {swamp, r};
     const vec3 head(0.0f, 0.12f, -0.1f);
     a.model = ModelBuilder{}
                   .slot({-0.14f, 0.04f, -0.16f}, {0.14f, 0.18f, 0.14f}, 1)
@@ -274,6 +283,7 @@ ArchetypeDesc crab() {
     a.behaviours = weights({{Behaviour::Idle, 0.8f}, {Behaviour::Wander, 1.0f}, {Behaviour::Flee, 0.7f}});
     SpawnRule r = rule(SpawnCategory::Ground, {Stratum::Surface}, {"sand"}, 1, 3, 1.0f);
     r.needsSky = true;
+    r.biomes = {Biome::Beach, Biome::Ocean};
     a.spawns = {r};
     const u32 shell = rgba(232, 90, 64), claw = rgba(246, 120, 84);
     a.model = ModelBuilder{}
@@ -649,6 +659,7 @@ ArchetypeDesc chicken() {
                             {Behaviour::Flee, 0.8f}});
     SpawnRule grass = rule(SpawnCategory::Ground, {Stratum::Surface}, {"grass"}, 2, 4, 0.5f);
     grass.needsSky = true;
+    grass.biomes = {Biome::Meadow, Biome::FlowerField, Biome::Savanna, Biome::Jungle};
     a.spawns = {grass}; // towns also keep a few at the plaza (CreatureSystem settlements)
     const vec3 head(0.0f, 0.3f, -0.1f);
     a.model = ModelBuilder{}

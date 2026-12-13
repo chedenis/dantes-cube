@@ -30,6 +30,7 @@
 #include "avatar.hpp"
 #include "figures.hpp"
 #include "entity_view.hpp"
+#include "climate_tint.hpp"
 #include "mesh_scheduler.hpp"
 
 #include <algorithm>
@@ -306,6 +307,8 @@ void Client::Impl::receive() {
                 tickSeconds = 1.0f / static_cast<f32>(std::max(1u, w->tickRateHz));
                 state = ClientState::Connected;
                 DC_LOG_INFO("client: joined (seed {:#x}, {} Hz)", w->worldSeed, w->tickRateHz);
+                // Biome colours follow the world's climate (default generator params, like the game server).
+                deps.renderer->setClimateTint(makeClimateTint(worldgen::climateFieldFor(worldgen::Seed{w->worldSeed})));
             } else if (auto* u = std::get_if<net::ServerUpdate>(&*msg)) {
                 applyUpdate(*u);
             } else if (auto* d = std::get_if<net::Disconnect>(&*msg)) {

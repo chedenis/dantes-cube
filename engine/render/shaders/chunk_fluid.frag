@@ -1,12 +1,19 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
 #include "common.glsl"
+#include "climate.glsl"
 
 // Water and lava surfaces (MeshData::translucentVertices): alpha-blended over
 // the opaque scene, no depth writes, both sides visible. Lit like chunk.frag.
 
 layout(std140, set = 0, binding = 0) uniform Views { ViewData views[kMaxViews]; };
 layout(set = 0, binding = 3) uniform sampler2DArray blockTextures;
+// Same table as chunk.frag: greyscale water takes its tint and the biome colour.
+layout(std430, set = 0, binding = 4) readonly buffer TextureMeta {
+    vec4 tints[16];
+    ClimateGpu climate;
+    uvec4 layers[];
+} texMeta;
 
 layout(push_constant) uniform Push { uint viewIndex; uint layerCount; } pc;
 
@@ -24,6 +31,11 @@ const float kBlockFace[6] = float[6](0.90, 0.90, 1.00, 0.80, 0.95, 0.85);
 void main() {
     ViewData v = views[pc.viewIndex];
     vec4 albedo = texture(blockTextures, inUvLayer);
+    uvec4 meta = texMeta.layers[uint(inUvLayer.z + 0.5)];
+    if ((meta.x & 1u) != 0u) { // tinted (water): default tint times the climate's water colour
+        vec2 worldXZ = vec2(v.camVoxel.xz) + v.camFrac.xz + inRel.xz;
+        albedo.rgb *= texMeta.tints[min((meta.x >> 8) & 0xFFu, 15u)].rgb * climateTint(texMeta.climate, worldXZ, true);
+    }
 
     vec3 skyTerm = v.sunColor.rgb * (v.sunDir.w * lightCurve(inLight.x) * kSkyFace[inFace]);
     vec3 blockTerm = v.blockLight.rgb * (lightCurve(inLight.y) * kBlockFace[inFace]);

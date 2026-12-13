@@ -26,7 +26,10 @@ enum class TownStyle : u8 {
     Timber,    // plaster and timber frames under thatch: the cheerful village
     Fortress,  // stone bricks, red clay tiles, a ring wall with gates
     Blackwood, // dark timber and slate: small, gloomy hamlets far from spawn
+    Desert,    // sandstone walls, terracotta roofs, sand plazas: desert, badlands and savanna
+    Alpine,    // pine log cabins under shingles, snowy ground: taiga and snowy plains
 };
+inline constexpr usize kTownStyleCount = 5;
 
 enum class TownSize : u8 { Hamlet, Village, Town };
 

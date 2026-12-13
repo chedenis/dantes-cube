@@ -1417,9 +1417,9 @@ def gen_vines(rng):
 # Names follow the usual block-game names so local resource-pack mappings line up.
 
 SNOW = tone(hexpal("7f90a6", "9dafc2", "b9c8d7", "d1dce6", "e4ecf2", "f4f8fb"), **CUTE)
-PODZOL = tone(hexpal("2c1a0e", "3f2614", "53331b", "684223", "7d532c", "926637"), **CUTE)
+PODZOL = tone(hexpal("24160c", "331f12", "432a18", "54361f", "654327", "775230"), **dict(CUTE, sat=1.0))
 MUD = tone(hexpal("1c1511", "291f18", "372a20", "46372a", "554434", "65523f"), **dict(CUTE, sat=1.0))
-RED_SAND = tone(hexpal("6a2c12", "873a18", "a24c20", "ba5f2b", "cf7539", "e08d4e"), **dict(CUTE, sat=1.05))
+RED_SAND = tone(hexpal("6a2c12", "873a18", "a24c20", "ba5f2b", "cf7539", "e08d4e"), **dict(CUTE, sat=0.9, lift=0.1))
 TC = {
     "plain": tone(hexpal("57311f", "6c3e29", "804c34", "945b40", "a56b4e", "b57c5e"), **dict(WORKED, sat=0.9, lift=0.06)),
     "orange": tone(hexpal("6a3410", "864319", "a15523", "b8682e", "cb7c3c", "da914f"), **dict(WORKED, sat=0.9, lift=0.06)),
