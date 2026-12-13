@@ -644,6 +644,7 @@ bool VulkanRenderer::createPipelines() {
         {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr},
         {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, fs, nullptr},
         {3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, fs, nullptr},
+        {4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, fs, nullptr}, // texture meta: tints of greyscale layers
     };
     m_uiLayout = makePushLayout(dev, uiBindings);
     m_worldQuadLayout = makePushLayout(dev, worldQuadBindings);
@@ -1615,6 +1616,7 @@ void VulkanRenderer::recordWorldQuads(VkCommandBuffer cmd, Frame& f, u32 view, b
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_worldQuadPipe);
     const VkDescriptorBufferInfo viewsInfo = bufferInfo(f.views);
     const VkDescriptorBufferInfo quadsInfo = bufferInfo(f.worldQuads);
+    const VkDescriptorBufferInfo metaInfo = bufferInfo(m_textureMeta);
     const VkDescriptorImageInfo blocks{m_pointSampler, m_textures.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     const VkDescriptorImageInfo font{m_pointSampler, m_font.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     const VkWriteDescriptorSet w[] = {
@@ -1622,6 +1624,7 @@ void VulkanRenderer::recordWorldQuads(VkCommandBuffer cmd, Frame& f, u32 view, b
         writeBuffer(1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &quadsInfo),
         writeImage(2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &blocks),
         writeImage(3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &font),
+        writeBuffer(4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &metaInfo),
     };
     vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_worldQuadPipeLayout, 0,
                               static_cast<u32>(std::size(w)), w);

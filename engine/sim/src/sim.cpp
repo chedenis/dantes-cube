@@ -13,6 +13,7 @@
 #include "dc/items/player_save.hpp"
 #include "dc/core/profile.hpp"
 #include "dc/world/physics.hpp"
+#include "dc/world/shapes.hpp"
 #include "dc/world/region.hpp"
 
 #include "fluid_sim.hpp"
@@ -179,6 +180,17 @@ struct Sim::Impl {
         return sp;
     }
     std::filesystem::path playersFile() const { return config->saveDir / "players.dcp"; }
+    // Same rule for shaped collision (slabs, stairs, fences, ladders).
+    world::VoxelCollision collision(ivec3 v) const {
+        if (!world.hasChunk(world::chunkOf(v))) {
+            world::VoxelCollision c;
+            c.boxes[0] = {vec3(0.0f), vec3(1.0f)};
+            c.count = 1;
+            return c;
+        }
+        return world::voxelCollision(world, v);
+    }
+
     void streamChunks(i32 radius);
     void unloadFarChunks(i32 radius);
 };
@@ -380,12 +392,16 @@ bool Sim::Impl::applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEd
         // Blocks go into air or replace water and lava.
         if (!world.hasChunk(world::chunkOf(at)) || (there != world::kAir && !world::isPureFluid(registry.info(there))))
             return false;
-        if (registry.isSolid(e.block))
+        // Stairs, slabs and ladders: the orientation comes from the player's view and the clicked face.
+        const world::BlockId placed = world::placementVariant(registry, e.block, yaw.contains(p.id) ? yaw.at(p.id) : 0.0f, e.normal);
+        if (placed == world::kInvalidBlock)
+            return false;
+        if (registry.isSolid(placed))
             for (const PlayerInfo& other : players)
                 if (world::overlapsVoxel(world::playerBounds(other.move), at))
                     return false;
-        world.setBlock(at, e.block);
-        out = {at, e.block, p.id};
+        world.setBlock(at, placed);
+        out = {at, placed, p.id};
         if (content) {
             p.inventory.takeOne(p.selectedSlot);
             markInventory(p.id);
@@ -657,7 +673,7 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
     Impl& s = *m_impl;
     TickResult r;
     const f32 dt = tickSeconds();
-    const auto solid = [&s](ivec3 v) { return s.solid(v); };
+    const auto solid = [&s](ivec3 v) { return s.collision(v); };
     const auto fluid = [&s](ivec3 v) { return s.fluid(v); };
 
     // Commands in (player, sequence) order so a batch replays exactly as the client predicted it.
@@ -678,7 +694,7 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
         p->lastSequence = c.sequence;
         world::MoveInput move = c.move;
         move.pitch = c.pitch; // not on the wire inside MoveInput (swimming follows the look)
-        p->move = world::stepMovement(p->move, move, solid, fluid, dt);
+        p->move = world::stepMovement(p->move, move, world::CollisionQuery(solid), world::FluidQuery(fluid), dt);
         p->pitch = glm::clamp(c.pitch, -1.5707964f, 1.5707964f);
         s.yaw[p->id] = c.move.yaw;
         p->selectedSlot = static_cast<u8>(std::min<u32>(c.selectedSlot, items::kHotbarSlots - 1));

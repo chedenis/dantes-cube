@@ -24,6 +24,38 @@ static void BM_StepMovement(benchmark::State& state) {
 }
 BENCHMARK(BM_StepMovement);
 
+// Walking back and forth over slabs and stairs: shaped collision and step-up.
+static void BM_StepMovementShapes(benchmark::State& state) {
+    world::VoxelCollision full, slab, stairs;
+    full.boxes[0] = {vec3(0.0f), vec3(1.0f)};
+    full.count = 1;
+    slab.boxes[0] = {vec3(0.0f), vec3(1.0f, 0.5f, 1.0f)};
+    slab.count = 1;
+    stairs = slab;
+    stairs.boxes[1] = {vec3(0.0f, 0.5f, 0.0f), vec3(1.0f, 1.0f, 0.5f)};
+    stairs.count = 2;
+    const world::CollisionQuery q = [&](ivec3 v) {
+        if (v.y < 0)
+            return full;
+        if (v.y == 0 && (v.z & 3) == 1)
+            return slab;
+        if (v.y == 0 && (v.z & 3) == 2)
+            return stairs;
+        return world::VoxelCollision{};
+    };
+    world::MoveState s;
+    s.position = {0.5f, 0.0f, 0.5f};
+    world::MoveInput in;
+    in.move = {0.0f, 1.0f};
+    int i = 0;
+    for (auto _ : state) {
+        in.yaw = (++i / 60) % 2 ? 3.14159f : 0.0f;
+        s = world::stepMovement(s, in, q, 1.0f / 30.0f);
+        benchmark::DoNotOptimize(s);
+    }
+}
+BENCHMARK(BM_StepMovementShapes);
+
 // A typical per-tick unreliable update: 16 entities and 4 acks.
 static net::ServerUpdate entityUpdate() {
     net::ServerUpdate u;

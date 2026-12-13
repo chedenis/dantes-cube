@@ -7,9 +7,8 @@ namespace dc::game {
 
 items::BlockFamilyFn blockFamily(const world::BlockRegistry& registry) {
     // Shaped-block variants (stairs facing east, top slabs, ...) map back to
-    // their plain block here once the registry records families.
-    (void)registry;
-    return {};
+    // their plain block: that is the item players hold, drop and craft.
+    return [&registry](world::BlockId id) { return id < registry.size() ? registry.info(id).family : id; };
 }
 
 std::filesystem::path defaultContentPath() {

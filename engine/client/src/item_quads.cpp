@@ -1,5 +1,6 @@
 #include "item_quads.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 
@@ -90,27 +91,6 @@ void appendItemPickup(std::vector<render::WorldQuad>& out, const items::Content&
                 out.push_back(q);
             }
         }
-    }
-}
-
-void appendCracks(std::vector<render::WorldQuad>& out, ivec3 voxel, f32 progress, u32 viewMask) {
-    if (progress <= 0.0f)
-        return;
-    static constexpr char kStages[] = {'.', ':', '+', '%', '#'};
-    const auto stage = static_cast<usize>(std::clamp(progress, 0.0f, 0.999f) * 5.0f);
-    const vec4 g = render::fontGlyphUv(kStages[stage]);
-    const vec3 centre = vec3(voxel) + vec3(0.5f);
-    for (const FaceCorners& f : kFaces) {
-        render::WorldQuad q;
-        for (u32 i = 0; i < 4; ++i) {
-            // Just outside the face so it wins the depth test against it.
-            q.pos[i] = centre + f.c[i] * 1.004f;
-            q.uv[i] = vec2(kFaceUv[i].x == 0 ? g.x : g.z, kFaceUv[i].y == 0 ? g.y : g.w);
-        }
-        q.texture = render::UiTexture::Font;
-        q.color = 0xFF1A2A3Au; // dark brown cracks
-        q.viewMask = viewMask;
-        out.push_back(q);
     }
 }
 

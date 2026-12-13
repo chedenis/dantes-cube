@@ -24,8 +24,9 @@ DCTA v2 (little endian):
   rows top to bottom. Mips are 2x2 box filters in linear light, alpha-weighted
   for cutouts; tint-mask layers average colour and mask separately.
 
-Checks: every layer is size x size; every texel uses palette.json (except
-layers listed under 'painted', which are full-colour painted art); only
+Checks: every layer is size x size; every texel uses palette.json's ramps (except
+layers listed under 'painted', which are full-colour painted art, and every layer
+when palette.json has no ramps: a local DC_BLOCK_TEXTURE_SRC folder); only
 'cutout' layers have see-through texels and only 'translucent' ones partial
 alpha (no X-ray); every face, tint,
 variant and flag names a real layer.
@@ -129,11 +130,20 @@ def main():
             flags_by[stem] = flags_by.get(stem, 0) | bit
     tint_names = sorted(set(spec.get("tint", {}).values()))
     palette_path = os.path.join(args.src, "palette.json")
-    with open(palette_path, encoding="utf-8") as f:
-        pal = json.load(f)
-    allowed = {tuple(int(c[i:i + 2], 16) for i in (0, 2, 4)) for r in pal["ramps"].values() for c in r}
+    # The repo's palette.json lists colour ramps and every texel must use them. A
+    # local folder outside the repo (DC_BLOCK_TEXTURE_SRC, e.g. painted textures)
+    # may leave out "ramps" (keeping only "tints"), or palette.json entirely if it
+    # uses no tints, to skip that check.
+    pal = None
+    if os.path.exists(palette_path):
+        with open(palette_path, encoding="utf-8") as f:
+            pal = json.load(f)
+    allowed = None if pal is None or "ramps" not in pal else {
+        tuple(int(c[i:i + 2], 16) for i in (0, 2, 4)) for r in pal["ramps"].values() for c in r}
     tints = []
     for t in tint_names:
+        if pal is None:
+            fail(f"tint '{t}' needs palette.json for its default colour")
         if t not in pal["tints"]:
             fail(f"tint '{t}' has no default colour in palette.json")
         c = pal["tints"][t]
@@ -160,7 +170,7 @@ def main():
                     continue
                 if p[3] not in (0, 255) and flags & 16 == 0:
                     fail(f"{stem}.png has partial alpha {p[3]}; use 0 or 255")
-                if stem not in painted and tuple(p[:3]) not in allowed:
+                if allowed is not None and stem not in painted and tuple(p[:3]) not in allowed:
                     fail(f"{stem}.png uses #{p[0]:02x}{p[1]:02x}{p[2]:02x}, which is not in palette.json")
 
     stray = sorted(f[:-4] for f in os.listdir(args.src) if f.endswith(".png") and f[:-4] not in index)
