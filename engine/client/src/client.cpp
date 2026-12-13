@@ -17,13 +17,17 @@
 
 #include "dc/client/client.hpp"
 
+#include "dc/world/fluid.hpp"
+
 #include "dc/client/camera.hpp"
 #include "dc/core/assert.hpp"
 #include "dc/core/log.hpp"
 #include "dc/core/profile.hpp"
+#include "dc/items/inventory.hpp"
 #include "dc/net/client_world.hpp"
 #include "dc/tools/debug_ui.hpp"
 #include "dc/world/physics.hpp"
+#include "avatar.hpp"
 #include "entity_view.hpp"
 #include "mesh_scheduler.hpp"
 
@@ -31,9 +35,38 @@
 #include <cmath>
 #include <deque>
 #include <format>
+#include <numbers>
 #include <optional>
 
 namespace dc::client {
+
+namespace {
+
+// Under water or in lava the camera sees a short, dense fog of the fluid's
+// colour (and nothing beyond it is worth culling for).
+void applyMediumFog(render::View& v, const world::World& w) {
+    const ivec3 cell = world::voxelAt(v.position);
+    if (!w.hasChunk(world::chunkOf(cell)))
+        return;
+    const world::BlockRegistry& reg = w.registry();
+    const world::BlockInfo& info = reg.info(w.getBlock(cell));
+    if (info.fluid == world::Fluid::None)
+        return;
+    const bool sameAbove = reg.info(w.getBlock(cell + ivec3(0, 1, 0))).fluid == info.fluid;
+    const f32 surface = static_cast<f32>(world::fluidHeight8(info, sameAbove)) / 8.0f;
+    if (v.position.y - static_cast<f32>(cell.y) >= surface)
+        return; // eyes above the surface of a partly filled cell
+    if (info.fluid == world::Fluid::Water) {
+        v.fogColor = vec3(0.02f, 0.10f, 0.20f);
+        v.fogDistance = 24.0f;
+    } else {
+        v.fogColor = vec3(0.80f, 0.22f, 0.02f);
+        v.fogDistance = 2.0f;
+    }
+    v.viewDistance = std::min(v.viewDistance, v.fogDistance + 32.0f);
+}
+
+} // namespace
 namespace {
 
 constexpr f32 kReach = 5.0f;              // crosshair pick distance; the server allows 6 m to the block
@@ -68,10 +101,19 @@ struct LocalPlayer {
     std::deque<net::PlayerCommand> unacked;
     u32 lastAck = 0;
     std::deque<net::EditRequest> edits; // clicked, waiting for the next command
-    u32 slot = 0;                // index into Impl::hotbar
+    std::deque<net::InventoryRequest> inventoryOps; // crafts and slot moves, one per command
+    u32 slot = 0;                // index into Impl::hotbar, or hotbar slot 0..8 with inventories
     std::optional<world::RayHit> target;
     platform::InputSnapshot input; // latest snapshot (for movement at tick time)
+    bool thirdPerson = false;    // camera behind the avatar (Action::ToggleCamera)
+    vec3 feet{0.0f};             // drawn feet position this frame (smoothed prediction)
+    vec3 lastFeet{0.0f};
+    bool hasLastFeet = false;
+    f32 walkPhase = 0.0f;        // radians, for the avatar's steps
 };
+
+constexpr f32 kWalkPhasePerMetre = 7.0f; // same cadence as creatures::EntityInterpolator
+constexpr f32 kCameraWallGap = 0.25f;    // third-person camera keeps this far from walls
 
 } // namespace
 
@@ -82,19 +124,105 @@ struct Client::Impl {
     std::unique_ptr<MeshScheduler> mesher;
     std::vector<LocalPlayer> players;
     std::vector<world::BlockId> hotbar; // placeable blocks, registry order
+    world::BlockId waterSource = world::kInvalidBlock; // what a broken waterlogged plant leaves
     std::vector<PredictedEdit> predicted;
     std::vector<render::View> views;
     std::vector<net::TransportEvent> events;
     std::vector<ivec3> playerVoxels;
-    EntityView entityView{deps.registry}; // creatures, remote players and items, as boxes
+    EntityView entityView{deps.registry, deps.content}; // creatures, remote players and items, as boxes
     std::vector<net::PlayerId> localIds;
     std::vector<vec3> cameraPositions;
+    Avatar avatar;                                   // ClientConfig::avatarModel, if it loaded
+    std::vector<render::ModelInstance> avatarInstances;
+    f32 avatarTime = 0.0f;
     ClientState state = ClientState::Connecting;
     f64 tickAccum = 0.0;
     f32 tickSeconds = 1.0f / 30.0f;
     u32 sequence = 0;
+    bool survival = false; // server runs inventories: place from the hotbar slot's item
 
     explicit Impl(ClientDeps d, const ClientConfig& c) : deps(std::move(d)), config(c), world(*deps.registry) {}
+
+    // Camera behind the eye along the look direction, pulled in where a wall
+    // or the ground would come between it and the player.
+    FirstPersonCamera thirdPersonCamera(const LocalPlayer& p) const {
+        FirstPersonCamera c = p.camera;
+        const vec3 back = -p.camera.forward();
+        f32 distance = std::max(config.thirdPersonDistance, 0.5f);
+        if (const auto hit = world.world().raycast(dc::world::Ray{p.camera.position, back}, distance + kCameraWallGap))
+            distance = std::max(0.3f, hit->distance - kCameraWallGap);
+        c.position = p.camera.position + back * distance;
+        return c;
+    }
+
+    // Views whose camera is inside (or touching) an avatar standing at feet:
+    // players who overlap, e.g. at spawn, would otherwise fill each other's
+    // screen with the inside of a head. `self` is the owner's own view.
+    u32 insideMask(vec3 feet, usize self) const {
+        u32 mask = 0;
+        for (usize j = 0; j < views.size(); ++j) {
+            if (j == self)
+                continue;
+            const vec3 c = views[j].position;
+            const vec2 d = vec2(c.x - feet.x, c.z - feet.z);
+            if (glm::dot(d, d) < 0.45f * 0.45f && c.y > feet.y - 0.2f && c.y < feet.y + avatar.height() + 0.2f)
+                mask |= 1u << j;
+        }
+        return mask;
+    }
+
+    // Avatar model instances: every local player (hidden in its own view in
+    // first person) from its smoothed prediction, every other player from
+    // the replicated, interpolated entity.
+    void buildAvatars(f32 dt, f32 maxDistance) {
+        avatarInstances.clear();
+        if (!avatar.loaded()) {
+            deps.renderer->setModelInstances({});
+            return;
+        }
+        avatarTime = std::fmod(avatarTime + std::max(dt, 0.0f), 3600.0f);
+        const std::span<const PlayerSighting> seen = entityView.players();
+        for (usize i = 0; i < players.size(); ++i) {
+            const LocalPlayer& p = players[i];
+            if (!p.hasState)
+                continue;
+            AvatarPose pose;
+            pose.feet = p.feet;
+            pose.yaw = p.camera.yaw;
+            pose.horizontalSpeed = glm::length(vec2(p.state.velocity.x, p.state.velocity.z));
+            pose.walkPhase = p.walkPhase;
+            pose.airborne = !p.state.onGround;
+            pose.crouching = p.state.crouching;
+            pose.time = avatarTime + static_cast<f32>(i) * 1.3f;
+            for (const PlayerSighting& e : seen)
+                if (e.owner == p.id)
+                    pose.hurt = e.hurt;
+            const u32 hidden = (p.thirdPerson ? 0u : (1u << i)) | insideMask(p.feet, i);
+            avatarInstances.push_back(poseAvatar(avatar.model(), pose, avatar.height(), hidden));
+        }
+        const f32 max2 = maxDistance * maxDistance;
+        for (const PlayerSighting& e : seen) {
+            if (e.local)
+                continue;
+            bool visible = false;
+            for (const vec3& c : cameraPositions) {
+                const vec3 d = e.position - c;
+                visible |= glm::dot(d, d) < max2;
+            }
+            if (!visible)
+                continue;
+            AvatarPose pose;
+            pose.feet = e.position;
+            pose.yaw = e.yaw;
+            pose.horizontalSpeed = glm::length(vec2(e.velocity.x, e.velocity.z));
+            pose.walkPhase = e.walkPhase;
+            pose.airborne = std::abs(e.velocity.y) > 1.5f;
+            pose.hurt = e.hurt;
+            pose.time = avatarTime + static_cast<f32>(e.owner % 17u) * 0.7f;
+            avatarInstances.push_back(poseAvatar(avatar.model(), pose, avatar.height(), insideMask(e.position, ~0u)));
+        }
+        deps.renderer->setModelInstances(avatarInstances);
+    }
 
     void send(net::Channel ch, const net::Message& m) {
         if (!deps.transport)
@@ -116,12 +244,16 @@ struct Client::Impl {
             return true;
         return deps.registry->isSolid(world.world().getBlock(v));
     }
+    world::Fluid fluid(ivec3 v) const { return world::fluidAt(world.world(), v); }
 
     void receive();
     void applyUpdate(const net::ServerUpdate& u);
     void reconcile();
     void rollBackUnconfirmedEdits();
     void handleClicks(LocalPlayer& p);
+    void handleSurvivalClicks(LocalPlayer& p);
+    bool placeBlocked(ivec3 at, world::BlockId block) const;
+    world::BlockId heldBlock(const LocalPlayer& p) const;
     void tick();
 };
 
@@ -159,6 +291,14 @@ void Client::Impl::receive() {
                 }
                 for (usize i = 0; i < players.size(); ++i)
                     players[i].id = w->players[i];
+                if (w->contentHash != 0 && (!deps.content || deps.content->hash != w->contentHash)) {
+                    DC_LOG_ERROR("client: server item content {:#x} differs from ours {:#x}", w->contentHash,
+                                 deps.content ? deps.content->hash : 0);
+                    send(net::Channel::Reliable, net::Disconnect{"item content mismatch"});
+                    state = ClientState::Disconnected;
+                    break;
+                }
+                survival = w->contentHash != 0;
                 tickSeconds = 1.0f / static_cast<f32>(std::max(1u, w->tickRateHz));
                 state = ClientState::Connected;
                 DC_LOG_INFO("client: joined (seed {:#x}, {} Hz)", w->worldSeed, w->tickRateHz);
@@ -198,6 +338,7 @@ void Client::Impl::applyUpdate(const net::ServerUpdate& u) {
 
 void Client::Impl::reconcile() {
     const auto solidFn = [this](ivec3 v) { return solid(v); };
+    const auto fluidFn = [this](ivec3 v) { return fluid(v); };
     for (LocalPlayer& p : players) {
         const std::optional<net::CommandAck> ack = world.latestAck(p.id);
         if (!ack || ack->lastSequence <= p.lastAck)
@@ -212,7 +353,7 @@ void Client::Impl::reconcile() {
         // Rewind to the server's state and replay what it has not applied yet.
         world::MoveState s = ack->state;
         for (const net::PlayerCommand& c : p.unacked)
-            s = world::stepMovement(s, c.move, solidFn, tickSeconds);
+            s = world::stepMovement(s, c.move, solidFn, fluidFn, tickSeconds);
         if (!p.hasState) {
             p.state = p.previous = s;
             p.hasState = true;
@@ -248,6 +389,10 @@ void Client::Impl::handleClicks(LocalPlayer& p) {
     const platform::InputSnapshot& in = p.input;
     if (!in.connected || !p.hasState)
         return;
+    if (survival) {
+        handleSurvivalClicks(p);
+        return;
+    }
     if (in.wasPressed(platform::Action::NextItem) && !hotbar.empty())
         p.slot = (p.slot + 1) % static_cast<u32>(hotbar.size());
     if (in.wasPressed(platform::Action::PrevItem) && !hotbar.empty())
@@ -267,31 +412,108 @@ void Client::Impl::handleClicks(LocalPlayer& p) {
         if (hit.id == world::kAir || reg.info(hit.id).hardness < 0.0f)
             return;
         p.edits.push_back({net::EditKind::Break, hit.block, hit.normal, world::kAir});
-        predicted.push_back({p.id, hit.block, hit.id, world::kAir, 0, 0});
-        w.setBlock(hit.block, world::kAir);
+        // Waterlogged plants leave water, exactly as the server does.
+        const world::BlockId left =
+            reg.info(hit.id).fluid == world::Fluid::Water && waterSource != world::kInvalidBlock ? waterSource
+                                                                                                 : world::kAir;
+        predicted.push_back({p.id, hit.block, hit.id, left, 0, 0});
+        w.setBlock(hit.block, left);
         mesher->voxelEdited(hit.block);
     } else if (in.wasPressed(platform::Action::Place) && !hotbar.empty()) {
         const world::BlockId block = hotbar[p.slot];
         const ivec3 at = hit.block + hit.normal;
-        if (!w.hasChunk(world::chunkOf(at)) || w.getBlock(at) != world::kAir)
+        if (placeBlocked(at, block))
             return;
-        if (reg.isSolid(block)) {
-            // Same rule as the server: never place into a player.
-            for (const LocalPlayer& other : players)
-                if (other.hasState && world::overlapsVoxel(world::playerBounds(other.state), at))
-                    return;
-            for (const net::EntityState& e : world.entities()) {
-                if (e.kind != net::EntityKind::Player || findPlayer(e.owner))
-                    continue;
-                world::MoveState s;
-                s.position = e.position;
-                s.crouching = e.crouching;
-                if (world::overlapsVoxel(world::playerBounds(s), at))
-                    return;
-            }
-        }
         p.edits.push_back({net::EditKind::Place, hit.block, hit.normal, block});
-        predicted.push_back({p.id, at, world::kAir, block, 0, 0});
+        predicted.push_back({p.id, at, w.getBlock(at), block, 0, 0}); // air, or a fluid it displaces
+        w.setBlock(at, block);
+        mesher->voxelEdited(at);
+    }
+}
+
+bool Client::Impl::placeBlocked(ivec3 at, world::BlockId block) const {
+    const world::World& w = world.world();
+    if (!w.hasChunk(world::chunkOf(at)))
+        return true;
+    // Blocks go into air or displace water / lava, as on the server.
+    const world::BlockId there = w.getBlock(at);
+    if (there != world::kAir && !world::isPureFluid(deps.registry->info(there)))
+        return true;
+    if (deps.registry->isSolid(block)) {
+        // Same rule as the server: never place into a player.
+        for (const LocalPlayer& other : players)
+            if (other.hasState && world::overlapsVoxel(world::playerBounds(other.state), at))
+                return true;
+        for (const net::EntityState& e : world.entities()) {
+            if (e.kind != net::EntityKind::Player)
+                continue;
+            bool local = false;
+            for (const LocalPlayer& lp : players)
+                local = local || lp.id == e.owner;
+            if (local)
+                continue;
+            world::MoveState s;
+            s.position = e.position;
+            s.crouching = e.crouching;
+            if (world::overlapsVoxel(world::playerBounds(s), at))
+                return true;
+        }
+    }
+    return false;
+}
+
+world::BlockId Client::Impl::heldBlock(const LocalPlayer& p) const {
+    const net::InventorySnapshot* inv = world.inventory(p.id);
+    if (!inv || p.slot >= inv->slots.size() || !deps.content)
+        return world::kInvalidBlock;
+    const net::SlotState& slot = inv->slots[p.slot];
+    if (slot.count == 0 || !deps.content->items.valid(slot.item))
+        return world::kInvalidBlock;
+    return deps.content->items.info(slot.item).block;
+}
+
+// With inventories: the hotbar is the first 9 slots, breaking needs nothing and
+// placing uses the selected slot's block. Counts are not predicted; the
+// server's inventory snapshot follows within a tick.
+void Client::Impl::handleSurvivalClicks(LocalPlayer& p) {
+    const platform::InputSnapshot& in = p.input;
+    constexpr u32 kSlots = items::kHotbarSlots;
+    if (in.wasPressed(platform::Action::NextItem))
+        p.slot = (p.slot + 1) % kSlots;
+    if (in.wasPressed(platform::Action::PrevItem))
+        p.slot = (p.slot + kSlots - 1) % kSlots;
+    if (in.wasPressed(platform::Action::PickBlock) && p.target && deps.content) {
+        const items::ItemId want = deps.content->items.itemForBlock(deps.content->familyOf(p.target->id));
+        if (const net::InventorySnapshot* inv = world.inventory(p.id))
+            for (u32 i = 0; i < kSlots && i < inv->slots.size(); ++i)
+                if (want != items::kNoItem && inv->slots[i].item == want && inv->slots[i].count > 0) {
+                    p.slot = i;
+                    break;
+                }
+    }
+    if (!p.target)
+        return;
+    const world::RayHit& hit = *p.target;
+    world::World& w = world.world();
+    if (in.wasPressed(platform::Action::Break)) {
+        if (hit.id == world::kAir || deps.registry->info(hit.id).hardness < 0.0f)
+            return;
+        p.edits.push_back({net::EditKind::Break, hit.block, hit.normal, world::kAir});
+        // Waterlogged plants leave water, exactly as the server does.
+        const world::BlockId left =
+            deps.registry->info(hit.id).fluid == world::Fluid::Water && waterSource != world::kInvalidBlock
+                ? waterSource
+                : world::kAir;
+        predicted.push_back({p.id, hit.block, hit.id, left, 0, 0});
+        w.setBlock(hit.block, left);
+        mesher->voxelEdited(hit.block);
+    } else if (in.wasPressed(platform::Action::Place)) {
+        const world::BlockId block = heldBlock(p);
+        const ivec3 at = hit.block + hit.normal;
+        if (block == world::kInvalidBlock || placeBlocked(at, block))
+            return;
+        p.edits.push_back({net::EditKind::Place, hit.block, hit.normal, block});
+        predicted.push_back({p.id, at, w.getBlock(at), block, 0, 0}); // air, or a fluid it displaces
         w.setBlock(at, block);
         mesher->voxelEdited(at);
     }
@@ -301,6 +523,7 @@ void Client::Impl::tick() {
     DC_PROFILE_ZONE();
     ++sequence;
     const auto solidFn = [this](ivec3 v) { return solid(v); };
+    const auto fluidFn = [this](ivec3 v) { return fluid(v); };
     net::ClientCommands packet;
     for (LocalPlayer& p : players) {
         const platform::InputSnapshot& in = p.input;
@@ -309,12 +532,17 @@ void Client::Impl::tick() {
         c.sequence = sequence;
         c.move.yaw = p.camera.yaw;
         c.pitch = p.camera.pitch;
+        c.move.pitch = c.pitch; // the server does the same with PlayerCommand::pitch
         c.selectedSlot = static_cast<u8>(std::min<u32>(p.slot, 255));
         if (in.connected) {
             c.move.move = in.move;
             c.move.jump = in.isDown(platform::Action::Jump);
             c.move.crouch = in.isDown(platform::Action::Crouch);
             c.move.sprint = in.isDown(platform::Action::Sprint);
+        }
+        if (!p.inventoryOps.empty()) {
+            c.inventory = p.inventoryOps.front();
+            p.inventoryOps.pop_front();
         }
         if (!p.edits.empty()) {
             c.edit = p.edits.front();
@@ -328,7 +556,7 @@ void Client::Impl::tick() {
         }
         if (p.hasState) {
             p.previous = p.state;
-            p.state = world::stepMovement(p.state, c.move, solidFn, tickSeconds);
+            p.state = world::stepMovement(p.state, c.move, solidFn, fluidFn, tickSeconds);
         }
         p.unacked.push_back(c);
         while (p.unacked.size() > 64) // the server keeps at most 64 queued; older ones are lost anyway
@@ -352,7 +580,12 @@ Client::Client(ClientDeps deps, const ClientConfig& config)
         s.players[i].name = i < config.localPlayerNames.size() ? config.localPlayerNames[i]
                                                               : std::format("Player {}", i + 1);
         s.players[i].camera.position = vec3(0.5f, 64.0f, 0.5f);
+        s.players[i].thirdPerson = config.startInThirdPerson;
     }
+    s.waterSource = world::findFluidBlocks(*s.deps.registry).water.source;
+    if (!config.avatarModel.empty())
+        s.avatar.load(*s.deps.renderer, config.avatarModel, config.avatarHeight, config.avatarYawDegrees);
+    s.entityView.setPlayerBoxes(!s.avatar.loaded());
     for (world::BlockId id = 1; id < s.deps.registry->size(); ++id) {
         const world::BlockInfo& info = s.deps.registry->info(id);
         if (info.solid && info.hardness >= 0.0f)
@@ -387,10 +620,21 @@ std::span<const render::View> Client::frame(f32 dt, std::span<const platform::In
         p.input = i < inputs.size() ? inputs[i] : platform::InputSnapshot{};
         if (p.input.connected)
             p.camera.addLook(p.input.look);
+        if (p.input.wasPressed(platform::Action::ToggleCamera))
+            p.thirdPerson = !p.thirdPerson;
         p.correction *= std::exp(-kSmoothRate * std::max(dt, 0.0f));
         if (p.hasState) {
             const vec3 feet = glm::mix(p.previous.position, p.state.position, alpha) + p.correction;
             p.camera.position = feet + vec3(0.0f, eyeHeight(p.state), 0.0f);
+            p.feet = feet;
+            if (p.hasLastFeet) {
+                const vec3 d = feet - p.lastFeet;
+                const f32 dist = std::sqrt(d.x * d.x + d.z * d.z);
+                if (dist < kSnapDistance) // teleports and respawns don't spin the feet
+                    p.walkPhase = std::fmod(p.walkPhase + dist * kWalkPhasePerMetre, 2.0f * std::numbers::pi_v<f32> * 64.0f);
+            }
+            p.lastFeet = feet;
+            p.hasLastFeet = true;
         }
         p.target = p.hasState ? w.raycast(p.camera.crosshairRay(), kReach) : std::nullopt;
         if (s.state == ClientState::Connected)
@@ -440,13 +684,16 @@ std::span<const render::View> Client::frame(f32 dt, std::span<const platform::In
         const LocalPlayer& p = s.players[i];
         const render::Viewport& vp = layout[i];
         const f32 vpAspect = aspect * (vp.width / vp.height);
-        render::View v = p.camera.makeView(vp, vpAspect, dist);
+        render::View v = p.thirdPerson ? s.thirdPersonCamera(p).makeView(vp, vpAspect, dist)
+                                       : p.camera.makeView(vp, vpAspect, dist);
+        applyMediumFog(v, w);
         if (p.target) {
             v.hasHighlight = true;
             v.highlightVoxel = p.target->block;
         }
         s.views.push_back(v);
     }
+    s.buildAvatars(dt, entityDistance); // after the views: hiding uses the real camera positions
 
     tools::FrameStats stats = tools::latestFrameStats();
     const MeshSchedulerStats ms = s.mesher->stats();
@@ -462,6 +709,32 @@ std::span<const render::View> Client::frame(f32 dt, std::span<const platform::In
 }
 
 ClientState Client::state() const { return m_impl->state; }
+
+const net::InventorySnapshot* Client::inventory(u32 local) const {
+    const Impl& s = *m_impl;
+    if (local >= s.players.size() || !s.survival)
+        return nullptr;
+    return s.world.inventory(s.players[local].id);
+}
+
+u32 Client::selectedSlot(u32 local) const {
+    return local < m_impl->players.size() ? m_impl->players[local].slot : 0;
+}
+
+void Client::requestCraft(u32 local, items::RecipeId recipe, u8 times) {
+    if (local < m_impl->players.size())
+        m_impl->players[local].inventoryOps.push_back({net::InventoryOp::Craft, recipe, times, 0, 0});
+}
+
+void Client::requestDrop(u32 local, u8 slot, u8 count) {
+    if (local < m_impl->players.size())
+        m_impl->players[local].inventoryOps.push_back({net::InventoryOp::Drop, 0, count, slot, 0});
+}
+
+void Client::requestMoveSlot(u32 local, u8 from, u8 to) {
+    if (local < m_impl->players.size())
+        m_impl->players[local].inventoryOps.push_back({net::InventoryOp::MoveSlot, 0, 1, from, to});
+}
 u32 Client::localPlayerCount() const { return static_cast<u32>(m_impl->players.size()); }
 
 } // namespace dc::client

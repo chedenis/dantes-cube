@@ -3,7 +3,8 @@
 //
 //   dantes_cube [--players N] [--frames N] [--connect host:port | --host [port]]
 //               [--world DIR] [--seed N] [--no-save] [--size WxH]
-//               [--autopilot] [--fixed-dt] [--overlay] [--stress-jobs]
+//               [--autopilot] [--fixed-dt] [--overlay] [--stress-jobs] [--creative]
+//               [--avatar FILE.glb] [--third-person]
 //     --players N    local split-screen players (1-4)
 //     --connect A    join a dedicated or player-hosted server at host:port
 //     --host [port]  host an online game others can --connect to (default port 27020)
@@ -15,9 +16,14 @@
 //     --fixed-dt     advance 1/60 s per frame whatever the wall clock says
 //     --overlay      show the ImGui debug overlay from the first frame
 //     --stress-jobs  run a parallel dummy workload every frame (profiler demo)
+//     --creative     no inventory: place any block from a palette (implied by --autopilot)
+//     --avatar F     player model (default assets/models/my_dude.glb next to the exe)
+//     --third-person start with the camera behind your avatar (F5 toggles)
 //
 // Controls: mouse look, WASD move, Space jump, Ctrl crouch, Shift sprint,
-// left click break, right click place, wheel picks the block, Esc frees the mouse.
+// left click break, right click place, wheel picks the hotbar slot, F5 third person, Esc frees the mouse.
+// Broken blocks go into your inventory; E opens crafting (wheel picks a recipe,
+// right click crafts, E or left click closes). See docs/crafting.md.
 
 #include <algorithm>
 #include <atomic>
@@ -30,6 +36,10 @@
 
 #include "autopilot.hpp"
 #include "blocks.hpp"
+#include "crafting_ui.hpp"
+#include "item_content.hpp"
+#include "nature_features.hpp"
+#include "settlements.hpp"
 #include "dc/client/client.hpp"
 #include "dc/core/file.hpp"
 #include "dc/core/jobs.hpp"
@@ -64,6 +74,9 @@ struct Args {
     bool fixedDt = false;
     bool overlay = false;
     bool stressJobs = false;
+    bool creative = false;
+    bool thirdPerson = false;
+    std::filesystem::path avatar;
 };
 
 bool parseU64(std::string_view s, dc::u64& out) {
@@ -114,6 +127,12 @@ bool parseArgs(int argc, char** argv, Args& a) {
             a.overlay = true;
         else if (k == "--stress-jobs")
             a.stressJobs = true;
+        else if (k == "--creative")
+            a.creative = true;
+        else if (k == "--third-person")
+            a.thirdPerson = true;
+        else if (k == "--avatar" && i + 1 < argc)
+            a.avatar = argv[++i];
         else {
             DC_LOG_ERROR("unknown or invalid argument '{}'", k);
             return false;
@@ -167,10 +186,25 @@ int main(int argc, char** argv) {
     net::LoopbackNetwork loopback;
     std::unique_ptr<sim::Server> localServer;
     std::unique_ptr<net::Transport> clientTransport;
+    // Items and recipes; without them (or with --creative) blocks are free.
+    std::shared_ptr<const items::Content> content;
+    if (!args.creative && !args.autopilot) {
+        content = game::loadGameContent(blocks);
+        if (!content)
+            DC_LOG_WARN("no item content; playing in creative mode");
+    }
+
     if (args.connect.empty()) {
         sim::ServerConfig sc;
+        sc.sim.content = content;
+        sc.sim.featurePasses.push_back(game::makeNatureFeatures(blocks));
         if (args.seedSet)
             sc.sim.seed.value = args.seed;
+        { // towns after nature; their villagers live there
+            auto towns = std::make_shared<game::TownPass>(blocks);
+            sc.sim.featurePasses.push_back(towns);
+            sc.sim.settlements = game::makeTownSettlements(towns, blocks, sc.sim.seed, sc.sim.generator);
+        }
         if (args.save)
             sc.sim.saveDir = args.worldDir;
         if (args.host) {
@@ -203,7 +237,12 @@ int main(int argc, char** argv) {
     cc.localPlayerNames.clear();
     for (u32 i = 0; i < args.players; ++i)
         cc.localPlayerNames.push_back(std::format("Player {}", i + 1));
-    client::Client gameClient({&blocks, renderer.get(), &jobs, std::move(clientTransport)}, cc);
+    cc.avatarModel = args.avatar.empty() ? fs::executableDir() / "assets" / "models" / "my_dude.glb" : args.avatar;
+    cc.startInThirdPerson = args.thirdPerson;
+    client::Client gameClient({&blocks, renderer.get(), &jobs, std::move(clientTransport), content.get()}, cc);
+    std::unique_ptr<game::CraftingUi> craftingUi;
+    if (content)
+        craftingUi = std::make_unique<game::CraftingUi>(gameClient, *content, args.players);
 
     // A headless build (null window) has no way to close, so cap it.
     if (window->isHeadless() && args.frames == 0)
@@ -268,6 +307,10 @@ int main(int argc, char** argv) {
                 in.pressed.reset();
             }
         }
+
+        if (craftingUi)
+            for (u32 i = 0; i < args.players; ++i)
+                craftingUi->handleInput(i, inputs[i]);
 
         const uvec2 fb = window->framebufferSize();
         const f32 aspect = fb.y > 0 ? static_cast<f32>(fb.x) / static_cast<f32>(fb.y) : 1.0f;

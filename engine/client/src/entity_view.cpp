@@ -39,9 +39,8 @@ u32 EntityView::blockColor(const world::BlockRegistry& registry, world::BlockId 
 }
 
 void EntityView::addItem(const creatures::SmoothedEntity& s) {
-    // Dropped items: a small block that spins and bobs. The crafting system's
-    // EntityState::item names the item; until that field lands in this branch
-    // every item draws as a neutral parcel (see blockColor).
+    // Dropped items: a small block that spins and bobs, coloured like the block
+    // the item places (non-block items are a neutral parcel, see blockColor).
     const net::EntityState& e = s.state;
     const f32 t = m_time + static_cast<f32>(e.id % 61) * 0.5f;
     const quat spin = glm::angleAxis(t * 1.8f, vec3(0.0f, 1.0f, 0.0f));
@@ -49,7 +48,10 @@ void EntityView::addItem(const creatures::SmoothedEntity& s) {
     b.rotation = vec4(spin.x, spin.y, spin.z, spin.w);
     b.halfExtents = vec3(0.125f);
     b.center = e.position + vec3(0.0f, 0.2f + 0.06f * std::sin(t * 2.5f), 0.0f);
-    b.color = m_registry ? blockColor(*m_registry, world::kInvalidBlock) : creatures::rgba(214, 196, 160);
+    world::BlockId block = world::kInvalidBlock;
+    if (m_content && m_content->items.valid(e.item))
+        block = m_content->items.info(e.item).block;
+    b.color = m_registry ? blockColor(*m_registry, block) : creatures::rgba(214, 196, 160);
     m_posed.push_back(b);
 }
 
@@ -61,13 +63,17 @@ std::span<const render::EntityBox> EntityView::build(f32 dt, f32 tickRateHz, std
     m_time = std::fmod(m_time + std::max(dt, 0.0f), 3600.0f);
     m_interp.update(dt, tickRateHz, m_smoothed);
     m_posed.clear();
+    m_players.clear();
     const creatures::Catalog& catalog = creatures::defaultCatalog();
     const f32 max2 = maxDistance * maxDistance;
     for (const creatures::SmoothedEntity& s : m_smoothed) {
         const net::EntityState& e = s.state;
-        if (e.kind == net::EntityKind::Player &&
-            std::find(localPlayers.begin(), localPlayers.end(), e.owner) != localPlayers.end())
-            continue;
+        if (e.kind == net::EntityKind::Player) {
+            const bool local = std::find(localPlayers.begin(), localPlayers.end(), e.owner) != localPlayers.end();
+            m_players.push_back({e.owner, e.position, e.velocity, e.yaw, s.walkPhase, s.hurt, local});
+            if (local || !m_playerBoxes)
+                continue;
+        }
         bool visible = cameras.empty();
         for (const vec3& c : cameras) {
             const vec3 d = e.position - c;

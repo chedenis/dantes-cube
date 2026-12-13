@@ -1,5 +1,7 @@
 #include "view_math.hpp"
 
+#include "atmosphere.hpp"
+
 #include <algorithm>
 #include <cmath>
 
@@ -63,7 +65,21 @@ GpuView makeGpuView(const View& view, u32 index, uvec2 targetSize) {
     g.viewportPx = vec4(static_cast<f32>(r.x), static_cast<f32>(r.y), static_cast<f32>(r.width),
                         static_cast<f32>(r.height));
     g.hiz = vec4(0.0f, 0.0f, 0.0f, isReverseZ(view.projMatrix) ? 1.0f : 0.0f);
+    g.invViewProj = glm::inverse(g.viewProj);
+    g.medium = view.fogDistance > 0.0f ? vec4(view.fogColor, view.fogDistance) : vec4(0.0f);
     return g;
+}
+
+void applyAtmosphere(GpuView& g, const AtmosphereBand& a) {
+    g.skyZenith = vec4(a.skyZenith, a.sunDisk);
+    g.skyHorizon = vec4(a.skyHorizon, a.skyVisibility);
+    g.sunDir = vec4(sunDirection(), a.daylight);
+    g.sunColor = vec4(a.sunColor, a.vignette);
+    g.ambient = vec4(a.ambient, a.exposure);
+    g.blockLight = vec4(a.blockLight, a.saturation);
+    g.fogColor = vec4(a.fogColor, a.fogDensity);
+    g.grade = vec4(a.tint, a.contrast);
+    g.fogParams = vec4(a.fogStart, 0.0f, 0.0f, 0.0f);
 }
 
 vec3 chunkRelativeMin(world::ChunkCoord c, const GpuView& v) {

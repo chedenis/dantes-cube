@@ -9,7 +9,10 @@
 
 #include "dc/world/physics.hpp"
 
+#include "dc/world/fluid.hpp"
 #include "dc/world/world.hpp"
+
+#include "swim.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -103,6 +106,11 @@ Aabb playerBounds(const MoveState& s, const PlayerShape& shape) {
 
 MoveState stepMovement(const MoveState& state, const MoveInput& input, const SolidQuery& isSolid, f32 dt,
                        const PlayerShape& shape, const MoveTuning& tuning) {
+    return stepMovement(state, input, isSolid, FluidQuery{}, dt, shape, tuning);
+}
+
+MoveState stepMovement(const MoveState& state, const MoveInput& input, const SolidQuery& isSolid,
+                       const FluidQuery& fluidAt, f32 dt, const PlayerShape& shape, const MoveTuning& tuning) {
     MoveState s = state;
     if (!(dt > 0.0f))
         return s;
@@ -126,15 +134,25 @@ MoveState stepMovement(const MoveState& state, const MoveInput& input, const Sol
     const f32 len = glm::length(move);
     if (len > 1.0f)
         move /= len;
+    const Immersion imm = fluidAt ? playerImmersion(s, fluidAt, shape) : Immersion{};
+    const f32 depth = imm.fluid != Fluid::None ? detail::submersion(s, fluidAt) : 0.0f;
+    const bool fluidBelow = imm.fluid != Fluid::None && detail::fluidBelowFeet(s, fluidAt);
+    const detail::SwimMode swim = detail::swimMode(imm, depth, fluidBelow, input);
+    const f32 surfaceY = s.position.y + depth; // fluid surface over the feet (when depth > 0)
+    const f32 wade = swim == detail::SwimMode::Wading ? (imm.fluid == Fluid::Lava ? 0.5f : 0.8f) : 1.0f;
     const f32 speed =
-        s.crouching ? tuning.crouchSpeed : (input.sprint ? tuning.sprintSpeed : tuning.walkSpeed);
+        (s.crouching ? tuning.crouchSpeed : (input.sprint ? tuning.sprintSpeed : tuning.walkSpeed)) * wade;
     const vec3 wish = (right * move.x + forward * move.y) * speed;
 
     const f32 accel = (s.onGround || input.fly ? tuning.groundAccel : tuning.airAccel) * dt;
-    s.velocity.x = approach(s.velocity.x, wish.x, accel);
-    s.velocity.z = approach(s.velocity.z, wish.z, accel);
+    if (swim != detail::SwimMode::Swimming) {
+        s.velocity.x = approach(s.velocity.x, wish.x, accel);
+        s.velocity.z = approach(s.velocity.z, wish.z, accel);
+    }
 
-    if (input.fly) {
+    if (swim == detail::SwimMode::Swimming) {
+        detail::swimVelocity(s, input, imm, depth, right, forward, move, tuning, dt);
+    } else if (input.fly) {
         const f32 up = (input.jump ? 1.0f : 0.0f) - (input.crouch ? 1.0f : 0.0f);
         s.velocity.y = approach(s.velocity.y, up * speed, tuning.groundAccel * dt);
     } else {
@@ -145,6 +163,9 @@ MoveState stepMovement(const MoveState& state, const MoveInput& input, const Sol
 
     // Move Y first so landing is resolved before sliding along walls.
     bool blocked = false;
+    bool hitWall = false;
+    ivec3 wallDir{0};
+    const f32 vyBefore = s.velocity.y;
     s.onGround = false;
     static constexpr int kAxes[3] = {1, 0, 2};
     for (int axis : kAxes) {
@@ -154,7 +175,40 @@ MoveState stepMovement(const MoveState& state, const MoveInput& input, const Sol
         if (blocked) {
             if (axis == 1 && delta < 0.0f)
                 s.onGround = true;
+            if (axis != 1) {
+                hitWall = true;
+                wallDir[axis] = delta > 0.0f ? 1 : -1;
+            }
             s.velocity[axis] = 0.0f;
+        }
+    }
+    // Swimming at the surface into a ledge climbs out of the water, with jump
+    // held or just pushing toward it: only a real swim (not wading), only near
+    // the surface, at any water depth below, only once per climb (not while
+    // already rising), and only onto a real ledge: its top at the waterline
+    // or one block above, with room to stand. Anything else (a taller wall,
+    // an underwater step) gives no boost, so holding jump can't hop up walls.
+    const bool pushing = wallDir != ivec3(0) && glm::dot(vec2(wish.x, wish.z), vec2(wallDir.x, wallDir.z)) > 0.3f * speed;
+    if (swim == detail::SwimMode::Swimming && hitWall && (input.jump || pushing) && vyBefore < 1.0f &&
+        depth < detail::kClimbOutDepth && fluidBelow) {
+        const i32 airY = static_cast<i32>(std::floor(surfaceY + 0.01f)); // first voxel above the fluid
+        const Aabb box = playerBounds(s, shape);
+        const f32 probe = 0.05f;
+        const f32 ax = wallDir.x > 0 ? box.max.x + probe : (wallDir.x < 0 ? box.min.x - probe : s.position.x);
+        const f32 az = wallDir.z > 0 ? box.max.z + probe : (wallDir.z < 0 ? box.min.z - probe : s.position.z);
+        const i32 vx = static_cast<i32>(std::floor(ax));
+        const i32 vz = static_cast<i32>(std::floor(az));
+        const bool roomOnTop = !isSolid({vx, airY + 1, vz}) && !isSolid({vx, airY + 2, vz});
+        const bool ledge = isSolid({vx, airY, vz}) || isSolid({vx, airY - 1, vz}); // not an underwater step
+        if (roomOnTop && ledge) {
+            // Just enough to clear the ledge top (flush with the surface or one block up).
+            const f32 ledgeTop = static_cast<f32>(airY + (isSolid({vx, airY, vz}) ? 1 : 0));
+            const f32 rise = std::max(ledgeTop - s.position.y, 0.0f) + 0.4f; // margin: discrete steps lose a little
+            // At least fluidExitVelocity; more when floating low (rise is at most ~2.3 m:
+            // feet within kClimbOutDepth of the surface, ledge at most a block above it).
+            const f32 v = std::max(std::sqrt(2.0f * tuning.gravity * std::min(rise, 2.6f)),
+                                   tuning.fluidExitVelocity * (imm.fluid == Fluid::Lava ? 0.85f : 1.0f));
+            s.velocity.y = std::max(s.velocity.y, v);
         }
     }
     // Standing still on the ground still counts as grounded (no downward motion this step).
@@ -170,7 +224,8 @@ MoveState stepMovement(const MoveState& state, const MoveInput& input, const Wor
                        const PlayerShape& shape, const MoveTuning& tuning) {
     const BlockRegistry& reg = world.registry();
     return stepMovement(
-        state, input, [&](ivec3 v) { return reg.isSolid(world.getBlock(v)); }, dt, shape, tuning);
+        state, input, [&](ivec3 v) { return reg.isSolid(world.getBlock(v)); },
+        [&](ivec3 v) { return reg.fluid(world.getBlock(v)); }, dt, shape, tuning);
 }
 
 bool overlapsVoxel(const Aabb& box, ivec3 voxel) {

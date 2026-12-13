@@ -66,6 +66,8 @@ constexpr u16 kDeathTicks = 20;
 constexpr u32 kSettlementScanTicks = 40;
 constexpr f32 kSettlementQueryRadius = 128.0f;
 constexpr f32 kNeighbourCell = 4.0f;
+// Schoolmates further than this lose each other (steering and goals).
+constexpr f32 kSchoolRadius = 8.0f;
 
 u64 cellKey(vec3 p) {
     const ivec3 c(glm::floor(p / kNeighbourCell));
@@ -368,7 +370,8 @@ struct CreatureSystem::Impl {
                 if (it != settlements.end())
                     settlement = &it->second;
             }
-            gather(e, m.pos, 12.0f, a.temperament == Temperament::Villager ? ident.archetype : kNoArchetype, neighbours);
+            gather(e, m.pos, 12.0f, a.temperament == Temperament::Villager || a.schools ? ident.archetype : kNoArchetype,
+                   neighbours);
             const ThinkContext ctx{w, a, players, neighbours, settlement, home, dt};
             if (think(ctx, m, b, v)) {
                 nav.path.clear();
@@ -434,7 +437,7 @@ struct CreatureSystem::Impl {
             }
             neighbours.clear();
             if (a.schools)
-                gather(e, m.pos, 4.0f, ident.archetype, neighbours);
+                gather(e, m.pos, kSchoolRadius, ident.archetype, neighbours);
             moveCreature(w, a, m, b, nav, neighbours, dt);
 
             // Stuck on the way: drop the path so the next think picks something reachable.

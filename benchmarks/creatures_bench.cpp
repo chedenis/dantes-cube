@@ -9,8 +9,10 @@
 #include "dc/creatures/system.hpp"
 #include "dc/world/world.hpp"
 #include "dc/worldgen/generator.hpp"
+#include "dc/world/fluid.hpp"
 
 using namespace dc;
+
 using namespace dc::creatures;
 
 namespace {
@@ -18,7 +20,7 @@ namespace {
 struct FlatWorld {
     world::BlockRegistry reg;
     world::CoreBlocks core = world::registerCoreBlocks(reg);
-    world::BlockId water = reg.add({"water", false, false, 100.0f, 0, {"water", "water", "water", "water", "water", "water"}});
+    world::BlockId water = world::registerFluidBlocks(reg).water.source;
     world::World world{reg};
     worldgen::Generator gen{reg, worldgen::Seed{3}, {}};
     explicit FlatWorld(i32 radius) {

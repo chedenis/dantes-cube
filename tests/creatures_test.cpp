@@ -4,10 +4,15 @@
 
 #include <gtest/gtest.h>
 
+#include <map>
+
 #include <algorithm>
 #include <cmath>
 #include <set>
 
+#include "blocks.hpp"
+#include "nature_features.hpp"
+#include "settlements.hpp"
 #include "dc/creatures/catalog.hpp"
 #include "dc/creatures/interpolation.hpp"
 #include "dc/creatures/medium.hpp"
@@ -19,6 +24,7 @@
 #include "dc/sim/sim.hpp"
 #include "dc/world/world.hpp"
 #include "dc/worldgen/generator.hpp"
+#include "dc/world/fluid.hpp"
 
 using namespace dc;
 using namespace dc::creatures;
@@ -32,8 +38,9 @@ constexpr f32 kDt = 1.0f / 30.0f;
 struct TestWorld {
     world::BlockRegistry reg;
     world::CoreBlocks core = world::registerCoreBlocks(reg);
-    world::BlockId water = reg.add({"water", false, false, 100.0f, 0, {"water", "water", "water", "water", "water", "water"}});
-    world::BlockId lava = reg.add({"lava", false, false, 100.0f, 15, {"lava", "lava", "lava", "lava", "lava", "lava"}});
+    world::FluidBlocks fluids = world::registerFluidBlocks(reg);
+    world::BlockId water = fluids.water.source;
+    world::BlockId lava = fluids.lava.source;
     world::BlockId coral = reg.add(world::BlockDesc::uniform("coral_block_red", "coral_block_red"));
     world::World world{reg};
     worldgen::Generator gen{reg, worldgen::Seed{7}, {}};
@@ -71,7 +78,8 @@ struct Harness {
     std::unique_ptr<CreatureSystem> sys;
     net::Tick tick = 0;
 
-    explicit Harness(CreatureConfig cfg = {}, const SettlementSource* settlements = nullptr, i32 radius = 2)
+    explicit Harness(CreatureConfig cfg = {}, const SettlementSource* settlements = nullptr, i32 radius = 2,
+                     u64 seed = 42)
         : tw(radius) {
         CreatureEnv env;
         env.world = &tw.world;
@@ -79,7 +87,7 @@ struct Harness {
         env.allocateId = [this] { return nextId++; };
         env.damagePlayer = [this](net::PlayerId p, u16 amount, DamageCause) { playerHits.emplace_back(p, amount); };
         env.settlements = settlements;
-        env.seed = 42;
+        env.seed = seed;
         sys = std::make_unique<CreatureSystem>(std::move(env), cfg);
     }
     static CreatureConfig noSpawns() {
@@ -356,6 +364,40 @@ TEST(CreatureInterpolation, InterpolatesBetweenTicksAndDropsDespawned) {
     EXPECT_TRUE(out.empty());
 }
 
+TEST(CreatureInterpolation, DefaultDelayMovesSmoothlyBetweenTicks) {
+    // A creature moving 3 m/s, server at 30 Hz, client drawing at 144 Hz with
+    // the default delay: the drawn position must advance every frame by about
+    // the same amount, not jump once per server tick.
+    EntityInterpolator in;
+    net::EntityState e;
+    e.id = 3;
+    std::vector<SmoothedEntity> out;
+    const f32 frame = 1.0f / 144.0f;
+    f32 serverTime = 0.0f, clientTime = 0.0f;
+    net::Tick tick = 0;
+    f32 last = -1.0f;
+    f32 minStep = 1e9f, maxStep = 0.0f;
+    for (int f = 0; f < 600; ++f) {
+        clientTime += frame;
+        while (serverTime <= clientTime) {
+            e.position = vec3(3.0f * serverTime, 0.0f, 0.0f);
+            in.push(++tick, std::span(&e, 1), {});
+            serverTime += 1.0f / 30.0f;
+        }
+        in.update(frame, 30.0f, out);
+        ASSERT_EQ(out.size(), 1u);
+        const f32 x = out[0].state.position.x;
+        if (f > 60) { // after the clock settles
+            minStep = std::min(minStep, x - last);
+            maxStep = std::max(maxStep, x - last);
+        }
+        last = x;
+    }
+    const f32 ideal = 3.0f * frame;
+    EXPECT_GT(minStep, ideal * 0.5f) << "stalls between ticks";
+    EXPECT_LT(maxStep, ideal * 1.5f) << "jumps on ticks";
+}
+
 TEST(CreatureInterpolation, HealthDropFlashesHurt) {
     EntityInterpolator in;
     net::EntityState e;
@@ -433,30 +475,35 @@ TEST(CreatureSystem, HedgehogsCurlUpInsteadOfRunning) {
 }
 
 TEST(CreatureSystem, FishStayInWaterAndSchool) {
-    Harness h(Harness::noSpawns());
-    h.tw.pond({0, 0, 0}, 10, 6);
-    std::vector<net::EntityId> fish;
-    for (int i = 0; i < 6; ++i)
-        fish.push_back(h.sys->spawn(h.id("minnow"), vec3(0.5f + static_cast<f32>(i) * 0.4f, -3.0f, 0.5f)));
-    const Observer player{1, 1, vec3(30.0f, 0.0f, 30.0f)};
-    const MediumTable& media = h.sys->media();
-    for (int t = 0; t < 900; ++t) {
-        h.run(1, std::span(&player, 1));
-        for (net::EntityId id : fish) {
-            const net::EntityState s = h.sys->info(id)->state;
-            const vec3 c = s.position + vec3(0.0f, 0.06f, 0.0f);
-            ASSERT_EQ(media.at(h.tw.world, ivec3(glm::floor(c))), Medium::Water)
-                << "fish left the water at tick " << t;
+    // Several seeds: schooling must not depend on lucky random goals (a
+    // compiler's different float rounding is enough to change the run).
+    for (u64 seed : {42ull, 1ull, 2ull, 3ull, 4ull, 5ull, 6ull, 7ull}) {
+        Harness h(Harness::noSpawns(), nullptr, 2, seed);
+        h.tw.pond({0, 0, 0}, 10, 6);
+        std::vector<net::EntityId> fish;
+        for (int i = 0; i < 6; ++i)
+            fish.push_back(h.sys->spawn(h.id("minnow"), vec3(0.5f + static_cast<f32>(i) * 0.4f, -3.0f, 0.5f)));
+        const Observer player{1, 1, vec3(30.0f, 0.0f, 30.0f)};
+        const MediumTable& media = h.sys->media();
+        f32 worst = 0.0f;
+        for (int t = 0; t < 900; ++t) {
+            h.run(1, std::span(&player, 1));
+            vec3 centre(0.0f);
+            for (net::EntityId id : fish) {
+                const net::EntityState s = h.sys->info(id)->state;
+                centre += s.position;
+                const vec3 c = s.position + vec3(0.0f, 0.06f, 0.0f);
+                ASSERT_EQ(media.at(h.tw.world, ivec3(glm::floor(c))), Medium::Water)
+                    << "fish left the water at tick " << t << " seed " << seed;
+            }
+            centre /= static_cast<f32>(fish.size());
+            if (t >= 300) // a school the whole time, once settled
+                for (net::EntityId id : fish)
+                    worst = std::max(worst, glm::distance(h.sys->info(id)->state.position, centre));
         }
+        EXPECT_LT(worst, 5.0f) << "school spread out, seed " << seed;
+        EXPECT_EQ(static_cast<Anim>(h.sys->info(fish[0])->state.anim), Anim::Swim);
     }
-    // A school: everyone within a few metres of the centre.
-    vec3 centre(0.0f);
-    for (net::EntityId id : fish)
-        centre += h.sys->info(id)->state.position;
-    centre /= static_cast<f32>(fish.size());
-    for (net::EntityId id : fish)
-        EXPECT_LT(glm::distance(h.sys->info(id)->state.position, centre), 6.0f);
-    EXPECT_EQ(static_cast<Anim>(h.sys->info(fish[0])->state.anim), Anim::Swim);
 }
 
 TEST(CreatureSystem, StrandedFishFlopAndSuffocate) {
@@ -700,7 +747,7 @@ TEST(CreatureSim, SpawningCanBeTurnedOff) {
 }
 
 TEST(CreatureProtocol, EntityStateV2FieldsRoundTrip) {
-    EXPECT_EQ(net::kProtocolVersion, 2u);
+    EXPECT_EQ(net::kProtocolVersion, 3u);
     net::ServerUpdate u;
     net::EntityState e;
     e.id = 9;
@@ -724,4 +771,122 @@ TEST(CreatureProtocol, EntityStateV2FieldsRoundTrip) {
     EXPECT_EQ(d.health, 17);
     EXPECT_EQ(d.maxHealth, 20);
     EXPECT_EQ(d.breath, 120);
+}
+
+TEST(CreatureSystem, WalkersDoNotHopOnFlatGround) {
+    // Walkers (not hoppers) on flat grass should never leave the ground.
+    for (const char* name : {"fawn", "duck", "hedgehog", "crab", "villager"}) {
+        Harness h(Harness::noSpawns());
+        std::vector<net::EntityId> ids;
+        for (int i = 0; i < 6; ++i)
+            ids.push_back(h.sys->spawn(h.id(name), vec3(2.5f + 3.0f * static_cast<f32>(i), 0.0f, 5.5f)));
+        const Observer far{1, 1, vec3(40.0f, 0.0f, 40.0f)};
+        f32 maxY = 0.0f;
+        int airborne = 0;
+        for (int t = 0; t < 900; ++t) {
+            h.run(1, std::span(&far, 1));
+            for (net::EntityId id : ids) {
+                const auto info = h.sys->info(id);
+                if (!info)
+                    continue;
+                maxY = std::max(maxY, info->state.position.y);
+                airborne += info->state.position.y > 0.02f ? 1 : 0;
+            }
+        }
+        EXPECT_LT(maxY, 0.05f) << name;
+        EXPECT_EQ(airborne, 0) << name;
+    }
+}
+
+TEST(CreatureSim, WalkersClimbRealTerrainWithoutBouncing) {
+    // Generated hills have one-block steps everywhere. A walker should clear
+    // each ledge with one jump; a jump that lands no higher than it started is
+    // a bounce off the ledge (too low a jump, or no forward push in the air).
+    world::BlockRegistry reg;
+    game::registerGameBlocks(reg);
+    sim::SimConfig cfg;
+    cfg.viewRadiusChunks = 4;
+    cfg.featurePasses.push_back(game::makeNatureFeatures(reg));
+    sim::Sim s(reg, cfg);
+    s.addPlayer("a");
+    for (int i = 0; i < 600; ++i)
+        s.tick({});
+    struct Track {
+        f32 y = 0.0f;
+        bool inJump = false;
+        bool falling = false;
+        f32 startY = 0.0f;
+    };
+    std::map<net::EntityId, Track> tracks;
+    u32 jumps = 0, bounces = 0;
+    for (int i = 0; i < 900; ++i) {
+        const sim::TickResult r = s.tick({});
+        for (const net::EntityState& e : r.entities) {
+            if (e.kind == net::EntityKind::Player)
+                continue;
+            const ArchetypeDesc& a = s.creatureSystem().catalog().get(e.archetype);
+            if (a.locomotion != Locomotion::Walker)
+                continue;
+            auto [it, fresh] = tracks.try_emplace(e.id, Track{e.position.y});
+            Track& t = it->second;
+            const f32 dy = e.position.y - t.y;
+            if (!fresh) {
+                // A jump: rising, then falling, and it ends when the fall stops
+                // (landed, or already rising into the next jump).
+                if (t.inJump && t.falling && dy > -0.005f) {
+                    t.inJump = false;
+                    ++jumps;
+                    // Landing near the start height: bounced off something. (Landing
+                    // lower is a hop down a drop, not a failed climb.)
+                    bounces += std::abs(t.y - t.startY) < 0.5f ? 1u : 0u;
+                }
+                if (t.inJump && dy < -0.005f)
+                    t.falling = true;
+                if (!t.inJump && dy > 0.05f) {
+                    t.inJump = true;
+                    t.falling = false;
+                    t.startY = t.y;
+                }
+            }
+            t.y = e.position.y;
+        }
+    }
+    ASSERT_GT(jumps, 5u) << "walkers never climbed anything";
+    EXPECT_LT(static_cast<f32>(bounces), 0.1f * static_cast<f32>(jumps)) << bounces << " of " << jumps << " jumps bounced";
+}
+
+TEST(CreatureSim, VillagersLiveInTheHomeTown) {
+    world::BlockRegistry reg;
+    game::registerGameBlocks(reg);
+    sim::SimConfig cfg;
+    cfg.viewRadiusChunks = 3;
+    cfg.featurePasses.push_back(game::makeNatureFeatures(reg));
+    auto towns = std::make_shared<game::TownPass>(reg);
+    cfg.featurePasses.push_back(towns);
+    cfg.settlements = game::makeTownSettlements(towns, reg, cfg.seed, cfg.generator);
+    ASSERT_TRUE(cfg.settlements);
+
+    // The adapter reports the home town at the origin with its houses' doors.
+    const auto near = cfg.settlements->settlementsNear(ivec2(0), 64);
+    ASSERT_FALSE(near.empty());
+    const Settlement& home = near.front();
+    EXPECT_LE(std::abs(home.centre.x) + std::abs(home.centre.z), 16);
+    EXPECT_TRUE(std::any_of(home.pois.begin(), home.pois.end(),
+                            [](const SettlementPoi& p) { return p.kind == PoiKind::Door; }));
+
+    sim::Sim s(reg, cfg);
+    s.addPlayer("a");
+    usize villagers = 0;
+    for (int i = 0; i < 200 && villagers == 0; ++i) {
+        const sim::TickResult r = s.tick({});
+        villagers = 0;
+        for (const net::EntityState& e : r.entities)
+            if (e.kind == net::EntityKind::Npc) {
+                ++villagers;
+                EXPECT_LT(glm::length(vec2(e.position.x - static_cast<f32>(home.centre.x),
+                                           e.position.z - static_cast<f32>(home.centre.z))),
+                          static_cast<f32>(home.radius) + 8.0f);
+            }
+    }
+    EXPECT_GT(villagers, 0u) << "no villagers spawned in the home town";
 }

@@ -25,8 +25,24 @@ struct GpuView {
     vec4 camFrac{0.0f};             // xyz = camera - camVoxel, w = view distance (metres)
     vec4 viewportPx{0.0f};          // x, y, width, height in target pixels
     vec4 hiz{0.0f};                 // x, y = HiZ mip 0 size; z = mip count; w = 1 if reverse-Z
+    // Atmosphere (see atmosphere.hpp), resolved for this camera's depth.
+    mat4 invViewProj{1.0f};         // inverse of viewProj (sky directions)
+    vec4 skyZenith{0.0f};           // rgb, w = sun disk brightness
+    vec4 skyHorizon{0.0f};          // rgb, w = sky visibility
+    vec4 sunDir{0.0f};              // xyz towards the sun, w = daylight (sky light scale)
+    vec4 sunColor{0.0f};            // rgb, w = vignette
+    vec4 ambient{0.0f};             // rgb, w = exposure
+    vec4 blockLight{0.0f};          // rgb, w = saturation
+    vec4 fogColor{0.0f};            // rgb, w = fog density per metre
+    vec4 grade{0.0f};               // rgb = tint, w = contrast
+    vec4 fogParams{0.0f};           // x = fog start (fraction of view distance)
+    vec4 medium{0.0f};              // under water / in lava: rgb, w = full-fog distance (0 = off)
 };
-static_assert(sizeof(GpuView) == 64 + 96 + 16 * 4, "GpuView layout must match the shaders");
+static_assert(sizeof(GpuView) == 64 + 96 + 16 * 4 + 64 + 16 * 10, "GpuView layout must match the shaders");
+
+struct AtmosphereBand;
+// Writes the atmosphere fields of a GPU view.
+void applyAtmosphere(GpuView& g, const AtmosphereBand& a);
 
 // True when depth decreases with distance (reverse-Z projection).
 bool isReverseZ(const mat4& proj);

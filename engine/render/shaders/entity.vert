@@ -20,7 +20,7 @@ layout(push_constant) uniform Push { uint viewIndex; uint extra; } pc;
 
 layout(location = 0) out vec3 outColor;
 layout(location = 1) out vec3 outNormal;
-layout(location = 2) out float outDistance;
+layout(location = 2) out vec3 outRel;
 layout(location = 3) out float outEmissive;
 
 // Per face: normal and two tangents with t1 x t2 = n, so the quad winds
@@ -43,6 +43,6 @@ void main() {
     gl_Position = v.viewProj * vec4(rel, 1.0);
     outColor = pow(unpackUnorm4x8(b.color).rgb, vec3(2.2)); // sRGB -> linear
     outNormal = rotate(b.rotation, kNormal[face]);
-    outDistance = length(rel);
+    outRel = rel;
     outEmissive = b.emissive;
 }

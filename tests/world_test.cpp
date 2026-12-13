@@ -5,9 +5,11 @@
 #include <filesystem>
 #include <random>
 
+#include "dc/meshing/vertex.hpp"
 #include "dc/world/block.hpp"
 #include "dc/world/chunk.hpp"
 #include "dc/world/coords.hpp"
+#include "dc/world/light.hpp"
 #include "dc/world/physics.hpp"
 #include "dc/world/region.hpp"
 #include "dc/world/world.hpp"
@@ -625,4 +627,34 @@ TEST(RegionStore, WorldSaveLoadRoundTrip) {
     EXPECT_EQ(b.world.getBlock({-7, -20, 3}), a.blocks.hellrock);
     EXPECT_EQ(b.world.getBlock({12, 30, -1}), a.blocks.grass);
     EXPECT_EQ(b.world.getBlock({0, 0, 0}), kAir);
+}
+
+// ---- Light interface (header PR; propagation itself is tested with its implementation) ----
+
+TEST(LightInterface, PackingRoundTrips) {
+    using namespace dc::world;
+    for (dc::u32 s = 0; s <= 15; ++s)
+        for (dc::u32 b = 0; b <= 15; ++b) {
+            const dc::u8 p = packLight(s, b);
+            EXPECT_EQ(skyLightOf(p), s);
+            EXPECT_EQ(blockLightOf(p), b);
+        }
+    ChunkNeighborhood n;
+    EXPECT_EQ(n.lightAt(0, 0, 0), packLight(kMaxLight, 0)); // no light data = full sky
+}
+
+TEST(LightInterface, VertexLightBitsDefaultToFullSky) {
+    using dc::meshing::PackedVertex;
+    const auto v = PackedVertex::make(32, 32, 32, dc::world::Face::NegZ, 3, 0xFFFF, 32, 32);
+    EXPECT_EQ(v.skyLight(), 15u);
+    EXPECT_EQ(v.blockLight(), 0u);
+    EXPECT_EQ(v.word0 >> 23, 0u); // unlit meshes keep the pre-light bit pattern
+    const auto w = PackedVertex::make(1, 2, 3, dc::world::Face::PosY, 1, 7, 4, 5, 6, 13);
+    EXPECT_EQ(w.skyLight(), 6u);
+    EXPECT_EQ(w.blockLight(), 13u);
+    EXPECT_EQ(w.x(), 1u);
+    EXPECT_EQ(w.ao(), 1u);
+    EXPECT_EQ(w.texture(), 7u);
+    EXPECT_EQ(w.v(), 5u);
+    EXPECT_EQ(w.word0 >> 31, 0u);
 }

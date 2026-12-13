@@ -12,6 +12,14 @@ namespace {
 
 constexpr f32 kGravity = 28.0f;
 constexpr f32 kMaxFall = 40.0f;
+// Enough to lift the feet clearly over one block.
+// Archetype jump velocities are for hopping and fleeing; a step up always
+// uses at least this, or the creature bounces off the ledge again and again.
+// The sim integrates velocity before position at 30 Hz, which peaks about
+// v * dt / 2 lower than v^2 / 2g: 9.2 m/s rises ~1.35 m per tick-stepped jump,
+// a clear margin over one block (8.2 m/s only reached ~1.04 m and could
+// catch the ledge edge depending on float rounding).
+constexpr f32 kStepJumpVelocity = 9.2f;
 constexpr f32 kEps = 1e-3f;
 
 f32 approach(f32 v, f32 target, f32 step) {
@@ -64,6 +72,30 @@ void walk(const Env& w, const ArchetypeDesc& a, Motion& m, Brain& b, Nav& nav, f
         b.hasGoal = false;
     }
 
+    // Blocked: jump only if what stopped us is a one-block step we fit on top
+    // of. Sliding along a wall or a tree trunk also reports blocked, and
+    // jumping there just bounces in place.
+    bool stepAhead = false;
+    if (m.blocked && moving) {
+        vec2 dir(target.x - m.pos.x, target.z - m.pos.z);
+        const f32 len = glm::length(dir);
+        if (len > 1e-3f) {
+            dir /= len;
+            const vec2 probe = vec2(m.pos.x, m.pos.z) + dir * (a.halfWidth + 0.35f);
+            const ivec3 c(static_cast<i32>(std::floor(probe.x)), feet.y, static_cast<i32>(std::floor(probe.y)));
+            const i32 cells = shapeOf(a).heightCells;
+            stepAhead = w.at(c) == Medium::Solid && w.at(feet + ivec3(0, cells, 0)) != Medium::Solid;
+            for (i32 h = 1; h <= cells && stepAhead; ++h)
+                stepAhead = w.at(c + ivec3(0, h, 0)) != Medium::Solid;
+        }
+    }
+    if (moving && !stepAhead && nav.next < nav.path.size() && nav.path[nav.next].y > feet.y) {
+        // Distance from our box to the near edge of the higher cell.
+        const ivec3 c = nav.path[nav.next];
+        const f32 dx = std::max({static_cast<f32>(c.x) - m.pos.x, m.pos.x - static_cast<f32>(c.x + 1), 0.0f});
+        const f32 dz = std::max({static_cast<f32>(c.z) - m.pos.z, m.pos.z - static_cast<f32>(c.z + 1), 0.0f});
+        stepAhead = std::max(dx, dz) < a.halfWidth + 0.3f;
+    }
     const bool wet = m.medium == Medium::Water || m.medium == Medium::Lava;
     f32 speed = b.running ? a.runSpeed : a.walkSpeed;
     if (wet)
@@ -81,19 +113,28 @@ void walk(const Env& w, const ArchetypeDesc& a, Motion& m, Brain& b, Nav& nav, f
             if (moving) {
                 m.vel.x = wish.x;
                 m.vel.z = wish.y;
-                m.vel.y = a.jumpVelocity * 0.7f;
+                m.vel.y = stepAhead ? std::max(a.jumpVelocity, kStepJumpVelocity) : a.jumpVelocity * 0.7f;
             } else {
                 m.vel.x = approach(m.vel.x, 0.0f, 20.0f * dt);
                 m.vel.z = approach(m.vel.z, 0.0f, 20.0f * dt);
             }
+        } else if (moving) {
+            // Keep pushing forward in the air: a hop that started against a
+            // ledge has its forward speed zeroed by the wall until it clears it.
+            m.vel.x = approach(m.vel.x, wish.x, 10.0f * dt);
+            m.vel.z = approach(m.vel.z, wish.y, 10.0f * dt);
         }
     } else {
-        const f32 accel = (m.onGround || wet ? 20.0f : 5.0f) * dt;
+        // Full control while climbing a ledge: the wall zeroes our forward
+        // speed mid-jump, and weak air control left us short of the top.
+        const f32 accel = (m.onGround || wet || stepAhead ? 20.0f : 5.0f) * dt;
         m.vel.x = approach(m.vel.x, wish.x, accel);
         m.vel.z = approach(m.vel.z, wish.y, accel);
-        // Step up: the next cell is higher, or a wall stopped us.
-        if (m.onGround && moving && (m.blocked || (nav.next < nav.path.size() && nav.path[nav.next].y > feet.y)))
-            m.vel.y = a.jumpVelocity;
+        // Step up when the ledge is right in front of us (or a wall stopped us),
+        // not as soon as the next path cell is higher: jumping early lands the
+        // hop before the ledge and the creature bounces in place.
+        if (m.onGround && moving && stepAhead)
+            m.vel.y = std::max(a.jumpVelocity, kStepJumpVelocity);
     }
 
     if (wet) {
@@ -101,7 +142,7 @@ void walk(const Env& w, const ArchetypeDesc& a, Motion& m, Brain& b, Nav& nav, f
         const bool headUnder = w.at(m.pos + vec3(0.0f, a.height * 0.6f, 0.0f)) != Medium::Air;
         m.vel.y = headUnder ? approach(m.vel.y, 1.5f, 8.0f * dt) : m.vel.y - kGravity * 0.3f * dt;
         if (m.blocked && moving && !headUnder)
-            m.vel.y = a.jumpVelocity * 0.8f; // climb out onto the bank
+            m.vel.y = std::max(a.jumpVelocity, kStepJumpVelocity); // climb out onto the bank
     } else {
         m.vel.y = std::max(m.vel.y - kGravity * dt, -kMaxFall);
     }
@@ -155,8 +196,11 @@ void steer(const Env& w, const ArchetypeDesc& a, Motion& m, Brain& b, std::span<
         // Idle drifting: hold position gently.
         accel -= m.vel * 1.5f;
     }
-    if (a.schools && !flockmates.empty())
-        accel += flock(centre, m.vel, flockmates, FlockParams{});
+    if (a.schools && !flockmates.empty()) {
+        FlockParams fp;
+        fp.neighbourRadius = 8.0f; // matches the school gather radius in system.cpp
+        accel += flock(centre, m.vel, flockmates, fp);
+    }
 
     // Stay inside the medium: probe ahead and around.
     const vec3 heading = glm::length(m.vel) > 0.05f ? glm::normalize(m.vel) : forwardOf(m.yaw);

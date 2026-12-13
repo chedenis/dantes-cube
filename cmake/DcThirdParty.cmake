@@ -91,3 +91,22 @@ if(NOT TARGET EnTT::EnTT)
         SYSTEM)
     FetchContent_MakeAvailable(entt)
 endif()
+
+# ---- cgltf (glTF 2.0 / GLB parsing for dc::assets; single header, always on) --
+set(DC_CGLTF_TAG v1.15)
+find_path(DC_CGLTF_INCLUDE_DIR cgltf.h)
+if(NOT DC_CGLTF_INCLUDE_DIR)
+    dc_require_fetch(cgltf)
+    FetchContent_Declare(cgltf
+        GIT_REPOSITORY https://github.com/jkuhlmann/cgltf.git
+        GIT_TAG ${DC_CGLTF_TAG}
+        GIT_SHALLOW TRUE)
+    FetchContent_GetProperties(cgltf)
+    if(NOT cgltf_POPULATED)
+        FetchContent_Populate(cgltf)
+    endif()
+    set(DC_CGLTF_INCLUDE_DIR ${cgltf_SOURCE_DIR} CACHE PATH "cgltf.h directory" FORCE)
+endif()
+add_library(dc_cgltf INTERFACE)
+target_include_directories(dc_cgltf SYSTEM INTERFACE ${DC_CGLTF_INCLUDE_DIR})
+add_library(dc::cgltf ALIAS dc_cgltf)

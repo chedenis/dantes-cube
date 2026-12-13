@@ -5,7 +5,10 @@ dc_add_module(world
         src/world.cpp
         src/raycast.cpp
         src/physics.cpp
+        src/fluid.cpp
+        src/swim.cpp
         src/region.cpp
+        src/light.cpp
     DEPS
         core
     PRIVATE_LIBS
