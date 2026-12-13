@@ -24,6 +24,7 @@ public:
     void render(std::span<const render::View>) override {}
     void resize(u32, u32) override {}
     render::RenderStats stats() const override { return {}; }
+    void setClimateTint(const render::ClimateTint&) override {}
     bool isNull() const override { return true; }
 };
 } // namespace

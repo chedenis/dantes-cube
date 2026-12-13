@@ -36,6 +36,7 @@ public:
         s.modelInstances = m_instances;
         return s;
     }
+    void setClimateTint(const ClimateTint&) override {}
     bool isNull() const override { return true; }
 
 private:

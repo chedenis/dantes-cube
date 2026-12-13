@@ -55,6 +55,7 @@ public:
     void render(std::span<const View> views) override;
     void resize(u32 width, u32 height) override;
     RenderStats stats() const override;
+    void setClimateTint(const ClimateTint& tint) override { m_climateTint = tint; } // TODO(biomes): shader
     bool isNull() const override { return false; }
     void setUiQuads(std::span<const UiQuad> quads) override;
     void setWorldQuads(std::span<const WorldQuad> quads) override;
@@ -165,6 +166,7 @@ private:
 
     std::unique_ptr<Device> m_device;
     RendererDesc m_desc;
+    ClimateTint m_climateTint;
     ChunkTable m_table;
     bool m_occlusion = true;
     std::vector<AtmosphereBand> m_bands;

@@ -15,6 +15,7 @@
 #include "dc/core/types.hpp"
 #include "dc/world/block.hpp"
 #include "dc/world/chunk.hpp"
+#include "dc/worldgen/biome.hpp"
 
 namespace dc::worldgen {
 
@@ -41,6 +42,12 @@ struct GeneratorParams {
     f32 lavaPoolDensity = 1.0f;   // surface and cave lava pools (hell lava lakes are separate)
     f32 seaweedDensity = 1.0f;
     f32 coralDensity = 1.0f;
+    // Surface biomes (dc/worldgen/biome.hpp). Off = the single grassland of
+    // before (no climate, no mountains): tests that pin old terrain use it.
+    bool biomes = true;
+    f32 biomeScale = 1.0f;        // multiplier on every climate cell size (2 = biomes twice as wide)
+    i32 mountainHeight = 56;      // metres mountain ranges add on top of the hills
+    i32 spawnMeadowRadius = 320;  // climate fades to a temperate meadow within this radius of (0, 0)
 };
 
 // Blocks that generation places beyond world::CoreBlocks (ores, deep rock and
@@ -67,6 +74,16 @@ struct WorldgenBlocks {
                                              world::kInvalidBlock}; // red, yellow, blue, pink
     std::array<world::BlockId, 4> coralFan{world::kInvalidBlock, world::kInvalidBlock, world::kInvalidBlock,
                                            world::kInvalidBlock};   // waterlogged Cross plants
+    // Biome surfaces (game content registers them; worldgen only looks them up
+    // and falls back to grass, sand, dirt or stone when one is missing).
+    world::BlockId snow = world::kInvalidBlock;          // snowy peaks
+    world::BlockId snowyGrass = world::kInvalidBlock;    // snowy plains, taiga highs
+    world::BlockId podzol = world::kInvalidBlock;        // taiga, dark forest floor
+    world::BlockId mud = world::kInvalidBlock;           // swamp
+    world::BlockId sandstone = world::kInvalidBlock;     // under desert sand
+    world::BlockId redSand = world::kInvalidBlock;       // badlands
+    std::array<world::BlockId, 4> terracotta{world::kInvalidBlock, world::kInvalidBlock, world::kInvalidBlock,
+                                             world::kInvalidBlock}; // plain, orange, white, brown (mesa bands)
 };
 
 // Adds the WorldgenBlocks set (call after registerCoreBlocks) and returns their
@@ -105,6 +122,25 @@ public:
     // Approximate surface height at a column (used to pick spawn points).
     i32 surfaceHeight(i32 voxelX, i32 voxelZ) const;
 
+    // Highest surface height any column can have (hills, mountains, mesas).
+    i32 maxSurfaceHeight() const;
+
+    // Climate at a column (smooth; see dc/worldgen/biome.hpp). Thread-safe.
+    Climate climateAt(i32 voxelX, i32 voxelZ) const;
+
+    // Biome of a column. The second form skips the height lookup when the
+    // caller already knows the column's surface height.
+    Biome biomeAt(i32 voxelX, i32 voxelZ) const;
+    Biome biomeAt(i32 voxelX, i32 voxelZ, i32 surfaceY) const;
+
+    // This world's climate field, for the renderer's biome colours.
+    const ClimateField& climateField() const { return m_climate; }
+
+    // True when a lake or surface lava pool (its bowl or its cut-down bank)
+    // comes within `margin` metres of column (x, z): that ground is reshaped
+    // after surfaceHeight(), so feature passes keep trees and buildings off it.
+    bool nearWaterFeature(i32 x, i32 z, i32 margin) const;
+
     // Deterministic per-seed hash of a position and a salt, for feature passes.
     u64 hashAt(ivec3 p, u64 salt) const;
 
@@ -125,9 +161,14 @@ private:
     world::CoreBlocks m_blocks;
     WorldgenBlocks m_extra;
     std::shared_ptr<const Noise> m_noise;
+    ClimateField m_climate;
     std::vector<std::shared_ptr<const FeaturePass>> m_features;
 };
 
 std::string_view toString(Stratum s);
+
+// The climate field a Generator with this seed and these params uses, without
+// building one (the client colours biomes from the seed in ServerWelcome).
+ClimateField climateFieldFor(Seed seed, const GeneratorParams& params = {});
 
 } // namespace dc::worldgen

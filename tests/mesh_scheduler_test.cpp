@@ -29,6 +29,7 @@ public:
     void setEntityBoxes(std::span<const render::EntityBox>) override {}
     render::ModelId addModel(const render::ModelMesh&) override { return 1; }
     void setModelInstances(std::span<const render::ModelInstance>) override {}
+    void setClimateTint(const render::ClimateTint&) override {}
     void render(std::span<const render::View>) override {}
     void resize(u32, u32) override {}
     render::RenderStats stats() const override { return {}; }
