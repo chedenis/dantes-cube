@@ -23,6 +23,7 @@ add_executable(dc_tests
     camera_sandbox_test.cpp
     assets_test.cpp
     client_game_test.cpp
+    vertex_test.cpp
     ${PROJECT_SOURCE_DIR}/game/content/surface_blocks.cpp)
 target_include_directories(dc_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(dc_tests PRIVATE

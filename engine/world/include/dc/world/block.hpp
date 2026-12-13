@@ -22,6 +22,23 @@ using TextureId = u16; // layer in the renderer's block texture array
 inline constexpr BlockId kAir = 0;
 inline constexpr BlockId kInvalidBlock = 0xFFFF;
 
+// Geometry of a block inside its voxel. Cube blocks go through the greedy
+// mesher; every other shape is meshed and collided per voxel from the boxes in
+// dc/world/shapes.hpp. Non-cube shapes never count as opaque.
+enum class BlockShape : u8 {
+    Cube = 0,
+    Slab,   // half block; `top` = upper half
+    Stairs, // slab plus a half-height step on the `facing` side; `top` = upside down
+    Ladder, // thin panel against the wall behind it; climbable
+    Fence,  // centre post, rails join neighbouring fences and solid cubes
+    Cross,  // two crossed cutout quads (tall grass, flowers); no collision
+};
+
+// Horizontal orientation. Stairs ascend toward `facing`; a ladder's front
+// faces `facing` (it hangs on the wall on the opposite side).
+enum class Facing : u8 { North = 0 /* -Z */, East /* +X */, South /* +Z */, West /* -X */ };
+inline constexpr u32 kFacingCount = 4;
+
 struct BlockDesc {
     std::string name;        // unique, e.g. "stone", "hell_brimstone"
     bool solid = true;       // collides with players
@@ -31,6 +48,15 @@ struct BlockDesc {
     // Texture file stem per face, indexed by Face (PosX, NegX, PosY, NegY, PosZ, NegZ).
     // Example: grass = { "grass_side" x4, top "grass_top", bottom "dirt" }.
     std::array<std::string, kFaceCount> faceTextures;
+
+    BlockShape shape = BlockShape::Cube;
+    Facing facing = Facing::North;
+    bool top = false;       // slabs and stairs: upper half / upside down
+    bool climbable = false; // ladders: players inside the voxel climb instead of falling
+    bool cutout = false;    // texture alpha < 0.5 is a hole (plants, ladders, leaves)
+    // Name of the block this one is an orientation variant of (the item players
+    // hold and get back when breaking it). Empty = its own family.
+    std::string family;
 
     // Same texture on every face.
     static BlockDesc uniform(std::string name, std::string texture);
@@ -43,18 +69,26 @@ struct BlockInfo {
     f32 hardness = 0.0f;
     u8 lightEmission = 0;
     std::array<TextureId, kFaceCount> faceTexture{};
+    BlockShape shape = BlockShape::Cube;
+    Facing facing = Facing::North;
+    bool top = false;
+    bool climbable = false;
+    bool cutout = false;
+    BlockId family = kAir; // own id unless this is an orientation variant
 };
 
 class BlockRegistry {
 public:
     BlockRegistry(); // registers air as id 0
 
-    // Returns the new id, or kInvalidBlock if the name is already taken.
+    // Returns the new id, or kInvalidBlock if the name is already taken or
+    // desc.family names a block that does not exist yet.
     BlockId add(const BlockDesc& desc);
 
     const BlockInfo& info(BlockId id) const { return m_blocks[id]; }
     bool isOpaque(BlockId id) const { return m_blocks[id].opaque; }
     bool isSolid(BlockId id) const { return m_blocks[id].solid; }
+    BlockShape shape(BlockId id) const { return m_blocks[id].shape; }
     TextureId texture(BlockId id, Face f) const { return m_blocks[id].faceTexture[static_cast<u8>(f)]; }
 
     std::optional<BlockId> find(std::string_view name) const;
