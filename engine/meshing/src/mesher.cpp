@@ -1,20 +1,394 @@
-// WS0 stub: returns an empty mesh. WS3 implements greedy meshing with AO here.
+// WS3 chunk mesher: binary-column face culling, greedy merging and per-vertex
+// ambient occlusion, emitting 8-byte PackedVertex quads grouped by face.
+//
+// Pipeline for one ChunkNeighborhood (34^3 ids):
+//  1. Opacity bit rows. Every (y, z) row of 34 voxels becomes one u64 of
+//     "is opaque" bits over x (rowsX). One 64x64 bit transpose per y layer
+//     gives the same data as rows over z (rowsZ).
+//  2. Visible faces. Each face direction walks 32 slices along its normal; a
+//     slice is 32 rows of 32 bits. Faces of slice c are row(c) & ~row(c +/- 1),
+//     a whole row per instruction, so the rest of the work only touches faces
+//     that exist. Y and Z faces read rowsX, X faces read rowsZ.
+//  3. Per visible face: texture layer and AO. The AO of all 4 corners comes
+//     from a 512-entry table indexed by the 3x3 opacity window in front of the
+//     face, which is three shifted loads from the rows of the front slice.
+//  4. Greedy merge per slice plane. Faces merge when the texture matches and
+//     the merged quad still reproduces every unit face's AO exactly: uniform
+//     AO merges both ways, AO constant along u merges along u only, constant
+//     along v merges along v only, anything else stays 1x1. This avoids the
+//     usual greedy+AO interpolation artifacts.
+//  5. Each quad picks the triangle diagonal that joins its brighter corner
+//     pair (rotating the vertex order, which keeps CCW winding), so the shared
+//     0,1,2 / 2,3,0 index buffer gives isotropic AO.
+//
+// Only opaque blocks produce geometry (MeshData holds the opaque pass).
+// Non-opaque blocks (glass, leaves, water) are treated as empty space here.
+//
+// All scratch memory lives on the stack (about 45 KB), so the function is
+// pure, lock-free and safe on any worker thread. The only heap allocation is
+// the output vertex buffer.
 
 #include "dc/meshing/mesher.hpp"
 
 #include "dc/core/profile.hpp"
 
+#include <algorithm>
+#include <array>
+#include <bit>
+
 namespace dc::meshing {
+
+namespace {
+
+using world::BlockId;
+using world::ChunkNeighborhood;
+using world::Face;
+
+constexpr i32 kN = world::kChunkSize;                 // 32
+constexpr i32 kS = ChunkNeighborhood::kSize;          // 34
+constexpr u64 kInnerBits = ((u64{1} << kN) - 1) << 1; // bits 1..32 = local 0..31
+constexpr u32 kAoNone = 0xFFu;                        // all four corners = 3
+
+// Opacity bit matrices, 34 x 34 rows of 34 bits (bit i+1 = coordinate i in
+// [-1, 32]):
+//   rowsX[y+1][z+1] bits over x
+//   rowsZ[y+1][x+1] bits over z (transpose of each y layer of rowsX)
+using BitMatrix = std::array<std::array<u64, 64>, kS>;
+using Plane = std::array<u32, kN>; // row v, bit u
+
+// In-place 64x64 bit matrix transpose: afterwards bit j of row i is the old
+// bit i of row j (Hacker's Delight, recursive block swap).
+inline void transpose64(std::array<u64, 64>& a) {
+    u64 mask = 0x00000000FFFFFFFFull;
+    for (u32 j = 32; j != 0; j >>= 1, mask ^= (mask << j)) {
+        for (u32 k = 0; k < 64; k = ((k | j) + 1) & ~j) {
+            const u64 t = ((a[k] >> j) ^ a[k | j]) & mask;
+            a[k | j] ^= t;
+            a[k] ^= t << j;
+        }
+    }
+}
+
+// AO byte: 2 bits per corner, corner k at bits 2k. Corners in (du, dv):
+// 0 = (0,0), 1 = (1,0), 2 = (1,1), 3 = (0,1). Indexed by the 3x3 opacity
+// window of the layer in front of the face: bit (r*3 + i) = voxel at
+// (u - 1 + i, v - 1 + r).
+constexpr std::array<u8, 512> makeAoTable() {
+    std::array<u8, 512> t{};
+    for (u32 w = 0; w < 512; ++w) {
+        auto o = [&](i32 du, i32 dv) { return ((w >> ((dv + 1) * 3 + (du + 1))) & 1u) != 0; };
+        auto corner = [](bool s1, bool s2, bool c) -> u32 {
+            return (s1 && s2) ? 0u : 3u - (static_cast<u32>(s1) + static_cast<u32>(s2) + static_cast<u32>(c));
+        };
+        const bool l = o(-1, 0), r = o(1, 0), b = o(0, -1), tp = o(0, 1);
+        const u32 a0 = corner(l, b, o(-1, -1)), a1 = corner(r, b, o(1, -1));
+        const u32 a2 = corner(r, tp, o(1, 1)), a3 = corner(l, tp, o(-1, 1));
+        t[w] = static_cast<u8>(a0 | (a1 << 2) | (a2 << 4) | (a3 << 6));
+    }
+    return t;
+}
+constexpr std::array<u8, 512> kAoTable = makeAoTable();
+
+constexpr u32 aoCorner(u32 ao, u32 k) {
+    return (ao >> (2 * k)) & 3u;
+}
+// Merging along an axis is exact only if the AO does not change along it.
+constexpr bool mergesAlongU(u32 ao) {
+    return aoCorner(ao, 0) == aoCorner(ao, 1) && aoCorner(ao, 3) == aoCorner(ao, 2);
+}
+constexpr bool mergesAlongV(u32 ao) {
+    return aoCorner(ao, 0) == aoCorner(ao, 3) && aoCorner(ao, 1) == aoCorner(ao, 2);
+}
+
+constexpr u32 spanMask(i32 u, i32 w) {
+    return (w >= 32 ? ~0u : ((1u << w) - 1u)) << u;
+}
+
+// Everything that depends on the face direction, resolved at compile time.
+// Each face group works on 32 slices along its normal axis D; a slice is a
+// 32 x 32 plane with rows along axis kV and bits along axis kU:
+//   +-X: u = Z, v = Y, from rowsZ   +-Y: u = X, v = Z, from rowsX
+//   +-Z: u = X, v = Y, from rowsX
+template <Face F> struct FaceTraits {
+    static constexpr i32 D = static_cast<i32>(F) / 2;
+    static constexpr bool kPos = (static_cast<i32>(F) & 1) == 0;
+    static constexpr i32 kU = D == 0 ? 2 : 0;
+    static constexpr i32 kV = D == 1 ? 2 : 1;
+    static constexpr u32 kShift[3] = {0, 6, 12};
+    // (u, v, n) is right-handed for Z only; X and Y planes are mirrored, so
+    // their CCW corner order is the reverse of the +Z one.
+    static constexpr bool kUvRightHanded = D == 2;
+    static constexpr bool kReverse = kPos != kUvRightHanded;
+
+    // Opacity row (bits over u) at slice coordinate c and row coordinate v,
+    // both in [-1, 32].
+    static u64 row(const BitMatrix& rowsX, const BitMatrix& rowsZ, i32 c, i32 v) {
+        if constexpr (D == 0)
+            return rowsZ[static_cast<usize>(v + 1)][static_cast<usize>(c + 1)]; // [y][x]
+        else if constexpr (D == 1)
+            return rowsX[static_cast<usize>(c + 1)][static_cast<usize>(v + 1)]; // [y][z]
+        else
+            return rowsX[static_cast<usize>(v + 1)][static_cast<usize>(c + 1)]; // [y][z]
+    }
+
+    // Neighbourhood index of local voxel (c, u, v), all in 0..31.
+    static constexpr u32 voxelIndex(i32 c, i32 u, i32 v) {
+        i32 p[3] = {0, 0, 0};
+        p[D] = c;
+        p[kU] = u;
+        p[kV] = v;
+        return ChunkNeighborhood::index(p[0], p[1], p[2]);
+    }
+
+    // Texture u/v in voxels relative to the quad for corner (du, dv). Side
+    // faces are upright (v = 0 at the top) and not mirrored seen from outside;
+    // top and bottom faces map u = +X, v = +Z.
+    static constexpr void texCoord(u32 du, u32 dv, u32 w, u32 h, u32& tu, u32& tv) {
+        u32 off[3] = {0, 0, 0}, ext[3] = {0, 0, 0};
+        off[kU] = du * w;
+        ext[kU] = w;
+        off[kV] = dv * h;
+        ext[kV] = h;
+        if constexpr (D == 1) {
+            tu = off[0];
+            tv = off[2];
+        } else if constexpr (D == 0) {
+            tu = kPos ? ext[2] - off[2] : off[2];
+            tv = ext[1] - off[1];
+        } else {
+            tu = kPos ? off[0] : ext[0] - off[0];
+            tv = ext[1] - off[1];
+        }
+    }
+
+    // Writes the quad covering [u0, u0+w) x [v0, v0+h) of slice c.
+    static void emit(PackedVertex* out, i32 c, i32 u0, i32 v0, i32 w, i32 h, u32 tex, u32 ao) {
+        // Corners (du, dv, aoCorner) in CCW order seen from outside.
+        static constexpr u32 kOrder[2][4][3] = {{{0, 0, 0}, {1, 0, 1}, {1, 1, 2}, {0, 1, 3}},
+                                                {{0, 0, 0}, {0, 1, 3}, {1, 1, 2}, {1, 0, 1}}};
+        const auto& order = kOrder[kReverse ? 1 : 0];
+        const u32 plane = static_cast<u32>(kPos ? c + 1 : c);
+        const u32 base0 = (plane << kShift[D]) | (static_cast<u32>(F) << 18);
+        const u32 uw = static_cast<u32>(w), vh = static_cast<u32>(h);
+
+        PackedVertex verts[4];
+        u32 aos[4];
+        for (u32 k = 0; k < 4; ++k) {
+            const u32 du = order[k][0], dv = order[k][1];
+            const u32 a = aoCorner(ao, order[k][2]);
+            const u32 pu = static_cast<u32>(u0) + du * uw, pv = static_cast<u32>(v0) + dv * vh;
+            u32 tu = 0, tv = 0;
+            texCoord(du, dv, uw, vh, tu, tv);
+            aos[k] = a;
+            verts[k].word0 = base0 | (pu << kShift[kU]) | (pv << kShift[kV]) | (a << 21);
+            verts[k].word1 = tex | (tu << 16) | (tv << 22);
+        }
+        // Split along the diagonal that joins the brighter corner pair.
+        const u32 s = (aos[0] + aos[2] < aos[1] + aos[3]) ? 1u : 0u;
+        for (u32 k = 0; k < 4; ++k)
+            out[k] = verts[(k + s) & 3u];
+    }
+};
+
+struct Context {
+    const ChunkNeighborhood& n;
+    const u16* faceTex; // faceTex[id * 6 + face]; ids >= idCount were clamped to idCount
+    u32 maxId;
+    const MeshOptions& options;
+    const BitMatrix& rowsX;
+    const BitMatrix& rowsZ;
+    MeshData& mesh;
+};
+
+// Meshes every face of one direction. Returns the quad count.
+template <Face F> u32 meshFaceGroup(const Context& cx) {
+    using T = FaceTraits<F>;
+    const BlockId* ids = cx.n.blocks.data();
+    const bool useAo = cx.options.ambientOcclusion;
+    const bool greedy = cx.options.greedy;
+    constexpr i32 kStep = T::kPos ? 1 : -1;
+
+    Plane rows;
+    std::array<std::array<u32, kN>, kN> keys; // keys[v][u] = tex | ao << 16, valid where visible
+    u32 quads = 0;
+
+    for (i32 c = 0; c < kN; ++c) {
+        // 2. Visible faces of slice c: opaque here, not opaque in front.
+        u32 any = 0;
+        for (i32 v = 0; v < kN; ++v) {
+            const u64 vis = T::row(cx.rowsX, cx.rowsZ, c, v) & ~T::row(cx.rowsX, cx.rowsZ, c + kStep, v);
+            const u32 r = static_cast<u32>(vis >> 1);
+            rows[static_cast<usize>(v)] = r;
+            any |= r;
+        }
+        if (!any)
+            continue;
+
+        // 3. Texture + AO of each visible face. The 3x3 window in front of
+        // face (u, v) is bits u..u+2 of the front rows v-1, v, v+1.
+        const i32 front = c + kStep;
+        for (i32 v = 0; v < kN; ++v) {
+            u32 bits = rows[static_cast<usize>(v)];
+            if (!bits)
+                continue;
+            u64 r0 = 0, r1 = 0, r2 = 0;
+            if (useAo) {
+                r0 = T::row(cx.rowsX, cx.rowsZ, front, v - 1);
+                r1 = T::row(cx.rowsX, cx.rowsZ, front, v);
+                r2 = T::row(cx.rowsX, cx.rowsZ, front, v + 1);
+            }
+            auto& keyRow = keys[static_cast<usize>(v)];
+            while (bits) {
+                const i32 u = std::countr_zero(bits);
+                bits &= bits - 1;
+                const BlockId id = ids[T::voxelIndex(c, u, v)];
+                const u32 tex =
+                    cx.faceTex[std::min<u32>(id, cx.maxId) * world::kFaceCount + static_cast<u32>(F)];
+                u32 ao = kAoNone;
+                if (useAo) {
+                    const u32 win = static_cast<u32>((r0 >> u) & 7u) |
+                                    static_cast<u32>(((r1 >> u) & 7u) << 3) |
+                                    static_cast<u32>(((r2 >> u) & 7u) << 6);
+                    ao = kAoTable[win];
+                }
+                keyRow[static_cast<usize>(u)] = tex | (ao << 16);
+            }
+        }
+
+        // 4. Greedy merge (or 1x1 quads).
+        for (i32 v = 0; v < kN; ++v) {
+            u32& row = rows[static_cast<usize>(v)];
+            while (row) {
+                const i32 u = std::countr_zero(row);
+                const u32 key = keys[static_cast<usize>(v)][static_cast<usize>(u)];
+                const u32 ao = key >> 16;
+                i32 w = 1, h = 1;
+                if (greedy) {
+                    if (mergesAlongU(ao)) {
+                        const auto& keyRow = keys[static_cast<usize>(v)];
+                        while (u + w < kN && ((row >> (u + w)) & 1u) &&
+                               keyRow[static_cast<usize>(u + w)] == key)
+                            ++w;
+                    }
+                    if (mergesAlongV(ao)) {
+                        const u32 span = spanMask(u, w);
+                        while (v + h < kN) {
+                            u32& next = rows[static_cast<usize>(v + h)];
+                            if ((next & span) != span)
+                                break;
+                            const auto& krow = keys[static_cast<usize>(v + h)];
+                            bool same = true;
+                            for (i32 k = 0; k < w && same; ++k)
+                                same = krow[static_cast<usize>(u + k)] == key;
+                            if (!same)
+                                break;
+                            next &= ~span;
+                            ++h;
+                        }
+                    }
+                }
+                row &= ~spanMask(u, w);
+                const usize at = cx.mesh.vertices.size();
+                cx.mesh.vertices.resize(at + 4);
+                T::emit(&cx.mesh.vertices[at], c, u, v, w, h, key & 0xFFFFu, ao);
+                ++quads;
+            }
+        }
+    }
+    return quads;
+}
+
+} // namespace
 
 MeshData meshChunk(const world::ChunkNeighborhood& neighborhood, const world::BlockRegistry& registry,
                    const MeshOptions& options) {
     DC_PROFILE_ZONE();
-    (void)registry;
-    (void)options;
     MeshData mesh;
     mesh.coord = neighborhood.coord;
     mesh.sourceRevision = neighborhood.centerRevision;
-    return mesh; // TODO(WS3)
+    if (neighborhood.blocks.size() != ChunkNeighborhood::kVolume)
+        return mesh;
+
+    // Per-id opacity and face textures, with one extra entry (air, texture 0)
+    // that every id outside the registry maps to.
+    const usize idCount = registry.size();
+    constexpr usize kSmall = 256;
+    std::array<u8, kSmall> smallOpaque{};
+    std::array<u16, kSmall * world::kFaceCount> smallTex{};
+    std::vector<u8> bigOpaque;
+    std::vector<u16> bigTex;
+    u8* opaqueOf = smallOpaque.data();
+    u16* faceTex = smallTex.data();
+    if (idCount + 1 > kSmall) {
+        bigOpaque.resize(idCount + 1);
+        bigTex.resize((idCount + 1) * world::kFaceCount);
+        opaqueOf = bigOpaque.data();
+        faceTex = bigTex.data();
+    }
+    for (usize i = 0; i < idCount; ++i) {
+        const auto id = static_cast<BlockId>(i);
+        opaqueOf[i] = registry.isOpaque(id) ? 1 : 0;
+        for (u32 f = 0; f < world::kFaceCount; ++f)
+            faceTex[i * world::kFaceCount + f] = registry.texture(id, static_cast<Face>(f));
+    }
+    opaqueOf[idCount] = 0;
+    for (u32 f = 0; f < world::kFaceCount; ++f)
+        faceTex[idCount * world::kFaceCount + f] = 0;
+    const u32 maxId = static_cast<u32>(idCount);
+
+    // 1. Opacity bit matrices.
+    BitMatrix rowsX; // [y+1][z+1] bits over x
+    BitMatrix rowsZ; // [y+1][x+1] bits over z
+    {
+        const BlockId* ids = neighborhood.blocks.data();
+        u64 innerOpaque = 0;
+        u64 allOpaque = ~u64{0};
+        for (i32 y = 0; y < kS; ++y) {
+            auto& layer = rowsX[static_cast<usize>(y)];
+            for (i32 z = 0; z < kS; ++z) {
+                const BlockId* row = ids + (y * kS * kS + z * kS);
+                // Uniform rows (all air, all stone) are common: test with a
+                // vectorisable compare before doing 34 table lookups.
+                u32 diff = 0;
+                for (i32 x = 1; x < kS; ++x)
+                    diff |= static_cast<u32>(row[x] ^ row[0]);
+                u64 bits = 0;
+                if (diff == 0) {
+                    bits = opaqueOf[std::min<u32>(row[0], maxId)] ? (u64{1} << kS) - 1 : 0;
+                } else {
+                    for (i32 x = 0; x < kS; ++x)
+                        bits |= static_cast<u64>(opaqueOf[std::min<u32>(row[x], maxId)]) << x;
+                }
+                layer[static_cast<usize>(z)] = bits;
+                allOpaque &= bits;
+                if (y >= 1 && y <= kN && z >= 1 && z <= kN)
+                    innerOpaque |= bits & kInnerBits;
+            }
+            std::fill(layer.begin() + kS, layer.end(), u64{0});
+        }
+        if (!innerOpaque)
+            return mesh; // nothing opaque in the chunk itself
+        if (allOpaque == (u64{1} << kS) - 1)
+            return mesh; // buried: every voxel and its border is opaque
+
+        // rowsZ: transpose each y layer (rows z, bits x) -> rows x, bits z.
+        for (i32 y = 0; y < kS; ++y) {
+            auto& m = rowsZ[static_cast<usize>(y)];
+            m = rowsX[static_cast<usize>(y)];
+            transpose64(m);
+        }
+    }
+
+    mesh.vertices.reserve(8192);
+    const Context cx{neighborhood, faceTex, maxId, options, rowsX, rowsZ, mesh};
+    auto& counts = mesh.faceQuadCounts;
+    counts[0] = meshFaceGroup<Face::PosX>(cx);
+    counts[1] = meshFaceGroup<Face::NegX>(cx);
+    counts[2] = meshFaceGroup<Face::PosY>(cx);
+    counts[3] = meshFaceGroup<Face::NegY>(cx);
+    counts[4] = meshFaceGroup<Face::PosZ>(cx);
+    counts[5] = meshFaceGroup<Face::NegZ>(cx);
+    return mesh;
 }
 
 } // namespace dc::meshing
