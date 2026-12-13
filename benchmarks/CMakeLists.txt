@@ -23,4 +23,10 @@ target_link_libraries(dc_meshing_budget PRIVATE dc::build_options dc::core dc::w
 if(DC_BUILD_TESTS AND CMAKE_BUILD_TYPE MATCHES "^(Release|RelWithDebInfo)$")
     add_test(NAME perf.meshing_budget COMMAND dc_meshing_budget)
     set_tests_properties(perf.meshing_budget PROPERTIES LABELS perf RUN_SERIAL TRUE)
+    if(MSVC)
+        # The budgets are Linux/Clang numbers (as in docs/performance-budgets.md).
+        # MSVC code runs 1.6-2.5x slower here and hosted Windows runners swing
+        # ~1.7x between runs, so Windows checks for gross regressions only.
+        set_tests_properties(perf.meshing_budget PROPERTIES ENVIRONMENT DC_BUDGET_SCALE=3)
+    endif()
 endif()
