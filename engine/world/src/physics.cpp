@@ -137,6 +137,7 @@ MoveState stepMovement(const MoveState& state, const MoveInput& input, const Sol
     const Immersion imm = fluidAt ? playerImmersion(s, fluidAt, shape) : Immersion{};
     const f32 depth = imm.fluid != Fluid::None ? detail::submersion(s, fluidAt) : 0.0f;
     const detail::SwimMode swim = detail::swimMode(imm, depth, input);
+    const f32 surfaceY = s.position.y + depth; // fluid surface over the feet (when depth > 0)
     const f32 wade = swim == detail::SwimMode::Wading ? (imm.fluid == Fluid::Lava ? 0.5f : 0.8f) : 1.0f;
     const f32 speed =
         (s.crouching ? tuning.crouchSpeed : (input.sprint ? tuning.sprintSpeed : tuning.walkSpeed)) * wade;
@@ -162,6 +163,8 @@ MoveState stepMovement(const MoveState& state, const MoveInput& input, const Sol
     // Move Y first so landing is resolved before sliding along walls.
     bool blocked = false;
     bool hitWall = false;
+    ivec3 wallDir{0};
+    const f32 vyBefore = s.velocity.y;
     s.onGround = false;
     static constexpr int kAxes[3] = {1, 0, 2};
     for (int axis : kAxes) {
@@ -171,14 +174,42 @@ MoveState stepMovement(const MoveState& state, const MoveInput& input, const Sol
         if (blocked) {
             if (axis == 1 && delta < 0.0f)
                 s.onGround = true;
-            if (axis != 1)
+            if (axis != 1) {
                 hitWall = true;
+                wallDir[axis] = delta > 0.0f ? 1 : -1;
+            }
             s.velocity[axis] = 0.0f;
         }
     }
-    // Swimming into a ledge with jump held climbs out of the water.
-    if (swim != detail::SwimMode::None && hitWall && input.jump)
-        s.velocity.y = std::max(s.velocity.y, tuning.fluidExitVelocity * (imm.fluid == Fluid::Lava ? 0.7f : 1.0f));
+    // Swimming at the surface into a ledge with jump held climbs out of the
+    // water: only a real swim (not wading), only near the surface, only once
+    // per climb (not while already rising), and only when the ledge is at
+    // most one block above the water with room to stand on it. Anything else
+    // is just a wall: no boost, so holding jump can't hop up walls.
+    const bool deepBelow =
+        fluidAt && fluidAt(ivec3(static_cast<i32>(std::floor(s.position.x)), static_cast<i32>(std::floor(s.position.y - 0.3f)),
+                                 static_cast<i32>(std::floor(s.position.z)))) != Fluid::None;
+    if (swim == detail::SwimMode::Swimming && hitWall && input.jump && vyBefore < 1.0f &&
+        depth < detail::kClimbOutDepth && deepBelow) {
+        const i32 airY = static_cast<i32>(std::floor(surfaceY + 0.01f)); // first voxel above the fluid
+        const Aabb box = playerBounds(s, shape);
+        const f32 probe = 0.05f;
+        const f32 ax = wallDir.x > 0 ? box.max.x + probe : (wallDir.x < 0 ? box.min.x - probe : s.position.x);
+        const f32 az = wallDir.z > 0 ? box.max.z + probe : (wallDir.z < 0 ? box.min.z - probe : s.position.z);
+        const i32 vx = static_cast<i32>(std::floor(ax));
+        const i32 vz = static_cast<i32>(std::floor(az));
+        const bool roomOnTop = !isSolid({vx, airY + 1, vz}) && !isSolid({vx, airY + 2, vz});
+        if (roomOnTop) {
+            // Just enough to clear the ledge top (flush with the surface or one block up).
+            const f32 ledgeTop = static_cast<f32>(airY + (isSolid({vx, airY, vz}) ? 1 : 0));
+            const f32 rise = std::max(ledgeTop - s.position.y, 0.0f) + 0.4f; // margin: discrete steps lose a little
+            // At least fluidExitVelocity; more when floating low (rise is at most ~2.3 m:
+            // feet within kClimbOutDepth of the surface, ledge at most a block above it).
+            const f32 v = std::max(std::sqrt(2.0f * tuning.gravity * std::min(rise, 2.6f)),
+                                   tuning.fluidExitVelocity * (imm.fluid == Fluid::Lava ? 0.85f : 1.0f));
+            s.velocity.y = std::max(s.velocity.y, v);
+        }
+    }
     // Standing still on the ground still counts as grounded (no downward motion this step).
     if (!s.onGround && !input.fly && s.velocity.y <= 0.0f) {
         bool below = false;

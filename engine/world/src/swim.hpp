@@ -7,6 +7,9 @@ namespace dc::world::detail {
 
 enum class SwimMode : u8 { None, Wading, Swimming };
 
+// Ledge climb-out works only this close to the surface (feet depth, metres).
+inline constexpr f32 kClimbOutDepth = 1.8f;
+
 // How deep the feet are below the fluid surface over them, in metres (0 when
 // the feet are dry; capped a little above the float depth).
 f32 submersion(const MoveState& s, const FluidQuery& fluidAt);

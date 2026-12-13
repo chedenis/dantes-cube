@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <filesystem>
 
 using namespace dc;
@@ -302,4 +303,30 @@ TEST(Sim, BreathRunsOutUnderwaterAndRefillsInAir) {
         send({}, {});
     EXPECT_EQ(sim.player(p)->breath, kMaxBreathTicks);
     (void)b;
+}
+
+// Ches: never start in the water. With real terrain (oceans at sea level) the
+// spawn is dry, flat land above the sea.
+TEST(Sim, SpawnIsOnDryLand) {
+    world::BlockRegistry r;
+    world::registerCoreBlocks(r);
+    worldgen::registerWorldgenBlocks(r);
+    for (u64 seed : {1ull, 7ull, 99ull, 0xDA17E5C0BEull}) {
+        SimConfig c;
+        c.seed = worldgen::Seed{seed};
+        c.viewRadiusChunks = 1;
+        Sim sim(r, c);
+        const net::PlayerId p = sim.addPlayer("Dante");
+        const vec3 at = sim.player(p)->move.position;
+        const i32 x = static_cast<i32>(std::floor(at.x)), z = static_cast<i32>(std::floor(at.z));
+        const i32 y = static_cast<i32>(std::floor(at.y));
+        EXPECT_GT(y, c.generator.seaLevel) << seed;
+        EXPECT_EQ(sim.generator().surfaceHeight(x, z) + 1, y) << seed;
+        // Once its chunks load: solid ground under the feet, no fluid around them.
+        for (int i = 0; i < 40; ++i)
+            sim.tick({});
+        const world::World& w = sim.world();
+        EXPECT_EQ(r.info(w.getBlock({x, y, z})).fluid, world::Fluid::None) << seed;
+        EXPECT_TRUE(r.isSolid(w.getBlock({x, y - 1, z}))) << seed;
+    }
 }

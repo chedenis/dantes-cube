@@ -501,3 +501,42 @@ TEST(FluidWorld, FishSpawnInGeneratedOceans) {
     EXPECT_GT(fish, 0u);
     EXPECT_LE(dry * 10, fish) << "fish out of water"; // a few may flop on a beach for a moment
 }
+
+// Ches's playtest: holding jump against a block edge let the player hop up
+// walls. The climb-out boost only lifts onto a ledge at most one block above
+// the water; a taller wall, or wading in shallow water, gives no boost.
+TEST(Swimming, TallWallsAndShallowWaterGiveNoClimbBoost) {
+    MoveInput in;
+    in.move = {0.0f, 1.0f};
+    in.yaw = -1.5707964f; // toward +X
+    in.jump = true;
+    {
+        // Deep pool against a wall three blocks above the surface.
+        auto sq = [](ivec3 v) { return v.y <= -9 || (v.x >= 0 && v.y <= 2); };
+        auto fq = [](ivec3 v) { return v.x < 0 && v.y >= -8 && v.y <= -1 ? Fluid::Water : Fluid::None; };
+        MoveState s;
+        s.position = {-1.5f, -1.0f, 0.5f};
+        f32 top = -1e9f;
+        for (int i = 0; i < 150; ++i) {
+            s = stepMovement(s, in, sq, fq, kDt);
+            top = std::max(top, s.position.y);
+        }
+        EXPECT_LT(s.position.x, 0.0f) << "can't get onto a 3-high wall";
+        EXPECT_LT(top, 0.0f) << "no hopping up the wall";
+    }
+    {
+        // Ankle-deep water on flat ground, walking into a 2-high wall with jump held:
+        // only ordinary jumps (apex about jumpVelocity^2 / 2g = 1.14 m).
+        auto sq = [](ivec3 v) { return v.y <= -1 || (v.x >= 0 && v.y <= 1); };
+        auto fq = [](ivec3 v) { return v.x < 0 && v.y == 0 ? Fluid::Water : Fluid::None; };
+        MoveState s;
+        s.position = {-2.5f, 0.0f, 0.5f};
+        f32 top = -1e9f;
+        for (int i = 0; i < 150; ++i) {
+            s = stepMovement(s, in, sq, fq, kDt);
+            top = std::max(top, s.position.y);
+        }
+        EXPECT_LT(top, 1.3f);
+        EXPECT_LT(s.position.x, 0.0f);
+    }
+}

@@ -91,6 +91,12 @@ void swimVelocity(MoveState& s, const MoveInput& input, const Immersion& imm, f3
         target = std::min(t.swimUpSpeed, (depth - kJumpFloatDepth) * kFloatStiffness * 2.0f);
     else
         target = std::clamp((depth - kFloatDepth) * kFloatStiffness, -t.floatSpeed, t.floatSpeed);
+    // Climbing out onto a ledge (stepMovement's boost): a ballistic hop under
+    // gravity, so the water doesn't brake it halfway.
+    if (s.velocity.y > t.swimUpSpeed * scale + 0.5f) {
+        s.velocity.y -= t.gravity * dt;
+        return;
+    }
     // Fast entry speeds bleed off quickly (water drag grows with speed).
     const f32 drag = std::abs(s.velocity.y - target) * 6.0f * dt;
     s.velocity.y = approach(s.velocity.y, target, accel + drag);

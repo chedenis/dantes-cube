@@ -18,6 +18,7 @@
 #include "fluid_sim.hpp"
 
 #include <algorithm>
+#include <optional>
 #include <cmath>
 #include <unordered_map>
 #include <unordered_set>
@@ -101,11 +102,15 @@ struct Sim::Impl {
     std::unique_ptr<creatures::CreatureSystem> creatureSystem; // after the world it reads
     std::vector<creatures::Observer> observers;               // scratch
 
+    mutable std::optional<vec3> spawnCache;
+    // World spawn: the dry, flat spot nearest the origin (found once, from the
+    // generator alone, so every server with the same seed agrees).
     vec3 spawnPoint() const {
-        // Over the ocean the player starts at the water surface and floats.
-        const i32 ground = std::max(generator.surfaceHeight(0, 0), generator.params().seaLevel);
-        return vec3(0.5f, static_cast<f32>(ground + 1), 0.5f);
+        if (!spawnCache)
+            spawnCache = findDrySpawn();
+        return *spawnCache;
     }
+    vec3 findDrySpawn() const;
 
     // The one damage path for players (creatures, fluids, falls). Death respawns
     // at the world spawn with full health; the client snaps to it through its ack.
@@ -405,6 +410,55 @@ void Sim::Impl::tickBreath(PlayerInfo& p, net::Tick now) {
     }
     if (imm.feet && imm.fluid == world::Fluid::Lava && now % kLavaIntervalTicks == 0)
         damagePlayer(p, kLavaDamage, creatures::DamageCause::Lava);
+}
+
+// Spiral out from the origin in 4 m steps (up to 512 m) for a column whose
+// ground is above sea level, flat (neighbours within one block, all above the
+// sea), solid and not fluid, with two blocks of air above (no tree, no lake,
+// no lava pool). Falls back to the origin column.
+vec3 Sim::Impl::findDrySpawn() const {
+    const i32 sea = generator.params().seaLevel;
+    std::unordered_map<world::ChunkCoord, world::ChunkData, world::ChunkCoordHash> chunks;
+    auto blockAt = [&](ivec3 v) {
+        const world::ChunkCoord c = world::chunkOf(v);
+        auto it = chunks.find(c);
+        if (it == chunks.end())
+            it = chunks.emplace(c, generator.generate(c)).first;
+        return it->second.get(world::localOf(v));
+    };
+    auto tryColumn = [&](i32 x, i32 z) -> std::optional<vec3> {
+        const i32 h = generator.surfaceHeight(x, z);
+        if (h < sea + 1)
+            return std::nullopt;
+        static constexpr i32 kAround[4][2] = {{2, 0}, {-2, 0}, {0, 2}, {0, -2}};
+        for (const auto& d : kAround) {
+            const i32 hn = generator.surfaceHeight(x + d[0], z + d[1]);
+            if (hn <= sea || std::abs(hn - h) > 1)
+                return std::nullopt;
+        }
+        // The real top (features may add or carve a little): highest non-air in h-2..h+4.
+        for (i32 y = h + 4; y >= h - 2; --y) {
+            const world::BlockId b = blockAt({x, y, z});
+            if (b == world::kAir)
+                continue;
+            const world::BlockInfo& info = registry.info(b);
+            if (!info.solid || info.fluid != world::Fluid::None || y != h)
+                return std::nullopt; // fluid, a plant, a tree or a structure on top
+            if (blockAt({x, y + 1, z}) != world::kAir || blockAt({x, y + 2, z}) != world::kAir)
+                return std::nullopt;
+            return vec3(static_cast<f32>(x) + 0.5f, static_cast<f32>(y + 1), static_cast<f32>(z) + 0.5f);
+        }
+        return std::nullopt;
+    };
+    if (auto p = tryColumn(0, 0))
+        return *p;
+    constexpr i32 kStep = 4;
+    for (i32 r = 1; r <= 128; ++r) // square rings, nearest first
+        for (i32 i = -r; i <= r; ++i)
+            for (const ivec2 c : {ivec2(i, -r), ivec2(i, r), ivec2(-r, i), ivec2(r, i)})
+                if (auto p = tryColumn(c.x * kStep, c.y * kStep))
+                    return *p;
+    return vec3(0.5f, static_cast<f32>(std::max(generator.surfaceHeight(0, 0), sea) + 1), 0.5f);
 }
 
 void Sim::Impl::streamChunks(i32 radius) {
