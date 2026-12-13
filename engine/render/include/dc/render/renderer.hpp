@@ -6,6 +6,7 @@
 // renderer culls (frustum, and occlusion underground) per view on the GPU and
 // draws each view with one multi-draw-indirect call.
 
+#include <array>
 #include <filesystem>
 #include <memory>
 #include <span>
@@ -30,6 +31,27 @@ struct RendererDesc {
     u32 maxChunks = 65536;
     u32 maxEntityBoxes = 16384;        // per frame, all views share them
     u32 maxModelInstances = 1024;      // per frame, all views share them
+};
+
+// Biome colours for tinted block layers (grass, leaves, water). The fragment
+// shader evaluates the world's climate field per texel (the same pure
+// function as dc::worldgen::sampleClimate, see shaders/climate.glsl) and
+// multiplies each tinted layer's default tint by a colour looked up from these
+// tables over temperature (columns, cold to hot) and humidity (rows, dry to
+// wet). 1.0 leaves the pack's default; the tables' centre is the meadow.
+// Translucent tinted layers (water) use `water`, other tinted layers `plants`.
+// Disabled (the default) = the pack's default tints everywhere.
+struct ClimateTint {
+    bool enabled = false;
+    std::array<u32, 5> seeds{};    // temperature, humidity, variety, mountains, warp
+    std::array<f32, 5> cellSize{}; // metres per lowest-octave cell, same order
+    f32 warp = 0.0f;
+    f32 spawnRadius = 0.0f;
+    std::array<vec3, 25> plants{};  // 5x5 multipliers, index = humidity * 5 + temperature
+    std::array<vec3, 25> water{};
+    // 0..1: how much the "water_lagoon" layer replaces "water" (tropical seas).
+    // Ignored when the texture pack has no water_lagoon layer.
+    std::array<f32, 25> lagoon{};
 };
 
 struct RenderStats {
@@ -74,6 +96,10 @@ public:
     // render(). Unknown model ids are skipped; instances beyond
     // RendererDesc::maxModelInstances are dropped.
     virtual void setModelInstances(std::span<const ModelInstance> instances) = 0;
+
+    // Biome colouring of tinted block layers (see ClimateTint). Takes effect
+    // on the next render(); call when joining a world.
+    virtual void setClimateTint(const ClimateTint& tint) = 0;
 
     // Game UI for the next render() (dc/render/ui.hpp). Copied; call once per
     // frame before render(), with an empty span to clear. Renderers without a

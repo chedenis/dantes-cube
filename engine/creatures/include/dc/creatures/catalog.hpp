@@ -70,6 +70,7 @@ struct SpawnRule {
     std::vector<worldgen::Stratum> strata;  // empty = any
     std::vector<std::string> groundBlocks;  // block under the feet (walkers) or the sea floor (swimmers); empty = any
     std::vector<std::string> nearBlocks;    // one of these within 4 m (coral for reef fish); empty = none needed
+    std::vector<worldgen::Biome> biomes;    // surface biome of the spawn column; empty = any
     i32 minY = INT_MIN;
     i32 maxY = INT_MAX;
     i32 minDepth = 0;       // swimmers: fluid cells above the spawn point plus below, at least this many

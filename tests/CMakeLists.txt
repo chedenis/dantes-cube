@@ -41,21 +41,14 @@ add_executable(dc_tests
     agent_test.cpp
     inventory_ui_test.cpp
     block_effects_test.cpp
-    ${PROJECT_SOURCE_DIR}/game/client/inventory_ui.cpp
-    ${PROJECT_SOURCE_DIR}/game/content/surface_blocks.cpp
-    ${PROJECT_SOURCE_DIR}/game/content/shaped_blocks.cpp
-    ${PROJECT_SOURCE_DIR}/game/content/town_blocks.cpp
-    ${PROJECT_SOURCE_DIR}/game/content/blocks.cpp
-    ${PROJECT_SOURCE_DIR}/game/content/crafting_blocks.cpp
-    ${PROJECT_SOURCE_DIR}/game/content/item_content.cpp
-    ${PROJECT_SOURCE_DIR}/game/content/nature_features.cpp)
+    ${PROJECT_SOURCE_DIR}/game/client/inventory_ui.cpp)
 target_include_directories(dc_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(dc_tests PRIVATE
     dc::build_options
     dc::core dc::platform dc::world dc::items dc::meshing dc::worldgen dc::net dc::creatures dc::sim dc::assets dc::render dc::tools dc::client
-    dc::game_towns
     dc::game_agent
     dc_camera_sandbox_lib
+    dc::game_towns dc::game_content
     GTest::gtest)
 # White-box tests of dc::platform's input router and the renderer (allocator,
 # culling maths, Vulkan offscreen) see the modules' private src/ headers.
