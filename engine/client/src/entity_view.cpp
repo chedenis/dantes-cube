@@ -114,6 +114,7 @@ std::span<const render::EntityBox> EntityView::build(f32 dt, f32 tickRateHz, std
                 fp.hurt = s.hurt;
                 fp.time = pose.time;
                 fp.anim = pose.anim;
+                fp.recolor = figureRecolor(*fig->spec, e.id);
                 m_models.push_back(poseFigure(fig->model, *fig->spec, fp, fig->height));
                 continue;
             }

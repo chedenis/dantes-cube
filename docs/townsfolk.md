@@ -2,8 +2,8 @@
 
 ![Townsfolk lineup](images/townsfolk-lineup.jpg)
 
-The player dwarf's neighbours: ten townsfolk and a chicken, voxel models in the
-style of Ches's concept sheet, drawn with the same glTF model path as the
+The player dwarf's neighbours: fifteen townsfolk and a chicken, voxel models in
+the style of Ches's concept sheets, drawn with the same glTF model path as the
 player avatar (see [avatar.md](avatar.md)).
 
 | variant | file | name | role | idle |
@@ -18,7 +18,33 @@ player avatar (see [avatar.md](avatar.md)).
 | 7 | miner.glb | Brom Ironside | miner | sway |
 | 8 | smith.glb | Garrick | smith | stands still |
 | 9 | trapper.glb | Old Hesk | trapper | slow nods |
+| 10 | tinker.glb | Tibbs | tinker (brass goggles) | rocks |
+| 11 | herbalist.glb | Fennel | herbalist | sway |
+| 12 | hunter.glb | Ayo | hunter | stands still |
+| 13 | apothecary.glb | Juniper | apothecary | sway |
+| 14 | mayor.glb | Mayor Aldous | mayor | slow nods |
 | - | chicken.glb | Chicken | animal | pecks the ground |
+
+## Skin and hair
+
+![The same townsfolk as different people](images/townsfolk-variations.jpg)
+
+Every villager gets its own skin tone and hair colour, so the fifteen models
+make a varied town. The generator marks skin texels (face, hands) and hair
+texels (hair, beards, moustaches, the guard's crown, the weaver's bun) in the
+texture's alpha: `render::kModelSkinAlpha` (64..127) and `kModelHairAlpha`
+(128..191), with the low six bits holding the texel's brightness relative to
+the material's base colour, so shading and jitter survive recolouring. Colour
+channels keep the modelled colour, so other glTF viewers (which ignore alpha
+in opaque materials) and `recolor = 0` show the townsfolk as designed.
+
+`ModelInstance::recolor` carries the colours (skin RGB565 low, hair high).
+`figureRecolor(spec, entityId)` picks them from nine natural skin tones and
+eleven hair colours (black, browns, auburn, red, blondes, grey, white); elders
+(lamplighter, gardener, trapper, mayor) only get grey, silver or white hair.
+It is keyed on the entity id, so every client sees the same person and it
+never flickers. The player's dwarf is not recoloured: its Tripo texture has no
+skin and hair marks and its blue hair is the character.
 
 ## How it fits together
 
@@ -29,13 +55,14 @@ player avatar (see [avatar.md](avatar.md)).
   with feet at the origin, facing -Z, in metres. The output is deterministic;
   re-run the script after editing a character.
 * **Roster.** Villager variant *i* (`EntityState::variant`, the palette index)
-  is townsfolk *i*: the ten villager palettes in
+  is townsfolk *i*: the fifteen villager palettes in
   `engine/creatures/src/roster.cpp` match the models' colours, so the box model
   fallback still looks like the right person. `chicken` is appended to the
   roster (wire ids are append-only): a skittish grass walker that also spawns
   in the wild.
 * **Towns.** `populateSettlements` gives a settlement's villagers consecutive
-  variants from a random start, so a town of up to ten has no twins, and puts
+  variants from a random start, so a town of up to fifteen has no two
+  villagers in the same outfit, and puts
   three chickens (`kChickensPerSettlement`) on the plaza.
 * **Client.** `ClientConfig::figureModels` names the folder
   (`bin/assets/models/townsfolk`, copied there by `game/assets`). `FigureModels`
@@ -56,10 +83,11 @@ player avatar (see [avatar.md](avatar.md)).
 * `dc_demo_capture --towns --third-person` records the home town with its
   villagers and chickens, as the game generates it.
 
-* `avatar_gallery` also writes `lineup.png` and two close-ups when the
-  townsfolk models are next to it.
+* `avatar_gallery` also writes `lineup.png`, `new_townsfolk.png` and
+  `variations.png` when the townsfolk models are next to it.
 * Tests: `tests/figures_test.cpp` (table matches the roster, every GLB loads
-  standing on its feet at a sane height, poses), `ClientGame.Townsfolk*` and
+  standing on its feet at a sane height, poses, stable and varied skin/hair),
+  `VulkanRenderer.RecoloursSkinAndHairTexelsPerInstance`, `ClientGame.Townsfolk*` and
   `CreaturesStayBoxesWithoutFigureModels` in `tests/client_game_test.cpp`,
   `CreatureSystem.VillagersLiveInTheirSettlement` (distinct variants, plaza
   chickens).

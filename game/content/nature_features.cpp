@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <initializer_list>
 #include <utility>
+#include <map>
+#include <optional>
 
 namespace dc::game {
 namespace {
@@ -16,6 +18,10 @@ constexpr u64 kPlantSalt = 0x91A7;
 constexpr u64 kPocketSalt = 0xC1A9;
 
 bool valid(BlockId b) { return b != world::kInvalidBlock; }
+
+struct Ivec2Less {
+    bool operator()(ivec2 a, ivec2 b) const { return a.x != b.x ? a.x < b.x : a.y < b.y; }
+};
 
 // Writes `b` at world voxel `v` if it falls in this chunk and the spot is air
 // (or, with replaceLeaves, foliage), so features never cut into terrain.
@@ -150,17 +156,19 @@ TreeChoice chooseTree(worldgen::Biome biome, bool biomes, i32 alt, f32 mountains
 //     pass changes after surfaceHeight() was taken;
 //   * the trunk reaches the ground: where a surface tunnel or cave opening has
 //     cut into the ground under it, the trunk grows down (up to kMaxRoot m)
-//     until it meets solid ground.
+//     until it meets solid ground, across chunk borders.
 // Trees are applied in a fixed cell order and only fill air (a trunk may
 // replace foliage), so overlapping crowns resolve the same way in every chunk.
 void NatureFeatures::trees(const worldgen::Generator& g, world::ChunkCoord coord, world::ChunkData& chunk) const {
     const ivec3 o = coord.origin();
     const i32 sea = g.params().seaLevel;
     const bool biomes = g.params().biomes;
-    constexpr i32 kMaxRoot = 8; // how far a trunk grows down into a hole under it
+    constexpr i32 kMaxRoot = 24; // how far a trunk grows down into a hole under it
     const auto floorDiv = [](i32 a, i32 b) { return a >= 0 ? a / b : -((-a + b - 1) / b); };
     const i32 cx0 = floorDiv(o.x - kReachXZ, kCell), cx1 = floorDiv(o.x + world::kChunkSize + kReachXZ, kCell);
     const i32 cz0 = floorDiv(o.z - kReachXZ, kCell), cz1 = floorDiv(o.z + world::kChunkSize + kReachXZ, kCell);
+    std::optional<world::ChunkData> above; // terrain of the chunk above, built on demand
+    std::map<ivec2, bool, Ivec2Less> aboveIsOpen;
     std::vector<ivec3> reserved;
     if (m_reserved)
         reserved = m_reserved(g, ivec2(o.x - kReachXZ, o.z - kReachXZ),
@@ -298,15 +306,37 @@ void NatureFeatures::trees(const worldgen::Generator& g, world::ChunkCoord coord
             if (choice.tree != Tree::Acacia)
                 for (i32 y = ground + 1; y <= trunkTop; ++y)
                     putTrunk(ivec3(x, y, z), log);
-            // Roots: fill a carved hole under the trunk down to solid ground. Only
-            // the chunk holding the ground voxel can see whether the hole ends, so
-            // it alone fills (a hole running on into the chunk below stays open).
-            if (ground < o.y || ground >= o.y + world::kChunkSize)
+            // Roots: where a cave or surface tunnel has cut into the ground under
+            // the trunk, the trunk grows down through the hole (up to kMaxRoot m)
+            // to solid ground. The chunk holding the ground voxel fills from
+            // there down while it finds air; when the hole runs on through its
+            // bottom face the chunk below carries the column on, after checking
+            // (on the terrain above it, rarely needed) that the hole really is
+            // open all the way from the ground, not a cave under solid rock.
+            if (ground < o.y || ground - kMaxRoot >= o.y + world::kChunkSize || x < o.x || z < o.z ||
+                x >= o.x + world::kChunkSize || z >= o.z + world::kChunkSize)
                 continue;
-            for (i32 y = ground; y >= ground - kMaxRoot && y >= o.y; --y) {
+            i32 rootTop = ground;
+            if (ground >= o.y + world::kChunkSize) {
+                rootTop = o.y + world::kChunkSize - 1;
+                const BlockId first = chunk.get(ivec3(x, rootTop, z) - o);
+                if (first != kAir && !isFoliage(first))
+                    continue;
+                if (!aboveIsOpen.contains(ivec2(x, z))) {
+                    if (!above)
+                        above = terrainOnly(g).generate(world::ChunkCoord(coord.v + ivec3(0, 1, 0)));
+                    bool open = true;
+                    for (i32 y = ground; y >= o.y + world::kChunkSize && open; --y)
+                        open = above->get(ivec3(x - o.x, y - o.y - world::kChunkSize, z - o.z)) == kAir;
+                    aboveIsOpen[ivec2(x, z)] = open;
+                }
+                if (!aboveIsOpen[ivec2(x, z)])
+                    continue;
+            }
+            for (i32 y = rootTop; y >= ground - kMaxRoot && y >= o.y; --y) {
                 const ivec3 l = ivec3(x, y, z) - o;
                 if (!world::isLocalInBounds(l))
-                    continue;
+                    break;
                 const BlockId cur = chunk.get(l);
                 if (cur != kAir && !isFoliage(cur))
                     break;
@@ -446,9 +476,17 @@ void NatureFeatures::pockets(const worldgen::Generator& g, world::ChunkCoord coo
         }
 }
 
+const worldgen::Generator& NatureFeatures::terrainOnly(const worldgen::Generator& g) const {
+    const std::lock_guard<std::mutex> lock(m_terrainMutex);
+    std::unique_ptr<worldgen::Generator>& t = m_terrain[g.seed().value];
+    if (!t)
+        t = std::make_unique<worldgen::Generator>(*m_registry, g.seed(), g.params());
+    return *t;
+}
+
 std::shared_ptr<const worldgen::FeaturePass> makeNatureFeatures(const world::BlockRegistry& registry,
                                                                 ReservedGround reserved) {
-    return std::make_shared<NatureFeatures>(NatureBlocks::find(registry), std::move(reserved));
+    return std::make_shared<NatureFeatures>(registry, std::move(reserved));
 }
 
 } // namespace dc::game

@@ -17,6 +17,7 @@
 #include "dc/render/entity.hpp"
 #include "dc/render/model.hpp"
 #include "dc/platform/window.hpp"
+#include "dc/render/ui.hpp"
 #include "dc/render/view.hpp"
 #include "dc/world/coords.hpp"
 
@@ -99,6 +100,12 @@ public:
     // Biome colouring of tinted block layers (see ClimateTint). Takes effect
     // on the next render(); call when joining a world.
     virtual void setClimateTint(const ClimateTint& tint) = 0;
+
+    // Game UI for the next render() (dc/render/ui.hpp). Copied; call once per
+    // frame before render(), with an empty span to clear. Renderers without a
+    // UI pass (the null renderer) ignore them.
+    virtual void setUiQuads(std::span<const UiQuad> quads) { (void)quads; }
+    virtual void setWorldQuads(std::span<const WorldQuad> quads) { (void)quads; }
 
     // Draws every view into its viewport and presents.
     virtual void render(std::span<const View> views) = 0;

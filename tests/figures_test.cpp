@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <set>
@@ -49,8 +50,8 @@ TEST(Figures, OneTownsfolkPerVillagerVariantAndAChicken) {
     }
     // Every villager palette has a figure (variant = palette index).
     EXPECT_EQ(variants.size(), cat.get(*villager).model.palettes.size());
-    EXPECT_EQ(variants.size(), 10u);
-    EXPECT_EQ(*variants.rbegin(), 9u);
+    EXPECT_EQ(variants.size(), 15u);
+    EXPECT_EQ(*variants.rbegin(), 14u);
     EXPECT_TRUE(files.contains("chicken.glb"));
 }
 
@@ -125,4 +126,27 @@ TEST(Figures, TalkingNods) {
         lowest = std::min(lowest, forward(poseFigure(1, spec("courier"), p, 1.8f)).y);
     }
     EXPECT_LT(lowest, -0.04f);
+}
+
+TEST(Figures, SkinAndHairVaryPerVillagerButNotPerFrame) {
+    const FigureSpec& smith = spec("smith");
+    std::set<u32> skins, hairs;
+    for (u64 id = 1; id <= 200; ++id) {
+        const u32 c = figureRecolor(smith, id);
+        EXPECT_EQ(c, figureRecolor(smith, id)) << "stable per entity";
+        EXPECT_NE(c & 0xFFFFu, 0u);
+        EXPECT_NE(c >> 16, 0u);
+        skins.insert(c & 0xFFFFu);
+        hairs.insert(c >> 16);
+    }
+    EXPECT_GE(skins.size(), 8u);
+    EXPECT_GE(hairs.size(), 10u);
+    // Elders go grey or white: every channel high and about equal.
+    for (u64 id = 1; id <= 50; ++id) {
+        const u32 hair = figureRecolor(spec("mayor"), id) >> 16;
+        const u32 r = (hair >> 11) * 255 / 31, g = ((hair >> 5) & 63u) * 255 / 63, b = (hair & 31u) * 255 / 31;
+        EXPECT_GT(r, 120u);
+        EXPECT_LT(std::max({r, g, b}) - std::min({r, g, b}), 24u);
+    }
+    EXPECT_EQ(figureRecolor(spec("chicken"), 7), 0u) << "animals keep their colours";
 }

@@ -15,6 +15,7 @@
 
 #include "dc/core/profile.hpp"
 #include "dc/world/fluid.hpp"
+#include "dc/world/light.hpp"
 
 namespace dc::meshing::detail {
 namespace {
@@ -116,9 +117,20 @@ void meshFluids(const ChunkNeighborhood& n, const world::BlockRegistry& registry
                 const world::TextureId tex = texOf[f];
                 const u32 x8 = static_cast<u32>(x) * 8, y8 = static_cast<u32>(y) * 8, z8 = static_cast<u32>(z) * 8;
                 // Planar quads: the shader derives uvs from the position on the face plane.
+                // Light: the brighter of the fluid cell and the cell the face
+                // looks into, per channel (lava's own emission lights it).
+                const u8 own = n.lightAt(x, y, z);
                 auto quad = [&](Face face, std::array<std::array<u32, 3>, 4> p) {
-                    for (u32 k = 0; k < 4; ++k)
-                        out.push_back(PackedVertex::makePlanar(p[k][0], p[k][1], p[k][2], face, 3, tex, false));
+                    const ivec3 d = world::faceNormal(face);
+                    const u8 side = n.lightAt(x + d.x, y + d.y, z + d.z);
+                    const u32 sky = std::max(world::skyLightOf(own), world::skyLightOf(side));
+                    const u32 block = std::max(world::blockLightOf(own), world::blockLightOf(side));
+                    const u32 bits = ((15u - sky) << 23) | (block << 27);
+                    for (u32 k = 0; k < 4; ++k) {
+                        PackedVertex v = PackedVertex::makePlanar(p[k][0], p[k][1], p[k][2], face, 3, tex, false);
+                        v.word0 |= bits;
+                        out.push_back(v);
+                    }
                 };
                 auto shows = [&](i32 nx, i32 ny, i32 nz) {
                     const IdInfo& s = at(nx, ny, nz);

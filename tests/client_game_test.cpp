@@ -258,7 +258,7 @@ TEST(ClientGame, DrawsCreaturesButNotLocalPlayers) {
 TEST(ClientGame, TownsfolkAndChickensAreDrawnAsModels) {
     Game g(1, {}, false, DC_TOWNSFOLK_DIR);
     g.run(30);
-    ASSERT_EQ(g.renderer.modelVertices.size(), 11u) << "ten townsfolk and the chicken are uploaded once";
+    ASSERT_EQ(g.renderer.modelVertices.size(), 16u) << "fifteen townsfolk and the chicken are uploaded once";
     creatures::CreatureSystem& cs = g.server->sim().creatureSystem();
     cs.clear();
     const creatures::Catalog& cat = cs.catalog();
