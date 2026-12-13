@@ -175,7 +175,7 @@ TEST(BlockTextures, TintsAndVariants) {
     const i64 stone = layerOf("stone");
     const i64 water = layerOf("water");
     ASSERT_GE(water, 0);
-    EXPECT_EQ(p.info[static_cast<usize>(water)].flags & 17, 17); // tinted, alpha blended
+    EXPECT_EQ(p.info[static_cast<usize>(water)].flags & 17, 16); // painted (not tinted), alpha blended
     ASSERT_GE(grassTop, 0);
     ASSERT_GE(grassSide, 0);
     ASSERT_GE(leaves, 0);

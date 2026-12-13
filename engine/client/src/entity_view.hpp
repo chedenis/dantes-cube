@@ -12,9 +12,12 @@
 #include "dc/items/content.hpp"
 #include "dc/net/protocol.hpp"
 #include "dc/render/entity.hpp"
+#include "dc/render/model.hpp"
 #include "dc/world/block.hpp"
 
 namespace dc::client {
+
+class FigureModels;
 
 // A replicated player seen this frame (local ones included), for avatars.
 struct PlayerSighting {
@@ -49,6 +52,11 @@ public:
     // draw them textured (item_quads.hpp) instead.
     std::span<const net::EntityState> items() const { return m_items; }
     void setItemBoxes(bool enabled) { m_itemBoxes = enabled; }
+    // Creatures that have a loaded figure model (townsfolk, chickens) are
+    // drawn as model instances instead of boxes; models() holds them after
+    // build(). Null: everything is boxes.
+    void setFigures(const FigureModels* figures) { m_figures = figures; }
+    std::span<const render::ModelInstance> models() const { return m_models; }
 
     // Representative colour of a block (dropped items, held blocks): from a
     // small table of known block names, else a stable colour from the name.
@@ -65,6 +73,8 @@ private:
     std::vector<render::EntityBox> m_boxes;
     std::vector<PlayerSighting> m_players;
     std::vector<net::EntityState> m_items;
+    std::vector<render::ModelInstance> m_models;
+    const FigureModels* m_figures = nullptr;
     bool m_playerBoxes = true;
     bool m_itemBoxes = true;
     f32 m_time = 0.0f;

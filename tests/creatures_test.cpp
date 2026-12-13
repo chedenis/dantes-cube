@@ -111,7 +111,7 @@ TEST(CreatureCatalog, DefaultRosterIsCompleteAndStable) {
     // Wire ids: append-only order.
     const char* expected[] = {"rabbit", "fawn", "duck", "hedgehog", "frog", "crab", "minnow", "reef_fish",
                               "pufferfish", "jellyfish", "anglerfish", "bat", "cave_newt", "ember_eel", "villager",
-                              "ash_imp"};
+                              "ash_imp", "chicken"};
     ASSERT_EQ(c.size(), std::size(expected) + 1);
     for (usize i = 0; i < std::size(expected); ++i) {
         EXPECT_EQ(c.get(static_cast<ArchetypeId>(i + 1)).name, expected[i]);
@@ -653,23 +653,38 @@ TEST(CreatureSystem, VillagersLiveInTheirSettlement) {
     h.run(41, std::span(&player, 1));
     std::vector<net::EntityState> s;
     h.sys->appendStates(s);
-    ASSERT_EQ(s.size(), 5u); // one per door
-    for (const net::EntityState& e : s)
-        EXPECT_EQ(e.kind, net::EntityKind::Npc);
+    ASSERT_EQ(s.size(), 8u); // one villager per door, plus the plaza chickens
+    const ArchetypeId villager = h.id("villager"), chicken = h.id("chicken");
+    std::set<u8> variants;
+    u32 villagers = 0, chickens = 0;
+    for (const net::EntityState& e : s) {
+        if (e.archetype == villager) {
+            EXPECT_EQ(e.kind, net::EntityKind::Npc);
+            variants.insert(e.variant);
+            ++villagers;
+        } else {
+            EXPECT_EQ(e.archetype, chicken);
+            ++chickens;
+        }
+    }
+    EXPECT_EQ(villagers, 5u);
+    EXPECT_EQ(chickens, 3u);
+    EXPECT_EQ(variants.size(), 5u) << "a town's villagers are all different townsfolk";
     std::set<Behaviour> seen;
     for (int t = 0; t < 900; ++t) {
         h.run(1, std::span(&player, 1));
         s.clear();
         h.sys->appendStates(s);
         for (const net::EntityState& e : s) {
-            seen.insert(h.sys->info(e.id)->behaviour);
+            if (e.archetype == villager)
+                seen.insert(h.sys->info(e.id)->behaviour);
             ASSERT_LT(glm::distance(vec2(e.position.x, e.position.z), vec2(10.0f, 10.0f)), 30.0f);
         }
     }
     EXPECT_TRUE(seen.contains(Behaviour::Visit) || seen.contains(Behaviour::Socialize));
     // Not repopulated while they live.
     h.run(80, std::span(&player, 1));
-    EXPECT_EQ(h.sys->count(), 5u);
+    EXPECT_EQ(h.sys->count(), 8u);
 }
 
 TEST(CreatureSystem, BatsFlyInCavesAndRoost) {
