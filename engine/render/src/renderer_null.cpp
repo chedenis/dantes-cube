@@ -1,10 +1,9 @@
-// WS0 null renderer: tracks residency for stats and draws nothing.
-// WS1 adds the Vulkan backend and makes Renderer::create choose it.
+// Null renderer: tracks residency for stats and draws nothing. Used when the
+// build has no Vulkan, the window is headless, or no Vulkan 1.3 device exists.
 
 #include <unordered_map>
 
-#include "dc/core/log.hpp"
-#include "dc/render/renderer.hpp"
+#include "render_internal.hpp"
 
 namespace dc::render {
 namespace {
@@ -34,9 +33,6 @@ private:
 
 } // namespace
 
-std::unique_ptr<Renderer> Renderer::create(platform::Window&, const RendererDesc&) {
-    DC_LOG_INFO("render: null renderer (build with DC_WITH_VULKAN for the Vulkan backend)");
-    return std::make_unique<NullRenderer>();
-}
+std::unique_ptr<Renderer> createNullRenderer() { return std::make_unique<NullRenderer>(); }
 
 } // namespace dc::render

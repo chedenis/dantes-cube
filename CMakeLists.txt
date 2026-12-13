@@ -20,7 +20,7 @@ option(DC_BUILD_BENCHMARKS   "Build benchmarks (Google Benchmark)" ON)
 # vcpkg manifest feature in CMakePresets.json) when its real code lands.
 # With an option OFF the module compiles its stub/null backend instead.
 option(DC_WITH_SDL      "platform: SDL3 window and input (vcpkg feature 'platform')" OFF)
-option(DC_WITH_VULKAN   "renderer: Vulkan backend (vcpkg feature 'render')" OFF)
+option(DC_WITH_VULKAN   "renderer: Vulkan backend (vcpkg feature 'render')" ON)
 option(DC_WITH_GNS      "net: GameNetworkingSockets transport (vcpkg feature 'net')" OFF)
 option(DC_WITH_TRACY    "core: Tracy profiler zones (vcpkg feature 'profiling')" OFF)
 option(DC_WITH_IMGUI    "tools: Dear ImGui debug overlay (vcpkg feature 'debug-ui')" OFF)

@@ -22,8 +22,15 @@ ctest --preset linux-debug
 On Windows run the presets from a "x64 Native Tools" prompt (or open the folder
 in Visual Studio / CLion, which read `CMakePresets.json` directly).
 
-No vcpkg? On Linux, `sudo apt install libglm-dev libgtest-dev libbenchmark-dev`
+No vcpkg? On Linux, `sudo apt install libglm-dev libgtest-dev libbenchmark-dev libvulkan-dev
+libvulkan-volk-dev libvulkan-memory-allocator-dev glslang-tools libstb-dev mesa-vulkan-drivers`
 and use the `system-deps` preset.
+
+Renderer demo (no window needed; draws the 10,000-chunk test world offscreen):
+
+```sh
+./build/linux-debug/bin/dc_render_demo --views 4 --out split.png   # see docs/renderer.md for options
+```
 
 ## Layout
 

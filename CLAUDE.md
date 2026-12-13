@@ -3,7 +3,9 @@
 Read `docs/architecture.md` first: module map, owners and conventions.
 
 - Build and test: `cmake --preset linux-debug && cmake --build --preset linux-debug && ctest --preset linux-debug`.
-  Without vcpkg (Linux): apt install `libglm-dev libgtest-dev libbenchmark-dev`, use preset `system-deps`.
+  Without vcpkg (Linux): apt install `libglm-dev libgtest-dev libbenchmark-dev libvulkan-dev libvulkan-volk-dev
+  libvulkan-memory-allocator-dev glslang-tools libstb-dev mesa-vulkan-drivers`, use preset `system-deps`
+  (vk-bootstrap is fetched). `mesa-vulkan-drivers` (lavapipe) lets the renderer's GPU tests run without a GPU.
 - Public headers (`engine/*/include/`) are frozen interfaces. Change them only in a separate, small PR
   that explains why; never as a side effect of implementation work.
 - Stubs are marked `TODO(WSn)`. Replace the stub in the module your workstream owns; do not edit other

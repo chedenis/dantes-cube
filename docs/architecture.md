@@ -53,7 +53,7 @@ needs it. Stub bodies are marked `TODO(WSn)` with the owning workstream.
 ## Optional backends
 
 Real backends are behind CMake options so CI stays fast until they exist:
-`DC_WITH_SDL` (WS4), `DC_WITH_VULKAN` (WS1), `DC_WITH_GNS` (WS8),
+`DC_WITH_SDL` (WS4), `DC_WITH_VULKAN` (WS1, on by default; see [renderer.md](renderer.md)), `DC_WITH_GNS` (WS8),
 `DC_WITH_TRACY` and `DC_WITH_IMGUI` (WS6). When a workstream turns its option
 on by default, it also adds the matching vcpkg feature (`platform`, `render`,
 `net`, `sim`, `runtime`, `profiling`, `debug-ui`) to `VCPKG_MANIFEST_FEATURES`
