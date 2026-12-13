@@ -28,6 +28,8 @@ target_compile_definitions(dc_build_options INTERFACE
     GLM_ENABLE_EXPERIMENTAL
     $<$<CONFIG:Debug>:DC_DEBUG=1>)
 
+# TRACY_ENABLE / TRACY_ON_DEMAND come from the Tracy::TracyClient target that
+# dc::core links publicly, so they always match how the client library was built.
 if(DC_WITH_TRACY)
-    target_compile_definitions(dc_build_options INTERFACE DC_WITH_TRACY=1 TRACY_ENABLE)
+    target_compile_definitions(dc_build_options INTERFACE DC_WITH_TRACY=1)
 endif()

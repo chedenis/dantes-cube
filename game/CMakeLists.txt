@@ -11,5 +11,6 @@ target_include_directories(dantes_cube_server PRIVATE content)
 
 if(DC_BUILD_TESTS)
     add_test(NAME smoke.client COMMAND dantes_cube --frames 10 --players 2)
+    add_test(NAME smoke.client.tools COMMAND dantes_cube --frames 30 --overlay --stress-jobs)
     add_test(NAME smoke.server COMMAND dantes_cube_server --ticks 30 --fast)
 endif()

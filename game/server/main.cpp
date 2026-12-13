@@ -10,6 +10,7 @@
 
 #include "blocks.hpp"
 #include "dc/core/log.hpp"
+#include "dc/core/profile.hpp"
 #include "dc/core/time.hpp"
 #include "dc/net/transport.hpp"
 #include "dc/sim/server.hpp"
@@ -62,6 +63,7 @@ int main(int argc, char** argv) {
             clock.reset();
             sleepFor(step * 0.5);
         }
+        DC_PROFILE_FRAME();
     }
 
     DC_LOG_INFO("server stopped at tick {}", server.sim().currentTick());
