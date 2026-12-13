@@ -5,6 +5,7 @@ add_executable(dc_benchmarks
     world_bench.cpp
     meshing_bench.cpp
     input_bench.cpp)
+target_include_directories(dc_benchmarks PRIVATE ${PROJECT_SOURCE_DIR}/tests)
 target_link_libraries(dc_benchmarks PRIVATE
     dc::build_options dc::core dc::world dc::meshing dc::worldgen dc::platform dc_camera_sandbox_lib
     benchmark::benchmark benchmark::benchmark_main)
@@ -19,5 +20,21 @@ if(DC_BUILD_TESTS)
     if(Python3_Interpreter_FOUND)
         add_test(NAME bench_gate.selftest
             COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tests/bench_gate_test.py)
+    endif()
+endif()
+
+# Per-chunk meshing time budget, enforced in CI on release builds (optimized
+# code only; debug timings mean nothing).
+add_executable(dc_meshing_budget meshing_budget.cpp)
+target_include_directories(dc_meshing_budget PRIVATE ${PROJECT_SOURCE_DIR}/tests)
+target_link_libraries(dc_meshing_budget PRIVATE dc::build_options dc::core dc::world dc::meshing)
+if(DC_BUILD_TESTS AND CMAKE_BUILD_TYPE MATCHES "^(Release|RelWithDebInfo)$")
+    add_test(NAME perf.meshing_budget COMMAND dc_meshing_budget)
+    set_tests_properties(perf.meshing_budget PROPERTIES LABELS perf RUN_SERIAL TRUE)
+    if(MSVC)
+        # The budgets are Linux/Clang numbers (as in docs/performance-budgets.md).
+        # MSVC code runs 1.6-2.5x slower here and hosted Windows runners swing
+        # ~1.7x between runs, so Windows checks for gross regressions only.
+        set_tests_properties(perf.meshing_budget PROPERTIES ENVIRONMENT DC_BUDGET_SCALE=3)
     endif()
 endif()

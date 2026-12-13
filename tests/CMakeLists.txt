@@ -18,6 +18,7 @@ add_executable(dc_tests
     platform_test.cpp
     input_router_test.cpp
     camera_sandbox_test.cpp)
+target_include_directories(dc_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(dc_tests PRIVATE
     dc::build_options
     dc::core dc::platform dc::world dc::meshing dc::worldgen dc::net dc::sim dc::render dc::tools dc::client
