@@ -15,6 +15,7 @@ Standard library only.
 """
 
 import colorsys
+import json
 import math
 import os
 import random
@@ -30,8 +31,34 @@ OUT_DIR = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "..", "
 
 # ---------------------------------------------------------------- helpers ---
 
-def hexpal(*codes):
-    return [tuple(int(c[i:i + 2], 16) for i in (0, 2, 4)) for c in codes]
+COOL_HUE, WARM_HUE = 250 / 360, 52 / 360  # shadows lean blue-violet, highlights lean yellow
+HUE_SHIFT_DEG = 7.0  # at most this many degrees toward those hues at the ends of a ramp
+
+
+def _toward(h, target, amount):
+    d = (target - h + 0.5) % 1.0 - 0.5
+    step = HUE_SHIFT_DEG / 360 * amount
+    return (h + max(-step, min(step, d))) % 1.0
+
+
+def hexpal(*codes, shift=True):
+    """A ramp, darkest first. With shift, the dark end is nudged toward a cool
+    hue and the light end toward a warm one (hue-shifted shading); the
+    lightness of every entry is kept, so the old look survives."""
+    pal = [tuple(int(c[i:i + 2], 16) for i in (0, 2, 4)) for c in codes]
+    if not shift or len(pal) < 4:
+        return pal
+    out = []
+    n = len(pal) - 1
+    for i, (r, g, b) in enumerate(pal):
+        t = i / n
+        h, l, sa = colorsys.rgb_to_hls(r / 255, g / 255, b / 255)
+        if t < 0.5:
+            h = _toward(h, COOL_HUE, 1 - 2 * t)
+        else:
+            h = _toward(h, WARM_HUE, 2 * t - 1)
+        out.append(tuple(int(round(c * 255)) for c in colorsys.hls_to_rgb(h, l, sa)))
+    return out
 
 
 def tone(pal, lift=0.0, sat=1.0, gamma=1.0):
@@ -163,7 +190,7 @@ def mix(c1, c2, t):
 STONE = tone(hexpal("2b2a2e", "3d3c41", "504f55", "64636a", "7a7980", "93929a"), **STONY)
 DEEP = tone(hexpal("15171f", "1f2330", "2a2f40", "363c50", "454c62", "586079"), **GRIM)
 DIRT = tone(hexpal("2e1d13", "3f2818", "52341f", "654229", "7a5334", "8f6743"), **dict(CUTE, sat=1.1))
-GRASS = tone(hexpal("1f3315", "2b471b", "385a21", "476e29", "5a8432", "729b3e"), **CUTE)
+GRASS = tone(hexpal("1f3315", "2b471b", "385a21", "476e29", "5a8432", "729b3e", shift=False), **CUTE)
 SAND = tone(hexpal("8a7550", "a08a5e", "b59f6e", "c7b27f", "d6c391", "e3d3a6"), **CUTE)
 HELLROCK = hexpal("1d0c0b", "2c1210", "3d1814", "501f18", "64281d", "7a3324")
 OBSIDIAN = hexpal("08060c", "110c18", "1a1325", "251b33", "342646", "4a3962")
@@ -265,6 +292,8 @@ def gen_grass_side(rng):
             img[y][x] = top[y][x] if y < depth - 1 else GRASS[1]
         img[depth][x] = DIRT[0]  # shadow under the turf
         img[0][x] = GRASS[rng.randint(3, 5)]
+        for y in range(depth):
+            TINT_MASKS.setdefault("grass_side", set()).add((x, y))
     return img
 
 
@@ -510,16 +539,17 @@ def gen_hellfire_ore(rng):
 
 OAK_BARK = tone(hexpal("231910", "33251a", "463323", "5a432f", "6e553d", "84694d"), **CUTE)
 OAK_WOOD = tone(hexpal("6e4c2a", "86603a", "9c7449", "b2895a", "c49d6c", "d6b382"), **CUTE)
-OAK_LEAF = tone(hexpal("15270f", "1f3815", "2b4a1b", "3a5f22", "4d752c", "668f38"), **CUTE)
+OAK_LEAF = tone(hexpal("15270f", "1f3815", "2b4a1b", "3a5f22", "4d752c", "668f38", shift=False), **CUTE)
 PINE_BARK = tone(hexpal("1e1210", "2f1b16", "43271d", "573427", "6c4431", "80553c"), **dict(CUTE, sat=1.0))
 PINE_WOOD = tone(hexpal("8a6a3c", "a2804a", "b8965a", "cba96b", "dbbc7f", "e8cf98"), **CUTE)
-PINE_LEAF = tone(hexpal("10241b", "1a3526", "254732", "315a3e", "3f6e4b", "52845b"), **CUTE)
+PINE_LEAF = tone(hexpal("10241b", "1a3526", "254732", "315a3e", "3f6e4b", "52845b", shift=False), **CUTE)
 GRAVEL = tone(hexpal("2e2b29", "47423e", "5f5954", "77706a", "8f8881", "a8a19a", "6d5e4d", "857160"), **CUTE)
 CLAY = tone(hexpal("5d6168", "6d727a", "7d838c", "8c939c", "9ba3ab", "acb4bc"), **CUTE)
 COBBLE = tone(hexpal("2a2826", "403d3a", "57534f", "6d6964", "86827c", "a09b94"), **CUTE)
 MORTAR = hexpal("231f1b", "2f2a24", "3c3630")
 MOSS = tone(hexpal("24381a", "34501f", "476a29", "5e8434"), **CUTE)
 TRANSPARENT = None
+TINT_MASKS = {}  # stem -> texels the biome tint applies to (tint-mask layers)
 
 
 def gen_bark(rng, pal, plated=False):
@@ -1280,6 +1310,163 @@ def gen_trapdoor(rng):
     return img
 
 
+# ------------------------------------------------------------ the sea ---
+# Drawn for the fluids work (water, reefs): same style as the rest of the set.
+
+WATER = hexpal("0d2a4a", "123a63", "184b7a", "21608f", "2f77a6", "4c93bf", "7db4d6", shift=False)
+SEAWEED = hexpal("0d2410", "163a19", "1f5222", "2c6b2a", "3f8636", "5ca146")
+CORAL = {
+    "red": hexpal("4a0b12", "7c1420", "b02332", "d8434b", "f27a74", "ffb3a8"),
+    "yellow": hexpal("4d3a06", "80620c", "b38c14", "dcb52a", "f2d45a", "fff0a0"),
+    "blue": hexpal("08214d", "0f3a7a", "1958ad", "2b7bd6", "5aa2ec", "a3cff8"),
+    "pink": hexpal("4d0d33", "7d1755", "ad2a7b", "d4509e", "ee86c0", "ffbfe0"),
+}
+WATER_ALPHA = 200  # mostly opaque: the floor shows through in shallows
+
+
+def gen_water(rng):
+    """Calm ripples with a few soft caustic lines; translucent."""
+    a = value_noise(rng, 4)
+    b = value_noise(rng, 8)
+    f1, f2, _, _ = voronoi(rng, 10)
+    g = grid()
+    for y in range(N):
+        for x in range(N):
+            ripple = 0.55 * a[y][x] + 0.45 * b[(y + 3) % N][x]
+            g[y][x] = 0.25 + 0.5 * ripple + (0.25 if f2[y][x] - f1[y][x] < 0.9 else 0.0)
+    g = normalize(g)
+    img = paint(WATER, g, dither=0.4)
+    for y in range(N):
+        for x in range(N):
+            ALPHA.setdefault("water", {})[(x, y)] = WATER_ALPHA + (20 if g[y][x] > 0.8 else 0)
+    return img
+
+
+def gen_seaweed(rng):
+    """Kelp ribbons swaying upward, cutout. One full sway per tile, so it stacks."""
+    img = [[TRANSPARENT] * N for _ in range(N)]
+    for k in range(5):
+        x0 = 3 + k * 6 + rng.randint(-1, 1)
+        phase = rng.uniform(0, 2 * math.pi)
+        width = rng.choice((2, 2, 3))
+        for y in range(N):
+            cx = x0 + 2.2 * math.sin(phase + y * 2 * math.pi / N)
+            for w in range(width):
+                t = 2 + (1 if w == 0 else 0) + (1 if (y + k) % 7 == 0 else 0)
+                put(img, int(round(cx)) + w, y, SEAWEED[min(5, t)])
+            if (y + k * 3) % 9 == 0:  # small leaf
+                put(img, int(round(cx)) - 1, y, SEAWEED[4])
+                put(img, int(round(cx)) + width, y + 1, SEAWEED[3])
+    return img
+
+
+def gen_coral_block(rng, pal):
+    """Porous coral: round polyp cells with dark pores, lit from the top-left."""
+    f1, _, _, _ = voronoi(rng, 14)
+    shadeg = value_noise(rng, 4)
+    img = grid()
+    for y in range(N):
+        for x in range(N):
+            v = 0.25 + 0.35 * min(1.0, f1[y][x] / 4.0) + 0.3 * shadeg[y][x]
+            img[y][x] = 0.0 if f1[y][x] < 1.0 else v
+    g = normalize(img)
+    return paint(pal, [[0.1 + 0.75 * v for v in row] for row in g], dither=0.5)
+
+
+def gen_coral_fan(rng, pal):
+    """A branching fan on a short stem, cutout."""
+    img = [[TRANSPARENT] * N for _ in range(N)]
+
+    def branch(x, y, ang, length, depth):
+        for i in range(length):
+            xx = int(round(x + math.cos(ang) * i))
+            yy = int(round(y - math.sin(ang) * i))
+            for ox in (0, 1) if depth < 3 else (0,):
+                if 0 <= xx + ox < N and 0 <= yy < N:
+                    img[yy][xx + ox] = pal[min(5, 1 + depth + ox)]
+        ex, ey = x + math.cos(ang) * length, y - math.sin(ang) * length
+        if depth < 4:
+            for da in (-0.5, 0.5):
+                branch(ex, ey, ang + da + rng.uniform(-0.2, 0.2), max(3, length - 2), depth + 1)
+        elif 0 <= int(round(ex)) < N and 0 <= int(round(ey)) < N:
+            img[int(round(ey))][int(round(ex))] = pal[5]  # polyp tip
+
+    branch(15.0, N - 1, math.pi / 2, 7, 0)
+    return img
+
+
+def gen_vines(rng):
+    """Hanging strands with small lit leaves, cutout; tinted like foliage."""
+    img = [[TRANSPARENT] * N for _ in range(N)]
+    for k in range(6):
+        x = 2 + k * 5 + rng.randint(0, 2)
+        phase = rng.uniform(0, 2 * math.pi)
+        for y in range(N):  # strands run the full height so vines stack
+            xx = int(round(x + 1.2 * math.sin(phase + y * 2 * math.pi / N)))
+            put(img, xx, y, OAK_LEAF[1])
+            if (y + k * 5) % 6 == 0:  # a leaf: lit top-left, shadowed bottom-right
+                side = -1 if (y // 6 + k) % 2 else 1
+                for ox, oy, t in ((0, 0, 3), (side, 0, 4), (side, 1, 2), (2 * side, 0, 3), (side, -1, 5)):
+                    put(img, xx + ox, y + oy, OAK_LEAF[t])
+    return img
+
+
+ALPHA = {}  # stem -> {(x, y): alpha} for translucent layers (water)
+
+
+# ------------------------------------------------------------- variants ---
+# Variants keep the base tile and add one small, deliberate detail well inside
+# the edges, so a variant still tiles seamlessly next to its base.
+
+def stamp_pebble(img, pal, cx, cy, rx, ry):
+    """A small rounded stone lit from the top-left: highlight up-left, shadow down-right."""
+    n = len(pal) - 1
+    for y in range(cy - ry - 1, cy + ry + 2):
+        for x in range(cx - rx - 1, cx + rx + 2):
+            dx, dy = (x - cx) / (rx + 0.5), (y - cy) / (ry + 0.5)
+            d = dx * dx + dy * dy
+            if d <= 1.0:
+                lit = -(dx + dy)
+                t = n // 2 + (1 if lit > 0.35 else 0) + (1 if lit > 0.9 else 0) - (1 if lit < -0.5 else 0)
+                put(img, x, y, pal[max(1, min(n, t))])
+            elif d <= 1.6 and (dx + dy) > 0:
+                put(img, x, y, pal[0])  # contact shadow under and right of it
+
+
+def stamp_crack(img, pal, rng, x, y, length):
+    """A hairline crack: dark line with a lit lip on its lower side."""
+    for _ in range(length):
+        put(img, x, y, pal[0])
+        put(img, x, y + 1, pal[min(len(pal) - 1, 3)])
+        x += 1
+        y += rng.choice((0, 0, 1, -1))
+
+
+def variant(stem, base, detail):
+    def gen(_rng):
+        img = GENERATORS[base](rng_for(base))
+        detail(img, random.Random(zlib.crc32(stem.encode()) + 7))
+        return img
+    return gen
+
+
+def _inner(rng, margin=7):
+    return rng.randint(margin, N - 1 - margin), rng.randint(margin, N - 1 - margin)
+
+
+VARIANTS = {  # name: (base stem, detail, weight); base weight lives in VARIANT_BASE_WEIGHT
+    "stone_v1": ("stone", lambda img, r: stamp_pebble(img, STONE, *_inner(r), 3, 2), 1),
+    "stone_v2": ("stone", lambda img, r: stamp_crack(img, STONE, r, *_inner(r, 9), 9), 1),
+    "dirt_v1": ("dirt", lambda img, r: [stamp_pebble(img, DIRT, *_inner(r), 2, 1),
+                                         stamp_pebble(img, DIRT, *_inner(r), 1, 1)], 1),
+    "grass_top_v1": ("grass_top", lambda img, r: [stamp_pebble(img, GRASS, *_inner(r), 2, 2) for _ in range(3)], 1),
+    "sand_v1": ("sand", lambda img, r: stamp_pebble(img, SAND, *_inner(r), 2, 1), 1),
+    "deepstone_v1": ("deepstone", lambda img, r: stamp_crack(img, DEEP, r, *_inner(r, 9), 10), 1),
+    "hellrock_v1": ("hellrock", lambda img, r: stamp_crack(img, HELLROCK, r, *_inner(r, 9), 10), 1),
+    "ash_v1": ("ash", lambda img, r: stamp_pebble(img, ASH, *_inner(r), 2, 2), 1),
+}
+VARIANT_BASE_WEIGHT = {"stone": 4, "dirt": 3, "grass_top": 3, "sand": 3, "deepstone": 3, "hellrock": 3, "ash": 3}
+
 GENERATORS = {
     # Registry order (world::registerCoreBlocks, then worldgen::registerWorldgenBlocks).
     "stone": gen_stone,
@@ -1347,7 +1534,12 @@ GENERATORS = {
     "cloth_red": lambda rng: gen_cloth(rng, CLOTH["red"]),
     "cloth_blue": lambda rng: gen_cloth(rng, CLOTH["blue"]),
     "cloth_white": lambda rng: gen_cloth(rng, CLOTH["white"]),
-    # Not registered here: plant sprites and shaped-block textures.
+    # The sea (fluids and reefs: world::registerFluidBlocks, worldgen).
+    "water": gen_water,
+    "seaweed": gen_seaweed,
+    **{f"coral_block_{c}": (lambda rng, p=p: gen_coral_block(rng, p)) for c, p in CORAL.items()},
+    **{f"coral_fan_{c}": (lambda rng, p=p: gen_coral_fan(rng, p)) for c, p in CORAL.items()},
+    # Shaped blocks (game::registerShapedBlocks: plants, ladder), then unused ones.
     "tall_grass": gen_tall_grass,
     "flower_red": lambda rng: gen_flower(rng, RED_PETALS, (240, 210, 90)),
     "flower_gold": lambda rng: gen_flower(rng, GOLD_PETALS, (120, 70, 20)),
@@ -1355,7 +1547,151 @@ GENERATORS = {
     "door_bottom": lambda rng: gen_door(rng, False),
     "door_top": lambda rng: gen_door(rng_for("door_bottom"), True),
     "trapdoor": gen_trapdoor,
+    "vines": gen_vines,
 }
+
+
+
+for _stem, (_base, _detail, _w) in VARIANTS.items():
+    GENERATORS[_stem] = variant(_stem, _base, _detail)
+
+
+# ------------------------------------------------------------ refinement ---
+# The art rules applied on top of the painted tiles, without repainting them:
+#   * one shared palette: every opaque texel snaps to a colour of some ramp;
+#   * no lone high-contrast pixels on calm, common blocks (they shimmer);
+#   * grass, leaves, vines and water become greyscale, coloured by a biome
+#     tint at runtime; the default tint is fitted so the result in game keeps
+#     the painted colours.
+
+# Ores, flowers and functional blocks keep their deliberate sparkle.
+SPECIAL = {"coal_ore", "iron_ore", "gold_ore", "garnet_ore", "hellfire_ore", "flower_red", "flower_gold",
+           "glass", "iron_bars", "lantern", "soul_lantern", "torch", "bell", "ladder", "door_bottom",
+           "door_top", "trapdoor", "bone", "lava", "crate", "barrel", "barrel_top"}
+# Tinted layers -> tint name; the first stem named for a tint is its reference.
+TINTS = {"grass_top": "grass", "grass_side": "grass", "tall_grass": "grass", "grass_top_v1": "grass",
+         "oak_leaves": "foliage", "vines": "foliage", "pine_needles": "pine", "water": "water"}
+TINT_MID = 153  # in game: out = texel * tint / TINT_MID
+SPECKLE = 0.11  # relative luminance gap that makes a lone pixel stand out
+
+
+def luma(c):
+    return (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) / 255.0
+
+
+def despeckle(img):
+    """Replace pixels that differ from all four neighbours by a big luminance
+    gap with their most common neighbour. Decided on the original image, so
+    ordered-dither checkers (one ramp step apart) are left alone."""
+    src = [row[:] for row in img]
+    for y in range(N):
+        for x in range(N):
+            c = src[y][x]
+            if c is None:
+                continue
+            nb = [src[(y + dy) % N][(x + dx) % N] for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))]
+            if any(n is None or n == c for n in nb):
+                continue
+            if min(abs(luma(c) - luma(n)) for n in nb) > SPECKLE:
+                img[y][x] = max(nb, key=lambda n: (nb.count(n), -abs(luma(n) - luma(c))))
+    return img
+
+
+def ramps():
+    """Every ramp defined in this module, by name."""
+    out = {}
+    for name, val in globals().items():
+        if name.isupper() and isinstance(val, list) and val and all(
+                isinstance(c, tuple) and len(c) == 3 for c in val):
+            out[name.lower()] = val
+    for name, d in (("cloth", CLOTH), ("coral", CORAL)):
+        for k, val in d.items():
+            out[f"{name}_{k}"] = val
+    return out
+
+
+def snap(img, palette):
+    cache = {}
+    for y in range(N):
+        for x in range(N):
+            c = img[y][x]
+            if c is None or c in palette:
+                continue
+            if c not in cache:
+                cache[c] = min(palette, key=lambda p: (2 * (p[0] - c[0]) ** 2 + 4 * (p[1] - c[1]) ** 2
+                                                        + 3 * (p[2] - c[2]) ** 2))
+            img[y][x] = cache[c]
+    return img
+
+
+def fit_tint(img, mask):
+    cols = [img[y][x] for y in range(N) for x in range(N) if img[y][x] is not None and (mask is None or (x, y) in mask)]
+    return tuple(int(round(sum(c[i] for c in cols) / len(cols))) for i in range(3))
+
+
+def to_grey(c, tint):
+    g = TINT_MID * sum(a * b for a, b in zip(c, tint)) / sum(b * b for b in tint)
+    v = max(0, min(255, int(round(g))))
+    return (v, v, v)
+
+
+def build_all():
+    """Generate, refine and tint every layer. Returns (images as RGBA rows, tints, greys used)."""
+    palette = set(c for r in ramps().values() for c in r)
+    painted = {}
+    for stem, gen in GENERATORS.items():
+        img = gen(rng_for(stem))
+        if stem not in SPECIAL:
+            despeckle(img)
+        painted[stem] = snap(img, palette)
+    tints = {}
+    for stem, name in TINTS.items():
+        if name not in tints:
+            tints[name] = fit_tint(painted[stem], TINT_MASKS.get(stem))
+    greys = set()
+    out = {}
+    for stem, img in painted.items():
+        name = TINTS.get(stem)
+        mask = TINT_MASKS.get(stem)
+        alpha = ALPHA.get(stem, {})
+        rows = []
+        for y in range(N):
+            row = []
+            for x in range(N):
+                c = img[y][x]
+                if c is None:
+                    row.append((0, 0, 0, 0))
+                elif name and mask is not None:  # tint mask: alpha 255 = tinted, 0 = as painted
+                    if (x, y) in mask:
+                        g = to_grey(c, tints[name])
+                        greys.add(g)
+                        row.append(g + (255,))
+                    else:
+                        row.append(c + (0,))
+                elif name:
+                    g = to_grey(c, tints[name])
+                    greys.add(g)
+                    row.append(g + (alpha.get((x, y), 255),))
+                else:
+                    row.append(c + (alpha.get((x, y), 255),))
+            rows.append(row)
+        out[stem] = rows
+    return out, tints, greys
+
+
+def write_palette(tints, greys):
+    data = {
+        "comment": "Shared palette, written by tools/texgen/gen_block_textures.py. Every opaque texel of every "
+                   "layer is one of these colours (pack_block_textures.py checks). Ramps run dark to light, with "
+                   "cool shadows and warm highlights. 'tint' holds the greys of tinted layers; in game "
+                   "out = texel * tint / tintMid, and the default tints reproduce the painted colours.",
+        "ramps": {name: ["%02x%02x%02x" % c for c in r] for name, r in sorted(ramps().items())},
+        "tints": {name: "%02x%02x%02x" % c for name, c in sorted(tints.items())},
+        "tintMid": TINT_MID,
+    }
+    data["ramps"]["tint"] = ["%02x%02x%02x" % g for g in sorted(greys)]
+    with open(os.path.join(OUT_DIR, "palette.json"), "w", encoding="utf-8") as f:
+        f.write(json.dumps(data, indent=1) + "\n")
 
 
 def main(argv):
@@ -1364,10 +1700,11 @@ def main(argv):
     if unknown:
         sys.exit(f"unknown stems: {', '.join(unknown)}")
     os.makedirs(OUT_DIR, exist_ok=True)
+    images, tints, greys = build_all()  # always all: tints and the palette depend on every layer
     for stem in stems:
-        img = GENERATORS[stem](rng_for(stem))
-        write_png(os.path.join(OUT_DIR, stem + ".png"), to_rgba(img))
-        print(f"wrote {stem}.png")
+        write_png(os.path.join(OUT_DIR, stem + ".png"), images[stem])
+    write_palette(tints, greys)
+    print(f"wrote {len(stems)} textures and palette.json")
 
 
 if __name__ == "__main__":
