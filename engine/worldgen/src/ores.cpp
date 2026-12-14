@@ -93,6 +93,13 @@ void placeOres(std::span<BlockId> blocks, ChunkCoord coord, u64 worldSeed, const
         // Brimstone pockets (like nether quartz) and hellfire ore (like ancient debris, never exposed).
         {&Palette::brimstone, kLow, hell, kUniform, 0.004f, 8, 18, 0.0f},
         {&Palette::hellfireOre, kLow, hell - 8, kUniform, 0.0002f, 2, 4, 1.0f},
+        // Later ores go last, so the ores above keep exactly the veins they had.
+        // Copper: shallow and common (MC -16..112, peak 48), big veins.
+        {&Palette::copperOre, deep, sea + 48, sea - 32, 0.005f, 5, 12, 0.0f},
+        // Azurite (the lapis): deep stone around -160 m, a quarter of exposed blocks skipped.
+        {&Palette::azuriteOre, deep - 192, sea - 32, deep - 32, 0.001f, 3, 7, 0.25f},
+        // Jade (the emerald): single blocks in mountain stone above +40 m only.
+        {&Palette::jadeOre, sea + 40, top, kUniform, 0.0006f, 1, 1, 0.0f},
     };
 
     constexpr f32 kChunkBlocks = static_cast<f32>(kChunkSize * kChunkSize * kChunkSize);

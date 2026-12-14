@@ -21,6 +21,7 @@ struct Palette {
     std::array<BlockId, 4> coralBlock{}, coralFan{};
     BlockId snow = 0, snowyGrass = 0, podzol = 0, mud = 0, sandstone = 0, redSand = 0;
     std::array<BlockId, 4> terracotta{};
+    BlockId copperOre = 0, azuriteOre = 0, jadeOre = 0; // host rock when missing (not placed)
 };
 
 Palette makePalette(const world::CoreBlocks& core, const WorldgenBlocks& extra);

@@ -11,7 +11,11 @@ GameBlocks registerGameBlocks(world::BlockRegistry& registry) {
     b.crafting = registerCraftingBlocks(registry);
     b.shaped = registerShapedBlocks(registry); // reuses earlier textures, adds plants + ladder layers
     b.biome = registerBiomeBlocks(registry);     // texture layer order (docs/textures.md)
-    b.saplings = registerSaplingBlocks(registry); // last: texture layer order
+    b.ores = registerOreBlocks(registry);        // later blocks never move older ids
+    b.worldgen.copperOre = b.ores.copperOre;
+    b.worldgen.azuriteOre = b.ores.azuriteOre;
+    b.worldgen.jadeOre = b.ores.jadeOre;
+    b.saplings = registerSaplingBlocks(registry); // last: newest blocks go at the end
     return b;
 }
 
