@@ -46,6 +46,7 @@ add_executable(dc_tests
     mining_tools_test.cpp
     progression_test.cpp
     menus_test.cpp
+    audio_test.cpp
     ${PROJECT_SOURCE_DIR}/game/client/inventory_ui.cpp
     ${PROJECT_SOURCE_DIR}/game/client/menu_ui.cpp
     ${PROJECT_SOURCE_DIR}/game/client/menus.cpp
@@ -55,7 +56,7 @@ add_executable(dc_tests
 target_include_directories(dc_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(dc_tests PRIVATE
     dc::build_options
-    dc::core dc::platform dc::world dc::items dc::meshing dc::worldgen dc::net dc::creatures dc::sim dc::assets dc::render dc::tools dc::client
+    dc::core dc::platform dc::world dc::items dc::meshing dc::worldgen dc::net dc::creatures dc::sim dc::assets dc::audio dc::render dc::tools dc::client
     dc::game_agent
     dc_camera_sandbox_lib
     dc::game_towns dc::game_content
@@ -71,7 +72,8 @@ endif()
 target_compile_definitions(dc_tests PRIVATE DC_BLOCK_TEXTURE_DIR="${DC_BLOCK_TEXTURE_DIR}"
     DC_CONTENT_FILE="${PROJECT_SOURCE_DIR}/game/assets/data/content.dcc"
     DC_AVATAR_GLB="${PROJECT_SOURCE_DIR}/game/assets/models/my_dude.glb"
-    DC_TOWNSFOLK_DIR="${PROJECT_SOURCE_DIR}/game/assets/models/townsfolk")
+    DC_TOWNSFOLK_DIR="${PROJECT_SOURCE_DIR}/game/assets/models/townsfolk"
+    DC_MUSIC_DIR="${PROJECT_SOURCE_DIR}/game/assets/music")
 add_dependencies(dc_tests block_textures models)
 target_include_directories(dc_tests PRIVATE ${PROJECT_SOURCE_DIR}/game/content ${PROJECT_SOURCE_DIR}/game/client)
 gtest_discover_tests(dc_tests DISCOVERY_TIMEOUT 60)
@@ -94,7 +96,7 @@ foreach(header IN LISTS DC_PUBLIC_HEADERS)
 endforeach()
 add_library(dc_header_selfcontained OBJECT ${selfcontained_sources})
 target_link_libraries(dc_header_selfcontained PRIVATE
-    dc::build_options dc::core dc::platform dc::world dc::items dc::meshing dc::worldgen dc::net dc::creatures dc::sim dc::assets dc::render dc::tools dc::client)
+    dc::build_options dc::core dc::platform dc::world dc::items dc::meshing dc::worldgen dc::net dc::creatures dc::sim dc::assets dc::audio dc::render dc::tools dc::client)
 
 # Painted texture set: build a -DDC_BLOCK_TEXTURE_SRC folder with Ches's painted layers and pack it.
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
