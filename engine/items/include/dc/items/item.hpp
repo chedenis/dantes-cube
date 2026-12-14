@@ -69,6 +69,17 @@ struct ArmorStats {
     f32 fireProtection = 0.0f; // 0..1 cut of lava and fire damage (hellfire gear)
 };
 
+// Food (dc/items/hunger.hpp has the hunger rules). Holding the use button
+// with a food item eats it after `eatSeconds`: the food bar gains `points`
+// (of 20) and saturation gains points * saturation * 2, both capped.
+struct FoodStats {
+    u8 points = 0;             // 0 = not food
+    f32 saturation = 0.0f;     // saturation modifier (bread 0.6, cooked venison 0.8)
+    f32 eatSeconds = 1.6f;
+    bool alwaysEdible = false; // may be eaten on a full food bar
+    ItemId leftover = kNoItem; // given back after eating (a stew's bowl)
+};
+
 // Bare hands (and anything that is not a weapon).
 inline constexpr WeaponStats kFistStats{WeaponClass::None, 1, 1, 0.4f, 2.5f, 3.0f, 0.0f, kNoItem};
 
@@ -88,7 +99,10 @@ struct ItemDesc {
     WeaponStats weapon;
     // Armour stats; slot None for everything that is not armour.
     ArmorStats armor;
+    // Food stats; points 0 for everything that is not food.
+    FoodStats food;
 
+    bool isFood() const { return food.points > 0; }
     bool isWeapon() const { return weapon.type != WeaponClass::None; }
     bool isArmor() const { return armor.slot != ArmorSlot::None; }
     const WeaponStats& weaponOrFist() const { return isWeapon() ? weapon : kFistStats; }

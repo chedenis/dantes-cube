@@ -472,7 +472,9 @@ TEST(InventoryUi, ItemIconsAreTextureLayers) {
         const items::ItemDesc& d = f.content->items.info(item);
         const i32 layer = game::itemIconLayer(f.r, *f.content, item);
         EXPECT_EQ(layer, client::itemTextureLayer(f.r, *f.content, item)) << d.name;
-        if (d.block != world::kInvalidBlock) {
+        // Block items look like their block; items that plant a block of
+        // another name (wheat seeds, carrots) keep their own icon.
+        if (d.block != world::kInvalidBlock && f.r.info(d.block).name == d.name) {
             EXPECT_EQ(layer, -1) << d.name;
             continue;
         }

@@ -17,6 +17,7 @@ GameBlocks registerGameBlocks(world::BlockRegistry& registry) {
     b.worldgen.jadeOre = b.ores.jadeOre;
     b.saplings = registerSaplingBlocks(registry); // newest blocks go at the end
     b.signs = registerSignBlocks(registry);      // no new layers; after older blocks so saved ids keep their meaning
+    b.crops = registerCropBlocks(registry);       // after the signs
     b.storage = registerStorageBlocks(registry); // newest blocks go at the end
     return b;
 }

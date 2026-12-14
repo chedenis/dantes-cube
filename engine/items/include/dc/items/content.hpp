@@ -118,6 +118,8 @@ struct Content {
     ItemId emptyBucket = kNoItem;
     ItemId waterBucket = kNoItem;
     ItemId lavaBucket = kNoItem;
+    // The "campfire" block (dc/items/campfire.hpp), or kInvalidBlock.
+    world::BlockId campfireBlock = world::kInvalidBlock;
     u64 hash = 0; // of item names and recipes, compared at connect time
 
     // Loot for an archetype name, or null.
@@ -136,6 +138,9 @@ struct Content {
     bool isChest(world::BlockId b) const { return contains(chests, familyOf(b)); }
     bool isStorage(world::BlockId b) const { return isChest(b) || contains(barrels, familyOf(b)); }
     bool isBed(world::BlockId b) const { return contains(beds, familyOf(b)); }
+    bool isCampfire(world::BlockId b) const {
+        return campfireBlock != world::kInvalidBlock && familyOf(b) == campfireBlock;
+    }
 
     world::BlockId familyOf(world::BlockId b) const { return b < blockFamily.size() ? blockFamily[b] : b; }
     // What breaking `b` (any variant) gives.

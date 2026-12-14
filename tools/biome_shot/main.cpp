@@ -2,13 +2,16 @@
 // towns, to look at the surface biomes. Developer tool; uses renderer internals.
 //
 //   dc_biome_shot [--seed N] [--biome NAME] [--at X,Z] [--eye X,Y,Z --look X,Y,Z]
-//                 [--radius CHUNKS] [--no-tint] [--size WxH] [--out shot.png] [--textures DIR]
+//                 [--radius CHUNKS] [--no-tint] [--size WxH] [--out shot.png] [--textures DIR] [--farm]
 //
 // --biome searches outward from --at (default 0,0) for the nearest column of
 // that biome (names as worldgen::toString: meadow, cherry_grove, badlands...)
 // whose surroundings are mostly the same biome, and frames it from above.
+// --farm lays a small farm at the focus: a water channel between farmland
+// rows of every crop at every growth stage (docs/farming.md).
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cmath>
 #include <cstdlib>
@@ -41,6 +44,7 @@ struct Args {
     u32 width = 960, height = 540;
     std::string out = "biome.png";
     std::string textures;
+    bool farm = false;
 };
 
 bool parseVec(std::string_view s, f32* out, int n) {
@@ -73,6 +77,8 @@ bool parse(int argc, char** argv, Args& a) {
             a.look = vec3(v[0], v[1], v[2]);
         } else if (k == "--radius") {
             a.radius = std::atoi(std::string(next()).c_str());
+        } else if (k == "--farm") {
+            a.farm = true;
         } else if (k == "--no-tint") {
             a.tint = false;
         } else if (k == "--size") {
@@ -142,6 +148,10 @@ int main(int argc, char** argv) {
         args.eye.y = static_cast<f32>(top) + 16.0f;
         args.look = f + vec3(10.0f, 0.0f, 10.0f);
     }
+    if (args.farm && !args.hasEye) {
+        args.eye = vec3(focus) + vec3(-3.0f, 7.0f, -4.5f);
+        args.look = vec3(focus) + vec3(4.0f, 0.5f, 4.5f);
+    }
     DC_LOG_INFO("{} at {},{},{}; eye {:.1f},{:.1f},{:.1f}", args.biome.empty() ? "focus" : args.biome, focus.x,
                 focus.y, focus.z, args.eye.x, args.eye.y, args.eye.z);
 
@@ -153,6 +163,31 @@ int main(int argc, char** argv) {
                 const world::ChunkCoord c(centre.v + ivec3(x, y, z));
                 w.insertChunk(c, gen.generate(c));
             }
+
+    if (args.farm) {
+        // Rows along +Z: wheat, carrots, a water channel, potatoes, glowberries
+        // (two rows each); growth stages 0..3 along +X, two blocks per stage.
+        const game::CropBlocks crops = game::registerCropBlocks(reg); // already registered: looks them up
+        const world::BlockId farmland = reg.find("farmland").value_or(world::kInvalidBlock);
+        const world::BlockId water = reg.find("water").value_or(world::kInvalidBlock);
+        const std::array<const std::array<world::BlockId, game::kCropStages>*, 9> rows = {
+            &crops.wheat, &crops.wheat, &crops.carrot, &crops.carrot, nullptr,
+            &crops.potato, &crops.potato, &crops.glowberry, &crops.glowberry};
+        const world::BlockId grass = reg.find("grass").value_or(world::kInvalidBlock);
+        const world::BlockId dirt = reg.find("dirt").value_or(world::kInvalidBlock);
+        for (i32 dz = -6; dz < 15; ++dz) // a level lawn around it, cleared of trees
+            for (i32 dx = -6; dx < 14; ++dx)
+                for (i32 dy = -4; dy < 24; ++dy)
+                    w.setBlock(focus + ivec3(dx, dy, dz), dy < 0 ? dirt : dy == 0 ? grass : world::kAir);
+        for (i32 dz = 0; dz < static_cast<i32>(rows.size()); ++dz)
+            for (i32 dx = 0; dx < 8; ++dx) {
+                const ivec3 g = focus + ivec3(dx, 0, dz);
+                const auto* row = rows[static_cast<usize>(dz)];
+                w.setBlock(g, row ? farmland : water);
+                if (row)
+                    w.setBlock(g + ivec3(0, 1, 0), (*row)[static_cast<usize>(dx / 2)]);
+            }
+    }
 
     render::OffscreenDesc desc;
     desc.width = args.width;

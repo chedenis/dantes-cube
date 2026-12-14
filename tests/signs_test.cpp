@@ -163,9 +163,9 @@ TEST(Signs, GameRegistersWoodSignsAfterOlderBlocks) {
     const game::GameBlocks b = game::registerGameBlocks(r);
     ASSERT_EQ(b.signs.all.size(), 4u);
     EXPECT_EQ(r.info(b.signs.oak).name, "oak_sign");
-    // Right after the saplings, before newer blocks: older saves keep their ids.
-    EXPECT_GT(b.signs.oak, b.saplings.oak);
-    EXPECT_EQ(static_cast<world::BlockId>(b.signs.all.back() + 8), b.storage.chest);
+    // After every older block (older saves keep their ids); only the farm
+    // crops, added later, come after the signs and their 8 variants.
+    EXPECT_EQ(static_cast<usize>(b.signs.all.back()) + 8, static_cast<usize>(b.crops.wheat[0]));
     EXPECT_EQ(r.texture(b.signs.pine, world::Face::PosZ), r.texture(*r.find("pine_planks"), world::Face::PosZ));
 }
 
