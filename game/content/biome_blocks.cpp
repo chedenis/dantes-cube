@@ -38,23 +38,23 @@ BiomeBlocks registerBiomeBlocks(world::BlockRegistry& r) {
     };
     BiomeBlocks b;
     b.snow = add(solid("snow", 0.3f));
-    b.snowyGrass = add(capped("snowy_grass", "snowy_grass_side", "snow", "dirt", 0.6f));
-    b.podzol = add(capped("podzol", "podzol_side", "podzol_top", "dirt", 0.5f));
-    b.mud = add(solid("mud", 0.5f));
-    b.redSand = add(solid("red_sand", 0.5f));
-    b.redSandstone = add(solid("red_sandstone", 0.8f));
-    b.terracotta = add(solid("terracotta", 1.25f));
-    b.orangeTerracotta = add(solid("orange_terracotta", 1.25f));
-    b.whiteTerracotta = add(solid("white_terracotta", 1.25f));
-    b.brownTerracotta = add(solid("brown_terracotta", 1.25f));
+    b.snowyGrass = add(capped("snowy_grass", "snowy_grass_side", "snow", "dirt", 0.9f));
+    b.podzol = add(capped("podzol", "podzol_side", "podzol_top", "dirt", 0.75f));
+    b.mud = add(solid("mud", 0.75f));
+    b.redSand = add(solid("red_sand", 0.75f));
+    b.redSandstone = add(solid("red_sandstone", 1.2f));
+    b.terracotta = add(solid("terracotta", 1.9f));
+    b.orangeTerracotta = add(solid("orange_terracotta", 1.9f));
+    b.whiteTerracotta = add(solid("white_terracotta", 1.9f));
+    b.brownTerracotta = add(solid("brown_terracotta", 1.9f));
 
     auto wood = [&](const std::string& n) {
         BiomeWood w;
         const std::string log = n + "_log", top = n + "_log_top", planks = n + "_planks", leaves = n + "_leaves";
-        BlockDesc l = solid(log.c_str(), 2.0f);
+        BlockDesc l = solid(log.c_str(), 3.0f);
         l.faceTextures = {log, log, top, top, log, log};
         w.log = add(l);
-        w.planks = add(solid(planks.c_str(), 2.0f));
+        w.planks = add(solid(planks.c_str(), 3.0f));
         // Opaque like oak and pine: no see-through holes in trees.
         BlockDesc f = solid(leaves.c_str(), 0.3f);
         f.opaque = true;
@@ -67,7 +67,7 @@ BiomeBlocks registerBiomeBlocks(world::BlockRegistry& r) {
     b.darkOak = wood("dark_oak");
     b.cherry = wood("cherry");
 
-    b.cactus = add(capped("cactus", "cactus_side", "cactus_top", "cactus_top", 0.4f));
+    b.cactus = add(capped("cactus", "cactus_side", "cactus_top", "cactus_top", 0.6f));
     b.deadBush = add(plant("dead_bush"));
     b.dryGrass = add(plant("dry_grass"));
     b.fern = add(plant("fern"));

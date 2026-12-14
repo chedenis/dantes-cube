@@ -67,15 +67,23 @@ std::optional<BlockId> BlockRegistry::find(std::string_view name) const {
 
 CoreBlocks registerCoreBlocks(BlockRegistry& r) {
     CoreBlocks b;
-    b.stone = r.add(BlockDesc::uniform("stone", "stone"));
-    b.dirt = r.add(BlockDesc::uniform("dirt", "dirt"));
+    // Hardness = seconds to break by hand (docs/gameplay-plan.md, "Block hardness").
+    BlockDesc stone = BlockDesc::uniform("stone", "stone");
+    stone.hardness = 2.25f;
+    b.stone = r.add(stone);
+    BlockDesc dirt = BlockDesc::uniform("dirt", "dirt");
+    dirt.hardness = 0.75f;
+    b.dirt = r.add(dirt);
 
     BlockDesc grass;
     grass.name = "grass";
     grass.faceTextures = {"grass_side", "grass_side", "grass_top", "dirt", "grass_side", "grass_side"};
+    grass.hardness = 0.9f;
     b.grass = r.add(grass);
 
-    b.sand = r.add(BlockDesc::uniform("sand", "sand"));
+    BlockDesc sand = BlockDesc::uniform("sand", "sand");
+    sand.hardness = 0.75f;
+    b.sand = r.add(sand);
 
     BlockDesc hell = BlockDesc::uniform("hellrock", "hellrock");
     hell.hardness = 3.0f;
