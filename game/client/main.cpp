@@ -58,6 +58,7 @@
 #include "autopilot.hpp"
 #include "blocks.hpp"
 #include "combat_hud.hpp"
+#include "explore_hud.hpp"
 #include "inventory_ui.hpp"
 #include "sign_ui.hpp"
 #include "item_content.hpp"
@@ -479,6 +480,10 @@ int main(int argc, char** argv) {
     game::MenuInputReader menuInput;
     std::unique_ptr<Session> session;
     game::CombatHud combatHud;
+    // Compass, clock, map and spyglass (explore_hud.hpp).
+    game::ExploreHud exploreHud;
+    const game::MapPalette mapPalette(blocks);
+    std::vector<game::ExplorePlayer> explorePlayers;
     std::vector<u32> armorPoints; // per local player, for the HUD
     std::vector<client::PlayerStatus> statuses;
     std::array<bool, platform::kMaxLocalPlayers> hiddenFlags{};
@@ -736,6 +741,7 @@ int main(int argc, char** argv) {
             }
 
             const f32 aspect = fb.y > 0 ? static_cast<f32>(fb.x) / static_cast<f32>(fb.y) : 1.0f;
+            exploreHud.scaleLook(inputs); // a raised spyglass slows looking around
             views = s.client->frame(static_cast<f32>(simDt), inputs, aspect);
             if (s.client->state() == client::ClientState::Disconnected && !s.server) {
                 DC_LOG_ERROR("lost the connection to the server");
@@ -798,6 +804,25 @@ int main(int argc, char** argv) {
         // in-process (position, water, what is underfoot), else the camera.
         hudViews.assign(views.begin(), views.end());
         applyFov(hudViews, settings.fovDegrees);
+        explorePlayers.clear();
+        if (session && session->content && !session->loading) {
+            for (u32 i = 0; i < hudViews.size() && i < session->players(); ++i) {
+                game::ExplorePlayer e;
+                e.tool = game::heldExploreTool(*session->content, session->client->inventory(i),
+                                               session->client->selectedSlot(i));
+                e.view = &hudViews[i];
+                e.status = session->client->status(i);
+                if (i < inputs.size()) {
+                    e.usePressed = inputs[i].wasPressed(platform::Action::Place);
+                    e.useDown = inputs[i].isDown(platform::Action::Place);
+                }
+                e.hidden = menus.isOpen() || (session->inventoryUi && session->inventoryUi->isOpen(i)) ||
+                           (session->signUi && session->signUi->isOpen(i));
+                explorePlayers.push_back(e);
+            }
+        }
+        exploreHud.update(fdt, explorePlayers);
+        exploreHud.applyZoom(hudViews);
         if (session && !menus.isOpen()) {
             for (u32 i = 0; i < hudViews.size() && i < hudModes.size(); ++i) {
                 if (hudModes[i] == HudMode::Off)
@@ -822,6 +847,7 @@ int main(int argc, char** argv) {
                                                                                session->client->inventory(i))
                                                        : 0u);
             }
+            exploreHud.build(fb, explorePlayers, session->client->map(), mapPalette, uiQuads);
             combatHud.build(fb, fdt, statuses,
                             std::span<const bool>(hiddenFlags.data(), session->players()),
                             uiQuads, armorPoints);

@@ -120,3 +120,11 @@ dc_add_executable(dc_item_icons
     DEPS core world items render client game_content)
 target_include_directories(dc_item_icons PRIVATE
     ${PROJECT_SOURCE_DIR}/engine/render/src ${PROJECT_SOURCE_DIR}/engine/client/src ${PROJECT_SOURCE_DIR}/game/content)
+
+dc_add_executable(dc_explore_shot
+    SOURCES explore_shot/main.cpp ${PROJECT_SOURCE_DIR}/game/client/inventory_ui.cpp ${PROJECT_SOURCE_DIR}/game/client/combat_hud.cpp
+        ${PROJECT_SOURCE_DIR}/game/client/explore_hud.cpp
+    DEPS core platform world items meshing worldgen net sim render client game_content)
+target_include_directories(dc_explore_shot PRIVATE
+    ${PROJECT_SOURCE_DIR}/engine/render/src ${PROJECT_SOURCE_DIR}/game/client ${PROJECT_SOURCE_DIR}/game/content)
+add_dependencies(dc_explore_shot block_textures models game_data)

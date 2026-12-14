@@ -194,6 +194,7 @@ void Server::Impl::replicate(const TickResult& result) {
     std::vector<net::CommandAck> acks;
     std::vector<net::InventorySnapshot> inventories;
     std::vector<net::ContainerSnapshot> containers;
+    std::vector<net::PlayerHome> homes;
     for (auto& [connection, conn] : clients) {
         if (!conn.welcomed)
             continue;
@@ -241,11 +242,16 @@ void Server::Impl::replicate(const TickResult& result) {
         in.signEdits = result.signs;
         in.dayClock = sim.dayClock();
         in.dayLength = sim.dayLengthTicks();
+        homes.clear();
+        for (net::PlayerId p : conn.players)
+            homes.push_back(sim.home(p));
+        in.homes = homes;
+        in.map = &sim.map();
         net::ServerUpdate full = replicator.buildUpdate(connection, in);
 
         if (!full.chunks.empty() || !full.unloadChunks.empty() || !full.edits.empty() ||
             !full.despawned.empty() || !full.inventories.empty() || !full.containers.empty() ||
-            !full.signs.empty()) {
+            !full.signs.empty() || !full.homes.empty() || !full.mapTiles.empty()) {
             net::ServerUpdate ordered;
             ordered.tick = full.tick;
             ordered.edits = std::move(full.edits);
@@ -257,6 +263,8 @@ void Server::Impl::replicate(const TickResult& result) {
             ordered.signs = std::move(full.signs);
             ordered.dayClock = full.dayClock;
             ordered.dayLength = full.dayLength;
+            ordered.homes = std::move(full.homes);
+            ordered.mapTiles = std::move(full.mapTiles);
             send(connection, net::Channel::Reliable, ordered);
         }
         net::ServerUpdate latest;

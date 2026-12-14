@@ -1682,3 +1682,62 @@ chance = glowberry 1 2%
 in = 9 wheat
 out = hay_bale
 station = workbench
+
+# ---------------------------------------------------------------------------
+# Exploration (workstream P, docs/exploration.md): paper, compass, clock, map,
+# spyglass. Items go last so the ids of older items never move.
+# ---------------------------------------------------------------------------
+
+[item paper]
+kind = material
+
+[item compass]
+kind = material
+max_stack = 1
+tags = exploration
+
+[item clock]
+kind = material
+max_stack = 1
+tags = exploration
+
+[item map]
+kind = material
+max_stack = 1
+tags = exploration
+
+[item spyglass]
+kind = material
+max_stack = 1
+tags = exploration
+
+[recipe paper]
+in = 3 plant_fiber
+out = 2 paper
+station = workbench
+
+[recipe compass]
+in = 4 iron_ingot, copper_ingot
+out = compass
+station = workbench
+
+[recipe clock]
+in = 4 gold_ingot, copper_ingot
+out = clock
+station = workbench
+
+[recipe map]
+in = 8 paper, compass
+out = map
+station = workbench
+
+[recipe spyglass]
+in = 2 copper_ingot, glass
+out = spyglass
+station = workbench
+
+[exploration]
+map = map
+compass = compass
+clock = clock
+spyglass = spyglass

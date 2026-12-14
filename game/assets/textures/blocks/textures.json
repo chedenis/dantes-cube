@@ -234,7 +234,12 @@
     "wheat",
     "carrot",
     "potato",
-    "glowberry"
+    "glowberry",
+    "paper",
+    "compass",
+    "clock",
+    "map",
+    "spyglass"
   ],
   "tint": {
     "grass_top": "grass",
@@ -378,7 +383,12 @@
     "wheat",
     "carrot",
     "potato",
-    "glowberry"
+    "glowberry",
+    "paper",
+    "compass",
+    "clock",
+    "map",
+    "spyglass"
   ],
   "translucent": [
     "water",
@@ -1639,6 +1649,11 @@
     "azurite",
     "jade",
     "blue_dye",
-    "copper_bucket"
+    "copper_bucket",
+    "paper",
+    "compass",
+    "clock",
+    "map",
+    "spyglass"
   ]
 }

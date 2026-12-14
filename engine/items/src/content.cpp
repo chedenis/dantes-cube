@@ -15,6 +15,7 @@
 //     [mining pickaxe]        hand = ..., wood = stone ..., iron = gold_ore ...  (blocks per min tier)
 //     [till]                  dirt = farmland     (what a hoe makes of a block)
 //     [fuel]                  coal charcoal = 8, tag:wood = 0.5  (smelts per item, or per tagged item)
+//     [exploration]           map = map, compass = compass, clock = clock, spyglass = spyglass
 //     [item wheat_seeds]      block = wheat_crop  (a non-block item that plants or places a block)
 //
 // A name that is not registered (a block another branch adds later) skips
@@ -171,7 +172,7 @@ std::optional<i32> parseTier(std::string_view s) {
 }
 
 struct Section {
-    enum class Kind { None, Item, Drop, Natural, Unobtainable, Recipe, Loot, Mining, Till, Fuel } kind = Kind::None;
+    enum class Kind { None, Item, Drop, Natural, Unobtainable, Recipe, Loot, Mining, Till, Fuel, Exploration } kind = Kind::None;
     std::string name;
     usize line = 0;
     std::vector<std::pair<std::string, std::string>> keys;
@@ -243,6 +244,7 @@ public:
                     : kind == "mining" ? K::Mining
                     : kind == "till" ? K::Till
                     : kind == "fuel" ? K::Fuel
+                    : kind == "exploration" ? K::Exploration
                     : K::None;
                 if (cur.kind == K::None)
                     error(lineNo, "unknown section '" + std::string(kind) + "'");
@@ -273,6 +275,8 @@ public:
                 loot(s);
             else if (s.kind == Section::Kind::Fuel)
                 fuel(s);
+            else if (s.kind == Section::Kind::Exploration)
+                exploration(s);
             else
                 recipe(s);
         }
@@ -311,7 +315,8 @@ private:
         case K::Drop:
         case K::Loot:
         case K::Recipe:
-        case K::Fuel: m_deferred.push_back(s); break;
+        case K::Fuel:
+        case K::Exploration: m_deferred.push_back(s); break;
         case K::Mining: mining(s); break;
         case K::Till:
             for (const auto& [k, v] : s.keys) {
@@ -602,6 +607,27 @@ private:
                 }
                 m_out.fuel[*item] = *smelts;
             }
+        }
+    }
+
+    // [exploration]  map = map, compass = compass, clock = clock, spyglass = spyglass
+    void exploration(const Section& s) {
+        for (const auto& [k, v] : s.keys) {
+            ItemId* slot = k == "map" ? &m_out.mapItem
+                : k == "compass"      ? &m_out.compassItem
+                : k == "clock"        ? &m_out.clockItem
+                : k == "spyglass"     ? &m_out.spyglassItem
+                                      : nullptr;
+            if (!slot) {
+                error(s.line, "unknown exploration key '" + k + "'");
+                continue;
+            }
+            auto item = m_out.items.find(v);
+            if (!item || *item == kNoItem) {
+                warn(s.line, "unknown item '" + v + "'");
+                continue;
+            }
+            *slot = *item;
         }
     }
 

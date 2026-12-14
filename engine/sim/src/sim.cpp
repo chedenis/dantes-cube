@@ -58,6 +58,8 @@ constexpr u32 kFluidScansPerTick = 8;    // newly loaded chunks checked for expo
 constexpr u32 kDrownIntervalTicks = 30;  // one drowning hit per second at zero breath
 constexpr u16 kDrownDamage = 1;
 constexpr u32 kLavaIntervalTicks = 15;   // lava burns twice a second
+constexpr i32 kMapLookUp = 96;           // maps survey from this far above a carrier's feet
+constexpr i32 kMapLookDown = 128;        // ... down to this far below
 constexpr u16 kLavaDamage = 2;
 constexpr u16 kBreathRefillPerTick = 10; // a full breath refills in one second
 
@@ -291,7 +293,12 @@ struct Sim::Impl {
     bool applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEdit& out);
     // Sign text: the store (whole world, saved to signs.dcs) and this tick's changes.
     world::SignStore signs;
-    world::MapStore map; // TODO(P): survey around map carriers, save to map.dcm
+    // The world map (workstream P): columns surveyed around players who carry
+    // a map, a few rows of each player's square per tick (mapRow: the next one).
+    world::MapStore map;
+    std::unordered_map<net::PlayerId, i32> mapRow;
+    std::filesystem::path mapFile() const { return config->saveDir / "map.dcm"; }
+    void tickMap();
     std::vector<world::SignText> signChanges;
     std::vector<world::SignText> generatedScratch;
     void applySign(const PlayerInfo& p, const net::SignEditRequest& req);
@@ -634,6 +641,40 @@ void Sim::Impl::dropFurnace(ivec3 voxel) {
         if (!st.empty())
             spawnDropped(vec3(voxel) + vec3(0.5f, 0.3f, 0.5f), breakPopVelocity(voxel), st, kBreakPickupDelaySeconds);
     furnaces.erase(it);
+}
+
+void Sim::Impl::tickMap() {
+    DC_PROFILE_ZONE();
+    const items::Content* content = config->content.get();
+    if (!content || content->mapItem == items::kNoItem || config->mapRadius < 1.0f)
+        return;
+    const i32 radius = static_cast<i32>(config->mapRadius);
+    const i32 rows = 2 * radius + 1;
+    const f32 sweepTicks = std::max(1.0f, static_cast<f32>(ticksFor(config->mapSweepSeconds)));
+    const i32 rowsPerTick = std::max(1, static_cast<i32>(std::ceil(static_cast<f32>(rows) / sweepTicks)));
+    for (const PlayerInfo& p : players) {
+        if (p.inventory.count(content->mapItem) == 0)
+            continue;
+        const ivec3 at = world::voxelAt(p.move.position);
+        // Look down from a little above the player's head room. A column whose
+        // top scanned voxel is already solid is buried (the player is deep
+        // underground): it keeps what the map knew.
+        const i32 topY = at.y + kMapLookUp;
+        const i32 bottomY = at.y - kMapLookDown;
+        i32& row = mapRow[p.id];
+        for (i32 n = 0; n < rowsPerTick; ++n, row = (row + 1) % rows) {
+            const i32 z = at.z - radius + row;
+            for (i32 x = at.x - radius; x <= at.x + radius; ++x) {
+                const i32 dx = x - at.x, dz = z - at.z;
+                if (dx * dx + dz * dz > radius * radius)
+                    continue;
+                const std::optional<world::MapColumn> top = world::surveyColumn(world, x, z, topY, bottomY);
+                if (!top || top->height >= topY)
+                    continue;
+                map.set(x, z, *top);
+            }
+        }
+    }
 }
 
 void Sim::Impl::tickFurnaces(f32 dt) {
@@ -1141,6 +1182,15 @@ Sim::Sim(const world::BlockRegistry& registry, const SimConfig& config) : m_conf
                 DC_LOG_WARN("sim: signs.dcs is damaged; sign text starts empty");
             }
         }
+    if (m_impl->store)
+        if (std::optional<std::vector<std::byte>> bytes = fs::readBinary(m_impl->mapFile())) {
+            if (std::optional<world::MapStore> map = world::decodeMap(*bytes)) {
+                m_impl->map = std::move(*map);
+                DC_LOG_INFO("sim: map with {} tile(s)", m_impl->map.tileCount());
+            } else {
+                DC_LOG_WARN("sim: map.dcm is damaged; the map starts blank");
+            }
+        }
     m_impl->tick = tick;
     {
         const f32 len = m_config.dayLengthSeconds * static_cast<f32>(m_config.tickRateHz);
@@ -1190,6 +1240,7 @@ void Sim::removePlayer(net::PlayerId id) {
     std::erase_if(m_impl->players, [&](const PlayerInfo& p) { return p.id == id; });
     m_impl->combat->forget(id);
     m_impl->yaw.erase(id);
+    m_impl->mapRow.erase(id);
     m_impl->damageCarry.erase(id);
     m_impl->near.erase(id);
     m_impl->mining.erase(id);
@@ -1365,6 +1416,7 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
     s.creatureSystem->appendStates(r.entities);
     s.combat->appendStates(r.entities);
     s.tickFurnaces(dt);
+    s.tickMap();
     if (m_config.content)
         s.containerUpdates(r.containers);
     for (net::PlayerId id : s.inventoryDirty)
@@ -1424,7 +1476,6 @@ const world::MapStore& Sim::map() const {
 }
 
 net::PlayerHome Sim::home(net::PlayerId player) const {
-    // TODO(P): the player's bed once beds exist (workstream E).
     net::PlayerHome h;
     h.player = player;
     h.position = ivec3(glm::floor(m_impl->spawnPoint()));
@@ -1478,6 +1529,8 @@ bool Sim::save() {
         });
         ok &= fs::writeBinaryAtomic(s.signsFile(), world::encodeSigns(all));
     }
+    if (s.map.tileCount() > 0)
+        ok &= fs::writeBinaryAtomic(s.mapFile(), world::encodeMap(s.map));
     ok &= s.store->flush();
     if (ok)
         s.editedChunks.clear();
