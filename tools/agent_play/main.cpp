@@ -149,7 +149,7 @@ sim::SimConfig makeConfig(const world::BlockRegistry& blocks, const Args& args, 
         return sc;
     }
     sc.featurePasses.push_back(game::makeNatureFeatures(blocks));
-    sc.growth = game::makeTreeGrowth(blocks);
+    sc.growth = game::makeGameGrowth(blocks);
     auto towns = std::make_shared<game::TownPass>(blocks);
     sc.featurePasses.push_back(towns);
     sc.generatedSigns = game::townSignSource(towns);

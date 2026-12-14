@@ -6,6 +6,7 @@ dc_add_module(sim
         src/fluid_sim.cpp
         src/combat.cpp
         src/server.cpp
+        src/commands.cpp
     DEPS
         core
         world

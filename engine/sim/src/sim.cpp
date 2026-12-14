@@ -375,6 +375,13 @@ struct Sim::Impl {
     }
     void scanForGrowing(world::ChunkCoord c);
     void stepGrowth(std::vector<net::BlockEdit>& edits);
+    // The world for GrowthRules (kInvalidBlock where no chunk is loaded).
+    world::BlockId blockAt(ivec3 v) const {
+        return world.hasChunk(world::chunkOf(v)) ? world.getBlock(v) : world::kInvalidBlock;
+    }
+    // A plant that may no longer stand at `v` (GrowthRules::canStay: a crop
+    // whose farmland is gone) breaks and drops what breaking it by hand gives.
+    void breakUnsupported(ivec3 v, std::vector<net::BlockEdit>& edits);
 };
 
 void Sim::Impl::scanForGrowing(world::ChunkCoord c) {
@@ -398,12 +405,34 @@ void Sim::Impl::scanForGrowing(world::ChunkCoord c) {
     }
 }
 
-// Due growing blocks turn into what GrowthRules::grow says (a tree), as
-// ordinary edits; one that cannot grow yet (no room) waits another period.
+void Sim::Impl::breakUnsupported(ivec3 v, std::vector<net::BlockEdit>& edits) {
+    if (!config->growth || !world.hasChunk(world::chunkOf(v)))
+        return;
+    const world::BlockId b = world.getBlock(v);
+    if (b == world::kAir || config->growth->canStay([this](ivec3 q) { return blockAt(q); }, v, b))
+        return;
+    world.setBlock(v, world::kAir);
+    edits.push_back({v, world::kAir, net::kInvalidPlayer});
+    editedChunks.insert(world::chunkOf(v));
+    fluids.onBlockChanged(world, v, tick);
+    if (const items::Content* content = config->content.get()) {
+        const u64 seed = mix64(config->seed.value ^ mix64(static_cast<u64>(tick) ^
+                                                          (static_cast<u64>(static_cast<u32>(v.x)) << 1) ^
+                                                          (static_cast<u64>(static_cast<u32>(v.y)) << 22) ^
+                                                          (static_cast<u64>(static_cast<u32>(v.z)) << 43)));
+        const std::vector<items::ItemStack> drops = items::harvestDrops(*content, b, {}, seed);
+        for (usize i = 0; i < drops.size(); ++i)
+            spawnDropped(vec3(v) + vec3(0.5f, 0.3f, 0.5f), breakPopVelocity(v, static_cast<u32>(i)), drops[i],
+                         kBreakPickupDelaySeconds);
+    }
+}
+
+// Due growing blocks turn into what GrowthRules::grow says (a tree, a crop's
+// next stage), as ordinary edits; one that cannot grow yet (no room) waits
+// another period. A grown block that grows on (a crop stage) starts a timer.
 void Sim::Impl::stepGrowth(std::vector<net::BlockEdit>& edits) {
-    const auto at = [this](ivec3 v) {
-        return world.hasChunk(world::chunkOf(v)) ? world.getBlock(v) : world::kInvalidBlock;
-    };
+    const auto at = [this](ivec3 v) { return blockAt(v); };
+    std::vector<std::pair<ivec3, world::BlockId>> next;
     for (usize i = 0; i < growing.size();) {
         Growing& g = growing[i];
         if (g.due > tick) {
@@ -429,10 +458,13 @@ void Sim::Impl::stepGrowth(std::vector<net::BlockEdit>& edits) {
             edits.push_back({v, b, net::kInvalidPlayer});
             editedChunks.insert(world::chunkOf(v));
             fluids.onBlockChanged(world, v, tick);
+            next.emplace_back(v, b);
         }
         growing[i] = growing.back();
         growing.pop_back();
     }
+    for (const auto& [v, b] : next)
+        startGrowing(v, b);
 }
 
 static vec3 eyeOf(const PlayerInfo& p) {
@@ -803,6 +835,9 @@ bool Sim::Impl::applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEd
         // Stairs, slabs and ladders: the orientation comes from the player's view and the clicked face.
         const world::BlockId placed = world::placementVariant(registry, e.block, yaw.contains(p.id) ? yaw.at(p.id) : 0.0f, e.normal);
         if (placed == world::kInvalidBlock)
+            return false;
+        // Crops go on farmland only (GrowthRules::canStay).
+        if (config->growth && !config->growth->canStay([this](ivec3 q) { return blockAt(q); }, at, placed))
             return false;
         if (registry.isSolid(placed))
             for (const PlayerInfo& other : players)
@@ -1226,6 +1261,7 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
         if (c.edit.kind != net::EditKind::None && s.applyEdit(*p, c.edit, edit)) {
             r.edits.push_back(edit);
             s.dropStaleSigns(std::span(&edit, 1));
+            s.breakUnsupported(edit.voxel + ivec3(0, 1, 0), r.edits); // a crop on broken farmland pops off
         }
         // After the edit: a sign placed in this command can take its text at once.
         if (c.sign.set)
@@ -1414,6 +1450,22 @@ bool Sim::save() {
     DC_LOG_INFO("sim: saved {} chunk(s) to {}", written, m_config.saveDir.string());
     return ok;
 }
+
+// TODO(Q1): difficulty, game rules, chat and commands (workstream Q1).
+world::Difficulty Sim::difficulty() const { return m_config.difficulty; }
+void Sim::setDifficulty(world::Difficulty difficulty) { m_config.difficulty = difficulty; }
+const world::GameRules& Sim::rules() const { return m_config.rules; }
+void Sim::setRules(const world::GameRules& rules) { m_config.rules = rules; }
+bool Sim::cheatsAllowed() const { return m_config.cheats; }
+void Sim::setCheatsAllowed(bool allowed) { m_config.cheats = allowed; }
+CommandResult Sim::runCommand(net::PlayerId, std::string_view) { return {}; }
+void Sim::say(net::ChatMessage) {}
+CommandRegistry& Sim::commands() {
+    static CommandRegistry stub;
+    return stub;
+}
+const PlayerInfo* Sim::findPlayer(std::string_view) const { return nullptr; }
+void Sim::teleport(net::PlayerId, vec3) {}
 
 std::vector<world::ChunkCoord> chunksInRadius(world::ChunkCoord centre, i32 radius) {
     std::vector<world::ChunkCoord> out;

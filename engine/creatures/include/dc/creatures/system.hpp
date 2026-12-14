@@ -139,6 +139,11 @@ public:
     void drainDeaths(std::vector<Death>& out);
     void despawn(net::EntityId id);
     void clear();
+    // Natural spawning caps per category around each player, starting from
+    // CreatureConfig::capPerPlayer. The sim lowers them for difficulty and
+    // game rules (Peaceful: no monsters; doMobSpawning off: none at all).
+    void setSpawnCaps(const std::array<u16, kSpawnCategoryCount>& capPerPlayer);
+    const std::array<u16, kSpawnCategoryCount>& spawnCaps() const;
 
     std::optional<CreatureInfo> info(net::EntityId id) const;
     usize count() const;

@@ -15,6 +15,7 @@
 //     [mining pickaxe]        hand = ..., wood = stone ..., iron = gold_ore ...  (blocks per min tier)
 //     [till]                  dirt = farmland     (what a hoe makes of a block)
 //     [fuel]                  coal charcoal = 8, tag:wood = 0.5  (smelts per item, or per tagged item)
+//     [item wheat_seeds]      block = wheat_crop  (a non-block item that plants or places a block)
 //
 // A name that is not registered (a block another branch adds later) skips
 // that entry with a warning, so content and blocks can land in any order.
@@ -443,6 +444,10 @@ private:
                     return;
                 }
                 d.durability = static_cast<u16>(*n);
+            } else if (k == "block") {
+                // Planted or placed as this block (seeds plant their crop).
+                if (auto b = block(v, s.line))
+                    d.block = *b;
             } else {
                 error(s.line, "unknown item key '" + k + "'");
                 return;

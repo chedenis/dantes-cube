@@ -65,12 +65,14 @@
 #include "nature_features.hpp"
 #include "settings.hpp"
 #include "settlements.hpp"
+#include "sound_events.hpp"
 #include "town_ground.hpp"
 #include "towns.hpp"
 #include "worlds.hpp"
 #include "dc/audio/audio.hpp"
 #include "dc/client/client.hpp"
 #include "dc/core/file.hpp"
+#include "dc/creatures/catalog.hpp"
 #include "dc/core/jobs.hpp"
 #include "dc/core/log.hpp"
 #include "dc/core/profile.hpp"
@@ -229,6 +231,7 @@ struct Session {
     std::shared_ptr<const items::Content> content;
     std::unique_ptr<client::Client> client;
     std::unique_ptr<game::ClientInventoryAccess> access;
+    std::unique_ptr<game::SoundingInventoryAccess> soundingAccess; // queues ui.click / ui.craft
     std::unique_ptr<game::InventoryUi> inventoryUi;
     std::unique_ptr<game::ClientSignAccess> signAccess;
     std::unique_ptr<game::SignUi> signUi; // sign text editor (survival and creative)
@@ -258,7 +261,8 @@ struct Session {
 
 std::unique_ptr<Session> startSession(const SessionPlan& plan, const world::BlockRegistry& blocks,
                                       render::Renderer& renderer, JobSystem& jobs,
-                                      const std::shared_ptr<const items::Content>& gameContent, std::string& error) {
+                                      const std::shared_ptr<const items::Content>& gameContent,
+                                      std::vector<game::UiSound>& uiSounds, std::string& error) {
     auto s = std::make_unique<Session>();
     s->names = plan.names;
     s->save = plan.save && plan.connect.empty();
@@ -278,7 +282,7 @@ std::unique_ptr<Session> startSession(const SessionPlan& plan, const world::Bloc
         sc.sim.generator = o.generator;
         sc.sim.spawnCreatures = o.creatures;
         sc.sim.viewRadiusChunks = static_cast<i32>(plan.renderDistance);
-        sc.sim.growth = game::makeTreeGrowth(blocks); // saplings grow into trees
+        sc.sim.growth = game::makeGameGrowth(blocks); // saplings grow into trees, crops ripen
         // Nature first (keeping off town ground), then towns; their villagers live there.
         std::shared_ptr<game::TownPass> towns;
         if (o.towns)
@@ -335,8 +339,9 @@ std::unique_ptr<Session> startSession(const SessionPlan& plan, const world::Bloc
     s->client = std::make_unique<client::Client>(
         client::ClientDeps{&blocks, &renderer, &jobs, std::move(clientTransport), content}, cc);
     s->access = std::make_unique<game::ClientInventoryAccess>(*s->client);
+    s->soundingAccess = std::make_unique<game::SoundingInventoryAccess>(*s->access, uiSounds, content);
     if (content)
-        s->inventoryUi = std::make_unique<game::InventoryUi>(*s->access, *content, blocks, s->players());
+        s->inventoryUi = std::make_unique<game::InventoryUi>(*s->soundingAccess, *content, blocks, s->players());
     s->signAccess = std::make_unique<game::ClientSignAccess>(*s->client);
     s->signUi = std::make_unique<game::SignUi>(*s->signAccess, s->players());
     s->signUi->setTextures(blocks);
@@ -405,8 +410,29 @@ int main(int argc, char** argv) {
     // A headless run (tests, CI) never opens a sound device.
     audio::AudioDesc ad;
     ad.musicDir = fs::executableDir() / "assets" / "music";
+    ad.soundDir = fs::executableDir() / "assets" / "sounds";
     ad.silent = window->isHeadless() || args.mute;
     auto sound = audio::AudioEngine::create(ad);
+
+    // Sound effects: what each block sounds like (materials.cfg) and the
+    // creature names, both built once for this registry and catalog.
+    game::BlockMaterials materials;
+    if (const std::optional<std::string> text = fs::readText(ad.soundDir / "materials.cfg")) {
+        u32 bad = 0;
+        materials = game::BlockMaterials::parse(*text, &bad);
+        if (bad > 0)
+            DC_LOG_WARN("materials.cfg: {} bad lines skipped", bad);
+    } else {
+        DC_LOG_WARN("no {}; block sounds use their plain names", (ad.soundDir / "materials.cfg").string());
+    }
+    materials.resolve(blocks);
+    const std::vector<std::string> archetypes = game::archetypeNames(creatures::defaultCatalog());
+    std::string soundNameBuffer;
+    soundNameBuffer.reserve(64);
+    std::vector<audio::Listener> listeners;
+    std::vector<game::UiSound> uiSounds;
+    game::ScreenSounds screenSounds;
+    std::array<bool, platform::kMaxLocalPlayers> screenOpen{};
     auto applyVolumes = [&] {
         sound->setVolumes({settings.masterVolume, settings.musicVolume, settings.effectsVolume});
     };
@@ -490,6 +516,7 @@ int main(int argc, char** argv) {
             return;
         session->saveWorld();
         session.reset();
+        screenSounds = {};
         renderer->setEntityBoxes({});
         renderer->setModelInstances({});
         renderer->setWorldQuads({});
@@ -507,7 +534,7 @@ int main(int argc, char** argv) {
         }
         pendingPlan.reset();
         std::string error;
-        session = startSession(plan, blocks, *renderer, jobs, gameContent, error);
+        session = startSession(plan, blocks, *renderer, jobs, gameContent, uiSounds, error);
         if (!session) {
             DC_LOG_ERROR("{}", error);
             menus.showMessage("Oh no", error);
@@ -568,6 +595,7 @@ int main(int argc, char** argv) {
             const game::MenuInput mi =
                 menuInput.read(raw, window->textInput(), window->lastPressedControl(), menus.typing(), fdt);
             const game::MenuRequest req = menus.update(mi, fb, fdt, inGame, menuQuads);
+            menus.ui().takeSounds(uiSounds);
             using Kind = game::MenuRequest::Kind;
             switch (req.kind) {
             case Kind::None:
@@ -707,9 +735,34 @@ int main(int argc, char** argv) {
                     menus.close();
                 }
             }
+            // ---- sound effects: where each player hears from, then what happened ----
+            if (session) {
+                listeners.clear();
+                for (const client::Client::Ear& ear : session->client->ears())
+                    listeners.push_back({ear.position, ear.forward});
+                sound->setListeners(listeners);
+                const u32 localPlayers = session->players();
+                for (const client::SoundEvent& e : session->client->soundEvents())
+                    sound->playSound(game::toRequest(
+                        e, game::soundName(e, materials, archetypes, soundNameBuffer), localPlayers));
+                const u32 screens = std::min<u32>(localPlayers, platform::kMaxLocalPlayers);
+                for (u32 i = 0; i < screens; ++i)
+                    screenOpen[i] = (session->inventoryUi && session->inventoryUi->isOpen(i)) ||
+                                    (session->signUi && session->signUi->isOpen(i));
+                screenSounds.update(std::span<const bool>(screenOpen.data(), screens), uiSounds);
+            }
         } else if (interactive && window->isMouseCaptured()) {
             window->setMouseCaptured(false);
         }
+        if (!session)
+            sound->setListeners({}); // menus only: nothing in the world is heard
+        // UI cues from the menus and the inventory: not in the world.
+        for (const game::UiSound u : uiSounds) {
+            audio::SoundRequest r;
+            r.name = game::uiSoundName(u);
+            sound->playSound(r);
+        }
+        uiSounds.clear();
 
         if (args.stressJobs) {
             DC_PROFILE_ZONE_NAMED("stress jobs");

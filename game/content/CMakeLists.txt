@@ -1,7 +1,7 @@
 # Game content shared by the client, the dedicated server, tools, tests and
 # benchmarks: block registration (core, surface, towns, crafting, biomes),
 # the nature feature pass (trees and plants per biome) and the item content
-# loader and sapling growth rules. Headless: core, world, worldgen, items and
+# loader and the growth rules (saplings, crops). Headless: core, world, worldgen, items and
 # the sim's GrowthRules interface.
 add_library(dc_game_content STATIC
     blocks.cpp
@@ -13,6 +13,7 @@ add_library(dc_game_content STATIC
     ore_blocks.cpp
     sapling_blocks.cpp
     sign_blocks.cpp
+    crop_blocks.cpp
     nature_features.cpp
     item_content.cpp)
 add_library(dc::game_content ALIAS dc_game_content)
