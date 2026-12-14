@@ -18,6 +18,7 @@ struct WorldMeta {
     u64 seed = 0;
     u32 formatVersion = 1;
     u64 gameTick = 0;
+    u32 dayClock = 0; // day/night clock in ticks (dc/world/day_cycle.hpp); 0 in older saves
 };
 
 class RegionStore : NonCopyable {
