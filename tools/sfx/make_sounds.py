@@ -801,6 +801,9 @@ ARCHETYPES = [
     ("chicken", "peep", 0.4, 0.6, 0.1),
     ("gloomling", "growl", 0.45, 0.65, 0.08),
     ("bone_knight", "bones", 0.45, 0.65, 0.06),
+    # Day/night monsters (PRs #86/#87); lines are harmless until they exist.
+    ("shade", "ember", 0.35, 0.6, 0.06),  # hooded wisp that burns in sunlight: hiss/sigh
+    ("bramble_hound", "growl", 0.45, 0.65, 0.1),
 ]
 
 
