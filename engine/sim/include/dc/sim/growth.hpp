@@ -1,5 +1,6 @@
 #pragma once
-// Blocks that grow by themselves: a sapling becomes a tree after a while.
+// Blocks that grow by themselves: a sapling becomes a tree after a while,
+// crops on farmland ripen stage by stage.
 // Game content implements the rules (which blocks grow, how long they take,
 // what they turn into); the Sim keeps the timers and applies the result as
 // ordinary block edits, so clients see a tree appear like any other change.
@@ -36,6 +37,17 @@ public:
     // Must be a pure function of its arguments.
     virtual void grow(const std::function<world::BlockId(ivec3)>& at, ivec3 pos, world::BlockId block, u64 seed,
                       std::vector<std::pair<ivec3, world::BlockId>>& out) const = 0;
+
+    // Whether `block` may stand at `pos`: checked when a player places it
+    // (refused when false) and when a block next to it is broken or changed
+    // (it breaks too and drops what it would drop). Crops need farmland below.
+    // `at` reads the world as in grow(). Default: anywhere.
+    virtual bool canStay(const std::function<world::BlockId(ivec3)>& at, ivec3 pos, world::BlockId block) const {
+        (void)at;
+        (void)pos;
+        (void)block;
+        return true;
+    }
 };
 
 } // namespace dc::sim

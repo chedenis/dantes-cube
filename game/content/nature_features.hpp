@@ -11,6 +11,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "dc/sim/growth.hpp"
 #include "dc/world/block.hpp"
 #include "dc/worldgen/generator.hpp"
 
@@ -83,5 +84,10 @@ private:
 
 std::shared_ptr<const worldgen::FeaturePass> makeNatureFeatures(const world::BlockRegistry& registry,
                                                                 ReservedGround reserved = {});
+
+// Saplings (game/content/sapling_blocks.hpp) planted on soil grow into the
+// nature pass's tree of the same wood after a few minutes, where the trunk
+// has room. Pass it as SimConfig::growth.
+std::shared_ptr<const sim::GrowthRules> makeTreeGrowth(const world::BlockRegistry& registry);
 
 } // namespace dc::game

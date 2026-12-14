@@ -38,6 +38,7 @@ add_executable(dc_tests
     items_test.cpp
     crafting_test.cpp
     combat_test.cpp
+    armour_test.cpp
     shore_test.cpp
     towns_test.cpp
     agent_test.cpp
@@ -45,6 +46,7 @@ add_executable(dc_tests
     block_effects_test.cpp
     mining_tools_test.cpp
     progression_test.cpp
+    leaf_drops_test.cpp
     menus_test.cpp
     audio_test.cpp
     ${PROJECT_SOURCE_DIR}/game/client/inventory_ui.cpp
