@@ -570,6 +570,8 @@ void writeBody(Writer& w, const ServerUpdate& m) {
     writeVec(w, m.containers);
     writeVec(w, m.signs);
     writeVec(w, m.chat);
+    w.u32v(m.dayClock);
+    w.u32v(m.dayLength);
 }
 bool readBody(Reader& r, ServerUpdate& m) {
     m.tick = r.u32v();
@@ -593,6 +595,8 @@ bool readBody(Reader& r, ServerUpdate& m) {
     readVec(r, m.containers, kContainerSnapshotBytes);
     readVec(r, m.signs, kSignTextBytes);
     readVec(r, m.chat, kChatMessageBytes);
+    m.dayClock = r.u32v();
+    m.dayLength = r.u32v();
     return r.ok();
 }
 
