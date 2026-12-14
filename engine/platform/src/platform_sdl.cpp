@@ -157,6 +157,7 @@ public:
         m_frameTimer.reset();
 
         m_router.beginFrame();
+        m_text.clear();
         SDL_Event e;
         while (SDL_PollEvent(&e))
             handle(e, ev);
@@ -208,6 +209,32 @@ public:
 
     bool isHeadless() const override { return false; }
 
+    InputMapper::Settings inputSettings() const override { return m_router.settings(); }
+    void setInputSettings(const InputMapper::Settings& s) override { m_router.setSettings(s); }
+    Bindings bindings() const override { return m_bindings; }
+    void setBindings(const Bindings& b) override {
+        m_bindings = b;
+        m_router.setBindings(detail::Bindings::from(b));
+    }
+    Control lastPressedControl() const override { return m_router.lastPressed(); }
+
+    void setTextInput(bool on) override {
+        if (on == m_textInput)
+            return;
+        m_textInput = on;
+        if (on)
+            SDL_StartTextInput(m_window);
+        else
+            SDL_StopTextInput(m_window);
+    }
+    std::string_view textInput() const override { return m_text; }
+
+    void setFullscreen(bool on) override {
+        if (!SDL_SetWindowFullscreen(m_window, on))
+            DC_LOG_WARN("platform: could not {} fullscreen: {}", on ? "enter" : "leave", SDL_GetError());
+    }
+    bool isFullscreen() const override { return (SDL_GetWindowFlags(m_window) & SDL_WINDOW_FULLSCREEN) != 0; }
+
 private:
     // The free pointer, in framebuffer pixels, for menus.
     void updateCursor() {
@@ -249,8 +276,19 @@ private:
             m_router.releaseAll(); // no stuck keys after alt-tab
             break;
 
+        case SDL_EVENT_TEXT_INPUT:
+            if (m_textInput && e.text.text)
+                m_text += e.text.text;
+            break;
+
         case SDL_EVENT_KEY_DOWN:
         case SDL_EVENT_KEY_UP:
+            if (m_textInput && e.key.down) { // editing keys repeat while held
+                if (e.key.scancode == SDL_SCANCODE_BACKSPACE)
+                    m_text += '\b';
+                else if (!e.key.repeat && (e.key.scancode == SDL_SCANCODE_RETURN || e.key.scancode == SDL_SCANCODE_KP_ENTER))
+                    m_text += '\n';
+            }
             if (!e.key.repeat)
                 m_router.key(static_cast<u16>(e.key.scancode), e.key.down);
             break;
@@ -330,6 +368,9 @@ private:
     bool m_captured = false;
     uvec2 m_size{0};
     InputRouter m_router;
+    Bindings m_bindings = Bindings::defaults();
+    bool m_textInput = false;
+    std::string m_text;
     std::unordered_map<SDL_JoystickID, SDL_Gamepad*> m_gamepads;
     Stopwatch m_frameTimer;
 };

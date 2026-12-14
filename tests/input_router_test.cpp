@@ -257,7 +257,7 @@ TEST(InputRouter, ReleaseAllOnFocusLoss) {
 }
 
 TEST(InputRouter, Rebinding) {
-    Bindings b = Bindings::defaults();
+    detail::Bindings b = detail::Bindings::defaults();
     b.keys[hid::Space] = Action::Count;
     b.keys[hid::C] = Action::Jump;
     InputRouter r({}, b);
@@ -267,8 +267,53 @@ TEST(InputRouter, Rebinding) {
     EXPECT_TRUE(s[0].wasPressed(Action::Jump));
 }
 
+TEST(InputRouter, PublicBindingsBuildTheSameTables) {
+    platform::Bindings pub = platform::Bindings::defaults();
+    const detail::Bindings b = detail::Bindings::from(pub);
+    EXPECT_EQ(b.keys[hid::Space], Action::Jump);
+    EXPECT_EQ(b.keys[hid::Escape], Action::Pause);
+    EXPECT_EQ(b.mouse[static_cast<usize>(MouseButton::Left)], Action::Break);
+    EXPECT_EQ(b.pad[static_cast<usize>(PadButton::South)], Action::Jump);
+    EXPECT_EQ(b.wheelUp, Action::NextItem);
+    EXPECT_EQ(b.rightTrigger, Action::Place);
+    EXPECT_EQ(b.moveForward, hid::W);
+    // Move Jump to C and the right trigger to Break; unbind forward.
+    pub.keyboardMouse[static_cast<usize>(Action::Jump)] = {platform::ControlKind::Key, hid::C};
+    pub.gamepad[static_cast<usize>(Action::Place)] = {};
+    pub.gamepad[static_cast<usize>(Action::Break)] = {platform::ControlKind::PadTrigger, 1};
+    pub.move[0] = {};
+    InputRouter r({}, detail::Bindings::from(pub));
+    auto s = frame(r, [&] { r.key(hid::Space, true); });
+    EXPECT_FALSE(s[0].isDown(Action::Jump));
+    s = frame(r, [&] { r.key(hid::C, true); });
+    EXPECT_TRUE(s[0].wasPressed(Action::Jump));
+    s = frame(r, [&] { r.key(hid::W, true); });
+    EXPECT_EQ(s[0].move, vec2(0.0f)) << "forward is unbound";
+    r.gamepadAdded(3);
+    s = frame(r, [&] { r.gamepadAxis(3, PadAxis::RightTrigger, 1.0f); });
+    EXPECT_TRUE(s[1].isDown(Action::Break));
+    EXPECT_FALSE(s[1].isDown(Action::Place));
+}
+
+TEST(InputRouter, LastPressedControlForRebinding) {
+    InputRouter r;
+    r.gamepadAdded(2);
+    frame(r, [&] { r.key(hid::E, true); });
+    EXPECT_EQ(r.lastPressed(), (platform::Control{platform::ControlKind::Key, hid::E}));
+    frame(r, [] {});
+    EXPECT_FALSE(r.lastPressed().bound()) << "only what went down this frame";
+    frame(r, [&] { r.gamepadButton(2, PadButton::North, true); });
+    EXPECT_EQ(r.lastPressed(), (platform::Control{platform::ControlKind::PadButton, static_cast<u16>(PadButton::North)}));
+    frame(r, [&] { r.gamepadAxis(2, PadAxis::LeftTrigger, 1.0f); });
+    EXPECT_EQ(r.lastPressed(), (platform::Control{platform::ControlKind::PadTrigger, 0}));
+    frame(r, [&] { r.mouseWheel(-1.0f); });
+    EXPECT_EQ(r.lastPressed(), (platform::Control{platform::ControlKind::MouseWheel, 1}));
+    frame(r, [&] { r.key(hid::E, false); }); // releases are not presses
+    EXPECT_FALSE(r.lastPressed().bound());
+}
+
 TEST(InputRouter, EmptyBindingsAreUnbound) {
-    InputRouter r({}, Bindings{});
+    InputRouter r({}, detail::Bindings{});
     auto s = frame(r, [&] {
         r.key(hid::Space, true);
         r.mouseButton(MouseButton::Left, true);
