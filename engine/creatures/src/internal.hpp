@@ -154,8 +154,19 @@ struct SpawnSpot {
     ArchetypeId archetype = kNoArchetype;
     u8 group = 1;
 };
+// daylight: 0 (night) .. 1 (day), for SpawnRule::maxLight and nightOnly.
 std::optional<SpawnSpot> findSpawn(const Env& w, const worldgen::Generator* gen, const Catalog& catalog,
-                                   SpawnCategory category, vec3 around, f32 minDist, f32 maxDist, Rng& rng);
+                                   SpawnCategory category, vec3 around, f32 minDist, f32 maxDist, Rng& rng,
+                                   f32 daylight = 1.0f);
+// Nothing solid in the kSkyCheck cells above `cell` (open to the sky).
+bool openSky(const Env& w, ivec3 cell);
+// Light a spawn at `cell` would see (0..15): the brighter of sky light (open
+// sky at this daylight; covered = 0) and block light from emitters within 8
+// blocks (emission minus Manhattan distance; walls are ignored, so it errs
+// towards bright).
+u32 spawnLight(const Env& w, ivec3 cell, f32 daylight);
+// A night is when daylight is below this (SpawnRule::nightOnly).
+inline constexpr f32 kNightDaylight = 0.25f;
 // A nearby free spot of the same kind as `origin` for group members.
 std::optional<vec3> groupSpot(const Env& w, const ArchetypeDesc& a, vec3 origin, Rng& rng);
 

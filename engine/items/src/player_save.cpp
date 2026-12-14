@@ -35,6 +35,8 @@ std::string encodeSavedPlayers(std::span<const SavedPlayer> players, const ItemR
         if (p.hasPosition)
             out += std::format("pos {} {} {}\n", p.position.x, p.position.y, p.position.z);
         out += std::format("hotbar {}\n", p.selectedSlot);
+        if (p.hasHunger)
+            out += std::format("food {} {} {}\n", p.hunger.food, p.hunger.saturation, p.hunger.exhaustion);
         if (p.xp != 0 || p.enchantSeed != 0)
             out += std::format("xp {} {}\n", p.xp, p.enchantSeed);
         for (u32 i = 0; i < kTotalSlots; ++i) { // storage, then worn armour
@@ -102,6 +104,18 @@ std::vector<SavedPlayer> decodeSavedPlayers(std::string_view text, const ItemReg
             u32 slot = 0;
             if (parse(nextWord(rest), slot) && slot < kHotbarSlots)
                 cur->selectedSlot = static_cast<u8>(slot);
+        } else if (key == "food") {
+            u32 food = 0;
+            f32 sat = 0.0f, ex = 0.0f;
+            if (parse(nextWord(rest), food) && food <= kMaxFood && parse(nextWord(rest), sat) && sat >= 0.0f &&
+                parse(nextWord(rest), ex) && ex >= 0.0f) {
+                cur->hasHunger = true;
+                cur->hunger.food = static_cast<u8>(food);
+                cur->hunger.saturation = std::min(sat, static_cast<f32>(food));
+                cur->hunger.exhaustion = std::min(ex, kExhaustionPerPoint);
+            } else {
+                warn(lineNo, "bad food");
+            }
         } else if (key == "xp") {
             u32 xp = 0, seed = 0;
             if (parse(nextWord(rest), xp) && parse(nextWord(rest), seed)) {

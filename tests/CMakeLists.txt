@@ -17,6 +17,7 @@ add_executable(dc_tests
     sim_test.cpp
     light_test.cpp
     atmosphere_test.cpp
+    day_night_test.cpp
     texture_pack_test.cpp
     render_test.cpp
     render_vk_test.cpp
@@ -38,6 +39,7 @@ add_executable(dc_tests
     items_test.cpp
     crafting_test.cpp
     furnace_test.cpp
+    food_test.cpp
     enchanting_test.cpp
     combat_test.cpp
     armour_test.cpp
