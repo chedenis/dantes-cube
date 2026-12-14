@@ -86,6 +86,12 @@ using WidgetId = u64;
 WidgetId widgetId(std::string_view name, u64 index = 0);
 
 enum class ButtonStyle : u8 { Normal, Primary, Danger, Flat };
+
+// UI cues the widgets report (the game plays them as "ui.click", ...; see
+// sound_events.hpp): a press, toggle, slider step or choice change clicks; the
+// pointer moving onto a widget or the focus moving to another hovers; a press
+// on a disabled button is an error.
+enum class UiSound : u8 { Click, Hover, Open, Close, Craft, Error };
 enum class TextAlign : u8 { Left, Centre, Right };
 
 class MenuUi {
@@ -170,6 +176,17 @@ public:
     // Consume the back / confirm press (a screen handled it).
     void consumeBack() { m_in.back = false; }
 
+    // UI cues since the last takeSounds() (appended to `out`, then cleared).
+    void takeSounds(std::vector<UiSound>& out) {
+        out.insert(out.end(), m_sounds.begin(), m_sounds.end());
+        m_sounds.clear();
+    }
+    std::span<const UiSound> sounds() const { return m_sounds; }
+    void cue(UiSound s) {
+        if (m_sounds.size() < 16) // never grows without bound if nobody drains it
+            m_sounds.push_back(s);
+    }
+
 private:
     struct Focusable {
         WidgetId id;
@@ -205,6 +222,8 @@ private:
     Rect m_clip;
     bool m_clipOn = false;
     std::string m_help, m_helpShown;
+    std::vector<UiSound> m_sounds;
+    WidgetId m_prevHot = 0, m_prevFocus = 0; // for hover cues
     // Text editing / on-screen keyboard
     WidgetId m_editing = 0;
     bool m_osk = false;

@@ -9,6 +9,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -20,11 +21,11 @@
 
 namespace dc::net {
 
-inline constexpr u32 kProtocolVersion = 10; // 2: items in EntityState, 3: creature fields and health,
+inline constexpr u32 kProtocolVersion = 11; // 2: items in EntityState, 3: creature fields and health,
                                            // 4: tool wear, held item and swing, attack held,
                                            // 5: use held (bows), projectiles, 6: worn armour,
                                            // 7: sign text, 8: containers (furnaces), 9: food bar,
-                                           // 10: chests
+                                           // 10: chat, 11: chests
 inline constexpr u16 kDefaultPort = 27020;
 
 using PlayerId = u32;       // stable for a session; 0 = invalid
@@ -106,7 +107,15 @@ struct PlayerCommand {
     bool use = false;
     InventoryRequest inventory;
     SignEditRequest sign;
+    // A line typed into chat (empty: none). Starting with '/' it is a command
+    // (dc/sim/commands.hpp); otherwise everyone sees it. The server takes at
+    // most kMaxChatChars printable characters (sanitizeChat).
+    std::string chat;
 };
+
+inline constexpr u32 kMaxChatChars = 256;
+// Keeps printable ASCII (32..126), trims surrounding spaces, cuts to kMaxChatChars.
+std::string sanitizeChat(std::string_view text);
 
 struct ClientHello {
     u32 protocolVersion = kProtocolVersion;
@@ -120,6 +129,20 @@ struct ClientCommands {
 };
 
 // ---- Server -> client -------------------------------------------------------
+
+// A chat line from the server. Chat: a player said it (`from`). Emote: /me.
+// Whisper: /msg to one player. System: joins, deaths, rule changes.
+// Feedback and Error: replies to the recipient's own command.
+enum class ChatKind : u8 { Chat = 0, Emote, Whisper, System, Feedback, Error };
+
+struct ChatMessage {
+    ChatKind kind = ChatKind::System;
+    PlayerId from = kInvalidPlayer; // the speaker; kInvalidPlayer = the server
+    PlayerId to = kInvalidPlayer;   // one recipient; kInvalidPlayer = everyone
+    std::string fromName;           // the speaker's name as shown
+    std::string text;
+    bool operator==(const ChatMessage&) const = default;
+};
 
 struct ServerWelcome {
     u32 protocolVersion = kProtocolVersion;
@@ -237,6 +260,9 @@ struct ServerUpdate {
     // in this update, then text changed this tick in chunks the client already
     // held. All-empty lines = the sign's text is gone (broken or cleared).
     std::vector<world::SignText> signs;
+    // Chat for this connection's players, in order: broadcasts and lines
+    // addressed to one of them. Sent on the reliable channel.
+    std::vector<ChatMessage> chat;
 };
 
 struct Disconnect {

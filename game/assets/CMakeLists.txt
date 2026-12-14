@@ -95,3 +95,24 @@ foreach(music_name IN LISTS music_files)
 endforeach()
 add_custom_target(music ALL DEPENDS ${music_outputs})
 set_target_properties(music PROPERTIES FOLDER "assets")
+
+# Sound effects (sounds.cfg, materials.cfg and the WAVs they name, made by
+# tools/sfx/make_sounds.py): copied next to the executables
+# (bin/assets/sounds), where the client's AudioEngine reads them.
+set(DC_SOUNDS_DIR ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/sounds
+    CACHE INTERNAL "Sound effects next to the executables")
+file(GLOB sound_files CONFIGURE_DEPENDS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR}/sounds
+     ${CMAKE_CURRENT_SOURCE_DIR}/sounds/*.wav ${CMAKE_CURRENT_SOURCE_DIR}/sounds/*.cfg)
+set(sound_outputs)
+foreach(sound_name IN LISTS sound_files)
+    add_custom_command(
+        OUTPUT ${DC_SOUNDS_DIR}/${sound_name}
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${DC_SOUNDS_DIR}
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_CURRENT_SOURCE_DIR}/sounds/${sound_name} ${DC_SOUNDS_DIR}/${sound_name}
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/sounds/${sound_name}
+        COMMENT "Copying sound ${sound_name}"
+        VERBATIM)
+    list(APPEND sound_outputs ${DC_SOUNDS_DIR}/${sound_name})
+endforeach()
+add_custom_target(sounds ALL DEPENDS ${sound_outputs})
+set_target_properties(sounds PROPERTIES FOLDER "assets")

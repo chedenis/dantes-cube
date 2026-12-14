@@ -7,6 +7,7 @@ dc_add_module(sim
         src/chests.cpp
         src/combat.cpp
         src/server.cpp
+        src/commands.cpp
     DEPS
         core
         world
