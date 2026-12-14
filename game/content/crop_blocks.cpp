@@ -7,6 +7,7 @@
 
 #include "dc/world/shapes.hpp"
 #include "nature_features.hpp"
+#include "plant_blocks.hpp"
 
 namespace dc::game {
 
@@ -160,7 +161,8 @@ std::shared_ptr<const sim::GrowthRules> makeCropGrowth(const world::BlockRegistr
 
 std::shared_ptr<const sim::GrowthRules> makeGameGrowth(const world::BlockRegistry& registry) {
     return std::make_shared<AllGrowth>(
-        std::vector<std::shared_ptr<const sim::GrowthRules>>{makeTreeGrowth(registry), makeCropGrowth(registry)});
+        std::vector<std::shared_ptr<const sim::GrowthRules>>{makeTreeGrowth(registry), makeCropGrowth(registry),
+                                                              makePlantGrowth(registry)});
 }
 
 } // namespace dc::game

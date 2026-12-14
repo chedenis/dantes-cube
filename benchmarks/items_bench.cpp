@@ -153,6 +153,24 @@ void BM_GrowCropDry(benchmark::State& state) {
 }
 BENCHMARK(BM_GrowCropDry);
 
+// A ripe melon stem on dry farmland: the water scan, then the four sides for
+// a fruit already there and a free spot of soil (game::makePlantGrowth).
+void BM_GrowRipeStemDry(benchmark::State& state) {
+    Fixture& f = fixture();
+    static const auto growth = game::makeGameGrowth(f.r);
+    const world::BlockId stem = f.r.find("melon_stem_3").value();
+    const world::BlockId farmland = f.r.find("farmland").value();
+    const auto at = [&](ivec3 v) { return v.y < 0 ? farmland : v == ivec3(0) ? stem : world::kAir; };
+    std::vector<std::pair<ivec3, world::BlockId>> out;
+    u64 seed = 0;
+    for (auto _ : state) {
+        out.clear();
+        growth->grow(at, ivec3(0), stem, ++seed * 0x9E3779B97F4A7C15ull, out);
+        benchmark::DoNotOptimize(out.data());
+    }
+}
+BENCHMARK(BM_GrowRipeStemDry);
+
 // Surface chunk with trees, plants and pockets; compare BM_GenerateChunk.
 void BM_GenerateChunkWithNature(benchmark::State& state) {
     Fixture& f = fixture();

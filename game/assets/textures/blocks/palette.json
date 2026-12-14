@@ -986,6 +986,95 @@
    "c8ccd4",
    "e0e4ea",
    "f4f6f8"
+  ],
+  "plant_melon": [
+   "0b3b1c",
+   "114c23",
+   "185e26",
+   "20712d",
+   "2b842e",
+   "46993b"
+  ],
+  "plant_melon_stripe": [
+   "37811f",
+   "519526",
+   "6daa2e",
+   "8cbf39",
+   "aaca54",
+   "cade73"
+  ],
+  "plant_melon_flesh": [
+   "e6003a",
+   "fe1a43",
+   "f15766",
+   "ff7c77",
+   "ffa997",
+   "ffd0be"
+  ],
+  "plant_seed": [
+   "622c1a",
+   "763a1e",
+   "905023",
+   "a66f2f"
+  ],
+  "plant_pumpkin": [
+   "d12100",
+   "fd3d00",
+   "ff7225",
+   "ff9c45",
+   "ffc065",
+   "ffde8b"
+  ],
+  "plant_pumpkin_seed": [
+   "bb986f",
+   "cfb78e",
+   "e8d4a6",
+   "f8ebbd",
+   "fff9d8"
+  ],
+  "plant_cane": [
+   "42ab16",
+   "5ec71a",
+   "83dc23",
+   "a5df3b",
+   "bede5b",
+   "d6e67b"
+  ],
+  "plant_cane_node": [
+   "7fb71f",
+   "abd32b",
+   "c9d354",
+   "d9d67a"
+  ],
+  "plant_stem": [
+   "28a510",
+   "3cbc17",
+   "5ad51c",
+   "7ddf30",
+   "a2df4f",
+   "bee16e"
+  ],
+  "plant_stem_ripe": [
+   "c67506",
+   "e89707",
+   "f3b221",
+   "efc647",
+   "f3da63",
+   "ffed7d"
+  ],
+  "plant_sugar": [
+   "a8b0c8",
+   "c8d1e0",
+   "e2e8f0",
+   "f4f6fa",
+   "ffffff"
+  ],
+  "plant_powder": [
+   "a8a09a",
+   "c6bfb4",
+   "dcd8cc",
+   "eeebe0",
+   "faf9f2"
   ]
  },
  "tints": {

@@ -52,6 +52,8 @@ that instead of eating.
 | baked potato | 5 | 0.6 | potato in a furnace or on a campfire |
 | harvest stew | 10 | 0.6 | bowl, baked potato, carrot, glowberry; leaves the bowl |
 | gilded apple | 4 | 1.2 | apple and 8 gold ingots; always edible |
+| melon slice | 2 | 0.3 | melons (wild in jungles, or grown from melon seeds) |
+| pumpkin pie | 8 | 0.3 | pumpkin and sugar at a workbench |
 
 A second `[loot <creature>]` section adds to the first, so the meat drops sit
 with the food items at the end of the file.
@@ -68,15 +70,57 @@ with the food items at the end of the file.
 * Rules in `dc/items/campfire.hpp`; the sim keeps campfires by voxel, ticks them
   while unloaded and saves them to campfires.dcf. Breaking one gives the raw food back.
 
+## Bone meal, melons, pumpkins and sugar cane
+
+![Melon and pumpkin stems at every stage with their fruit, sugar cane by the water](images/food_plants.png)
+
+* **Bone meal**: 1 bone (hell, bone knights) makes 3 by hand. Use it on a
+  growing block (anything `GrowthRules::grows`): a crop or melon/pumpkin stem
+  jumps 2 to 5 stages, never past ripe; a block that grows into something
+  bigger (a sapling's tree, a ripe stem's fruit, the next piece of sugar cane)
+  does so with a 45% chance. On grass with air above it sprouts tall grass
+  (and one time in eight a flower) on grass within 3 blocks. One is used
+  whenever the target could grow, even when the 45% roll fails; ripe crops,
+  stone and the like keep it. Server: `Sim::Impl::applyBoneMeal` (items tagged
+  `fertilizer`); the client sends a Place edit with `kAir` and a no-op
+  prediction, like the hoe and the campfire.
+* **Melons and pumpkins**: `melon_seeds` (1 per melon slice, by hand) and
+  `pumpkin_seeds` (4 per pumpkin) plant `<fruit>_stem` on farmland. Stems have
+  4 stages and ripen like crops (water within 4 blocks, about 3x faster). A
+  ripe stem puts its fruit on a free side whose block below is dirt, grass,
+  farmland, podzol or mud, one fruit at a time, and stays to grow the next.
+  A melon breaks into 3-7 `melon_slice`s (food 2, 0.3; 9 make a melon back at a
+  workbench); a pumpkin drops itself. Both mine faster with an axe.
+* **Sugar cane**: a reed on grass, dirt, sand, red sand, podzol or mud with
+  water beside that block (or on more cane). The top grows a block every 60-120
+  s up to 3 tall. Breaking a piece, or the water drying up or being filled in,
+  pops it and everything above it. 1 cane makes 1 `sugar` by hand.
+* **Pumpkin pie** = pumpkin + sugar at a workbench (food 8, 0.3).
+* **In the world** (`NatureFeatures::foodPlant`): on columns the biome tables
+  left bare, sugar cane (1-3 tall) by water at the soil's level, and in one
+  16x16 cell in 12 a patch (radius 3) of melons (jungle) or pumpkins (meadow,
+  forests, taiga) on grass or podzol, never on town ground.
+* Code: blocks and rules in `game/content/plant_blocks.*` (registered after the
+  campfire; `makePlantGrowth`, part of `makeGameGrowth`). The Sim now also
+  scans freshly generated chunks for growing blocks (wild sugar cane grows),
+  keeps the timer of a block that grew something beside it and stayed, and
+  checks plants above and beside every edited voxel (fluid edits included).
+* Art: `tools/texgen/make_plant_art.py` (run after `gen_block_textures.py` and
+  `make_food_art.py`; adds `plant_*` ramps to palette.json). Melon and pumpkin
+  stems share the `fruit_stem` layers.
+
 ## Checking it
 
-* Tests: tests/food_test.cpp. Benchmarks: BM_HungerStep, BM_CampfireStep (items_bench).
+* Tests: tests/food_test.cpp, tests/food_plants_test.cpp. Benchmarks: BM_HungerStep, BM_CampfireStep,
+  BM_GrowRipeStemDry (items_bench).
 * Picture: `dc_combat_shot --scene food --frames 660 --every 30` (a hungry player
-  builds a campfire, cooks venison and eats bread).
+  builds a campfire, cooks venison and eats bread). The plants:
+  `dc_biome_shot --biome meadow --at 400,0 --farm --eye 202.5,19.5,-73 --look 194,15.5,-68`.
 
 ## Follow-ups
 
-* Bone meal, melons, pumpkins and sugar cane (needs farming's growth code).
+* Bone meal particles on the client; Minecraft's attached (bent) stem pointing at its fruit.
+* Cocoa, beetroot, sweet berries, cake (sugar is ready for it).
 * Difficulty (Q1): scale exhaustion by `hungerDrainScale`, starve floor per difficulty, gate healing on the natural-regeneration game rule.
 * Status effects (L): pufferfish poison, gilded apple regeneration.
 * Food drawn on the campfire for other players, smoke and crackle sounds (H).

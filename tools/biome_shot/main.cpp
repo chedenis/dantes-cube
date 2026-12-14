@@ -8,7 +8,8 @@
 // that biome (names as worldgen::toString: meadow, cherry_grove, badlands...)
 // whose surroundings are mostly the same biome, and frames it from above.
 // --farm lays a small farm at the focus: a water channel between farmland
-// rows of every crop at every growth stage (docs/farming.md).
+// rows of every crop at every growth stage (docs/farming.md), melon and
+// pumpkin stems with their fruit and sugar cane by the water (docs/food.md).
 
 #include <algorithm>
 #include <array>
@@ -187,6 +188,30 @@ int main(int argc, char** argv) {
                 if (row)
                     w.setBlock(g + ivec3(0, 1, 0), (*row)[static_cast<usize>(dx / 2)]);
             }
+        // Beyond them a melon row and a pumpkin row (stem stages 0..3 along +X,
+        // fruit beside the ripe stems), and sugar cane 1..3 tall by the
+        // channel's end on sand (docs/food.md).
+        const game::PlantBlocks plants = game::registerPlantBlocks(reg); // already registered: looks them up
+        const world::BlockId sand = reg.find("sand").value_or(world::kInvalidBlock);
+        for (i32 dx = 0; dx < 8; ++dx) {
+            const usize stage = static_cast<usize>(dx / 2);
+            w.setBlock(focus + ivec3(dx, 0, 10), farmland);
+            w.setBlock(focus + ivec3(dx, 1, 10), plants.melonStem[stage]);
+            w.setBlock(focus + ivec3(dx, 0, 13), farmland);
+            w.setBlock(focus + ivec3(dx, 1, 13), plants.pumpkinStem[stage]);
+            if (stage == 3) {
+                w.setBlock(focus + ivec3(dx, 1, 11), plants.melon);
+                w.setBlock(focus + ivec3(dx, 1, 12), plants.pumpkin);
+            }
+        }
+        for (i32 dx = -1; dx >= -3; --dx) {
+            w.setBlock(focus + ivec3(dx, 0, 4), water);
+            for (const i32 dz : {3, 5}) {
+                w.setBlock(focus + ivec3(dx, 0, dz), sand);
+                for (i32 k = 1; k <= -dx; ++k)
+                    w.setBlock(focus + ivec3(dx, k, dz), plants.sugarCane);
+            }
+        }
     }
 
     render::OffscreenDesc desc;

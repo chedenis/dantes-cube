@@ -5,6 +5,7 @@
 // from these (see game/assets/data/content.dcc). Pure and deterministic like
 // worldgen::Generator::generate(): structures that cross chunk borders are
 // decided from the seed and column alone, so neighbouring chunks agree.
+#include <array>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -36,6 +37,9 @@ struct NatureBlocks {
     world::BlockId cactus = world::kInvalidBlock, deadBush = world::kInvalidBlock, dryGrass = world::kInvalidBlock,
                    fern = world::kInvalidBlock, pinkPetals = world::kInvalidBlock, allium = world::kInvalidBlock,
                    cornflower = world::kInvalidBlock, bamboo = world::kInvalidBlock;
+    // Food plants (game::registerPlantBlocks) and the water sugar cane grows beside.
+    world::BlockId melon = world::kInvalidBlock, pumpkin = world::kInvalidBlock, sugarCane = world::kInvalidBlock,
+                   water = world::kInvalidBlock;
     // Cross plants are only placed once the mesher draws them (the shaped-blocks
     // work registers tall_grass with them); until then they would be invisible.
     bool crossPlants = false;
@@ -65,11 +69,20 @@ public:
     // Crown radius plus a margin: how far a tree reaches from its trunk
     // (acacia canopies lean two metres off the trunk).
     static constexpr i32 kReachXZ = 6;
+    // Food plants: one 16 x 16 cell in kPatchOdds holds a melon or pumpkin
+    // patch (by biome), kPatchFill % of whose free columns get a fruit; sugar
+    // cane takes kSugarCaneChance % of the free columns of soil beside water.
+    static constexpr u64 kPatchOdds = 12;
+    static constexpr u64 kPatchFill = 35;
+    static constexpr u64 kSugarCaneChance = 30;
 
 private:
     void trees(const worldgen::Generator& g, world::ChunkCoord coord, world::ChunkData& chunk) const;
     void plants(const worldgen::Generator& g, world::ChunkCoord coord, world::ChunkData& chunk) const;
     void pockets(const worldgen::Generator& g, world::ChunkCoord coord, world::ChunkData& chunk) const;
+    void foodPlant(const worldgen::Generator& g, world::ChunkCoord coord, world::ChunkData& chunk,
+                   const std::array<world::BlockId, world::kChunkVolume>& dense, i32 x, i32 z, u64 h,
+                   bool patch) const;
     bool isFoliage(world::BlockId b) const;
 
     // Terrain only (no feature passes) for a seed, built once and shared.

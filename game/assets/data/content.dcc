@@ -1928,3 +1928,105 @@ station = workbench
 in = 3 stick, charcoal, 3 birch_log
 out = campfire
 station = workbench
+
+# ---------------------------------------------------------------------------
+# Bone meal, melons, pumpkins and sugar cane (workstream D, docs/food.md).
+# Items go last so older item ids never move.
+# ---------------------------------------------------------------------------
+
+# Bone meal (tag "fertilizer"): use it on a growing crop, stem, sugar cane or
+# sapling to hurry it along, or on grass to sprout tall grass and flowers.
+[item bone_meal]
+kind = material
+display = Bone meal
+tags = fertilizer
+
+[item melon_slice]
+kind = consumable
+display = Melon slice
+tags = food fruit
+food = 2 0.3
+
+[item melon_seeds]
+kind = material
+display = Melon seeds
+tags = seed
+block = melon_stem
+
+[item pumpkin_seeds]
+kind = material
+display = Pumpkin seeds
+tags = seed
+block = pumpkin_stem
+
+[item sugar]
+kind = material
+tags = sweet
+
+[item pumpkin_pie]
+kind = consumable
+display = Pumpkin pie
+tags = food
+food = 8 0.3
+
+# Melons, pumpkins and sugar cane grow wild: rare melon patches in jungles,
+# pumpkin patches in meadows, forests and taiga, sugar cane beside water.
+[natural]
+blocks = melon pumpkin sugar_cane
+
+# Stem stages are never held: seeds plant them, every stage gives its seed back.
+[unobtainable]
+blocks = melon_stem melon_stem_1 melon_stem_2 melon_stem_3
+blocks = pumpkin_stem pumpkin_stem_1 pumpkin_stem_2 pumpkin_stem_3
+
+[drop melon_stem]
+item = melon_seeds
+[drop melon_stem_1]
+item = melon_seeds
+[drop melon_stem_2]
+item = melon_seeds
+[drop melon_stem_3]
+item = melon_seeds
+
+[drop pumpkin_stem]
+item = pumpkin_seeds
+[drop pumpkin_stem_1]
+item = pumpkin_seeds
+[drop pumpkin_stem_2]
+item = pumpkin_seeds
+[drop pumpkin_stem_3]
+item = pumpkin_seeds
+
+# A melon breaks into 3 to 7 slices (Minecraft's numbers); a pumpkin drops itself.
+[drop melon]
+item = 2 melon_slice
+chance = melon_slice 1-5
+
+[mining axe]
+hand = melon pumpkin
+
+[recipe bone_meal]
+in = bone
+out = 3 bone_meal
+
+[recipe melon_seeds]
+in = melon_slice
+out = melon_seeds
+
+[recipe pumpkin_seeds]
+in = pumpkin
+out = 4 pumpkin_seeds
+
+[recipe melon_from_slices]
+in = 9 melon_slice
+out = melon
+station = workbench
+
+[recipe sugar]
+in = sugar_cane
+out = sugar
+
+[recipe pumpkin_pie]
+in = pumpkin, sugar
+out = pumpkin_pie
+station = workbench

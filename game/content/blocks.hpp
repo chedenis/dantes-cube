@@ -7,6 +7,7 @@
 #include "crop_blocks.hpp"
 #include "food_blocks.hpp"
 #include "ore_blocks.hpp"
+#include "plant_blocks.hpp"
 #include "sapling_blocks.hpp"
 #include "shaped_blocks.hpp"
 #include "sign_blocks.hpp"
@@ -27,7 +28,8 @@ struct GameBlocks {
     SaplingBlocks saplings;            // saplings that grow into trees
     SignBlocks signs;                  // oak/pine/birch/blackwood signs (after everything: ids stay put)
     CropBlocks crops;                  // farm crops, a block per growth stage
-    FoodBlocks food;                   // campfire (newest: ids stay put)
+    FoodBlocks food;                   // campfire
+    PlantBlocks plants;                // sugar cane, melons, pumpkins and their stems (newest: ids stay put)
 };
 
 GameBlocks registerGameBlocks(world::BlockRegistry& registry);

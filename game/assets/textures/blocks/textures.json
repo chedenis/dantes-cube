@@ -1,5 +1,5 @@
 {
-  "comment": "Block texture set (32x32). 'layers' is the texture array order: world::registerCoreBlocks, game::registerSurfaceBlocks, game::registerTownBlocks, worldgen::registerWorldgenBlocks, the sea (water, seaweed, coral), then game::registerShapedBlocks (plants, then ladder); textures no block uses yet (door, trapdoor, vines), then game::registerBiomeBlocks (biome surfaces, woods, plants), then game::registerOreBlocks (copper, azurite, jade, copper lantern), game::registerSaplingBlocks, game::registerCropBlocks, game::registerFoodBlocks (campfire), then the variant layers, and last the item icons (one layer per item that is not a block, named after the item; painted, cutout). The renderer matches layers by stem name. 'blocks' gives each block's face textures in dc::world::Face order: +X, -X, +Y, -Y, +Z, -Z. See docs/textures.md for tint, tintMask, cutout, translucent, rotate and variants. tools/texgen/pack_block_textures.py checks it all and builds the array.",
+  "comment": "Block texture set (32x32). 'layers' is the texture array order: world::registerCoreBlocks, game::registerSurfaceBlocks, game::registerTownBlocks, worldgen::registerWorldgenBlocks, the sea (water, seaweed, coral), then game::registerShapedBlocks (plants, then ladder); textures no block uses yet (door, trapdoor, vines), then game::registerBiomeBlocks (biome surfaces, woods, plants), then game::registerOreBlocks (copper, azurite, jade, copper lantern), game::registerSaplingBlocks, game::registerCropBlocks, game::registerFoodBlocks (campfire), game::registerPlantBlocks (sugar cane, melon, pumpkin, the shared fruit_stem stages), then the variant layers, and last the item icons (one layer per item that is not a block, named after the item; painted, cutout). The renderer matches layers by stem name. 'blocks' gives each block's face textures in dc::world::Face order: +X, -X, +Y, -Y, +Z, -Z. See docs/textures.md for tint, tintMask, cutout, translucent, rotate and variants. tools/texgen/pack_block_textures.py checks it all and builds the array.",
   "size": 32,
   "layers": [
     "stone",
@@ -153,6 +153,15 @@
     "glowberry_crop_3",
     "campfire_side",
     "campfire_top",
+    "sugar_cane",
+    "melon_side",
+    "melon_top",
+    "pumpkin_side",
+    "pumpkin_top",
+    "fruit_stem",
+    "fruit_stem_1",
+    "fruit_stem_2",
+    "fruit_stem_3",
     "stone_v1",
     "stone_v2",
     "dirt_v1",
@@ -253,7 +262,13 @@
     "bowl",
     "harvest_stew",
     "baked_potato",
-    "gilded_apple"
+    "gilded_apple",
+    "bone_meal",
+    "melon_slice",
+    "melon_seeds",
+    "pumpkin_seeds",
+    "sugar",
+    "pumpkin_pie"
   ],
   "tint": {
     "grass_top": "grass",
@@ -416,7 +431,18 @@
     "bowl",
     "harvest_stew",
     "baked_potato",
-    "gilded_apple"
+    "gilded_apple",
+    "sugar_cane",
+    "fruit_stem",
+    "fruit_stem_1",
+    "fruit_stem_2",
+    "fruit_stem_3",
+    "bone_meal",
+    "melon_slice",
+    "melon_seeds",
+    "pumpkin_seeds",
+    "sugar",
+    "pumpkin_pie"
   ],
   "translucent": [
     "water",
@@ -1613,6 +1639,94 @@
       "campfire_top",
       "campfire_side",
       "campfire_side"
+    ],
+    "sugar_cane": [
+      "sugar_cane",
+      "sugar_cane",
+      "sugar_cane",
+      "sugar_cane",
+      "sugar_cane",
+      "sugar_cane"
+    ],
+    "melon": [
+      "melon_side",
+      "melon_side",
+      "melon_top",
+      "melon_top",
+      "melon_side",
+      "melon_side"
+    ],
+    "pumpkin": [
+      "pumpkin_side",
+      "pumpkin_side",
+      "pumpkin_top",
+      "pumpkin_top",
+      "pumpkin_side",
+      "pumpkin_side"
+    ],
+    "melon_stem": [
+      "fruit_stem",
+      "fruit_stem",
+      "fruit_stem",
+      "fruit_stem",
+      "fruit_stem",
+      "fruit_stem"
+    ],
+    "melon_stem_1": [
+      "fruit_stem_1",
+      "fruit_stem_1",
+      "fruit_stem_1",
+      "fruit_stem_1",
+      "fruit_stem_1",
+      "fruit_stem_1"
+    ],
+    "melon_stem_2": [
+      "fruit_stem_2",
+      "fruit_stem_2",
+      "fruit_stem_2",
+      "fruit_stem_2",
+      "fruit_stem_2",
+      "fruit_stem_2"
+    ],
+    "melon_stem_3": [
+      "fruit_stem_3",
+      "fruit_stem_3",
+      "fruit_stem_3",
+      "fruit_stem_3",
+      "fruit_stem_3",
+      "fruit_stem_3"
+    ],
+    "pumpkin_stem": [
+      "fruit_stem",
+      "fruit_stem",
+      "fruit_stem",
+      "fruit_stem",
+      "fruit_stem",
+      "fruit_stem"
+    ],
+    "pumpkin_stem_1": [
+      "fruit_stem_1",
+      "fruit_stem_1",
+      "fruit_stem_1",
+      "fruit_stem_1",
+      "fruit_stem_1",
+      "fruit_stem_1"
+    ],
+    "pumpkin_stem_2": [
+      "fruit_stem_2",
+      "fruit_stem_2",
+      "fruit_stem_2",
+      "fruit_stem_2",
+      "fruit_stem_2",
+      "fruit_stem_2"
+    ],
+    "pumpkin_stem_3": [
+      "fruit_stem_3",
+      "fruit_stem_3",
+      "fruit_stem_3",
+      "fruit_stem_3",
+      "fruit_stem_3",
+      "fruit_stem_3"
     ]
   },
   "painted": [
