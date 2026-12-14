@@ -24,6 +24,8 @@ blocks = snow snowy_grass podzol mud red_sand terracotta orange_terracotta white
 blocks = birch_log birch_leaves jungle_log jungle_leaves acacia_log acacia_leaves
 blocks = dark_oak_log dark_oak_leaves cherry_log cherry_leaves
 blocks = cactus dead_bush dry_grass fern pink_petals allium cornflower bamboo
+# Later ores (game/content/ore_blocks.cpp): copper shallow, azurite deep, jade in mountains.
+blocks = copper_ore azurite_ore jade_ore
 
 [unobtainable]
 # Fluids are not items (buckets may come later); every level and the falling form.
@@ -52,10 +54,10 @@ wood = stone_bricks mossy_stone_bricks cracked_stone_bricks flagstones cobbled_r
 wood = sandstone red_sandstone terracotta orange_terracotta white_terracotta brown_terracotta
 wood = stone_stairs stone_slab cobblestone_stairs cobblestone_slab stone_bricks_stairs stone_bricks_slab
 wood = coral_block_red coral_block_yellow coral_block_blue coral_block_pink
-wood = furnace iron_bars lantern soul_lantern bell
+wood = furnace iron_bars lantern soul_lantern bell copper_lantern
 hand = plaster glass glass_pane
-stone = iron_ore
-iron = gold_ore garnet_ore
+stone = iron_ore copper_ore azurite_ore
+iron = gold_ore garnet_ore jade_ore
 garnet = obsidian hellfire_ore
 
 [mining shovel]
@@ -1121,3 +1123,66 @@ drop = garnet 1 10%
 [loot ash_imp]
 drop = ash 1-2
 drop = hellfire_shard 1 20%
+
+# ---------------------------------------------------------------------------
+# Later ores: copper, azurite, jade (docs/gameplay-plan.md, workstream B).
+# Items go last so the ids of older items never move.
+# ---------------------------------------------------------------------------
+
+[item copper_ingot]
+kind = material
+tags = metal
+
+[item azurite]
+kind = material
+tags = gem
+
+[item jade]
+kind = material
+tags = gem trade
+
+[item blue_dye]
+kind = material
+display = Blue dye
+tags = dye
+
+# Empty for now: picking up water and lava comes with the bucket workstream (E).
+[item copper_bucket]
+kind = material
+display = Copper bucket
+max_stack = 16
+tags = bucket
+
+[recipe copper_ingot]
+in = copper_ore, coal
+out = copper_ingot
+station = furnace
+
+[recipe azurite]
+in = azurite_ore
+out = 4 azurite
+station = workbench
+
+[recipe jade]
+in = jade_ore
+out = jade
+station = workbench
+
+[recipe blue_dye]
+in = azurite
+out = 2 blue_dye
+
+[recipe cloth_blue_from_dye]
+in = cloth_white, blue_dye
+out = cloth_blue
+station = workbench
+
+[recipe copper_lantern]
+in = copper_ingot, torch
+out = copper_lantern
+station = workbench
+
+[recipe copper_bucket]
+in = 3 copper_ingot
+out = copper_bucket
+station = workbench

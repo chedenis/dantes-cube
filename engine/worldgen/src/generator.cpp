@@ -114,6 +114,9 @@ Generator::Generator(const BlockRegistry& registry, Seed seed, const GeneratorPa
                                                    "brown_terracotta"};
     for (usize i = 0; i < 4; ++i)
         m_extra.terracotta[i] = id(kTerracotta[i]);
+    m_extra.copperOre = id("copper_ore");
+    m_extra.azuriteOre = id("azurite_ore");
+    m_extra.jadeOre = id("jade_ore");
 }
 
 Stratum Generator::stratumAt(i32 y) const {
