@@ -72,6 +72,9 @@ struct CreatureEnv {
     std::function<void(net::PlayerId, vec3)> pushPlayer;
     const SettlementSource* settlements = nullptr;
     u64 seed = 0;
+    // Daylight now, 0 (night) .. 1 (day) (world::daylightAt). Null = always
+    // full day. Spawn light rules and DaylightReaction read it.
+    std::function<f32()> daylight;
 };
 
 struct CreatureStats {

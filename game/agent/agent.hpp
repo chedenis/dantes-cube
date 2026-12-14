@@ -56,6 +56,10 @@ struct Observation {
     u16 maxHealth = 20;
     u16 breath = 300; // ticks of air left (30 per second)
     u32 deaths = 0;
+    // Day and night (dc/world/day_cycle.hpp): time of day, < 0 = no cycle;
+    // day counts whole days since the world began.
+    f32 timeOfDay = -1.0f;
+    u32 day = 0;
 };
 
 // What the agent does this step. yaw/pitch are absolute; drivers turn them

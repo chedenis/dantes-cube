@@ -176,6 +176,7 @@ public:
         m.seed = getLE(b.data() + 8, 8);
         m.formatVersion = static_cast<u32>(getLE(b.data() + 16, 4));
         m.gameTick = getLE(b.data() + 20, 8);
+        m.dayClock = static_cast<u32>(getLE(b.data() + 28, 4)); // was padding (0) before day/night
         return m;
     }
 
@@ -186,6 +187,7 @@ public:
         putLE(b.data() + 8, meta.seed, 8);
         putLE(b.data() + 16, meta.formatVersion, 4);
         putLE(b.data() + 20, meta.gameTick, 8);
+        putLE(b.data() + 28, meta.dayClock, 4);
         return fs::writeBinaryAtomic(m_dir / "world.meta", b);
     }
 
