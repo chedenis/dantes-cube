@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <cmath>
 
+#include "dc/world/day_cycle.hpp"
+#include "dc/world/light.hpp"
 #include "internal.hpp"
 
 namespace dc::creatures::detail {
@@ -13,12 +15,7 @@ namespace {
 
 constexpr i32 kSkyCheck = 24;   // open air this high above = sky
 
-bool hasSky(const Env& w, ivec3 cell) {
-    for (i32 dy = 1; dy <= kSkyCheck; ++dy)
-        if (w.at(cell + ivec3(0, dy, 0)) == Medium::Solid)
-            return false;
-    return true;
-}
+bool hasSky(const Env& w, ivec3 cell) { return openSky(w, cell); }
 // Covered: a solid block within kSkyCheck above.
 bool hasCover(const Env& w, ivec3 cell) { return !hasSky(w, cell); }
 
@@ -75,7 +72,23 @@ std::optional<Candidate> fluidSpot(const Env& w, ivec3 col, i32 top, i32 bottom,
     return std::nullopt;
 }
 
-bool ruleMatches(const Env& w, const worldgen::Generator* gen, const SpawnRule& r, const Candidate& c) {
+// The spot's light, worked out once per candidate and only when a rule asks.
+struct LightProbe {
+    const Env& w;
+    ivec3 cell;
+    f32 daylight;
+    i32 value = -1;
+    u32 get() {
+        if (value < 0)
+            value = static_cast<i32>(spawnLight(w, cell, daylight));
+        return static_cast<u32>(value);
+    }
+};
+
+bool ruleMatches(const Env& w, const worldgen::Generator* gen, const SpawnRule& r, const Candidate& c,
+                 LightProbe& light) {
+    if (r.nightOnly && light.daylight >= kNightDaylight)
+        return false;
     if (c.cell.y < r.minY || c.cell.y > r.maxY)
         return false;
     if (!r.strata.empty() && gen) {
@@ -101,13 +114,42 @@ bool ruleMatches(const Env& w, const worldgen::Generator* gen, const SpawnRule& 
         return false;
     if (!r.nearBlocks.empty() && !near(w, c.cell, r.nearBlocks))
         return false;
+    if (r.maxLight < world::kMaxLight && light.get() > r.maxLight)
+        return false;
     return true;
 }
 
 } // namespace
 
+bool openSky(const Env& w, ivec3 cell) {
+    for (i32 dy = 1; dy <= kSkyCheck; ++dy)
+        if (w.at(cell + ivec3(0, dy, 0)) == Medium::Solid)
+            return false;
+    return true;
+}
+
+u32 spawnLight(const Env& w, ivec3 cell, f32 daylight) {
+    u32 best = openSky(w, cell) ? world::effectiveSkyLight(world::kMaxLight, daylight) : 0u;
+    constexpr i32 kReach = 8;
+    const world::BlockRegistry& reg = w.world.registry();
+    for (i32 dy = -kReach; dy <= kReach; ++dy)
+        for (i32 dz = -kReach; dz <= kReach; ++dz) {
+            const i32 yz = std::abs(dy) + std::abs(dz);
+            if (yz > kReach)
+                continue;
+            for (i32 dx = -(kReach - yz); dx <= kReach - yz; ++dx) {
+                const u32 e = reg.info(w.world.getBlock(cell + ivec3(dx, dy, dz))).lightEmission;
+                const auto dist = static_cast<u32>(yz + std::abs(dx));
+                if (e > dist && e - dist > best)
+                    best = e - dist;
+            }
+        }
+    return std::min(best, static_cast<u32>(world::kMaxLight));
+}
+
 std::optional<SpawnSpot> findSpawn(const Env& w, const worldgen::Generator* gen, const Catalog& catalog,
-                                   SpawnCategory category, vec3 around, f32 minDist, f32 maxDist, Rng& rng) {
+                                   SpawnCategory category, vec3 around, f32 minDist, f32 maxDist, Rng& rng,
+                                   f32 daylight) {
     const f32 ang = rng.range(0.0f, 6.2831853f);
     const f32 dist = rng.range(minDist, maxDist);
     const ivec3 col(glm::floor(around + vec3(std::cos(ang) * dist, 0.0f, std::sin(ang) * dist)));
@@ -138,10 +180,11 @@ std::optional<SpawnSpot> findSpawn(const Env& w, const worldgen::Generator* gen,
     };
     Option options[32];
     usize n = 0;
+    LightProbe light{w, spot->cell, daylight};
     for (usize i = 1; i < catalog.size() && n < std::size(options); ++i) {
         const ArchetypeDesc& a = catalog.get(static_cast<ArchetypeId>(i));
         for (const SpawnRule& r : a.spawns) {
-            if (r.category != category || r.weight <= 0.0f || !ruleMatches(w, gen, r, *spot))
+            if (r.category != category || r.weight <= 0.0f || !ruleMatches(w, gen, r, *spot, light))
                 continue;
             total += r.weight;
             options[n++] = {static_cast<ArchetypeId>(i), &r, total};

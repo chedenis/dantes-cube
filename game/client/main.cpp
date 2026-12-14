@@ -10,7 +10,7 @@
 //               [--world DIR] [--seed N] [--no-save] [--size WxH]
 //               [--autopilot] [--fixed-dt] [--overlay] [--stress-jobs] [--creative]
 //               [--avatar FILE.glb] [--third-person]
-//               [--agent SCRIPT|-] [--agent-log FILE|-] [--no-hud] [--mute]
+//               [--agent SCRIPT|-] [--agent-log FILE|-] [--no-hud] [--mute] [--time T]
 //     --menu         start on the title screen even with other arguments
 //     --players N    local split-screen players (1-4)
 //     --connect A    join a dedicated or player-hosted server at host:port
@@ -31,6 +31,7 @@
 //     --agent-log F  agent events and a state line per second as JSON lines ("-" = stdout)
 //     --no-hud       hide the coordinate HUD (F3 cycles: compact, detailed, off)
 //     --mute         no sound device (music and volumes still follow the settings)
+//     --time T       set the clock as the world starts: dawn, noon, dusk, midnight or 0..1 (0 = sunrise)
 //
 // Controls: mouse look, WASD move, Space jump, Ctrl crouch, Shift sprint,
 // left click break, right click place, wheel picks the hotbar slot, F5 third person, Esc pauses.
@@ -82,6 +83,7 @@
 #include "dc/platform/window.hpp"
 #include "dc/render/renderer.hpp"
 #include "dc/sim/server.hpp"
+#include "dc/world/day_cycle.hpp"
 #include "dc/tools/debug_ui.hpp"
 
 #if DC_WITH_IMGUI
@@ -115,7 +117,21 @@ struct Args {
     bool menu = false;     // --menu
     bool mute = false;     // --mute
     bool direct = false;   // a world argument was given: skip the title screen
+    float timeOfDay = -1.0f; // --time: set the clock when the world starts (in-process server only)
 };
+
+// --time: dawn, noon, dusk, midnight/night, or a fraction of a day (0 = sunrise).
+bool parseTimeOfDay(std::string_view s, float& out) {
+    if (s == "dawn") out = dc::world::kSunrise;
+    else if (s == "noon" || s == "day") out = dc::world::kNoon;
+    else if (s == "dusk") out = dc::world::kSunset;
+    else if (s == "midnight" || s == "night") out = dc::world::kMidnight;
+    else {
+        auto [p, ec] = std::from_chars(s.data(), s.data() + s.size(), out);
+        return ec == std::errc{} && p == s.data() + s.size() && out >= 0.0f;
+    }
+    return true;
+}
 
 bool parseU64(std::string_view s, dc::u64& out) {
     auto [p, ec] = std::from_chars(s.data(), s.data() + s.size(), out);
@@ -185,6 +201,8 @@ bool parseArgs(int argc, char** argv, Args& a) {
             a.menu = true;
         else if (k == "--mute")
             a.mute = true;
+        else if (k == "--time" && parseTimeOfDay(next(), a.timeOfDay)) {
+        }
         else {
             DC_LOG_ERROR("unknown or invalid argument '{}'", k);
             return false;
@@ -547,6 +565,8 @@ int main(int argc, char** argv) {
             menus.showMessage("Oh no", error);
             return false;
         }
+        if (args.timeOfDay >= 0.0f && session->server)
+            session->server->sim().setTimeOfDay(args.timeOfDay);
         resetHud(session->players());
         if (plan.showLoading)
             menus.showLoading(plan.connect.empty() ? "Growing the world" : "Joining the server");

@@ -17,6 +17,7 @@
 
 #include "dc/client/client.hpp"
 
+#include "dc/world/day_cycle.hpp"
 #include "dc/world/fluid.hpp"
 
 #include "dc/client/camera.hpp"
@@ -1076,6 +1077,7 @@ std::span<const render::View> Client::frame(f32 dt, std::span<const platform::In
         render::View v = p.thirdPerson ? s.thirdPersonCamera(p).makeView(vp, vpAspect, dist)
                                        : p.camera.makeView(vp, vpAspect, dist);
         applyMediumFog(v, w);
+        v.timeOfDay = s.world.dayLength() > 0 ? world::timeOfDayAt(s.world.dayClock(), s.world.dayLength()) : -1.0f;
         if (p.target) {
             v.hasHighlight = true;
             v.highlightVoxel = p.target->block;

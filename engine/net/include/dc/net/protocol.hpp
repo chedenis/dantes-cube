@@ -21,11 +21,11 @@
 
 namespace dc::net {
 
-inline constexpr u32 kProtocolVersion = 10; // 2: items in EntityState, 3: creature fields and health,
+inline constexpr u32 kProtocolVersion = 11; // 2: items in EntityState, 3: creature fields and health,
                                            // 4: tool wear, held item and swing, attack held,
                                            // 5: use held (bows), projectiles, 6: worn armour,
                                            // 7: sign text, 8: containers (furnaces), 9: food bar,
-                                           // 10: chat
+                                           // 10: chat, 11: day clock
 inline constexpr u16 kDefaultPort = 27020;
 
 using PlayerId = u32;       // stable for a session; 0 = invalid
@@ -252,6 +252,11 @@ struct ServerUpdate {
     // in this update, then text changed this tick in chunks the client already
     // held. All-empty lines = the sign's text is gone (broken or cleared).
     std::vector<world::SignText> signs;
+    // Day and night (dc/world/day_cycle.hpp): the server's day clock in ticks
+    // and the length of a day in ticks (0 = no cycle: always the fixed
+    // afternoon). Sent in every update; clients advance it between updates.
+    u32 dayClock = 0;
+    u32 dayLength = 0;
     // Chat for this connection's players, in order: broadcasts and lines
     // addressed to one of them. Sent on the reliable channel.
     std::vector<ChatMessage> chat;

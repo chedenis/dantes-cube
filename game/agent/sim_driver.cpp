@@ -21,6 +21,8 @@ Observation observe(const sim::Sim& sim, const sim::PlayerInfo& p, f32 yaw) {
     o.maxHealth = p.maxHealth;
     o.breath = p.breath;
     o.deaths = p.deaths;
+    o.timeOfDay = sim.dayLengthTicks() > 0 ? sim.timeOfDay() : -1.0f;
+    o.day = sim.dayNumber();
     return o;
 }
 

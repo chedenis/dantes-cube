@@ -17,6 +17,8 @@
 //     --give ITEM survival rules (inventories, tool tiers, hold-to-break) and
 //                 every player starts holding ITEM (repeatable: hotbar order)
 //     --wear ITEM like --give, then every player puts the armour piece on
+//     --time T    start at time of day T (0 sunrise, 0.25 noon, 0.5 sunset, 0.75 midnight)
+//     --day-length S  seconds per day (0 = no cycle); short days show dusk turning to night
 
 #include <charconv>
 #include <cstdlib>
@@ -63,6 +65,8 @@ struct Args {
     bool towns = false;
     std::vector<std::string> give;
     std::vector<std::string> wear;
+    f32 timeOfDay = -1.0f; // --time
+    f32 dayLengthSeconds = -1.0f; // --day-length
 };
 
 bool parseU64(std::string_view s, u64& out) {
@@ -100,6 +104,10 @@ bool parse(int argc, char** argv, Args& a) {
             a.give.emplace_back(next());
         } else if (k == "--wear") {
             a.wear.emplace_back(next());
+        } else if (k == "--time") {
+            a.timeOfDay = std::stof(std::string(next()));
+        } else if (k == "--day-length") {
+            a.dayLengthSeconds = std::stof(std::string(next()));
         } else if (k == "--heading") {
             a.heading = std::stof(std::string(next()));
         } else if (k == "--size") {
@@ -163,7 +171,11 @@ int main(int argc, char** argv) {
             return EXIT_FAILURE;
         sc.sim.content = content;
     }
+    if (args.dayLengthSeconds >= 0.0f)
+        sc.sim.dayLengthSeconds = args.dayLengthSeconds;
     sim::Server server(blocks, sc, loopback.createServer());
+    if (args.timeOfDay >= 0.0f)
+        server.sim().setTimeOfDay(args.timeOfDay);
 
     client::ClientConfig cc;
     cc.localPlayerNames.clear();

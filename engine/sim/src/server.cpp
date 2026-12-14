@@ -249,6 +249,8 @@ void Server::Impl::replicate(const TickResult& result) {
         in.signs = &sim.signs();
         in.signEdits = result.signs;
         in.chat = chat;
+        in.dayClock = sim.dayClock();
+        in.dayLength = sim.dayLengthTicks();
         net::ServerUpdate full = replicator.buildUpdate(connection, in);
 
         if (!full.chunks.empty() || !full.unloadChunks.empty() || !full.edits.empty() ||
@@ -264,12 +266,16 @@ void Server::Impl::replicate(const TickResult& result) {
             ordered.containers = std::move(full.containers);
             ordered.signs = std::move(full.signs);
             ordered.chat = std::move(full.chat);
+            ordered.dayClock = full.dayClock;
+            ordered.dayLength = full.dayLength;
             send(connection, net::Channel::Reliable, ordered);
         }
         net::ServerUpdate latest;
         latest.tick = full.tick;
         latest.entities = std::move(full.entities);
         latest.acks = std::move(full.acks);
+        latest.dayClock = full.dayClock;
+        latest.dayLength = full.dayLength;
         send(connection, net::Channel::Unreliable, latest);
     }
 }
