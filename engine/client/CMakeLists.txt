@@ -15,6 +15,7 @@ dc_add_module(client
         src/held_item.cpp
         src/armor_view.cpp
         src/mesh_scheduler.cpp
+        src/sound_tracker.cpp
     DEPS
         core
         platform

@@ -1586,3 +1586,99 @@ station = workbench
 [item apple]
 kind = consumable
 tags = food fruit
+
+# ---------------------------------------------------------------------------
+# Farming (docs/farming.md). Till dirt or grass with a hoe, plant seeds on the
+# farmland, harvest when ripe. Water within 4 blocks makes crops grow about
+# three times faster. Food values and cooking (bread, baked potato) come with
+# workstream D. New items go at the end so older item ids never move.
+# ---------------------------------------------------------------------------
+
+# Seeds and produce. Carrots, potatoes and glowberries are planted as they are.
+[item wheat_seeds]
+kind = material
+tags = seed
+block = wheat_crop
+
+[item wheat]
+kind = material
+tags = crop
+
+[item carrot]
+kind = consumable
+tags = food crop seed
+block = carrot_crop
+
+[item potato]
+kind = consumable
+tags = food crop seed
+block = potato_crop
+
+# A fantasy crop: berries that glow softly once ripe (ripe bushes give light 9).
+[item glowberry]
+kind = consumable
+tags = food crop seed fruit
+block = glowberry_crop
+
+# Crop stages are never held: every stage drops seeds, ripe ones the harvest.
+[unobtainable]
+blocks = wheat_crop wheat_crop_1 wheat_crop_2 wheat_crop_3
+blocks = carrot_crop carrot_crop_1 carrot_crop_2 carrot_crop_3
+blocks = potato_crop potato_crop_1 potato_crop_2 potato_crop_3
+blocks = glowberry_crop glowberry_crop_1 glowberry_crop_2 glowberry_crop_3
+
+[drop wheat_crop]
+item = wheat_seeds
+[drop wheat_crop_1]
+item = wheat_seeds
+[drop wheat_crop_2]
+item = wheat_seeds
+[drop wheat_crop_3]
+item = wheat
+chance = wheat_seeds 1-3
+
+[drop carrot_crop]
+item = carrot
+[drop carrot_crop_1]
+item = carrot
+[drop carrot_crop_2]
+item = carrot
+[drop carrot_crop_3]
+item = 2 carrot
+chance = carrot 1-2 50%
+
+[drop potato_crop]
+item = potato
+[drop potato_crop_1]
+item = potato
+[drop potato_crop_2]
+item = potato
+[drop potato_crop_3]
+item = 2 potato
+chance = potato 1-2 50%
+
+[drop glowberry_crop]
+item = glowberry
+[drop glowberry_crop_1]
+item = glowberry
+[drop glowberry_crop_2]
+item = glowberry
+[drop glowberry_crop_3]
+item = 2 glowberry
+chance = glowberry 1 40%
+
+# Where the first seeds come from: tall grass keeps dropping itself (fibre)
+# and now and then a seed; ferns hide the rare glowberry.
+[drop tall_grass]
+chance = wheat_seeds 1 12.5%
+chance = carrot 1 1.5%
+chance = potato 1 1.5%
+
+[drop fern]
+chance = wheat_seeds 1 8%
+chance = glowberry 1 2%
+
+[recipe hay_bale_from_wheat]
+in = 9 wheat
+out = hay_bale
+station = workbench
