@@ -37,6 +37,8 @@ constexpr FigureSpec kSpecs[] = {
     {"chicken", 0, "chicken.glb", "Chicken", "chicken", 0.096f, 3.0f, Peck, FigureLooks::Fixed},
     // Ches's Tripo deer (tools/blender/fix_deer.py): legs are the bottom 0.3 m.
     {"fawn", 0, "deer.glb", "Deer", "deer", 0.22f, 1.6f, Graze, FigureLooks::Fixed},
+    // Ches's Tripo rabbit (tools/blender/fix_rabbit.py): 0.45 m to the ear tips.
+    {"rabbit", 0, "rabbit.glb", "Rabbit", "rabbit", 0.06f, 2.6f, Graze, FigureLooks::Fixed},
 };
 
 struct Rgb {
