@@ -1,5 +1,5 @@
 {
-  "comment": "Block texture set (32x32). 'layers' is the texture array order: world::registerCoreBlocks, game::registerSurfaceBlocks, game::registerTownBlocks, worldgen::registerWorldgenBlocks, the sea (water, seaweed, coral), then game::registerShapedBlocks (plants, then ladder); textures no block uses yet (door, trapdoor, vines), then game::registerBiomeBlocks (biome surfaces, woods, plants), then game::registerOreBlocks (copper, azurite, jade, copper lantern), game::registerSaplingBlocks, then the variant layers, and last the item icons (one layer per item that is not a block, named after the item; painted, cutout). The renderer matches layers by stem name. 'blocks' gives each block's face textures in dc::world::Face order: +X, -X, +Y, -Y, +Z, -Z. See docs/textures.md for tint, tintMask, cutout, translucent, rotate and variants. tools/texgen/pack_block_textures.py checks it all and builds the array.",
+  "comment": "Block texture set (32x32). 'layers' is the texture array order: world::registerCoreBlocks, game::registerSurfaceBlocks, game::registerTownBlocks, worldgen::registerWorldgenBlocks, the sea (water, seaweed, coral), then game::registerShapedBlocks (plants, then ladder); textures no block uses yet (door, trapdoor, vines), then game::registerBiomeBlocks (biome surfaces, woods, plants), then game::registerOreBlocks (copper, azurite, jade, copper lantern), game::registerSaplingBlocks, the campfire (campfire_side, campfire_top), then the variant layers, and last the item icons (one layer per item that is not a block, named after the item; painted, cutout). The renderer matches layers by stem name. 'blocks' gives each block's face textures in dc::world::Face order: +X, -X, +Y, -Y, +Z, -Z. See docs/textures.md for tint, tintMask, cutout, translucent, rotate and variants. tools/texgen/pack_block_textures.py checks it all and builds the array.",
   "size": 32,
   "layers": [
     "stone",
@@ -135,6 +135,8 @@
     "acacia_sapling",
     "dark_oak_sapling",
     "cherry_sapling",
+    "campfire_side",
+    "campfire_top",
     "stone_v1",
     "stone_v2",
     "dirt_v1",
@@ -213,7 +215,24 @@
     "jade",
     "blue_dye",
     "copper_bucket",
-    "apple"
+    "apple",
+    "raw_venison",
+    "cooked_venison",
+    "raw_rabbit",
+    "roast_rabbit",
+    "raw_chicken",
+    "roast_chicken",
+    "raw_duck",
+    "roast_duck",
+    "raw_fish",
+    "cooked_fish",
+    "raw_crab",
+    "cooked_crab",
+    "bread",
+    "bowl",
+    "harvest_stew",
+    "baked_potato",
+    "gilded_apple"
   ],
   "tint": {
     "grass_top": "grass",
@@ -336,7 +355,26 @@
     "acacia_sapling",
     "dark_oak_sapling",
     "cherry_sapling",
-    "apple"
+    "apple",
+    "campfire_side",
+    "campfire_top",
+    "raw_venison",
+    "cooked_venison",
+    "raw_rabbit",
+    "roast_rabbit",
+    "raw_chicken",
+    "roast_chicken",
+    "raw_duck",
+    "roast_duck",
+    "raw_fish",
+    "cooked_fish",
+    "raw_crab",
+    "cooked_crab",
+    "bread",
+    "bowl",
+    "harvest_stew",
+    "baked_potato",
+    "gilded_apple"
   ],
   "translucent": [
     "water",
@@ -1397,6 +1435,14 @@
       "cherry_sapling",
       "cherry_sapling",
       "cherry_sapling"
+    ],
+    "campfire": [
+      "campfire_side",
+      "campfire_side",
+      "campfire_top",
+      "campfire_top",
+      "campfire_side",
+      "campfire_side"
     ]
   },
   "painted": [
