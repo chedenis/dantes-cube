@@ -7,9 +7,9 @@
 //   [profession farmer]
 //   title = Farmer
 //   workstation = hay_bale
-//   offer = wheat 20 -> jade 1
-//   offer = jade 1 -> apple 4 uses 16
-//   offer = jade 3 + stick 1 -> iron_hoe 1 uses 3
+//   offer = 20 wheat -> 1 jade
+//   offer = 1 jade -> 4 apple uses 16
+//   offer = 3 jade + 1 stick -> 1 iron_hoe uses 3
 //
 // Each offer sells out after `uses` trades (default kDefaultTradeUses) until
 // the villager restocks. A profession with no workstation is the fallback for
@@ -50,7 +50,7 @@ struct Profession {
 struct TraderState {
     ProfessionId profession = kNoProfession;
     std::vector<u8> uses; // per offer, trades since the last restock
-    f32 sinceRestock = 0.0f; // seconds
+    f32 sinceRestock = 0.0f; // seconds since the first sale after the last restock
 };
 
 // The profession whose workstation is `block` (any variant), or kNoProfession.
@@ -68,8 +68,9 @@ bool canAfford(const Inventory& inventory, const TradeOffer& offer);
 bool trade(const Content& content, Inventory& inventory, TraderState& trader, u16 offer);
 // Refills every offer.
 void restock(TraderState& trader);
-// Advances the restock clock by dt; refills (and returns true) once
-// `restockSeconds` have passed since the last restock and any offer was used.
+// Advances the restock clock by dt. The clock runs only while some offer has
+// been used since the last restock; after `restockSeconds` of it every offer
+// is refilled (returns true).
 bool tickTrader(TraderState& trader, f32 dt, f32 restockSeconds);
 
 } // namespace dc::items
