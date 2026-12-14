@@ -180,13 +180,20 @@ def main():
         d = Image.open(os.path.join(OUT, side + ".png")).convert("RGB")
         grass_side(g, d, args.size).save(os.path.join(OUT, stem + ".png"), optimize=True)
         print(f"wrote {stem}.png")
+    # Keep layers another script added (prepare_icons.py: item icons).
+    kept_layers, kept_cutout = set(), set()
+    if os.path.exists(os.path.join(OUT, "painted.json")):
+        with open(os.path.join(OUT, "painted.json"), encoding="utf-8") as f:
+            old = json.load(f)
+        kept_layers = set(old.get("layers", [])) - set(SOURCES) - set(DERIVED)
+        kept_cutout = set(old.get("cutout", [])) & kept_layers
     meta = {
         "comment": "Painted block textures by Ches (made with Midjourney), prepared by tools/texgen/prepare_painted.py. "
                    "tools/texgen/make_texture_source.py lays them over the pixel-art set to build a texture folder "
                    "for -DDC_BLOCK_TEXTURE_SRC. Painted layers are full colour: never tinted.",
         "size": args.size,
-        "layers": sorted(set(SOURCES) | set(DERIVED)),
-        "cutout": sorted(CUTOUT),
+        "layers": sorted(set(SOURCES) | set(DERIVED) | kept_layers),
+        "cutout": sorted(set(CUTOUT) | kept_cutout),
     }
     with open(os.path.join(OUT, "painted.json"), "w", encoding="utf-8") as f:
         f.write(json.dumps(meta, indent=2) + "\n")

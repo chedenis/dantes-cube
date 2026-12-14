@@ -36,3 +36,46 @@ TEST(Window, CreateSucceedsWithOrWithoutDisplay) {
         EXPECT_GT(w->framebufferSize().x, 0u);
     }
 }
+
+TEST(Bindings, DefaultsBindEveryEverydayAction) {
+    const Bindings b = Bindings::defaults();
+    for (Action a : {Action::Jump, Action::Crouch, Action::Sprint, Action::Place, Action::Break, Action::Inventory,
+                     Action::Pause, Action::NextItem, Action::PrevItem, Action::Hotbar1, Action::Hotbar9})
+        EXPECT_TRUE(b.keyboardMouse[static_cast<usize>(a)].bound()) << actionName(a);
+    for (Action a : {Action::Jump, Action::Place, Action::Break, Action::Inventory, Action::Pause})
+        EXPECT_TRUE(b.gamepad[static_cast<usize>(a)].bound()) << actionName(a);
+    for (const Control& c : b.move)
+        EXPECT_EQ(c.kind, ControlKind::Key);
+    // No keyboard control is bound twice by default.
+    for (usize i = 0; i < kActionCount; ++i)
+        for (usize j = i + 1; j < kActionCount; ++j)
+            if (b.keyboardMouse[i].bound()) {
+                EXPECT_NE(b.keyboardMouse[i], b.keyboardMouse[j]) << i << " " << j;
+            }
+}
+
+TEST(Bindings, Names) {
+    EXPECT_EQ(controlName({ControlKind::Key, 26}), "W");
+    EXPECT_EQ(controlName({ControlKind::Key, 44}), "Space");
+    EXPECT_EQ(controlName({ControlKind::Key, 31}), "2");
+    EXPECT_EQ(controlName({ControlKind::Key, 62}), "F5");
+    EXPECT_EQ(controlName({ControlKind::MouseButton, 0}), "Left Click");
+    EXPECT_EQ(controlName({ControlKind::PadButton, static_cast<u16>(PadControl::South)}), "A");
+    EXPECT_EQ(controlName({ControlKind::PadTrigger, 1}), "RT");
+    EXPECT_EQ(controlName({}), "None");
+    EXPECT_EQ(actionName(Action::Jump), "Jump");
+    for (usize i = 0; i < kActionCount; ++i)
+        EXPECT_NE(actionName(static_cast<Action>(i)), "?");
+}
+
+TEST(Window, SettingsDefaultsAreHarmless) {
+    auto w = Window::create({});
+    ASSERT_TRUE(w);
+    if (!w->isHeadless())
+        GTEST_SKIP() << "real window";
+    w->setTextInput(true);
+    EXPECT_TRUE(w->textInput().empty());
+    EXPECT_FALSE(w->lastPressedControl().bound());
+    w->setFullscreen(true);
+    EXPECT_EQ(w->bindings().move[0], Bindings::defaults().move[0]);
+}

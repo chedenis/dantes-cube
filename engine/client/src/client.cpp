@@ -155,6 +155,12 @@ struct Client::Impl {
     std::vector<render::WorldQuad> worldQuads;
     BlockEffects effects;                  // cracks, break chips, digging dust
     std::vector<EffectView> effectViews;
+    struct ChangedVoxel {
+        ivec3 voxel;
+        world::BlockId before; // in our world before the server update
+        bool ours;             // edited by one of this machine's players
+    };
+    std::vector<ChangedVoxel> changedVoxels; // scratch for applyUpdate
 
     explicit Impl(ClientDeps d, const ClientConfig& c) : deps(std::move(d)), config(c), world(*deps.registry) {}
 
@@ -357,13 +363,19 @@ void Client::Impl::applyUpdate(const net::ServerUpdate& u) {
             effects.blockBroken(reg, e.voxel, before, false);
     }
     // The server's edits are the truth: they replace any prediction for that voxel.
+    changedVoxels.clear();
     for (const net::BlockEdit& e : u.edits) {
         std::erase_if(predicted, [&](const PredictedEdit& p) { return p.voxel == e.voxel; });
-        mesher->voxelEdited(e.voxel);
+        changedVoxels.push_back({e.voxel, world.world().getBlock(e.voxel), findPlayer(e.cause) != nullptr});
     }
     for (const world::ChunkCoord& c : u.unloadChunks)
         mesher->chunkRemoved(c);
     world.apply(u);
+    // Meshes after the world has the edits. A confirmed prediction changes
+    // nothing; only our own players' edits mesh this frame, the rest (flowing
+    // water and lava above all) go to jobs so a busy tick never stalls a frame.
+    for (const ChangedVoxel& v : changedVoxels)
+        mesher->voxelChanged(v.voxel, v.before, v.ours);
     entityView.push(u);
     // Players we have not placed yet take their position from their entity.
     for (const net::EntityState& e : u.entities)

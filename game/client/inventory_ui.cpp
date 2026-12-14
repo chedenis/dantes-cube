@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <span>
 
 #include "dc/client/client.hpp"
 #include "dc/items/inventory.hpp"
@@ -67,14 +68,6 @@ u32 iconTint(const world::BlockRegistry& registry, u32 layer) {
     if (n.starts_with("water"))
         return rgba(70, 130, 220);
     return rgba(255, 255, 255);
-}
-
-i32 textureLayerNamed(const world::BlockRegistry& registry, std::string_view name) {
-    const auto names = registry.textureNames();
-    for (usize i = 0; i < names.size(); ++i)
-        if (names[i] == name)
-            return static_cast<i32>(i);
-    return -1;
 }
 
 std::string displayName(const items::Content& c, items::ItemId item) {
@@ -184,6 +177,41 @@ void appendText(std::vector<UiQuad>& out, vec2 topLeft, std::string_view text, f
     }
 }
 
+namespace {
+
+bool hasIconLayer(std::span<const std::string> base, const items::ItemDesc& d) {
+    return d.block == world::kInvalidBlock && std::find(base.begin(), base.end(), d.name) == base.end();
+}
+
+} // namespace
+
+std::vector<std::string> textureLayerNames(const world::BlockRegistry& registry, const items::Content* content) {
+    const auto base = registry.textureNames();
+    std::vector<std::string> names(base.begin(), base.end());
+    if (!content)
+        return names;
+    for (usize id = 1; id < content->items.size(); ++id)
+        if (const items::ItemDesc& d = content->items.info(static_cast<items::ItemId>(id)); hasIconLayer(base, d))
+            names.push_back(d.name);
+    return names;
+}
+
+i32 itemIconLayer(const world::BlockRegistry& registry, const items::Content& content, items::ItemId item) {
+    if (!content.items.valid(item) || content.items.info(item).block != world::kInvalidBlock)
+        return -1;
+    const auto base = registry.textureNames();
+    if (const auto it = std::find(base.begin(), base.end(), content.items.info(item).name); it != base.end())
+        return static_cast<i32>(it - base.begin());
+    i32 layer = static_cast<i32>(base.size());
+    for (usize id = 1; id < content.items.size(); ++id) {
+        if (id == item)
+            return layer;
+        if (hasIconLayer(base, content.items.info(static_cast<items::ItemId>(id))))
+            ++layer;
+    }
+    return -1;
+}
+
 void appendItemIcon(std::vector<UiQuad>& out, const items::Content& content, const world::BlockRegistry& registry,
                     items::ItemId item, vec2 c, f32 size, f32 alpha) {
     if (!content.items.valid(item))
@@ -215,16 +243,17 @@ void appendItemIcon(std::vector<UiQuad>& out, const items::Content& content, con
         }
         return;
     }
-    // Not a block: the texture named after the item, else a tile with its initial.
-    const vec2 lo = c - vec2(size * 0.4f), hi = c + vec2(size * 0.4f);
-    const i32 layer = textureLayerNamed(registry, d.name);
+    // Not a block: its painted icon (a cutout filling the slot), else a tile with its initial.
+    const i32 layer = itemIconLayer(registry, content, item);
     if (layer >= 0) {
+        const vec2 lo = c - vec2(size * 0.5f), hi = c + vec2(size * 0.5f);
         UiQuad q = rect(lo, hi, withAlpha(rgba(255, 255, 255), alpha));
         q.texture = render::UiTexture::Block;
         q.layer = static_cast<u32>(layer);
         out.push_back(q);
         return;
     }
+    const vec2 lo = c - vec2(size * 0.4f), hi = c + vec2(size * 0.4f);
     out.push_back(rect(lo, hi, withAlpha(rgba(200, 138, 58), alpha)));
     frame(out, lo, hi, std::max(1.0f, std::floor(size / 16.0f)), withAlpha(rgba(120, 72, 30), alpha));
     const f32 s = std::max(1.0f, std::floor(size * 0.5f / static_cast<f32>(render::kFontGlyphPx)));

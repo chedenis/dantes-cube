@@ -130,7 +130,28 @@ the project files, `textures/painted-src/`): wrap-around resizing so the tiles
 still meet at their edges and the log-end crop. Leaves and needles are opaque
 (Ches, 2026-12-14: trees have no see-through holes), so no painted layer is a cutout.
 
-They are not in the default build. To play with them, build a texture folder
+### Item icons
+
+Items that are not blocks (`stick`, `coal`, `iron_ingot`, `gold_ingot`, `garnet`,
+`hellfire_shard`, `plant_fiber`) have painted icons, one texture layer each,
+named after the item and listed after the block layers in `textures.json`
+(cutout, and under `painted` so the palette check skips them). Rule: every item
+that is not a block gets a layer after the registry's, in item id order
+(`game::textureLayerNames()` for the HUD, `client::itemTextureNames()` for item
+pickups in the world; a test keeps them equal and checks every such item has
+art). The game passes that list to `Renderer::loadBlockTextures`. A new item
+needs its icon PNG in both `blocks/` (32px) and `painted/` (128px) and a line in
+`textures.json`; `InventoryUi.ItemIconsAreTextureLayers` fails until it has one.
+
+`tools/texgen/prepare_icons.py` makes both sizes from 1024px Midjourney
+paintings of the object on plain white (originals in the project files,
+`textures/painted-src/icons/`): the background is flood-filled away from the
+border, the object is centred with a small margin and resized with
+premultiplied alpha to a clean 0/255 cutout whose see-through texels carry the
+nearest object colour (no white fringe in mipmaps). The stick is thickened for
+the 32px icon so it stays readable.
+
+The painted block layers are not in the default build (the 32px icons are). To play with them, build a texture folder
 and point the build at it (`DC_BLOCK_TEXTURE_SRC`, PR 28):
 
 ```
