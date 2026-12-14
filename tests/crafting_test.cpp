@@ -67,10 +67,48 @@ struct SurvivalSim {
             send();
     }
     const items::Inventory& inv() const { return sim.player(p)->inventory; }
+    // In the inventory or lying on the ground (in a shaft too narrow to climb into).
+    u32 owned(items::ItemId item) const {
+        u32 n = inv().count(item);
+        for (const sim::Sim::DroppedItem& d : sim.droppedItems())
+            if (d.stack.item == item)
+                n += d.stack.count;
+        return n;
+    }
+    // Walks to the nearest item lying on the ground, again and again, until
+    // none are left (picked up) or maxTicks pass. Returns whether all went.
+    bool collect(int maxTicks = 600) {
+        for (int i = 0; i < maxTicks; ++i) {
+            const std::vector<sim::Sim::DroppedItem> items = sim.droppedItems();
+            if (items.empty())
+                return true;
+            const vec3 at = sim.player(p)->move.position;
+            vec3 to = items[0].position;
+            for (const sim::Sim::DroppedItem& d : items)
+                if (glm::distance(d.position, at) < glm::distance(to, at))
+                    to = d.position;
+            net::PlayerCommand c;
+            c.player = p;
+            c.sequence = ++seq;
+            const vec2 d(to.x - at.x, to.z - at.z);
+            if (glm::length(d) > 0.2f) {
+                c.move.move = {0.0f, 1.0f};
+                c.move.yaw = std::atan2(-d.x, -d.y); // yaw 0 looks down -Z
+                c.move.jump = true;                  // up out of dug holes
+            }
+            sim.tick(std::span(&c, 1));
+        }
+        return sim.droppedItems().empty();
+    }
     static net::InventoryRequest craft(items::RecipeId r, u8 times = 1) {
         return {net::InventoryOp::Craft, r, times, 0, 0};
     }
 };
+
+u32 itemEntities(const sim::TickResult& r) {
+    return static_cast<u32>(std::count_if(r.entities.begin(), r.entities.end(),
+                                          [](const net::EntityState& e) { return e.kind == net::EntityKind::Item; }));
+}
 
 } // namespace
 
@@ -278,8 +316,13 @@ TEST(SurvivalSim, BreakingPicksUpTheDrop) {
     s.settle();
     const sim::TickResult r = s.send({net::EditKind::Break, {2, s.y, 0}, {0, 1, 0}, world::kAir});
     ASSERT_EQ(r.edits.size(), 1u);
-    ASSERT_EQ(r.inventories.size(), 1u);
-    EXPECT_EQ(r.inventories[0].player, s.p);
+    // The drop lies on the ground first; nothing goes straight into the inventory.
+    EXPECT_TRUE(r.inventories.empty());
+    EXPECT_TRUE(s.inv().slot(0).empty());
+    ASSERT_EQ(s.sim.droppedItems().size(), 1u);
+    EXPECT_EQ(itemEntities(r), 1u);
+    // Walking up to it picks it up.
+    ASSERT_TRUE(s.collect());
     const world::BlockId top = s.g.b.core.grass;
     EXPECT_EQ(s.inv().slot(0).item, s.g.content->dropFor(top).item);
     EXPECT_EQ(s.inv().slot(0).count, 1);
@@ -290,8 +333,35 @@ TEST(SurvivalSim, BreakingPicksUpTheDrop) {
     s.send({net::EditKind::Break, {2, s.y - 3, 0}, {0, 1, 0}, world::kAir}, {}, 1);
     s.send({net::EditKind::Break, {2, s.y - 4, 0}, {0, 1, 0}, world::kAir}, {}, 1);
     s.send({net::EditKind::Break, {2, s.y - 5, 0}, {0, 1, 0}, world::kAir}, {}, 1);
+    EXPECT_TRUE(s.collect());
     EXPECT_GE(s.inv().count(s.g.item("cobblestone")), 1u);
     EXPECT_EQ(s.inv().count(s.g.item("stone")), 0u);
+}
+
+TEST(SurvivalSim, ABrokenBlockIsSeenOnTheGroundBeforePickup) {
+    SurvivalSim s;
+    s.settle();
+    // Dig the block under the player's feet: the drop lands right on them, yet
+    // stays on the ground for a moment so it is always seen first.
+    const vec3 feet = s.sim.player(s.p)->move.position;
+    const ivec3 under = world::voxelAt(feet - vec3(0.0f, 0.5f, 0.0f));
+    const world::BlockId was = s.sim.world().getBlock(under);
+    const sim::TickResult r = s.send({net::EditKind::Break, under, {0, 1, 0}, world::kAir});
+    ASSERT_EQ(r.edits.size(), 1u);
+    ASSERT_EQ(s.sim.droppedItems().size(), 1u);
+    const sim::Sim::DroppedItem d = s.sim.droppedItems()[0];
+    EXPECT_GT(d.velocity.y, 0.0f); // pops up out of the block
+    EXPECT_EQ(d.stack.item, s.g.content->dropFor(was).item);
+    for (int i = 0; i < 10; ++i) // a third of a second
+        EXPECT_TRUE(s.send().inventories.empty());
+    EXPECT_EQ(s.sim.droppedItems().size(), 1u);
+    // Standing there, it is picked up soon after.
+    bool picked = false;
+    for (int i = 0; i < 60 && !picked; ++i)
+        picked = !s.send().inventories.empty();
+    EXPECT_TRUE(picked);
+    EXPECT_TRUE(s.sim.droppedItems().empty());
+    EXPECT_EQ(s.inv().count(d.stack.item), 1u);
 }
 
 TEST(SurvivalSim, PlacingSpendsTheSelectedHotbarItem) {
@@ -453,12 +523,15 @@ TEST(Multiplayer, LoopbackInventoryReplicatesOnlyToOwner) {
                a.world().inventory(a.players()[0]);
     }));
     const net::PlayerId pa = a.players()[0];
-    EXPECT_EQ(a.world().inventory(pa)->slots.size(), items::kInventorySlots);
+    EXPECT_EQ(a.world().inventory(pa)->slots.size(), items::kTotalSlots);
     EXPECT_EQ(b.world().inventory(pa), nullptr); // never sent to other clients
 
-    // Dig: the drop shows up in A's replicated inventory.
-    ASSERT_TRUE(run([&] { return a.world().inventory(pa)->slots[0].count == 1; }, 30,
+    // Dig: the drop lies on the ground; given items show up in A's replicated inventory.
+    ASSERT_TRUE(run([&] { return !server.sim().droppedItems().empty(); }, 30,
                     {net::EditKind::Break, ground, {0, 1, 0}, world::kAir}));
+    EXPECT_EQ(a.world().inventory(pa)->slots[0].count, 0);
+    server.sim().give(pa, {g.item("dirt"), 1, 0});
+    ASSERT_TRUE(run([&] { return a.world().inventory(pa)->slots[0].count == 1; }, 30));
     // Craft logs into planks through the protocol.
     server.sim().give(pa, {g.item("oak_log"), 1, 0});
     ASSERT_TRUE(run(
@@ -469,13 +542,6 @@ TEST(Multiplayer, LoopbackInventoryReplicatesOnlyToOwner) {
         },
         30, {}, {net::InventoryOp::Craft, g.recipe("oak_planks"), 1, 0, 0}));
 }
-
-namespace {
-u32 itemEntities(const sim::TickResult& r) {
-    return static_cast<u32>(std::count_if(r.entities.begin(), r.entities.end(),
-                                          [](const net::EntityState& e) { return e.kind == net::EntityKind::Item; }));
-}
-} // namespace
 
 TEST(SurvivalSim, FullInventoryDropsThePickupInTheWorld) {
     SurvivalSim s;
@@ -683,10 +749,10 @@ TEST(GameContent, OresNeedTheRightPickaxe) {
     EXPECT_TRUE(items::canHarvest(c, iron, held("golden_pickaxe")));
     EXPECT_FALSE(items::canHarvest(c, obsidian, held("iron_pickaxe")));
     EXPECT_TRUE(items::canHarvest(c, obsidian, held("garnet_pickaxe")));
-    // Dirt and logs drop by hand; leaves only with shears.
+    // Dirt, logs and leaves drop by hand (shears only cut leaves faster).
     EXPECT_TRUE(items::canHarvest(c, g.b.core.dirt, {}));
     EXPECT_TRUE(items::canHarvest(c, g.b.surface.oakLog, {}));
-    EXPECT_FALSE(items::canHarvest(c, g.b.surface.oakLeaves, {}));
+    EXPECT_TRUE(items::canHarvest(c, g.b.surface.oakLeaves, {}));
     EXPECT_TRUE(items::canHarvest(c, g.b.surface.oakLeaves, held("shears")));
     // Variants follow their family: stone stairs need a pickaxe too.
     EXPECT_EQ(c.miningFor(*g.r.find("stone_stairs_east")).tool, items::ToolType::Pickaxe);
@@ -753,7 +819,7 @@ TEST(SurvivalSim, APickaxeMinesStoneFasterAndWears) {
     while (s.send({net::EditKind::Break, {2, y, 0}, {0, 1, 0}, world::kAir}, {}, 0, true).edits.empty())
         ASSERT_LT(++held, 60);
     EXPECT_LE(held, static_cast<int>(std::ceil(need * 30.0f)) + 1);
-    EXPECT_EQ(s.inv().count(s.g.item("cobblestone")), 1u);
+    EXPECT_EQ(s.owned(s.g.item("cobblestone")), 1u);
     EXPECT_EQ(s.inv().slot(0).item, pick);
     EXPECT_EQ(s.inv().slot(0).wear, broken + 1);
 }
@@ -763,7 +829,7 @@ TEST(SurvivalSim, StoneByHandDropsNothingAndToolsBreak) {
     s.settle();
     for (i32 y = s.y; y > s.y - 6; --y)
         s.send({net::EditKind::Break, {2, y, 0}, {0, 1, 0}, world::kAir}, {}, 4);
-    EXPECT_EQ(s.inv().count(s.g.item("cobblestone")), 0u);
+    EXPECT_EQ(s.owned(s.g.item("cobblestone")), 0u);
     // A pickaxe with one use left breaks on the next block.
     const items::ItemId pick = s.g.item("wooden_pickaxe");
     const u16 durability = s.g.content->items.info(pick).durability;
@@ -777,8 +843,8 @@ TEST(SurvivalSim, StoneByHandDropsNothingAndToolsBreak) {
         s.send({net::EditKind::Break, {1, y--, 0}, {0, 1, 0}, world::kAir}, {}, 4);
     const sim::TickResult r = s.send({net::EditKind::Break, {1, y, 0}, {0, 1, 0}, world::kAir}, {}, static_cast<u8>(slot));
     ASSERT_EQ(r.edits.size(), 1u);
-    EXPECT_EQ(s.inv().count(pick), 0u); // used up (its slot may now hold the drop)
-    EXPECT_GE(s.inv().count(s.g.item("cobblestone")), 1u); // the last use still counts
+    EXPECT_EQ(s.inv().count(pick), 0u); // used up
+    EXPECT_GE(s.owned(s.g.item("cobblestone")), 1u); // the last use still counts
 }
 
 TEST(SurvivalSim, AHoeTillsDirtIntoFarmland) {

@@ -1,3 +1,6 @@
 * text=auto eol=lf
 *.png binary
 *.spv binary
+*.mp3 binary
+*.flac binary
+*.wav binary

@@ -33,6 +33,18 @@ constexpr u32 kMaxGeneratePerTick = 64;  // chunk generation budget per tick
 constexpr u32 kUnloadIntervalTicks = 30; // how often far chunks are dropped
 constexpr i32 kUnloadMarginChunks = 1;   // hysteresis beyond the view radius
 constexpr f32 kRestHeight = 0.01f;       // dropped items rest this far above the block below
+constexpr f32 kBreakPickupDelaySeconds = 0.6f; // a broken block's drop lies visible this long before pickup
+
+// A small hop out of the broken block, sideways by a direction hashed from
+// the voxel so every server agrees and neighbouring drops spread apart.
+vec3 breakPopVelocity(ivec3 v) {
+    u32 h = static_cast<u32>(v.x) * 73856093u ^ static_cast<u32>(v.y) * 19349663u ^ static_cast<u32>(v.z) * 83492791u;
+    h ^= h >> 13;
+    h *= 0x5bd1e995u;
+    h ^= h >> 15;
+    const f32 angle = static_cast<f32>(h & 0xFFFFu) * (6.2831853f / 65536.0f);
+    return {std::cos(angle) * 1.2f, 3.5f, std::sin(angle) * 1.2f};
+}
 constexpr u32 kFluidScansPerTick = 8;    // newly loaded chunks checked for exposed fluid per tick
 constexpr u32 kDrownIntervalTicks = 30;  // one drowning hit per second at zero breath
 constexpr u16 kDrownDamage = 1;
@@ -429,12 +441,12 @@ bool Sim::Impl::applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEd
                 p.inventory.setSlot(p.selectedSlot, broke ? items::ItemStack{} : held);
                 markInventory(p.id);
             }
-            const u32 left = drop.empty() ? 0u : p.inventory.add(content->items, drop);
-            if (!drop.empty() && left != drop.count)
-                markInventory(p.id);
-            if (left > 0) // no room: it pops out of the block for later
-                spawnDropped(vec3(e.target) + vec3(0.5f, 0.25f, 0.5f), vec3(0.0f, 2.0f, 0.0f),
-                             {drop.item, static_cast<u16>(left), drop.instance, drop.wear}, 0.0f);
+            // The drop pops out of the block as a small item on the ground and
+            // goes into an inventory only when a player walks up to it. It
+            // can't be picked up for a moment, so it is always seen first.
+            if (!drop.empty())
+                spawnDropped(vec3(e.target) + vec3(0.5f, 0.3f, 0.5f), breakPopVelocity(e.target), drop,
+                             kBreakPickupDelaySeconds);
         }
     } else if (e.kind == net::EditKind::Place) {
         if (!isAxisNormal(e.normal) || targetBlock == world::kAir)

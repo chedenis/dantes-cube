@@ -22,6 +22,7 @@ Each module is a static library `dc::<name>` with public headers under
 | render | Renderer (Vulkan), View, split-screen layouts | core, platform, world, meshing | WS1 |
 | tools | debug panel registry, ImGui overlay, frame stats | core, platform | WS6 |
 | assets | glTF/GLB model loading (cgltf) into flat CPU meshes | core | avatar thread |
+| audio | background music: zone table, crossfading MusicDirector, miniaudio playback (see [audio.md](audio.md)) | core | audio thread |
 | client | Client frame loop, FirstPersonCamera, prediction, player avatars, townsfolk figures and third-person camera | everything except sim | WS4 (camera) / WS7 |
 
 Two deliberate differences from the plan doc, both to keep the graph acyclic:
@@ -61,7 +62,7 @@ needs it. Stub bodies are marked `TODO(WSn)` with the owning workstream.
   of anything that runs as a job so it shows up per worker in Tracy.
 * Debug UI: register a panel by name with `dc::tools::registerPanel`; wrap the
   ImGui calls in `#if DC_WITH_IMGUI`. Built-in panels: Frame stats, Network, Profiler.
-* The `sim` and `game/server` targets must never link platform, render or client.
+* The `sim` and `game/server` targets must never link platform, render, audio or client.
 
 ## Optional backends
 

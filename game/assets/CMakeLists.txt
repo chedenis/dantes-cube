@@ -74,3 +74,24 @@ foreach(model_name IN LISTS model_files)
 endforeach()
 add_custom_target(models ALL DEPENDS ${model_outputs})
 set_target_properties(models PROPERTIES FOLDER "assets")
+
+# Music (music.cfg plus the tracks it names): copied next to the executables
+# (bin/assets/music), where the client's AudioEngine reads them.
+set(DC_MUSIC_DIR ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/music
+    CACHE INTERNAL "Background music next to the executables")
+file(GLOB music_files CONFIGURE_DEPENDS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR}/music
+     ${CMAKE_CURRENT_SOURCE_DIR}/music/*.mp3 ${CMAKE_CURRENT_SOURCE_DIR}/music/*.flac
+     ${CMAKE_CURRENT_SOURCE_DIR}/music/*.wav ${CMAKE_CURRENT_SOURCE_DIR}/music/music.cfg)
+set(music_outputs)
+foreach(music_name IN LISTS music_files)
+    add_custom_command(
+        OUTPUT ${DC_MUSIC_DIR}/${music_name}
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${DC_MUSIC_DIR}
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_CURRENT_SOURCE_DIR}/music/${music_name} ${DC_MUSIC_DIR}/${music_name}
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/music/${music_name}
+        COMMENT "Copying music ${music_name}"
+        VERBATIM)
+    list(APPEND music_outputs ${DC_MUSIC_DIR}/${music_name})
+endforeach()
+add_custom_target(music ALL DEPENDS ${music_outputs})
+set_target_properties(music PROPERTIES FOLDER "assets")

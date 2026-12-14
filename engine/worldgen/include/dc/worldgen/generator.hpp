@@ -84,6 +84,12 @@ struct WorldgenBlocks {
     world::BlockId redSand = world::kInvalidBlock;       // badlands
     std::array<world::BlockId, 4> terracotta{world::kInvalidBlock, world::kInvalidBlock, world::kInvalidBlock,
                                              world::kInvalidBlock}; // plain, orange, white, brown (mesa bands)
+    // Later ores (game content registers them after every other block, so
+    // existing block ids and saves stay as they are; worldgen only looks them
+    // up, and a missing one is simply not placed).
+    world::BlockId copperOre = world::kInvalidBlock;  // shallow stone, most common around -32 m
+    world::BlockId azuriteOre = world::kInvalidBlock; // deep, lapis-like, around -160 m
+    world::BlockId jadeOre = world::kInvalidBlock;    // mountain stone above +40 m, single blocks
 };
 
 // Adds the WorldgenBlocks set (call after registerCoreBlocks) and returns their

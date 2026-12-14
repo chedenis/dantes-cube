@@ -5,12 +5,14 @@ Everything here runs on the server. Clients send requests on their
 
 ## Playing
 
-* Breaking a block puts its drop straight into your inventory (stone drops
-  cobblestone; everything else drops itself), as long as you hold a good
-  enough tool for it (see Tools below). If the inventory is full, the
-  drop pops out of the block as an item lying in the world (`EntityKind::Item`,
-  replicated with its item and count). Walk within 1.5 m to pick it up once you
-  have room. Items fall, slide to a stop and despawn after 5 minutes.
+* Breaking a block pops its drop out of the block as a small item lying on the
+  ground (stone drops cobblestone; everything else drops itself), as long as
+  you hold a good enough tool for it (see Tools below). Blocks show as a little
+  spinning, bobbing cube; flowers, grass and ladders as a flat picture of
+  themselves. It is an `EntityKind::Item` (replicated with its item and count)
+  and can't be picked up for 0.6 s, so you always see it land. Walk within
+  1.5 m to pick it up (once you have room). Items fall, slide to a stop and
+  despawn after 5 minutes. Creative (no content) breaks drop nothing.
 * In crafting mode, middle click / pad West throws one of the selected hotbar
   item; in the ImGui *Crafting* panel, right click a slot to throw the stack.
   Thrown items can't be picked up for 1.5 s, so they don't bounce straight back.
@@ -159,12 +161,16 @@ an obsidian block).
 
 | Tier | Material | Harvests | Speed | Uses |
 | --- | --- | --- | --- | --- |
-| wood | sticks | stone, coal, hell rock | 1.5x | 60 |
-| stone | cobblestone | + iron ore | 2.5x | 132 |
-| gold | gold ingots | like stone | 7x | 33 |
-| iron | iron ingots | + gold and garnet ore | 4x | 250 |
-| garnet | garnet + iron | + obsidian, hellfire ore | 5.5x | 900 |
-| hellfire | hellfire shards + obsidian | everything | 7x | 1600 |
+| wood | sticks | stone, coal, hell rock | 2x | 60 |
+| stone | cobblestone | + iron ore | 4x | 132 |
+| gold | gold ingots | like stone | 12x | 33 |
+| iron | iron ingots | + gold and garnet ore | 6x | 250 |
+| garnet | garnet + iron | + obsidian, hellfire ore | 8x | 900 |
+| hellfire | hellfire shards + obsidian | everything | 9x | 1600 |
+
+Speeds are Minecraft's multipliers (wood 2 ... netherite 9, gold 12), and
+block hardness is Minecraft's hardness times 1.5, so break times feel the
+same: see [gameplay-plan.md](gameplay-plan.md), "Block hardness".
 
 * **Break time** (`items::breakSeconds`, shared by client and server): the
   block's hardness in seconds; divided by the tool's speed with the right tool
@@ -173,7 +179,8 @@ an obsidian block).
   block needs a better tool than the one in hand.
 * **Harvest tiers**: blocks that need a tier break without it but drop
   nothing. Stone and masonry need any pickaxe, iron ore stone, gold and garnet
-  ore iron, obsidian and hellfire ore garnet. Leaves only drop with shears.
+  ore iron, obsidian and hellfire ore garnet. Leaves drop by hand too (shears
+  are just faster).
   Soil, sand and wood drop by hand.
 * **Wear**: every block that takes time to break uses one of the tool's uses
   (`ItemDesc::durability`, `ItemStack::wear`); the last use still counts, then

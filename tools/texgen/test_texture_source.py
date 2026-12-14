@@ -16,6 +16,10 @@ from pngio import read_png  # noqa: E402
 PAINTED = os.path.normpath(os.path.join(HERE, "..", "..", "game", "assets", "textures", "painted"))
 
 
+# prepare_painted.py SQUARE: faces showing one object (log ends are matched by suffix)
+NOT_TILES = {"cactus_top", "hay_bale_top", "barrel_top"}
+
+
 def check(cond, msg):
     if not cond:
         sys.exit("FAIL: " + msg)
@@ -54,15 +58,15 @@ def main():
                 check(stem in spec["cutout"], f"{stem} is listed as cutout")
             else:
                 check(alphas == {255}, f"{stem} is opaque")
-            if stem == "grass_side":  # grass lip on top: tiles left to right only
+            if stem in ("grass_side", "snowy_grass_side", "podzol_side"):  # a lip on top: tiles left to right only
                 n = len(px)
                 d = lambda a, b: sum(abs(a[i] - b[i]) for i in range(3))  # noqa: E731
                 seam = sum(d(px[y][n - 1], px[y][0]) for y in range(n)) / n
                 inner = sum(d(px[y][x], px[y][x + 1]) for y in range(n) for x in range(n - 1)) / (n * (n - 1))
-                check(seam / (inner or 1) < 1.5, f"grass_side tiles left to right ({seam / (inner or 1):.2f})")
+                check(seam / (inner or 1) < 1.5, f"{stem} tiles left to right ({seam / (inner or 1):.2f})")
             elif stem in meta.get("cutout", []):  # item icons (prepare_icons.py) are sprites, not tiles
                 pass
-            elif not stem.endswith("_log_top"):  # log ends have a border and are not meant to tile
+            elif not stem.endswith("_log_top") and stem not in NOT_TILES:  # one object per face, not meant to tile
                 r = edge_ratio(px)
                 check(r < 1.5, f"{stem} tiles seamlessly (edge/inner step ratio {r:.2f})")
         check(os.path.getsize(os.path.join(out, "block_textures.dcta")) > 0, "pack written")

@@ -57,6 +57,18 @@ struct WeaponStats {
     ItemId ammo = kNoItem; // bows: what each shot uses up
 };
 
+// Armour (dc/items/armor.hpp has the damage rules). Each piece goes in the
+// one inventory armour slot of its kind (Inventory::armorSlot()).
+enum class ArmorSlot : u8 { None = 0, Head, Chest, Legs, Feet };
+inline constexpr u32 kArmorSlotCount = 4; // Head, Chest, Legs, Feet
+
+struct ArmorStats {
+    ArmorSlot slot = ArmorSlot::None;
+    u8 defense = 0;            // armour points; a full set of the best gear is 20
+    u8 toughness = 0;          // keeps the defense from melting away against big hits
+    f32 fireProtection = 0.0f; // 0..1 cut of lava and fire damage (hellfire gear)
+};
+
 // Bare hands (and anything that is not a weapon).
 inline constexpr WeaponStats kFistStats{WeaponClass::None, 1, 1, 0.4f, 2.5f, 3.0f, 0.0f, kNoItem};
 
@@ -74,8 +86,11 @@ struct ItemDesc {
     // Weapon stats; type None for everything that is not a weapon. Items
     // that are not weapons hit like bare hands (kFistStats).
     WeaponStats weapon;
+    // Armour stats; slot None for everything that is not armour.
+    ArmorStats armor;
 
     bool isWeapon() const { return weapon.type != WeaponClass::None; }
+    bool isArmor() const { return armor.slot != ArmorSlot::None; }
     const WeaponStats& weaponOrFist() const { return isWeapon() ? weapon : kFistStats; }
     bool hasTag(std::string_view tag) const;
 };

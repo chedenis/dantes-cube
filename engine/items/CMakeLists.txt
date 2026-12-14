@@ -7,6 +7,7 @@ dc_add_module(items
         src/content.cpp
         src/player_save.cpp
         src/tools.cpp
+        src/armor.cpp
     DEPS
         core
         world)
