@@ -181,3 +181,16 @@ painted layers in place of their pixel-art ones; painted layers are never
 tinted and are listed under `painted` in its `textures.json`, which exempts
 them from the packer's pixel-art palette check. Pass `--painted DIR` again to stack another painted folder on top
 (later folders win). `ctest -R texgen.painted_source` checks the result.
+
+### Food and the campfire
+
+`tools/texgen/make_food_art.py` draws the food item icons (raw and cooked
+venison, rabbit, chicken, duck, fish and crab; bread, bowl, harvest stew,
+baked potato, gilded apple), the campfire's `campfire_side` / `campfire_top`
+and the HUD food-bar bun. They are palette pixel art like `apple` (cutout, not
+`painted`); the script adds its `food_*` ramps to `palette.json`, so run it
+after `gen_block_textures.py`. `campfire_side` keeps its whole picture in the
+bottom 14 rows, so a box about 7/16 m tall (planar uvs) or a Cross sprite both
+show the fire at that height. The bun is not a texture: like the hearts it is
+a 9x8 char grid drawn as UI quads (`--hud-cpp` prints it for `combat_hud.cpp`).
+`--sheet OUT.png` renders a contact sheet.

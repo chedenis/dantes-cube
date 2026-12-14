@@ -24,6 +24,7 @@
 #include "dc/net/protocol.hpp"
 #include "dc/sim/commands.hpp"
 #include "dc/sim/growth.hpp"
+#include "dc/sim/structures.hpp"
 #include "dc/world/rules.hpp"
 #include "dc/world/signs.hpp"
 #include "dc/world/world.hpp"
@@ -54,6 +55,16 @@ struct SimConfig {
     // appending the signs inside that chunk. Text a player already wrote there
     // wins; entries on voxels that are not signs are ignored.
     std::function<void(const worldgen::Generator&, world::ChunkCoord, std::vector<world::SignText>&)> generatedSigns;
+    // Loot chests that generation passes place (dungeons, mineshafts, ruins;
+    // dc/sim/structures.hpp). Called like generatedSigns when a chunk is
+    // generated; each chest listed is filled from its loot table once per world
+    // (the Sim remembers it, so a chest emptied by a player stays empty when an
+    // unedited chunk is generated again). Needs content; entries on voxels that
+    // are not chests or barrels are ignored.
+    GeneratedChestSource generatedChests;
+    // Monster spawner blocks and what they spawn (dc/sim/structures.hpp).
+    std::vector<SpawnerRule> spawners;
+    SpawnerParams spawner;
     // Items, drops and recipes. Null = no inventories: any block may be placed
     // freely (tools and tests). Set = survival rules: breaking gives the drop,
     // placing spends the selected hotbar item, crafting needs inputs and station.
@@ -85,6 +96,11 @@ struct SimConfig {
     f32 arrowGravity = 12.0f;           // m/s^2
     f32 arrowStuckSeconds = 20.0f;      // an arrow in a block stays this long
     f32 hurtImmunitySeconds = 0.5f;     // after a creature hits a player, other creature hits are ignored
+    // Day and night (dc/world/day_cycle.hpp): a day lasts dayLengthSeconds,
+    // half daylight and half night. 0 = no cycle (always the fixed afternoon).
+    // Night monsters spawn in the dark and burn or fade at dawn.
+    f32 dayLengthSeconds = 1200.0f;
+    f32 startTimeOfDay = 0.02f;         // new worlds start just after sunrise
     // Difficulty, game rules and cheats (dc/world/rules.hpp, dc/sim/commands.hpp):
     // the starting values for a new world. A saved world keeps its own
     // (rules.dcr in saveDir), changed in play by /difficulty and /gamerule.
@@ -203,6 +219,17 @@ public:
     // Server-side creatures (spawning, AI, debug stats).
     creatures::CreatureSystem& creatureSystem();
     const creatures::CreatureSystem& creatureSystem() const;
+
+    // Day and night. The clock counts ticks and is saved with the world; time
+    // of day = (dayClock % dayLengthTicks) / dayLengthTicks.
+    u32 dayClock() const;
+    u32 dayLengthTicks() const;   // 0 = no cycle
+    f32 timeOfDay() const;        // 0 sunrise, 0.25 noon, 0.5 sunset, 0.75 midnight
+    f32 daylight() const;         // world::daylightAt(timeOfDay()); 1 with no cycle
+    u32 dayNumber() const;        // whole days since the world began, from 0
+    // Moves the clock forward to the next moment it reads timeOfDay (beds skip
+    // to morning; commands set the time). Never runs it backwards.
+    void setTimeOfDay(f32 timeOfDay);
 
     // Hurts a player. At 0 health the player respawns at the world spawn with
     // full health (deaths counts it). Fluids (drowning, lava) and creatures use this.

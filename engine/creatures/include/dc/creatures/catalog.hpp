@@ -38,6 +38,11 @@ enum class Temperament : u8 {
 // Spawn pools. Each player's neighbourhood has a cap per category (CreatureConfig).
 enum class SpawnCategory : u8 { None = 0, Ground, Water, Cave, Lava, Settlement, Monster, Count };
 
+// What daylight does to a creature: nothing, sets it burning while it stands
+// under open sky (it takes Fire damage), or makes it fade away (despawn) a few
+// at a time once no player is close.
+enum class DaylightReaction : u8 { None = 0, Burn, Fade };
+
 // Utility AI behaviours. Each tick a creature thinks, every behaviour its
 // archetype allows is scored and the best one runs (see brain.cpp).
 enum class Behaviour : u8 {
@@ -76,6 +81,11 @@ struct SpawnRule {
     i32 minDepth = 0;       // swimmers: fluid cells above the spawn point plus below, at least this many
     bool needsSky = false;  // open sky above (surface animals)
     bool needsCover = false; // a roof above (cave creatures)
+    // Light (dc/world/day_cycle.hpp): spawns only where the brighter of block
+    // light (torches, lava) and sky light at the current daylight is at most
+    // this. 15 = anywhere. Monsters use 7, so torches and daylight keep them away.
+    u8 maxLight = 15;
+    bool nightOnly = false;  // only while it is night (daylight below 0.25), even in shade
     u8 groupMin = 1;
     u8 groupMax = 1;
     f32 weight = 1.0f;
@@ -110,6 +120,7 @@ struct ArchetypeDesc {
     bool canSwim = false;          // walkers that paddle on water instead of avoiding it
     bool fireproof = false;        // lava does not hurt
     Medium breathes = Medium::Air; // out of this medium it suffocates (fish on land)
+    DaylightReaction daylight = DaylightReaction::None; // night monsters burn or fade at dawn
     BehaviourWeights behaviours{};
     std::vector<SpawnRule> spawns;
     Model model;
