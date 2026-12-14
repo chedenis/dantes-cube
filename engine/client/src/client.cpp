@@ -460,12 +460,12 @@ void Client::Impl::appendHeldItems() {
             const f32 walk = std::clamp(glm::length(vec2(p.state.velocity.x, p.state.velocity.z)) / 4.3f, 0.0f, 1.0f);
             const mat4 m = firstPersonHeldTransform(p.camera.position, p.camera.yaw, p.camera.pitch, swing,
                                                     p.walkPhase, p.state.onGround ? walk : 0.0f, isBlock);
-            appendHeldItem(worldQuads, deps.content, reg, thing, m, isBlock ? 0.36f : 0.42f, own);
+            appendHeldItem(worldQuads, deps.content, reg, thing, m, isBlock ? 0.34f : 0.40f, own);
         }
         const u32 others = (p.thirdPerson ? all : all & ~own) & ~insideMask(p.feet, i);
         if (others != 0 && avatar.loaded())
             appendHeldItem(worldQuads, deps.content, reg, thing,
-                           thirdPersonHeldTransform(p.feet, p.camera.yaw, height, swing, isBlock), 0.62f * height / 1.8f,
+                           thirdPersonHeldTransform(p.feet, p.camera.yaw, height, swing, isBlock), 0.8f * height / 1.8f,
                            others);
     }
     if (!avatar.loaded() || !deps.content)
@@ -488,7 +488,7 @@ void Client::Impl::appendHeldItems() {
         thing.item = e.item;
         appendHeldItem(worldQuads, deps.content, reg, thing,
                        thirdPersonHeldTransform(e.position, e.yaw, height, swings.progress(e.owner), isBlock),
-                       0.62f * height / 1.8f, all & ~insideMask(e.position, ~usize{0}));
+                       0.8f * height / 1.8f, all & ~insideMask(e.position, ~usize{0}));
     }
 }
 

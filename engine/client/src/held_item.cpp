@@ -414,7 +414,7 @@ mat4 firstPersonHeldTransform(vec3 eye, f32 yaw, f32 pitch, f32 swing, f32 walkP
     const f32 bobX = 0.012f * walkAmount * std::sin(walkPhase * 0.5f);
     const f32 bobY = 0.010f * walkAmount * std::abs(std::cos(walkPhase * 0.5f));
     // Hand at the bottom right; during a swing it dips forward and in.
-    const vec3 hand(0.30f + bobX - 0.08f * a, -0.30f + bobY - 0.06f * a, -0.46f - 0.08f * a);
+    const vec3 hand(0.34f + bobX - 0.08f * a, -0.32f + bobY - 0.06f * a, -0.48f - 0.08f * a);
     if (isBlock)
         return cam * glm::translate(mat4(1.0f), hand + vec3(0.0f, -0.04f, 0.0f)) * rotX(-0.9f * a) * rotY(0.75f);
     // Head up and away, leaning left; the swing chops it forward and down.
@@ -427,12 +427,14 @@ mat4 thirdPersonHeldTransform(vec3 feet, f32 yaw, f32 height, f32 swing, bool is
     const f32 a = swingCurve(swing);
     // The avatar faces -Z with its right hand at +X, half way up.
     const mat4 body = glm::translate(mat4(1.0f), feet) * rotY(yaw);
-    const vec3 hand = vec3(0.50f, 0.50f, -0.06f) * k;
+    const vec3 hand = vec3(0.54f, 0.52f, -0.10f) * k;
     if (isBlock)
         return body * glm::translate(mat4(1.0f), hand + vec3(0.0f, 0.0f, -0.08f * k)) * rotX(-0.9f * a);
-    // Sprite plane turned to face outwards (sprite +X -> forward), head tipped
-    // forward; the swing raises it a little and chops forward.
-    return body * glm::translate(mat4(1.0f), hand) * rotX(-0.45f - 1.35f * a) * rotY(0.5f * std::numbers::pi_v<f32>);
+    // Sprite +X roughly forward, its face turned out and back so the third-
+    // person camera behind the player sees it; head tipped forward. The swing
+    // chops it forward and down.
+    return body * glm::translate(mat4(1.0f), hand) * rotX(-0.45f - 1.35f * a) *
+           rotY(0.5f * std::numbers::pi_v<f32> - 0.75f);
 }
 
 void SwingTracker::observe(u32 owner, u8 anim) {
