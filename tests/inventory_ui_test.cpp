@@ -47,10 +47,10 @@ struct FakeAccess final : game::InventoryAccess {
         if (!apply)
             return;
         items::Inventory i;
-        for (u32 k = 0; k < items::kInventorySlots; ++k)
+        for (u32 k = 0; k < items::kTotalSlots; ++k)
             i.setSlot(k, {inv.slots[k].item, inv.slots[k].count, inv.slots[k].instance});
         f(i);
-        for (u32 k = 0; k < items::kInventorySlots; ++k)
+        for (u32 k = 0; k < items::kTotalSlots; ++k)
             inv.slots[k] = {i.slot(k).item, i.slot(k).count, i.slot(k).instance};
     }
 };
@@ -62,7 +62,7 @@ struct Fixture {
     FakeAccess access;
     game::InventoryUi ui{access, *content, r, 1};
 
-    Fixture() { access.inv.slots.resize(items::kInventorySlots); }
+    Fixture() { access.inv.slots.resize(items::kTotalSlots); }
     items::ItemId item(const char* n) const { return content->items.find(n).value_or(items::kNoItem); }
     void put(u32 slot, const char* n, u16 count) { access.inv.slots[slot] = {item(n), count, 0}; }
 
