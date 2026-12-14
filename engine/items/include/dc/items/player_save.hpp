@@ -7,6 +7,7 @@
 //     player Dante
 //     pos 12.5 31 -4.5
 //     hotbar 2
+//     bed 10 30 -6
 //     slot 0 oak_planks 12
 //     slot 3 iron_sword 1 7      # unique items keep their instance id
 //     end
@@ -26,6 +27,8 @@ struct SavedPlayer {
     bool hasPosition = false;
     vec3 position{0.0f};
     u8 selectedSlot = 0;
+    bool hasBed = false;  // spawn point: the bed last slept in
+    ivec3 bed{0};
     Inventory inventory;
 };
 
