@@ -11,12 +11,12 @@ CraftingBlocks registerCraftingBlocks(world::BlockRegistry& r) {
 
     BlockDesc bench = BlockDesc::uniform("workbench", "oak_planks");
     face(bench, Face::PosY, "oak_log_top");
-    bench.hardness = 2.0f;
+    bench.hardness = 3.75f;
     b.workbench = r.add(bench);
 
     BlockDesc furnace = BlockDesc::uniform("furnace", "cobblestone");
     face(furnace, Face::PosY, "deepstone_top");
-    furnace.hardness = 3.0f;
+    furnace.hardness = 5.25f;
     furnace.lightEmission = 6;
     b.furnace = r.add(furnace);
     return b;

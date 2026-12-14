@@ -749,10 +749,10 @@ TEST(GameContent, OresNeedTheRightPickaxe) {
     EXPECT_TRUE(items::canHarvest(c, iron, held("golden_pickaxe")));
     EXPECT_FALSE(items::canHarvest(c, obsidian, held("iron_pickaxe")));
     EXPECT_TRUE(items::canHarvest(c, obsidian, held("garnet_pickaxe")));
-    // Dirt and logs drop by hand; leaves only with shears.
+    // Dirt, logs and leaves drop by hand (shears only cut leaves faster).
     EXPECT_TRUE(items::canHarvest(c, g.b.core.dirt, {}));
     EXPECT_TRUE(items::canHarvest(c, g.b.surface.oakLog, {}));
-    EXPECT_FALSE(items::canHarvest(c, g.b.surface.oakLeaves, {}));
+    EXPECT_TRUE(items::canHarvest(c, g.b.surface.oakLeaves, {}));
     EXPECT_TRUE(items::canHarvest(c, g.b.surface.oakLeaves, held("shears")));
     // Variants follow their family: stone stairs need a pickaxe too.
     EXPECT_EQ(c.miningFor(*g.r.find("stone_stairs_east")).tool, items::ToolType::Pickaxe);

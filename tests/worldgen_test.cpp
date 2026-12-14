@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <atomic>
+#include <cstdio>
 #include <thread>
 #include <vector>
 
@@ -78,7 +79,7 @@ TEST(Generator, MatchesGoldenHash) {
                                 world::ChunkCoord(2, -3, -2), world::ChunkCoord(1, -8, 1), world::ChunkCoord(-3, -17, 4),
                                 world::ChunkCoord(7, -30, -7), world::ChunkCoord(-1000, -200, 1000)})
         h = fnv1a(denseBytes(g.generate(c)), h);
-    EXPECT_EQ(h, 0x6dcd3b6642a8ee3cull) << std::hex << "actual 0x" << h;
+    EXPECT_EQ(h, 0x38241066ea1b84ecull) << std::hex << "actual 0x" << h;
 }
 
 // With biomes off, generation is exactly the single grassland of before the
@@ -93,7 +94,7 @@ TEST(Generator, BiomesOffMatchesPreBiomeGoldenHash) {
                                 world::ChunkCoord(2, -3, -2), world::ChunkCoord(1, -8, 1), world::ChunkCoord(-3, -17, 4),
                                 world::ChunkCoord(7, -30, -7), world::ChunkCoord(-1000, -200, 1000)})
         h = fnv1a(denseBytes(g.generate(c)), h);
-    EXPECT_EQ(h, 0xbcdcf6aac9a8f54cull) << std::hex << "actual 0x" << h;
+    EXPECT_EQ(h, 0x2f8a4dc208592c44ull) << std::hex << "actual 0x" << h;
 }
 
 TEST(Generator, SkyIsAirAndUndergroundIsMostlySolid) {
@@ -193,7 +194,51 @@ TEST(Generator, OresAppearInTheirDepthRanges) {
     EXPECT_GT(deep[b.extra.garnetOre], 0u);
     EXPECT_EQ(deep[b.extra.coalOre] + deep[b.extra.hellfireOre], 0u);
     EXPECT_GT(hell[b.extra.hellfireOre], 0u);
-    EXPECT_EQ(hell[b.extra.coalOre] + hell[b.extra.goldOre], 0u);
+    EXPECT_GT(hell[b.extra.goldOre], 0u); // nether-gold style veins in hell rock
+    EXPECT_EQ(hell[b.extra.coalOre] + hell[b.extra.garnetOre] + hell[b.extra.ironOre], 0u);
+}
+
+// Ore rarity is matched to Minecraft (docs/gameplay-plan.md, "Ores"): each
+// ore's share of the rock around it at its best height, measured over many
+// chunks, lands near its target and the usual order holds:
+// coal > iron > gold > garnet > hellfire.
+TEST(Generator, OreRarityMatchesTheDesignTargets) {
+    Blocks b;
+    Generator g(b.registry, Seed{11});
+    const auto& x = b.extra;
+    auto share = [&](i32 cy, world::BlockId ore) {
+        u64 ores = 0, rock = 0;
+        for (i32 cx = 0; cx < 8; ++cx) {
+            for (i32 cz = 0; cz < 4; ++cz) {
+                const auto n = histogram(g.generate({cx * 3, cy, cz * 5}), b.registry.size());
+                for (world::BlockId id : {b.core.stone, x.deepstone, b.core.hellrock, x.ash, x.brimstone, x.bone,
+                                          x.coalOre, x.ironOre, x.goldOre, x.garnetOre, x.hellfireOre})
+                    rock += n[id];
+                ores += n[ore];
+            }
+        }
+        return rock == 0 ? 0.0 : static_cast<double>(ores) / static_cast<double>(rock);
+    };
+    const double coal = share(-1, x.coalOre);     // y -32..-1
+    const double iron = share(-3, x.ironOre);     // y -96..-65 (peak -96)
+    const double gold = share(-7, x.goldOre);     // y -224..-193 (peak -224)
+    const double garnet = share(-16, x.garnetOre); // y -512..-481, just above hell
+    const double brimstone = share(-20, x.brimstone);
+    const double hellfire = share(-20, x.hellfireOre);
+    std::printf("ore share: coal %.4f iron %.4f gold %.4f garnet %.5f brimstone %.4f hellfire %.5f\n", coal, iron,
+                gold, garnet, brimstone, hellfire);
+    EXPECT_GT(coal, iron);
+    EXPECT_GT(iron, gold);
+    EXPECT_GT(gold, garnet);
+    EXPECT_GT(garnet, hellfire);
+    EXPECT_GT(hellfire, 0.0);
+    // Within a factor of two of the targets (coal ~0.7%, iron ~0.5%, gold ~0.16%, garnet ~0.08%, hellfire ~0.015%).
+    EXPECT_NEAR(coal, 0.007, 0.0035);
+    EXPECT_NEAR(iron, 0.005, 0.0025);
+    EXPECT_NEAR(gold, 0.0016, 0.0008);
+    EXPECT_NEAR(garnet, 0.0008, 0.0004);
+    EXPECT_NEAR(brimstone, 0.004, 0.002);
+    EXPECT_NEAR(hellfire, 0.00015, 0.0001);
 }
 
 TEST(Generator, CoreOnlyRegistryNeverWritesInvalidIds) {
