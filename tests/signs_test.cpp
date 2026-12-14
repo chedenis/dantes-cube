@@ -158,12 +158,14 @@ TEST(Signs, TextFaceSitsInFrontOfTheBoard) {
     EXPECT_EQ(world::signFace(s.r.info(s.core.stone)).size, vec2(0.0f));
 }
 
-TEST(Signs, GameRegistersWoodSignsAfterEverythingElse) {
+TEST(Signs, GameRegistersWoodSignsAfterOlderBlocks) {
     world::BlockRegistry r;
     const game::GameBlocks b = game::registerGameBlocks(r);
     ASSERT_EQ(b.signs.all.size(), 4u);
     EXPECT_EQ(r.info(b.signs.oak).name, "oak_sign");
-    EXPECT_EQ(static_cast<usize>(b.signs.all.back()) + 8, r.size()); // last ids: older saves keep theirs
+    // Right after the saplings, before newer blocks: older saves keep their ids.
+    EXPECT_GT(b.signs.oak, b.saplings.oak);
+    EXPECT_EQ(static_cast<world::BlockId>(b.signs.all.back() + 8), b.storage.chest);
     EXPECT_EQ(r.texture(b.signs.pine, world::Face::PosZ), r.texture(*r.find("pine_planks"), world::Face::PosZ));
 }
 
