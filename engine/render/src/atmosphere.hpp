@@ -59,6 +59,17 @@ AtmosphereBand neutralAtmosphere(vec3 background);
 // Fixed sun direction (towards the sun, normalised): mid-afternoon.
 vec3 sunDirection();
 
+// Day and night (dc/world/day_cycle.hpp) on top of a depth-band atmosphere
+// sampled at camera height y. Near the surface the sky turns from plain blue
+// through a warm dusk to a deep storybook navy, daylight on blocks drops to a
+// cool moonlight (torches then stand out), and dawn reverses it. The change
+// fades out with depth (none below the shallows band), so caves look the same
+// day and night. timeOfDay < 0 returns `a` unchanged.
+Atmosphere applyTimeOfDay(const Atmosphere& a, f32 y, f32 timeOfDay);
+
+// Direction towards the sun for a view: the fixed afternoon without a cycle.
+vec3 sunDirectionFor(f32 timeOfDay);
+
 // Perceived brightness (0..1) of a voxel light level, as the shaders use it.
 f32 lightLevelCurve(u32 level);
 

@@ -1503,6 +1503,17 @@ drop = leather 0-2
 [loot rabbit]
 drop = rabbit_hide 0-1
 
+# Night monsters (day/night): shades leave a little coal-dark dust and bones,
+# bramble hounds shed fibre (bow strings) and sticks.
+[loot shade]
+drop = coal 0-2
+drop = bone 0-1
+drop = iron_ingot 1 4%
+
+[loot bramble_hound]
+drop = plant_fiber 1-3
+drop = stick 0-1
+
 # ---------------------------------------------------------------------------
 # Later ores: copper, azurite, jade (docs/gameplay-plan.md, workstream B).
 # Items go last so the ids of older items never move.

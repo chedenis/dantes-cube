@@ -32,6 +32,8 @@ std::string hudFor(const render::View& v, const sim::Sim* sim, const sim::Player
         obs.feet = v.position - vec3(0.0f, 1.62f, 0.0f);
     obs.yaw = agent::yawToward(fwd.x, fwd.z);
     obs.pitch = std::asin(std::clamp(fwd.y, -1.0f, 1.0f));
+    obs.timeOfDay = v.timeOfDay;
+    obs.day = local ? sim->dayNumber() : 0;
     agent::HudOptions ho;
     ho.detailed = detailed;
     return agent::hudText(obs, local ? &sim->world() : nullptr, registry, agent, ho);
