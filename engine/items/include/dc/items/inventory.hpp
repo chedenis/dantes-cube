@@ -1,6 +1,12 @@
 #pragma once
-// A player's inventory: 9 hotbar slots followed by 27 backpack slots. Pure
-// data plus rules; the sim owns the authoritative copy and replicates it.
+// A player's inventory: 9 hotbar slots, 27 backpack slots, then 4 armour
+// slots (head, chest, legs, feet). Pure data plus rules; the sim owns the
+// authoritative copy and replicates it.
+//
+// The armour slots are worn gear, not storage: add(), room(), count(),
+// remove() and crafting only see the first kInventorySlots, and move() /
+// moveCount() refuse anything that would leave an armour slot holding
+// something other than a piece for that slot.
 
 #include <array>
 #include <span>
@@ -11,13 +17,27 @@
 namespace dc::items {
 
 inline constexpr u32 kHotbarSlots = 9;
-inline constexpr u32 kInventorySlots = 36;
+inline constexpr u32 kInventorySlots = 36; // hotbar + backpack (storage)
+inline constexpr u32 kArmorSlots = kArmorSlotCount;
+inline constexpr u32 kFirstArmorSlot = kInventorySlots; // 36 head, 37 chest, 38 legs, 39 feet
+inline constexpr u32 kTotalSlots = kInventorySlots + kArmorSlots;
+
+// The armour slot index for a piece's slot kind, or kTotalSlots for None.
+constexpr u32 armorSlot(ArmorSlot s) {
+    return s == ArmorSlot::None ? kTotalSlots : kFirstArmorSlot + static_cast<u32>(s) - 1u;
+}
+constexpr bool isArmorSlot(u32 index) { return index >= kFirstArmorSlot && index < kTotalSlots; }
 
 struct Recipe;
 
 class Inventory {
 public:
-    std::span<const ItemStack, kInventorySlots> slots() const { return m_slots; }
+    // Every slot, storage then armour.
+    std::span<const ItemStack, kTotalSlots> slots() const { return m_slots; }
+    // The worn armour, head first.
+    std::span<const ItemStack, kArmorSlots> armor() const {
+        return std::span<const ItemStack, kTotalSlots>(m_slots).subspan<kFirstArmorSlot, kArmorSlots>();
+    }
     const ItemStack& slot(u32 index) const { return m_slots[index]; }
     void setSlot(u32 index, ItemStack stack) { m_slots[index] = stack; }
     void clear() { m_slots = {}; }
@@ -36,11 +56,17 @@ public:
     bool takeOne(u32 index);
 
     // Moves the stack in `from` onto `to`: merges when they hold the same
-    // stackable item, otherwise swaps. False on an invalid slot.
+    // stackable item, otherwise swaps. False on an invalid slot, or when an
+    // armour slot would end up holding anything but armour of its kind.
     bool move(const ItemRegistry& items, u32 from, u32 to);
     // Moves up to `count` items from `from` onto `to` if `to` is empty or holds
-    // the same stackable item (as many as fit). False if nothing moved.
+    // the same stackable item (as many as fit). False if nothing moved
+    // (armour slots take one matching piece).
     bool moveCount(const ItemRegistry& items, u32 from, u32 to, u32 count);
+
+    // Puts the armour piece in `from` on, swapping out whatever was worn in
+    // its slot. False if `from` holds no armour.
+    bool equip(const ItemRegistry& items, u32 from);
 
     // Whether the inputs are here and the output fits after taking them.
     bool canCraft(const ItemRegistry& items, const Recipe& recipe) const;
@@ -50,7 +76,7 @@ public:
     bool operator==(const Inventory&) const = default;
 
 private:
-    std::array<ItemStack, kInventorySlots> m_slots{};
+    std::array<ItemStack, kTotalSlots> m_slots{};
 };
 
 } // namespace dc::items

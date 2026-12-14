@@ -110,3 +110,31 @@ endif()
 add_library(dc_cgltf INTERFACE)
 target_include_directories(dc_cgltf SYSTEM INTERFACE ${DC_CGLTF_INCLUDE_DIR})
 add_library(dc::cgltf ALIAS dc_cgltf)
+
+# ---- miniaudio (sound device, mixing, MP3/FLAC/WAV decoding for dc::audio) ---
+# Single header. Compiled once into dc_miniaudio without the project warning
+# flags (it is third-party C); dc::audio links it privately.
+set(DC_MINIAUDIO_TAG 0.11.22)
+find_path(DC_MINIAUDIO_INCLUDE_DIR miniaudio.h PATH_SUFFIXES miniaudio)
+if(NOT DC_MINIAUDIO_INCLUDE_DIR)
+    dc_require_fetch(miniaudio)
+    FetchContent_Declare(miniaudio
+        GIT_REPOSITORY https://github.com/mackron/miniaudio.git
+        GIT_TAG ${DC_MINIAUDIO_TAG}
+        GIT_SHALLOW TRUE)
+    FetchContent_GetProperties(miniaudio)
+    if(NOT miniaudio_POPULATED)
+        FetchContent_Populate(miniaudio)
+    endif()
+    set(DC_MINIAUDIO_INCLUDE_DIR ${miniaudio_SOURCE_DIR} CACHE PATH "miniaudio.h directory" FORCE)
+endif()
+add_library(dc_miniaudio STATIC ${PROJECT_SOURCE_DIR}/cmake/miniaudio_impl.c)
+target_include_directories(dc_miniaudio SYSTEM PUBLIC ${DC_MINIAUDIO_INCLUDE_DIR})
+# No Vorbis/Opus (MP3, FLAC and WAV are built in) and no encoders.
+target_compile_definitions(dc_miniaudio PUBLIC MA_NO_ENCODING)
+if(NOT WIN32)
+    find_package(Threads REQUIRED)
+    target_link_libraries(dc_miniaudio PUBLIC Threads::Threads ${CMAKE_DL_LIBS} m)
+endif()
+set_target_properties(dc_miniaudio PROPERTIES FOLDER "third-party" POSITION_INDEPENDENT_CODE ON)
+add_library(dc::miniaudio ALIAS dc_miniaudio)

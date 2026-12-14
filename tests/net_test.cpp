@@ -354,3 +354,24 @@ TEST(ClientWorld, IgnoresStaleEntityUpdates) {
     EXPECT_TRUE(cw.entities().empty());
     EXPECT_FALSE(cw.latestAck(1));
 }
+
+TEST(Protocol, PlayerEntitiesCarryWornArmour) {
+    ServerUpdate u;
+    EntityState p;
+    p.id = 3;
+    p.kind = EntityKind::Player;
+    p.armor = {11, 12, 0, 14};
+    EntityState c;
+    c.id = 4;
+    c.kind = EntityKind::Creature;
+    u.entities = {p, c};
+    const auto decoded = roundTrip(u);
+    ASSERT_EQ(decoded.entities.size(), 2u);
+    EXPECT_EQ(decoded.entities[0].armor, p.armor);
+    EXPECT_EQ(decoded.entities[1].armor, (std::array<u16, 4>{})); // only players send armour
+    // Creatures pay nothing for it on the wire.
+    ServerUpdate onlyPlayer, onlyCreature;
+    onlyPlayer.entities = {p};
+    onlyCreature.entities = {c};
+    EXPECT_EQ(encodeMessage(Message{onlyPlayer}).size(), encodeMessage(Message{onlyCreature}).size() + 8u);
+}

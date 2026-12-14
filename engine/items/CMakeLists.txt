@@ -8,6 +8,7 @@ dc_add_module(items
         src/furnace.cpp
         src/player_save.cpp
         src/tools.cpp
+        src/armor.cpp
     DEPS
         core
         world)

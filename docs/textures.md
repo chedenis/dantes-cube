@@ -125,10 +125,27 @@ square-cropped with a bark border), `pine_planks`, `gravel` and
 `wood_shingles` and `plaster`. The town ones need the town block layers (PR 13);
 until those are in the base set, `make_texture_source.py` skips them with a note.
 A third set covers the common surface blocks and the descent: `grass_top`, `dirt`, `sand`, `stone`, `cobblestone`, `mossy_cobblestone`, `oak_log`, `oak_log_top`, `oak_planks`, `oak_leaves` (opaque), `stone_bricks`, `deepstone`, `obsidian`, `ash`, `hellrock` and `brimstone`. Grass and leaves are painted in their final greens, since painted layers are never tinted. `grass_side` is derived from the prepared `grass_top` and `dirt` (a wavy grass lip over dirt that tiles left to right). `oak_planks` is rolled like `slate_tiles` so the wrap edge falls mid-board.
+A fourth set (2026-12-14) covers the rest of the surface and the towns: the biome blocks (`snow`, `podzol_top`, `mud`, `red_sand`, `red_sandstone`, the four terracottas, `cactus_side`/`cactus_top`), the birch, jungle, acacia, dark oak, cherry and blackwood woods (bark, end grain, planks, leaves), the town blocks (`mossy_stone_bricks`, `cracked_stone_bricks`, `sandstone`, `flagstones`, `cobbled_road`, `dirt_path_top`, `farmland_top`, `thatch`, `stained_planks`, `hay_bale`, `barrel`, `crate`, the cloths, `timber_frame`, `timber_frame_cross`, `glass`) and the ores (`coal_ore`, `iron_ore`, `gold_ore`, `garnet_ore`, `hellfire_ore`) plus `deepstone_top` and `bone`. `snowy_grass_side` and `podzol_side` are derived like `grass_side`. The new log ends were painted as discs, so the square inside the disc is kept (`ROUND`); cactus, hay bale and barrel tops are one object per face (`SQUARE`, not tiles). Each tile is rolled so its wrap edge falls where neighbouring rows are most alike (mid-board). Ore rock is shifted to the painted host rock's colours (`ORE_ROCK`: stone, deepstone, hellrock) so ore blocks sit in a wall without a seam. Painted `glass` is a cutout: the frame and the brightest highlight streaks stay, the pane is see-through. Still pixel art: torches, lanterns, bell, iron bars, doors, ladder, plants, corals, lava and water.
 `tools/texgen/prepare_painted.py` made them from the 1024px originals (kept in
 the project files, `textures/painted-src/`): wrap-around resizing so the tiles
 still meet at their edges and the log-end crop. Leaves and needles are opaque
 (Ches, 2026-12-14: trees have no see-through holes), so no painted layer is a cutout.
+
+### Later ores (copper, azurite, jade)
+
+`copper_ore`, `azurite_ore`, `jade_ore` and `copper_lantern` are pixel art
+from `gen_block_textures.py` like the other ores (copper: bright orange lumps
+with verdigris flecks, round like iron's but brighter; azurite: blue lumps in
+deepstone; jade: few green shards). Their layers come after the biome blocks
+(they are registered last). Their painted-set versions and the icons of
+`copper_ingot`, `azurite`, `jade`, `blue_dye` and `copper_bucket` come from
+`tools/texgen/make_ore_art.py`: the painted stone or deepstone with the
+pixel-art lumps laid over it smoothly (so the rock matches the wall), and
+Ches's painted iron ingot, garnet and coal recoloured (jade is smoothed into
+an oval cabochon so it never reads as a green garnet). A real painting
+replaces any of them through `prepare_icons.py` / `prepare_painted.py`.
+`gen_block_textures.py` rewrites `palette.json` from what it generates; for
+new stems, add only their new ramps to the committed palette.
 
 ### Item icons
 

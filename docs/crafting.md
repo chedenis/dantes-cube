@@ -105,6 +105,7 @@ passes.push_back(towns); // after nature: towns clear the air above their discs
 | stone, dirt, grass, sand | terrain (stone drops cobblestone; smelt cobblestone for stone) |
 | deepstone, obsidian, hellrock, ash, brimstone, bone | deep and hell strata |
 | coal_ore, iron_ore, gold_ore, garnet_ore, hellfire_ore | ore veins |
+| copper_ore, azurite_ore, jade_ore | ore veins (jade: single blocks in mountains above +40 m) |
 | lava | unobtainable (not a holdable block) |
 | oak_log, oak_leaves | oak trees on lowland grass |
 | pine_log, pine_needles | pine trees on hills |
@@ -143,10 +144,11 @@ passes.push_back(towns); // after nature: towns clear the air above their discs
 | torch | coal or charcoal + stick -> 4 (hand) |
 | lantern | iron ingot + torch (workbench) |
 | soul_lantern | iron ingot + brimstone (workbench) |
+| copper_lantern | copper ingot + torch (workbench) |
 | barrel | 7 oak planks (workbench) |
 | crate | 4 oak planks + 4 sticks (workbench) |
 | cloth_white | 4 plant fiber (from tall grass) (workbench) |
-| cloth_red / cloth_blue | white cloth + red flower / pine needles (workbench) |
+| cloth_red / cloth_blue | white cloth + red flower / pine needles or blue dye (workbench) |
 | banner | 6 red cloth + stick (workbench) |
 | door, trapdoor | 6 oak planks -> 3 doors / 2 trapdoors (workbench) |
 | bell | 4 gold ingots (workbench) |
@@ -198,12 +200,16 @@ an obsidian block).
 
 | Tier | Material | Harvests | Speed | Uses |
 | --- | --- | --- | --- | --- |
-| wood | sticks | stone, coal, hell rock | 1.5x | 60 |
-| stone | cobblestone | + iron ore | 2.5x | 132 |
-| gold | gold ingots | like stone | 7x | 33 |
-| iron | iron ingots | + gold and garnet ore | 4x | 250 |
-| garnet | garnet + iron | + obsidian, hellfire ore | 5.5x | 900 |
-| hellfire | hellfire shards + obsidian | everything | 7x | 1600 |
+| wood | sticks | stone, coal, hell rock | 2x | 60 |
+| stone | cobblestone | + iron ore | 4x | 132 |
+| gold | gold ingots | like stone | 12x | 33 |
+| iron | iron ingots | + gold and garnet ore | 6x | 250 |
+| garnet | garnet + iron | + obsidian, hellfire ore | 8x | 900 |
+| hellfire | hellfire shards + obsidian | everything | 9x | 1600 |
+
+Speeds are Minecraft's multipliers (wood 2 ... netherite 9, gold 12), and
+block hardness is Minecraft's hardness times 1.5, so break times feel the
+same: see [gameplay-plan.md](gameplay-plan.md), "Block hardness".
 
 * **Break time** (`items::breakSeconds`, shared by client and server): the
   block's hardness in seconds; divided by the tool's speed with the right tool
@@ -212,7 +218,8 @@ an obsidian block).
   block needs a better tool than the one in hand.
 * **Harvest tiers**: blocks that need a tier break without it but drop
   nothing. Stone and masonry need any pickaxe, iron ore stone, gold and garnet
-  ore iron, obsidian and hellfire ore garnet. Leaves only drop with shears.
+  ore iron, obsidian and hellfire ore garnet. Leaves drop by hand too (shears
+  are just faster).
   Soil, sand and wood drop by hand.
 * **Wear**: every block that takes time to break uses one of the tool's uses
   (`ItemDesc::durability`, `ItemStack::wear`); the last use still counts, then
