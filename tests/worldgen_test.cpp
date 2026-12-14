@@ -1,7 +1,11 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <array>
 #include <atomic>
+#include <cstdio>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "dc/worldgen/generator.hpp"
@@ -20,6 +24,14 @@ struct Blocks {
         extra = registerWorldgenBlocks(registry);
     }
 };
+
+// The later ores are game content (registered after every other block); the
+// generator only looks them up by name. Adds them like game content does.
+void addLaterOres(Blocks& b) {
+    b.extra.copperOre = b.registry.add(world::BlockDesc::uniform("copper_ore", "copper_ore"));
+    b.extra.azuriteOre = b.registry.add(world::BlockDesc::uniform("azurite_ore", "azurite_ore"));
+    b.extra.jadeOre = b.registry.add(world::BlockDesc::uniform("jade_ore", "jade_ore"));
+}
 
 u64 fnv1a(const std::vector<std::byte>& bytes, u64 h = 0xcbf29ce484222325ull) {
     for (std::byte b : bytes)
@@ -78,7 +90,7 @@ TEST(Generator, MatchesGoldenHash) {
                                 world::ChunkCoord(2, -3, -2), world::ChunkCoord(1, -8, 1), world::ChunkCoord(-3, -17, 4),
                                 world::ChunkCoord(7, -30, -7), world::ChunkCoord(-1000, -200, 1000)})
         h = fnv1a(denseBytes(g.generate(c)), h);
-    EXPECT_EQ(h, 0x6dcd3b6642a8ee3cull) << std::hex << "actual 0x" << h;
+    EXPECT_EQ(h, 0x38241066ea1b84ecull) << std::hex << "actual 0x" << h;
 }
 
 // With biomes off, generation is exactly the single grassland of before the
@@ -93,7 +105,7 @@ TEST(Generator, BiomesOffMatchesPreBiomeGoldenHash) {
                                 world::ChunkCoord(2, -3, -2), world::ChunkCoord(1, -8, 1), world::ChunkCoord(-3, -17, 4),
                                 world::ChunkCoord(7, -30, -7), world::ChunkCoord(-1000, -200, 1000)})
         h = fnv1a(denseBytes(g.generate(c)), h);
-    EXPECT_EQ(h, 0xbcdcf6aac9a8f54cull) << std::hex << "actual 0x" << h;
+    EXPECT_EQ(h, 0x2f8a4dc208592c44ull) << std::hex << "actual 0x" << h;
 }
 
 TEST(Generator, SkyIsAirAndUndergroundIsMostlySolid) {
@@ -193,7 +205,151 @@ TEST(Generator, OresAppearInTheirDepthRanges) {
     EXPECT_GT(deep[b.extra.garnetOre], 0u);
     EXPECT_EQ(deep[b.extra.coalOre] + deep[b.extra.hellfireOre], 0u);
     EXPECT_GT(hell[b.extra.hellfireOre], 0u);
-    EXPECT_EQ(hell[b.extra.coalOre] + hell[b.extra.goldOre], 0u);
+    EXPECT_GT(hell[b.extra.goldOre], 0u); // nether-gold style veins in hell rock
+    EXPECT_EQ(hell[b.extra.coalOre] + hell[b.extra.garnetOre] + hell[b.extra.ironOre], 0u);
+}
+
+// Ore rarity is matched to Minecraft (docs/gameplay-plan.md, "Ores"): each
+// ore's share of the rock around it at its best height, measured over many
+// chunks, lands near its target and the usual order holds:
+// coal > iron > gold > garnet > hellfire.
+TEST(Generator, OreRarityMatchesTheDesignTargets) {
+    Blocks b;
+    addLaterOres(b);
+    Generator g(b.registry, Seed{11});
+    const auto& x = b.extra;
+    auto share = [&](i32 cy, world::BlockId ore) {
+        u64 ores = 0, rock = 0;
+        for (i32 cx = 0; cx < 8; ++cx) {
+            for (i32 cz = 0; cz < 4; ++cz) {
+                const auto n = histogram(g.generate({cx * 3, cy, cz * 5}), b.registry.size());
+                for (world::BlockId id : {b.core.stone, x.deepstone, b.core.hellrock, x.ash, x.brimstone, x.bone,
+                                          x.coalOre, x.ironOre, x.goldOre, x.garnetOre, x.hellfireOre, x.copperOre,
+                                          x.azuriteOre, x.jadeOre})
+                    rock += n[id];
+                ores += n[ore];
+            }
+        }
+        return rock == 0 ? 0.0 : static_cast<double>(ores) / static_cast<double>(rock);
+    };
+    const double coal = share(-1, x.coalOre);     // y -32..-1
+    const double iron = share(-3, x.ironOre);     // y -96..-65 (peak -96)
+    const double gold = share(-7, x.goldOre);     // y -224..-193 (peak -224)
+    const double garnet = share(-16, x.garnetOre); // y -512..-481, just above hell
+    const double brimstone = share(-20, x.brimstone);
+    const double hellfire = share(-20, x.hellfireOre);
+    const double copper = share(-1, x.copperOre);   // y -32..-1 (peak -32)
+    const double azurite = share(-5, x.azuriteOre); // y -160..-129 (peak -160)
+    std::printf("ore share: copper %.4f azurite %.5f\n", copper, azurite);
+    std::printf("ore share: coal %.4f iron %.4f gold %.4f garnet %.5f brimstone %.4f hellfire %.5f\n", coal, iron,
+                gold, garnet, brimstone, hellfire);
+    EXPECT_GT(coal, iron);
+    EXPECT_GT(iron, gold);
+    EXPECT_GT(gold, garnet);
+    EXPECT_GT(garnet, hellfire);
+    EXPECT_GT(hellfire, 0.0);
+    // Within a factor of two of the targets (coal ~0.7%, iron ~0.5%, gold ~0.16%, garnet ~0.08%, hellfire ~0.015%).
+    EXPECT_NEAR(coal, 0.007, 0.0035);
+    EXPECT_NEAR(iron, 0.005, 0.0025);
+    EXPECT_NEAR(gold, 0.0016, 0.0008);
+    EXPECT_NEAR(garnet, 0.0008, 0.0004);
+    EXPECT_NEAR(brimstone, 0.004, 0.002);
+    EXPECT_NEAR(hellfire, 0.00015, 0.0001);
+    // Copper about as common as iron, azurite about as rare as garnet (Minecraft: copper ~ iron, lapis ~ diamond).
+    EXPECT_NEAR(copper, 0.0045, 0.00225);
+    EXPECT_NEAR(azurite, 0.0009, 0.00045);
+    EXPECT_GT(copper, gold);
+    EXPECT_GT(gold, azurite);
+}
+
+// Jade is the emerald: only in mountain stone above +40 m, always single blocks.
+// Copper and azurite stay inside their bands, and none of the three exist
+// without their block (a registry without them generates exactly as before).
+TEST(Generator, LaterOresKeepToTheirBands) {
+    Blocks b;
+    addLaterOres(b);
+    Generator g(b.registry, Seed{11});
+    const auto& x = b.extra;
+    u64 jade = 0, mountainStone = 0;
+    i32 jadeMinY = 1 << 30;
+    bool jadeTouchesJade = false;
+    // Find mountain columns first (the spawn area is a flat meadow), then sample their chunks.
+    std::vector<std::pair<i32, i32>> peaks;
+    for (i32 vx = -6000; vx <= 6000 && peaks.size() < 24; vx += 96) {
+        for (i32 vz = -6000; vz <= 6000 && peaks.size() < 24; vz += 96) {
+            if (g.surfaceHeight(vx, vz) >= 72)
+                peaks.emplace_back(vx >> world::kChunkShift, vz >> world::kChunkShift);
+        }
+    }
+    ASSERT_FALSE(peaks.empty()) << "no mountains found";
+    for (const auto& [cx, cz] : peaks) {
+        for (i32 cy = 1; cy <= 3; ++cy) {
+            const world::ChunkCoord c(cx, cy, cz);
+            const world::ChunkData d = g.generate(c);
+            const i32 oy = c.origin().y;
+            for (u32 i = 0; i < world::kChunkVolume; ++i) {
+                const world::BlockId id = d.get(i);
+                const ivec3 l = world::localFromIndex(i);
+                const i32 lx = l.x, ly = l.y, lz = l.z;
+                if (oy + ly >= 40 && (id == b.core.stone || id == x.jadeOre))
+                    ++mountainStone;
+                if (id != x.jadeOre)
+                    continue;
+                ++jade;
+                jadeMinY = std::min(jadeMinY, oy + ly);
+                if (lx + 1 < world::kChunkSize && d.get(world::localIndex({lx + 1, ly, lz})) == x.jadeOre)
+                    jadeTouchesJade = true;
+                if (ly + 1 < world::kChunkSize && d.get(world::localIndex({lx, ly + 1, lz})) == x.jadeOre)
+                    jadeTouchesJade = true;
+                if (lz + 1 < world::kChunkSize && d.get(world::localIndex({lx, ly, lz + 1})) == x.jadeOre)
+                    jadeTouchesJade = true;
+            }
+        }
+    }
+    std::printf("jade %llu in %llu mountain stone (%.5f), lowest at y %d\n", static_cast<unsigned long long>(jade),
+                static_cast<unsigned long long>(mountainStone),
+                mountainStone ? static_cast<double>(jade) / static_cast<double>(mountainStone) : 0.0, jadeMinY);
+    ASSERT_GT(mountainStone, 10000u) << "no mountains sampled";
+    EXPECT_GT(jade, 0u);
+    EXPECT_GE(jadeMinY, 40);
+    EXPECT_FALSE(jadeTouchesJade);
+    EXPECT_NEAR(static_cast<double>(jade) / static_cast<double>(mountainStone), 0.0006, 0.0003);
+
+    // No copper in the deep stratum or the sky, no azurite near the surface or in hell.
+    for (const world::ChunkCoord c : {world::ChunkCoord(0, -6, 0), world::ChunkCoord(3, -8, 2), world::ChunkCoord(1, -17, 1)}) {
+        const auto n = histogram(g.generate(c), b.registry.size());
+        EXPECT_EQ(n[x.copperOre], 0u) << "copper below y -128";
+        if (c.v.y <= -17) {
+            EXPECT_EQ(n[x.azuriteOre], 0u) << "azurite below y -320";
+        }
+    }
+    for (const world::ChunkCoord c : {world::ChunkCoord(0, 0, 0), world::ChunkCoord(2, -1, 3)}) {
+        const auto n = histogram(g.generate(c), b.registry.size());
+        EXPECT_EQ(n[x.azuriteOre], 0u) << "azurite above y -32";
+    }
+}
+
+// Adding the later ores to the registry leaves every other block where it was:
+// they are placed after the older ores, from their own random draws.
+TEST(Generator, LaterOresDoNotMoveOlderOres) {
+    Blocks plain;
+    Blocks more;
+    addLaterOres(more);
+    Generator a(plain.registry, Seed{5});
+    Generator c(more.registry, Seed{5});
+    const std::array<world::BlockId, 3> later{more.extra.copperOre, more.extra.azuriteOre, more.extra.jadeOre};
+    for (const world::ChunkCoord coord : {world::ChunkCoord(0, -1, 0), world::ChunkCoord(4, -5, -2), world::ChunkCoord(-3, 2, 7)}) {
+        const world::ChunkData da = a.generate(coord);
+        const world::ChunkData dc2 = c.generate(coord);
+        u32 moved = 0;
+        for (u32 i = 0; i < world::kChunkVolume; ++i) {
+            const world::BlockId nb = dc2.get(i);
+            if (nb == later[0] || nb == later[1] || nb == later[2])
+                continue; // a later ore replaced host rock here
+            moved += nb != da.get(i) ? 1u : 0u;
+        }
+        EXPECT_EQ(moved, 0u);
+    }
 }
 
 TEST(Generator, CoreOnlyRegistryNeverWritesInvalidIds) {

@@ -27,6 +27,17 @@ bool canHarvest(const Content& content, world::BlockId block, const ItemStack& h
     return t && t->type == rule.tool && static_cast<i32>(t->tier) >= rule.minTier;
 }
 
+std::vector<ItemStack> harvestDrops(const Content& content, world::BlockId block, const ItemStack& held, u64 seed) {
+    // TODO(F): keepWith tools and chance drops (tree and leaf drops workstream).
+    (void)seed;
+    std::vector<ItemStack> out;
+    if (!canHarvest(content, block, held))
+        return out;
+    if (const ItemStack d = content.dropFor(block); !d.empty())
+        out.push_back(d);
+    return out;
+}
+
 f32 breakSeconds(const Content& content, const world::BlockRegistry& blocks, world::BlockId block,
                  const ItemStack& held) {
     if (block >= blocks.size())

@@ -44,7 +44,7 @@ ShapedBlocks registerShapedBlocks(world::BlockRegistry& r) {
 
     BlockDesc ladder = BlockDesc::uniform("ladder", "ladder");
     ladder.shape = BlockShape::Ladder;
-    ladder.hardness = 0.5f;
+    ladder.hardness = 0.6f;
     s.ladder = world::addShapedFamily(r, ladder);
 
     struct Mat {

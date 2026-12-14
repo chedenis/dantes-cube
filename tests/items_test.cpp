@@ -297,3 +297,19 @@ TEST(PlayerSave, RoundTripsByItemName) {
                     .inventory.slot(0)
                     .empty());
 }
+
+TEST(Inventory, ArmourSlotsAreNotStorage) {
+    Blocks b;
+    Content c;
+    ASSERT_TRUE(loadContent(kSample, b.r, c).ok());
+    const ItemId stick = c.items.find("stick").value();
+    Inventory inv;
+    inv.add(c.items, {stick, 10000, 0});
+    for (u32 i = kFirstArmorSlot; i < kTotalSlots; ++i)
+        EXPECT_TRUE(inv.slot(i).empty()) << i;
+    EXPECT_EQ(inv.slots().size(), kTotalSlots);
+    EXPECT_EQ(inv.armor().size(), kArmorSlots);
+    EXPECT_EQ(armorSlot(ArmorSlot::Head), kFirstArmorSlot);
+    EXPECT_EQ(armorSlot(ArmorSlot::Feet), kTotalSlots - 1);
+    EXPECT_FALSE(isArmorSlot(kInventorySlots - 1));
+}

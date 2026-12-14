@@ -22,18 +22,18 @@ WorldgenBlocks registerWorldgenBlocks(world::BlockRegistry& r) {
 
     WorldgenBlocks b;
     // Own top/bottom texture so stacked deepstone does not show stripes (game/assets/textures/blocks).
-    BlockDesc deep = rock("deepstone", 2.0f);
+    BlockDesc deep = rock("deepstone", 4.5f);
     deep.faceTextures[static_cast<usize>(world::Face::PosY)] = "deepstone_top";
     deep.faceTextures[static_cast<usize>(world::Face::NegY)] = "deepstone_top";
     b.deepstone = add(deep);
-    b.coalOre = add(rock("coal_ore", 1.5f));
-    b.ironOre = add(rock("iron_ore", 2.0f));
-    b.goldOre = add(rock("gold_ore", 2.5f));
-    b.garnetOre = add(rock("garnet_ore", 3.0f));
-    b.obsidian = add(rock("obsidian", 8.0f));
-    b.ash = add(rock("ash", 0.6f));
-    b.brimstone = add(rock("brimstone", 2.5f));
-    b.bone = add(rock("bone", 1.5f));
+    b.coalOre = add(rock("coal_ore", 4.5f));
+    b.ironOre = add(rock("iron_ore", 4.5f));
+    b.goldOre = add(rock("gold_ore", 5.0f));
+    b.garnetOre = add(rock("garnet_ore", 6.75f));
+    b.obsidian = add(rock("obsidian", 75.0f));
+    b.ash = add(rock("ash", 0.75f));
+    b.brimstone = add(rock("brimstone", 4.5f));
+    b.bone = add(rock("bone", 3.0f));
 
     BlockDesc lava = rock("lava", -1.0f, 15);
     lava.solid = false;
@@ -43,7 +43,7 @@ WorldgenBlocks registerWorldgenBlocks(world::BlockRegistry& r) {
     lava.fluidSource = true;
     b.lava = add(lava);
 
-    b.hellfireOre = add(rock("hellfire_ore", 4.0f));
+    b.hellfireOre = add(rock("hellfire_ore", 45.0f));
 
     // Oceans: every water and lava level, then the reef blocks.
     const world::FluidBlocks fluids = world::registerFluidBlocks(r);
@@ -64,7 +64,7 @@ WorldgenBlocks registerWorldgenBlocks(world::BlockRegistry& r) {
     static constexpr const char* kCoral[4] = {"red", "yellow", "blue", "pink"};
     for (usize i = 0; i < 4; ++i) {
         const std::string block = std::string("coral_block_") + kCoral[i];
-        b.coralBlock[i] = add(rock(block.c_str(), 1.0f));
+        b.coralBlock[i] = add(rock(block.c_str(), 2.25f));
     }
     for (usize i = 0; i < 4; ++i) {
         const std::string fan = std::string("coral_fan_") + kCoral[i];
@@ -113,6 +113,9 @@ Palette makePalette(const world::CoreBlocks& core, const WorldgenBlocks& x) {
     p.terracotta[0] = pick(x.terracotta[0], p.sandstone);
     for (usize i = 1; i < 4; ++i)
         p.terracotta[i] = pick(x.terracotta[i], p.terracotta[0]);
+    p.copperOre = pick(x.copperOre, p.stone);
+    p.azuriteOre = pick(x.azuriteOre, p.deepstone);
+    p.jadeOre = pick(x.jadeOre, p.stone);
     return p;
 }
 

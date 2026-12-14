@@ -29,16 +29,16 @@ BlockDesc foliage(const char* name) {
 
 SurfaceBlocks registerSurfaceBlocks(world::BlockRegistry& r) {
     SurfaceBlocks b;
-    b.oakLog = r.add(log("oak_log", "oak_log_top", 2.0f));
-    b.oakPlanks = r.add(solid("oak_planks", 2.0f));
+    b.oakLog = r.add(log("oak_log", "oak_log_top", 3.0f));
+    b.oakPlanks = r.add(solid("oak_planks", 3.0f));
     b.oakLeaves = r.add(foliage("oak_leaves"));
-    b.pineLog = r.add(log("pine_log", "pine_log_top", 2.0f));
-    b.pinePlanks = r.add(solid("pine_planks", 2.0f));
+    b.pineLog = r.add(log("pine_log", "pine_log_top", 3.0f));
+    b.pinePlanks = r.add(solid("pine_planks", 3.0f));
     b.pineNeedles = r.add(foliage("pine_needles"));
-    b.gravel = r.add(solid("gravel", 0.6f));
-    b.clay = r.add(solid("clay", 0.6f));
-    b.cobblestone = r.add(solid("cobblestone", 2.0f));
-    b.mossyCobblestone = r.add(solid("mossy_cobblestone", 2.0f));
+    b.gravel = r.add(solid("gravel", 0.9f));
+    b.clay = r.add(solid("clay", 0.9f));
+    b.cobblestone = r.add(solid("cobblestone", 3.0f));
+    b.mossyCobblestone = r.add(solid("mossy_cobblestone", 3.0f));
     return b;
 }
 
