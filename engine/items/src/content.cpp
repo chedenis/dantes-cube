@@ -173,7 +173,7 @@ std::optional<i32> parseTier(std::string_view s) {
 }
 
 struct Section {
-    enum class Kind { None, Item, Drop, Natural, Unobtainable, Recipe, Loot, Mining, Till, Fuel } kind = Kind::None;
+    enum class Kind { None, Item, Drop, Natural, Unobtainable, Recipe, Loot, Mining, Till, Fuel, Storage, Beds, Buckets } kind = Kind::None;
     std::string name;
     usize line = 0;
     std::vector<std::pair<std::string, std::string>> keys;
@@ -245,6 +245,9 @@ public:
                     : kind == "mining" ? K::Mining
                     : kind == "till" ? K::Till
                     : kind == "fuel" ? K::Fuel
+                    : kind == "storage" ? K::Storage
+                    : kind == "beds" ? K::Beds
+                    : kind == "buckets" ? K::Buckets
                     : K::None;
                 if (cur.kind == K::None)
                     error(lineNo, "unknown section '" + std::string(kind) + "'");
@@ -275,6 +278,8 @@ public:
                 loot(s);
             else if (s.kind == Section::Kind::Fuel)
                 fuel(s);
+            else if (s.kind == Section::Kind::Buckets)
+                buckets(s);
             else
                 recipe(s);
         }
@@ -313,7 +318,24 @@ private:
         case K::Drop:
         case K::Loot:
         case K::Recipe:
-        case K::Fuel: m_deferred.push_back(s); break;
+        case K::Fuel:
+        case K::Buckets: m_deferred.push_back(s); break;
+        case K::Storage:
+        case K::Beds:
+            for (const auto& [k, v] : s.keys) {
+                std::vector<world::BlockId>* list = s.kind == K::Beds ? (k == "blocks" ? &m_out.beds : nullptr)
+                                                    : k == "chests"   ? &m_out.chests
+                                                    : k == "barrels"  ? &m_out.barrels
+                                                                      : nullptr;
+                if (!list) {
+                    error(s.line, "unknown key '" + k + "'");
+                    continue;
+                }
+                for (std::string_view name : words(v))
+                    if (auto id = block(name, s.line))
+                        list->push_back(m_out.familyOf(*id));
+            }
+            break;
         case K::Mining: mining(s); break;
         case K::Till:
             for (const auto& [k, v] : s.keys) {
@@ -614,6 +636,25 @@ private:
 
     // [fuel]  coal charcoal = 8   tag:wood = 0.5: smelts per item (or per
     // item with a tag); a later line overrides an earlier one.
+    void buckets(const Section& s) {
+        for (const auto& [k, v] : s.keys) {
+            ItemId* slot = k == "empty" ? &m_out.emptyBucket
+                           : k == "water" ? &m_out.waterBucket
+                           : k == "lava"  ? &m_out.lavaBucket
+                                          : nullptr;
+            if (!slot) {
+                error(s.line, "unknown key '" + k + "'");
+                continue;
+            }
+            auto item = m_out.items.find(v);
+            if (!item || *item == kNoItem) {
+                warn(s.line, "unknown item '" + v + "'");
+                continue;
+            }
+            *slot = *item;
+        }
+    }
+
     void fuel(const Section& s) {
         m_out.fuel.resize(m_out.items.size(), 0.0f);
         for (const auto& [k, v] : s.keys) {
