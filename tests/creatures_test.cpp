@@ -481,14 +481,38 @@ TEST(CreatureSystem, WalkersWanderButStayOnTheGround) {
     EXPECT_GT(travelled, 2.0f) << "never wandered";
 }
 
-TEST(CreatureSystem, SkittishAnimalsFleeFromPlayers) {
+TEST(CreatureSystem, PassiveAnimalsStayCalmAroundPlayers) {
+    // Like farm animals: a player walking up close is no reason to bolt.
+    for (const char* name : {"rabbit", "fawn", "duck", "chicken"}) {
+        Harness h(Harness::noSpawns());
+        const net::EntityId id = h.sys->spawn(h.id(name), vec3(0.5f, 0.0f, 0.5f));
+        const Observer player{1, 1, vec3(2.0f, 0.0f, 0.5f)};
+        for (int t = 0; t < 150; ++t) {
+            h.run(1, std::span(&player, 1));
+            const CreatureInfo info = *h.sys->info(id);
+            ASSERT_NE(info.behaviour, Behaviour::Flee) << name << " fled at tick " << t;
+            ASSERT_NE(static_cast<Anim>(info.state.anim), Anim::Run) << name << " ran at tick " << t;
+        }
+    }
+}
+
+TEST(CreatureSystem, HurtAnimalsPanicAndRunAway) {
     Harness h(Harness::noSpawns());
     const net::EntityId id = h.sys->spawn(h.id("rabbit"), vec3(0.5f, 0.0f, 0.5f));
-    const Observer player{1, 1, vec3(3.5f, 0.0f, 0.5f)};
+    const Observer player{1, 1, vec3(2.0f, 0.0f, 0.5f)};
+    h.run(3, std::span(&player, 1));
+    Hit blow;
+    blow.amount = 1;
+    blow.from = player.position;
+    blow.attacker = player.player;
+    ASSERT_TRUE(h.sys->hit(id, blow));
     h.run(3, std::span(&player, 1));
     EXPECT_EQ(h.sys->info(id)->behaviour, Behaviour::Flee);
     h.run(60, std::span(&player, 1));
     EXPECT_GT(glm::distance(h.sys->info(id)->state.position, player.position), 6.0f);
+    // Once the panic wears off it settles down again, even with the player near.
+    h.run(240, std::span(&player, 1));
+    EXPECT_NE(h.sys->info(id)->behaviour, Behaviour::Flee);
 }
 
 TEST(CreatureSystem, HedgehogsCurlUpInsteadOfRunning) {

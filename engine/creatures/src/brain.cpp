@@ -126,10 +126,13 @@ f32 scoreOf(const ThinkContext& c, const Motion& m, const Brain& b, const Vitals
     case Behaviour::Wander: s = 0.45f; break;
     case Behaviour::Graze: s = (!swimmerLike && m.onGround) ? 0.35f : 0.0f; break;
     case Behaviour::Flee:
+        // Passive animals are calm around players: they keep wandering and
+        // grazing however close someone walks. Only being hurt makes them bolt
+        // (for the panic seconds after the hit). Hiding animals (hedgehogs,
+        // pufferfish) still curl up when someone is right next to them, since
+        // that keeps them in place.
         if (v.panic > 0.0f)
             s = 1.6f;
-        else if (a.temperament == Temperament::Skittish && p && dist < a.fearRadius)
-            s = 0.8f + (1.0f - dist / a.fearRadius);
         break;
     case Behaviour::Hide:
         if (v.panic > 0.0f || (a.temperament == Temperament::Skittish && p && dist < a.fearRadius))
