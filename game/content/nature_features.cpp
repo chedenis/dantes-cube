@@ -141,6 +141,84 @@ TreeChoice chooseTree(worldgen::Biome biome, bool biomes, i32 alt, f32 mountains
     }
 }
 
+// Trunk blocks above the ground for a tree of `t` from its cell hash.
+i32 treeHeight(Tree t, u64 h) {
+    const u32 r24 = static_cast<u32>((h >> 24) % 3);
+    switch (t) {
+    case Tree::Pine:
+    case Tree::Blackwood: return 6 + static_cast<i32>(r24);
+    case Tree::Birch: return 5 + static_cast<i32>(r24);
+    case Tree::Jungle: return 9 + static_cast<i32>((h >> 26) % 5);
+    case Tree::Acacia: return 5 + static_cast<i32>(r24 % 2);
+    case Tree::DarkOak: return 4 + static_cast<i32>(r24 % 2);
+    default: return 4 + static_cast<i32>(r24);
+    }
+}
+
+// The crown and trunk of one tree whose trunk rises from (x, ground + 1, z),
+// in the order the nature pass applies them: leaf(v) for every crown voxel,
+// trunk(v) for every trunk voxel (world positions; roots not included).
+// Shared by world generation and saplings growing (TreeGrowth).
+template <class Leaf, class Trunk>
+void shapeTree(Tree tree, i32 x, i32 ground, i32 z, i32 height, u64 h, Leaf&& leaf, Trunk&& trunk) {
+    const i32 trunkTop = ground + height;
+    const i32 crownTop = trunkTop + 1; // a leaf caps the trunk
+    const bool conifer = tree == Tree::Pine || tree == Tree::Blackwood;
+    // A rounded layer of leaves; corners are trimmed by the hash bits.
+    const auto disc = [&](ivec3 c, i32 r, u64 bits, bool trimAll) {
+        for (i32 dz = -r; dz <= r; ++dz)
+            for (i32 dx = -r; dx <= r; ++dx) {
+                const i32 d2 = dx * dx + dz * dz;
+                if (d2 > r * r + r)
+                    continue;
+                const bool corner = d2 > r * r;
+                if (corner && (trimAll || ((bits >> ((dx + 3) * 7 + (dz + 3)) % 61) & 1u)))
+                    continue;
+                leaf(ivec3(c.x + dx, c.y, c.z + dz));
+            }
+    };
+    const u64 bits = h >> 32;
+    ivec3 top(x, trunkTop, z); // last trunk block (the acacia's leans)
+    if (conifer) {
+        // Tiers that narrow upward: radius 2 and 1 alternating, then 1, then the cap.
+        for (i32 y = ground + 3; y <= crownTop; ++y) {
+            const i32 fromTop = crownTop - y;
+            const i32 r = fromTop == 0 ? 0 : fromTop <= 2 ? 1 : (fromTop % 2 == 1 ? 2 : 1);
+            for (i32 dz = -r; dz <= r; ++dz)
+                for (i32 dx = -r; dx <= r; ++dx)
+                    if (std::abs(dx) + std::abs(dz) <= r + (r == 2 ? 1 : 0))
+                        leaf(ivec3(x + dx, y, z + dz));
+        }
+    } else if (tree == Tree::Acacia) {
+        // Trunk leans two blocks one way near the top, then a flat umbrella canopy.
+        static constexpr ivec2 kDir[4] = {ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1)};
+        const ivec2 d = kDir[(h >> 40) & 3u];
+        const i32 bend = ground + height - 2;
+        top = ivec3(x + 2 * d.x, trunkTop, z + 2 * d.y);
+        disc(ivec3(top.x, trunkTop + 1, top.z), 3, bits, false);
+        disc(ivec3(top.x, trunkTop + 2, top.z), 1, bits, true);
+        for (i32 y = ground + 1; y <= bend; ++y)
+            trunk(ivec3(x, y, z));
+        trunk(ivec3(x + d.x, bend + 1, z + d.y));
+        trunk(ivec3(top.x, trunkTop, top.z));
+    } else {
+        // Round crowns: wider for cherry, dark oak, jungle and swamp oaks.
+        const bool wide = tree == Tree::Cherry || tree == Tree::DarkOak ||
+                          tree == Tree::Jungle || tree == Tree::SwampOak;
+        const i32 R = wide ? 3 : 2;
+        const i32 below = tree == Tree::SwampOak || tree == Tree::DarkOak ? 1 : 2;
+        for (i32 y = trunkTop - below; y <= crownTop; ++y) {
+            const i32 r = y == crownTop ? R - 2 : y < trunkTop ? R : R - 1;
+            disc(ivec3(x, y, z), std::max(r, 1), bits >> (y - trunkTop + 2), y == crownTop);
+        }
+        if (tree == Tree::Jungle) // a side branch with its own tuft halfway up
+            disc(ivec3(x + ((bits & 1u) ? 2 : -2), ground + height / 2 + 1, z), 1, bits, true);
+    }
+    if (tree != Tree::Acacia)
+        for (i32 y = ground + 1; y <= trunkTop; ++y)
+            trunk(ivec3(x, y, z));
+}
+
 } // namespace
 
 // Tree rules (all decided from the seed and surfaceHeight(), so every chunk a
@@ -189,20 +267,6 @@ void NatureFeatures::trees(const worldgen::Generator& g, world::ChunkCoord coord
         if (cur == kAir || isFoliage(cur))
             chunk.set(l, log);
     };
-    // A rounded layer of leaves; corners are trimmed by the hash bits.
-    const auto disc = [&](ivec3 c, i32 r, BlockId leaves, u64 bits, bool trimAll) {
-        for (i32 dz = -r; dz <= r; ++dz)
-            for (i32 dx = -r; dx <= r; ++dx) {
-                const i32 d2 = dx * dx + dz * dz;
-                if (d2 > r * r + r)
-                    continue;
-                const bool corner = d2 > r * r;
-                if (corner && (trimAll || ((bits >> ((dx + 3) * 7 + (dz + 3)) % 61) & 1u)))
-                    continue;
-                put(chunk, o, ivec3(c.x + dx, c.y, c.z + dz), leaves);
-            }
-    };
-
     for (i32 cz = cz0; cz <= cz1; ++cz)
         for (i32 cx = cx0; cx <= cx1; ++cx) {
             const u64 h = g.hashAt(ivec3(cx, 0, cz), kTreeSalt);
@@ -239,18 +303,7 @@ void NatureFeatures::trees(const worldgen::Generator& g, world::ChunkCoord coord
             }
             if (!valid(log) || !valid(leaves))
                 continue;
-            const bool conifer = choice.tree == Tree::Pine || choice.tree == Tree::Blackwood;
-            const u32 r24 = static_cast<u32>((h >> 24) % 3);
-            i32 height = 4 + static_cast<i32>(r24); // trunk blocks above ground
-            switch (choice.tree) {
-            case Tree::Pine:
-            case Tree::Blackwood: height = 6 + static_cast<i32>(r24); break;
-            case Tree::Birch: height = 5 + static_cast<i32>(r24); break;
-            case Tree::Jungle: height = 9 + static_cast<i32>((h >> 26) % 5); break;
-            case Tree::Acacia: height = 5 + static_cast<i32>(r24 % 2); break;
-            case Tree::DarkOak: height = 4 + static_cast<i32>(r24 % 2); break;
-            default: break;
-            }
+            const i32 height = treeHeight(choice.tree, h); // trunk blocks above ground
             const i32 trunkTop = ground + height;
             const i32 crownTop = trunkTop + 1; // a leaf caps the trunk
             if (crownTop + 1 < o.y || ground - kMaxRoot >= o.y + world::kChunkSize)
@@ -266,46 +319,8 @@ void NatureFeatures::trees(const worldgen::Generator& g, world::ChunkCoord coord
             if (g.nearWaterFeature(x, z, 4))
                 continue;
 
-            const u64 bits = h >> 32;
-            ivec3 top(x, trunkTop, z); // last trunk block (the acacia's leans)
-            if (conifer) {
-                // Tiers that narrow upward: radius 2 and 1 alternating, then 1, then the cap.
-                for (i32 y = ground + 3; y <= crownTop; ++y) {
-                    const i32 fromTop = crownTop - y;
-                    const i32 r = fromTop == 0 ? 0 : fromTop <= 2 ? 1 : (fromTop % 2 == 1 ? 2 : 1);
-                    for (i32 dz = -r; dz <= r; ++dz)
-                        for (i32 dx = -r; dx <= r; ++dx)
-                            if (std::abs(dx) + std::abs(dz) <= r + (r == 2 ? 1 : 0))
-                                put(chunk, o, ivec3(x + dx, y, z + dz), leaves);
-                }
-            } else if (choice.tree == Tree::Acacia) {
-                // Trunk leans two blocks one way near the top, then a flat umbrella canopy.
-                static constexpr ivec2 kDir[4] = {ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1)};
-                const ivec2 d = kDir[(h >> 40) & 3u];
-                const i32 bend = ground + height - 2;
-                top = ivec3(x + 2 * d.x, trunkTop, z + 2 * d.y);
-                disc(ivec3(top.x, trunkTop + 1, top.z), 3, leaves, bits, false);
-                disc(ivec3(top.x, trunkTop + 2, top.z), 1, leaves, bits, true);
-                for (i32 y = ground + 1; y <= bend; ++y)
-                    putTrunk(ivec3(x, y, z), log);
-                putTrunk(ivec3(x + d.x, bend + 1, z + d.y), log);
-                putTrunk(ivec3(top.x, trunkTop, top.z), log);
-            } else {
-                // Round crowns: wider for cherry, dark oak, jungle and swamp oaks.
-                const bool wide = choice.tree == Tree::Cherry || choice.tree == Tree::DarkOak ||
-                                  choice.tree == Tree::Jungle || choice.tree == Tree::SwampOak;
-                const i32 R = wide ? 3 : 2;
-                const i32 below = choice.tree == Tree::SwampOak || choice.tree == Tree::DarkOak ? 1 : 2;
-                for (i32 y = trunkTop - below; y <= crownTop; ++y) {
-                    const i32 r = y == crownTop ? R - 2 : y < trunkTop ? R : R - 1;
-                    disc(ivec3(x, y, z), std::max(r, 1), leaves, bits >> (y - trunkTop + 2), y == crownTop);
-                }
-                if (choice.tree == Tree::Jungle) // a side branch with its own tuft halfway up
-                    disc(ivec3(x + ((bits & 1u) ? 2 : -2), ground + height / 2 + 1, z), 1, leaves, bits, true);
-            }
-            if (choice.tree != Tree::Acacia)
-                for (i32 y = ground + 1; y <= trunkTop; ++y)
-                    putTrunk(ivec3(x, y, z), log);
+            shapeTree(choice.tree, x, ground, z, height, h, [&](ivec3 v) { put(chunk, o, v, leaves); },
+                      [&](ivec3 v) { putTrunk(v, log); });
             // Roots: where a cave or surface tunnel has cut into the ground under
             // the trunk, the trunk grows down through the hole (up to kMaxRoot m)
             // to solid ground. The chunk holding the ground voxel fills from
@@ -487,6 +502,101 @@ const worldgen::Generator& NatureFeatures::terrainOnly(const worldgen::Generator
 std::shared_ptr<const worldgen::FeaturePass> makeNatureFeatures(const world::BlockRegistry& registry,
                                                                 ReservedGround reserved) {
     return std::make_shared<NatureFeatures>(registry, std::move(reserved));
+}
+
+// --------------------------------------------------------------- saplings ---
+
+namespace {
+
+constexpr f32 kGrowMinSeconds = 180.0f; // a planted sapling becomes a tree after 3..7 minutes
+constexpr f32 kGrowMaxSeconds = 420.0f;
+
+class TreeGrowth final : public sim::GrowthRules {
+public:
+    explicit TreeGrowth(const world::BlockRegistry& r) : m_b(NatureBlocks::find(r)) {
+        const auto id = [&](const char* name) { return r.find(name).value_or(world::kInvalidBlock); };
+        const auto add = [&](const char* sapling, Tree tree, BlockId log, BlockId leaves) {
+            const BlockId b = id(sapling);
+            if (valid(b) && valid(log) && valid(leaves))
+                m_kinds.push_back({b, tree, log, leaves});
+        };
+        add("oak_sapling", Tree::Oak, m_b.oakLog, m_b.oakLeaves);
+        add("birch_sapling", Tree::Birch, m_b.birchLog, m_b.birchLeaves);
+        add("pine_sapling", Tree::Pine, m_b.pineLog, m_b.pineNeedles);
+        add("jungle_sapling", Tree::Jungle, m_b.jungleLog, m_b.jungleLeaves);
+        add("acacia_sapling", Tree::Acacia, m_b.acaciaLog, m_b.acaciaLeaves);
+        add("dark_oak_sapling", Tree::DarkOak, m_b.darkOakLog, m_b.darkOakLeaves);
+        add("cherry_sapling", Tree::Cherry, m_b.cherryLog, m_b.cherryLeaves);
+        m_soil = {m_b.grass, m_b.dirt, m_b.podzol, m_b.snowyGrass, m_b.mud, id("farmland")};
+        // Anything a growing trunk may push through: plants and foliage.
+        for (usize i = 1; i < r.size(); ++i) {
+            const world::BlockInfo& info = r.info(static_cast<BlockId>(i));
+            if (!info.solid && info.fluid == world::Fluid::None)
+                m_soft.push_back(static_cast<BlockId>(i));
+        }
+        for (BlockId b : {m_b.oakLeaves, m_b.pineNeedles, m_b.blackwoodLeaves, m_b.birchLeaves, m_b.jungleLeaves,
+                          m_b.acaciaLeaves, m_b.darkOakLeaves, m_b.cherryLeaves})
+            if (valid(b))
+                m_soft.push_back(b);
+    }
+
+    bool grows(BlockId block) const override { return kind(block) != nullptr; }
+
+    f32 growSeconds(BlockId, f32 roll) const override {
+        return kGrowMinSeconds + (kGrowMaxSeconds - kGrowMinSeconds) * std::clamp(roll, 0.0f, 1.0f);
+    }
+
+    void grow(const std::function<BlockId(ivec3)>& at, ivec3 pos, BlockId block, u64 seed,
+              std::vector<std::pair<ivec3, BlockId>>& out) const override {
+        const Kind* k = kind(block);
+        if (!k)
+            return;
+        const BlockId below = at(pos - ivec3(0, 1, 0));
+        if (std::find(m_soil.begin(), m_soil.end(), below) == m_soil.end() || !valid(below))
+            return;
+        const i32 height = treeHeight(k->tree, seed);
+        // The whole trunk needs room (air, plants or leaves); leaves only fill air.
+        bool room = true;
+        std::vector<ivec3> trunk, crown;
+        shapeTree(k->tree, pos.x, pos.y - 1, pos.z, height, seed, [&](ivec3 v) { crown.push_back(v); },
+                  [&](ivec3 v) { trunk.push_back(v); });
+        for (const ivec3& v : trunk) {
+            const BlockId b = at(v);
+            room = room && (v == pos || b == kAir || soft(b));
+        }
+        if (!room)
+            return;
+        for (const ivec3& v : crown)
+            if (at(v) == kAir && std::find(trunk.begin(), trunk.end(), v) == trunk.end())
+                out.emplace_back(v, k->leaves);
+        for (const ivec3& v : trunk)
+            out.emplace_back(v, k->log);
+    }
+
+private:
+    struct Kind {
+        BlockId sapling;
+        Tree tree;
+        BlockId log, leaves;
+    };
+    const Kind* kind(BlockId b) const {
+        for (const Kind& k : m_kinds)
+            if (k.sapling == b)
+                return &k;
+        return nullptr;
+    }
+    bool soft(BlockId b) const { return b != world::kInvalidBlock && std::find(m_soft.begin(), m_soft.end(), b) != m_soft.end(); }
+
+    NatureBlocks m_b;
+    std::vector<Kind> m_kinds;
+    std::vector<BlockId> m_soil;
+    std::vector<BlockId> m_soft;
+};
+
+} // namespace
+
+std::shared_ptr<const sim::GrowthRules> makeTreeGrowth(const world::BlockRegistry& registry) {
+    return std::make_shared<TreeGrowth>(registry);
 }
 
 } // namespace dc::game

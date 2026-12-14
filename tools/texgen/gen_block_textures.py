@@ -1796,6 +1796,88 @@ VARIANTS = {  # name: (base stem, detail, weight); base weight lives in VARIANT_
 }
 VARIANT_BASE_WEIGHT = {"stone": 4, "dirt": 3, "grass_top": 3, "sand": 3, "deepstone": 3, "hellrock": 3, "ash": 3}
 
+# -------------------------------------------------------------- saplings ---
+
+def gen_sapling(rng, bark, leaf, conifer=False, blossom=None):
+    """A young tree on a cross: a thin trunk and a few leafy tufts in the
+    wood's own colours (full colour, not tinted), lit from the top left."""
+    img = [[TRANSPARENT] * N for _ in range(N)]
+    sx = 15 + rng.randint(-1, 1)
+    top = 9 if conifer else 11
+    for y in range(top, N):  # trunk, two texels wide at the foot
+        put(img, sx, y, bark[3] if y % 6 else bark[2])
+        if y > N - 7:
+            put(img, sx + 1, y, bark[1])
+    for i in range(3):  # a twig each side
+        put(img, sx - 1 - i, 20 - i, bark[2])
+        put(img, sx + 1 + i, 17 - i, bark[3])
+
+    def tuft(cx, cy, r):
+        for y in range(cy - r - 1, cy + r + 2):
+            for x in range(cx - r - 1, cx + r + 2):
+                d = (x - cx) ** 2 + ((y - cy) * 1.15) ** 2
+                if d > r * r + 0.5:
+                    continue
+                lit = (x - cx) + (y - cy)
+                t = 5 if lit < -r else (4 if lit < 0 else (3 if lit < r else 2))
+                if d > (r - 1) ** 2 + 1 and lit > 0:
+                    t = 1  # shaded rim, bottom right
+                if (x * 5 + y * 3 + rng.randrange(7)) % 9 == 0:
+                    t = max(1, t - 1)
+                put(img, x, y, leaf[t])
+
+    if conifer:  # tiers narrowing upward
+        for cy, half in ((22, 6), (17, 5), (12, 4), (8, 2)):
+            for y in range(cy - 2, cy + 2):
+                w = half - (cy + 1 - y)
+                for x in range(sx - w, sx + w + 1):
+                    lit = (x - sx) - (y - cy)
+                    put(img, x, y, leaf[4 if lit < -1 else (3 if lit < 2 else 2)])
+        put(img, sx, 5, leaf[5])
+    else:
+        tuft(sx - 5, 19, 3)
+        tuft(sx + 5, 15, 3)
+        tuft(sx, 9, 4)
+    if blossom:  # a few flowers on top
+        for _ in range(7):
+            x, y = sx + rng.randint(-4, 4), rng.randint(6, 18)
+            if img[y][x] is not TRANSPARENT:
+                put(img, x, y, blossom[3])
+                put(img, x + 1, y, blossom[2])
+    return img
+
+
+APPLE = tone(hexpal("4a0a0e", "7a141a", "a82026", "cf3a3a", "e86a5e", "f6a08c"), **CUTE)
+
+
+def gen_apple(rng):
+    """Item icon: a round red apple with a stalk and one leaf (cutout)."""
+    img = [[TRANSPARENT] * N for _ in range(N)]
+    cx, cy, r = 15.5, 18.5, 10.2
+    for y in range(N):
+        for x in range(N):
+            dx, dy = x - cx, (y - cy) * 1.08
+            dip = 2.2 * max(0.0, 1 - abs(dx) / 4) if dy < 0 else 0  # the dimple at the top
+            d = math.hypot(dx, dy - dip * 0.0)
+            if d > r or (dy < -r + dip):
+                continue
+            lit = (dx + dy) / r
+            t = 5 if lit < -0.95 else (4 if lit < -0.4 else (3 if lit < 0.25 else (2 if lit < 0.75 else 1)))
+            if d > r - 1.2:
+                t = min(t, 1) if lit > -0.2 else min(t, 2)
+            put(img, x, y, APPLE[t])
+    for (x, y) in ((11, 13), (12, 12), (11, 12)):  # highlight
+        put(img, x, y, APPLE[5])
+    for i in range(6):  # stalk
+        put(img, 16 + (i > 3), 12 - i, OAK_BARK[2 + (i % 2)])
+    for i in range(6):  # leaf
+        for j in range(-1, 2):
+            w = 1 if 1 <= i <= 4 else 0
+            if abs(j) <= w:
+                put(img, 18 + i, 9 - i // 2 + j, OAK_LEAF[4 if j < 0 else 3])
+    return img
+
+
 GENERATORS = {
     # Registry order (world::registerCoreBlocks, then worldgen::registerWorldgenBlocks).
     "stone": gen_stone,
@@ -1924,6 +2006,14 @@ GENERATORS = {
     "azurite_ore": gen_azurite_ore,
     "jade_ore": gen_jade_ore,
     "copper_lantern": lambda rng: gen_lantern(rng, FLAME, COPPER),
+    "oak_sapling": lambda rng: gen_sapling(rng, OAK_BARK, OAK_LEAF),
+    "birch_sapling": lambda rng: gen_sapling(rng, BIRCH_BARK, BIRCH_LEAF),
+    "pine_sapling": lambda rng: gen_sapling(rng, PINE_BARK, PINE_LEAF, conifer=True),
+    "jungle_sapling": lambda rng: gen_sapling(rng, JUNGLE_BARK, JUNGLE_LEAF),
+    "acacia_sapling": lambda rng: gen_sapling(rng, ACACIA_BARK, ACACIA_LEAF),
+    "dark_oak_sapling": lambda rng: gen_sapling(rng, DARK_OAK_BARK, DARK_OAK_LEAF),
+    "cherry_sapling": lambda rng: gen_sapling(rng, CHERRY_BARK, CHERRY_LEAF, blossom=PETAL["pink"]),
+    "apple": gen_apple,
 }
 
 
@@ -1945,7 +2035,7 @@ SPECIAL = {"coal_ore", "iron_ore", "gold_ore", "garnet_ore", "hellfire_ore", "co
            "jade_ore", "copper_lantern", "flower_red", "flower_gold",
            "glass", "iron_bars", "lantern", "soul_lantern", "torch", "bell", "ladder", "door_bottom",
            "door_top", "trapdoor", "bone", "lava", "crate", "barrel", "barrel_top", "water", "water_lagoon",
-           "pink_petals", "allium", "cornflower", "cactus_side", "cactus_top"}
+           "pink_petals", "allium", "cornflower", "cactus_side", "cactus_top", "apple"}
 # Tinted layers -> tint name; the first stem named for a tint is its reference.
 TINTS = {"grass_top": "grass", "grass_side": "grass", "tall_grass": "grass", "grass_top_v1": "grass",
          "oak_leaves": "foliage", "vines": "foliage", "pine_needles": "pine",
