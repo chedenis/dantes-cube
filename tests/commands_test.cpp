@@ -1,6 +1,7 @@
 // Chat, commands, difficulty and game rules in the sim (workstream Q1).
 
 #include "blocks.hpp"
+#include "chat_ui.hpp"
 #include "dc/creatures/catalog.hpp"
 #include "dc/sim/sim.hpp"
 #include "item_content.hpp"
@@ -273,4 +274,98 @@ TEST(Difficulty, RulesAndDifficultySurviveASave) {
         EXPECT_TRUE(s.cheatsAllowed());
     }
     std::filesystem::remove_all(dir);
+}
+
+namespace {
+
+struct FakeChat final : game::ChatAccess {
+    std::vector<std::pair<u32, std::string>> sent;
+    std::vector<net::ChatMessage> incoming;
+    void sendChat(u32 local, std::string text) override { sent.emplace_back(local, std::move(text)); }
+    std::vector<net::ChatMessage> takeChat(u32) override { return std::exchange(incoming, {}); }
+};
+
+platform::InputSnapshot keyboard() {
+    platform::InputSnapshot in;
+    in.connected = true;
+    in.device = platform::DeviceKind::KeyboardMouse;
+    return in;
+}
+platform::InputSnapshot pressing(platform::Action a) {
+    platform::InputSnapshot in = keyboard();
+    in.pressed.set(static_cast<usize>(a));
+    in.down.set(static_cast<usize>(a));
+    return in;
+}
+
+} // namespace
+
+TEST(ChatUi, OpensTypesSendsAndBlocksOtherInput) {
+    FakeChat fake;
+    game::ChatUi ui(fake, 1);
+    platform::InputSnapshot in = pressing(platform::Action::Command);
+    ui.handleInput(0, in, "/", {});
+    EXPECT_TRUE(ui.isOpen(0));
+    EXPECT_EQ(ui.draft(0), "/"); // the opening key's character is not typed twice
+    EXPECT_FALSE(in.wasPressed(platform::Action::Command));
+
+    in = pressing(platform::Action::Jump);
+    in.move = vec2(0.0f, 1.0f);
+    ui.handleInput(0, in, "givx\be torch", {});
+    EXPECT_EQ(ui.draft(0), "/give torch");
+    EXPECT_FALSE(in.isDown(platform::Action::Jump)); // typing a space does not jump
+    EXPECT_EQ(in.move, vec2(0.0f));
+
+    in = keyboard();
+    ui.handleInput(0, in, "\n", {});
+    EXPECT_FALSE(ui.isOpen(0));
+    ASSERT_EQ(fake.sent.size(), 1u);
+    EXPECT_EQ(fake.sent[0].second, "/give torch");
+
+    // Up brings the last line back; Esc closes without sending.
+    in = pressing(platform::Action::Chat);
+    ui.handleInput(0, in, "", {});
+    in = keyboard();
+    ui.handleInput(0, in, "", {platform::ControlKind::Key, 82});
+    EXPECT_EQ(ui.draft(0), "/give torch");
+    in = pressing(platform::Action::Pause);
+    ui.handleInput(0, in, "", {});
+    EXPECT_FALSE(ui.isOpen(0));
+    EXPECT_FALSE(in.wasPressed(platform::Action::Pause)); // Esc does not also open the pause menu
+    EXPECT_EQ(fake.sent.size(), 1u);
+}
+
+TEST(ChatUi, GamepadPlayersOnlyRead) {
+    FakeChat fake;
+    game::ChatUi ui(fake, 2);
+    platform::InputSnapshot in = pressing(platform::Action::Chat);
+    in.device = platform::DeviceKind::Gamepad;
+    ui.handleInput(1, in, "", {});
+    EXPECT_FALSE(ui.isOpen(1));
+    fake.incoming.push_back({net::ChatKind::Chat, 1, 0, "Dante", "hi"});
+    ui.update(0.016f);
+    EXPECT_EQ(ui.history(0).size(), 1u); // FakeChat hands its queue to whoever asks first
+}
+
+TEST(ChatUi, FormatsAndWrapsLines) {
+    EXPECT_EQ(game::formatChat({net::ChatKind::Chat, 1, 0, "Dante", "hi"}).text, "<Dante> hi");
+    EXPECT_EQ(game::formatChat({net::ChatKind::Emote, 1, 0, "Dante", "waves"}).text, "* Dante waves");
+    EXPECT_EQ(game::formatChat({net::ChatKind::Whisper, 1, 2, "Dante", "psst"}).text, "Dante whispers: psst");
+    const auto lines = game::wrapChat("the quick brown fox jumps over the lazy dog", 12);
+    ASSERT_GE(lines.size(), 4u);
+    for (const std::string& l : lines)
+        EXPECT_LE(l.size(), 12u);
+    EXPECT_EQ(lines[0], "the quick");
+
+    FakeChat fake;
+    game::ChatUi ui(fake, 1);
+    fake.incoming.push_back({net::ChatKind::System, 0, 0, "", "Dante joined the game"});
+    ui.update(0.0f);
+    std::vector<render::UiQuad> quads;
+    ui.build(uvec2(1280, 720), quads);
+    EXPECT_FALSE(quads.empty());
+    ui.update(game::ChatUi::kShowSeconds + 1.0f); // faded away while closed
+    quads.clear();
+    ui.build(uvec2(1280, 720), quads);
+    EXPECT_TRUE(quads.empty());
 }
