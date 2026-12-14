@@ -41,6 +41,7 @@
 #include "held_item.hpp"
 #include "item_quads.hpp"
 #include "sign_quads.hpp"
+#include "sound_tracker.hpp"
 #include "mesh_scheduler.hpp"
 
 #include <algorithm>
@@ -127,6 +128,7 @@ struct LocalPlayer {
     std::optional<ivec3> mining;
     f32 miningSeconds = 0.0f;
     f32 dustSeconds = 0.0f; // until the next puff of digging dust
+    f32 hitSeconds = 0.0f;  // until the next dig tick sound
     bool drawing = false;   // right click held with a bow (PlayerCommand::use)
     bool loosed = false;    // let go since the last command: the next one must say so
     bool eating = false;    // use held on food (PlayerCommand::use; the server eats)
@@ -178,6 +180,13 @@ struct Client::Impl {
         bool ours;             // edited by one of this machine's players
     };
     std::vector<ChangedVoxel> changedVoxels; // scratch for applyUpdate
+    // Sounds: raised from prediction and from server updates (soundEvents()).
+    SoundTracker sounds{*deps.registry, [this](ivec3 v) {
+                            const world::World& w = world.world();
+                            return w.hasChunk(world::chunkOf(v)) ? w.getBlock(v) : world::kAir;
+                        }};
+    u32 breakLocal = kNoLocalPlayer;   // the local player whose break BlockEffects reports next
+    std::vector<Client::Ear> ears;
 
     explicit Impl(ClientDeps d, const ClientConfig& c) : deps(std::move(d)), config(c), world(*deps.registry) {}
 
@@ -295,6 +304,8 @@ struct Client::Impl {
         deps.transport->send(net::kServerConnection, ch, bytes);
     }
 
+    u32 localOf(const LocalPlayer& p) const { return static_cast<u32>(&p - players.data()); }
+
     LocalPlayer* findPlayer(net::PlayerId id) {
         for (LocalPlayer& p : players)
             if (p.id == id)
@@ -402,6 +413,7 @@ void Client::Impl::receive() {
                 for (const LocalPlayer& lp : players)
                     ids.push_back(lp.id);
                 combat.setLocalPlayers(ids);
+                sounds.setLocalPlayers(ids);
                 if (w->contentHash != 0 && (!deps.content || deps.content->hash != w->contentHash)) {
                     DC_LOG_ERROR("client: server item content {:#x} differs from ours {:#x}", w->contentHash,
                                  deps.content ? deps.content->hash : 0);
@@ -411,6 +423,7 @@ void Client::Impl::receive() {
                 }
                 survival = w->contentHash != 0;
                 tickSeconds = 1.0f / static_cast<f32>(std::max(1u, w->tickRateHz));
+                sounds.setTickSeconds(tickSeconds);
                 state = ClientState::Connected;
                 DC_LOG_INFO("client: joined (seed {:#x}, {} Hz)", w->worldSeed, w->tickRateHz);
                 // Biome colours follow the world's climate (default generator params, like the game server).
@@ -435,6 +448,10 @@ void Client::Impl::applyUpdate(const net::ServerUpdate& u) {
         if (findPlayer(e.cause))
             continue;
         const world::BlockId before = world.world().getBlock(e.voxel);
+        // Another player placed a block (into air or a fluid it displaces).
+        if (e.cause != net::kInvalidPlayer && (before == world::kAir || world::isPureFluid(reg.info(before))) &&
+            e.block != world::kAir && e.block < reg.size() && !world::isPureFluid(reg.info(e.block)))
+            sounds.blockEvent(SoundKind::BlockPlace, e.voxel, e.block, kNoLocalPlayer);
         if (before == e.block || !looksLikeBreak(reg, before))
             continue;
         if (!looksLikeBreak(reg, e.block)) // became air or plain water/lava
@@ -450,6 +467,7 @@ void Client::Impl::applyUpdate(const net::ServerUpdate& u) {
         mesher->chunkRemoved(c);
     combat.observe(u); // before apply: health drops compare against the last update
     world.apply(u);
+    sounds.observe(u); // after apply: ground and fluid lookups see this tick's blocks
     // Meshes after the world has the edits. A confirmed prediction changes
     // nothing; only our own players' edits mesh this frame, the rest (flowing
     // water and lava above all) go to jobs so a busy tick never stalls a frame.
@@ -628,7 +646,9 @@ void Client::Impl::handleClicks(LocalPlayer& p) {
         predicted.push_back({p.id, hit.block, hit.id, left, 0, 0});
         w.setBlock(hit.block, left);
         mesher->voxelEdited(hit.block);
+        breakLocal = localOf(p);
         effects.blockBroken(reg, hit.block, hit.id, true);
+        breakLocal = kNoLocalPlayer;
     } else if (in.wasPressed(platform::Action::Place) && useSign(p, hit)) {
         return;
     } else if (in.wasPressed(platform::Action::Place) && !hotbar.empty()) {
@@ -642,6 +662,7 @@ void Client::Impl::handleClicks(LocalPlayer& p) {
         predicted.push_back({p.id, at, w.getBlock(at), block, 0, 0}); // air, or a fluid it displaces
         w.setBlock(at, block);
         mesher->voxelEdited(at);
+        sounds.blockEvent(SoundKind::BlockPlace, at, block, localOf(p));
         if (world::isSign(deps.registry->info(block)))
             p.signEdit = SignEdit{at, {}}; // a new sign: write on it straight away
     }
@@ -760,6 +781,7 @@ void Client::Impl::handleSurvivalClicks(LocalPlayer& p) {
             p.mining = hit.block;
             p.miningSeconds = 0.0f;
             p.dustSeconds = 0.0f;
+            p.hitSeconds = 0.0f;
         }
         p.miningSeconds += frameDt;
         p.dustSeconds -= frameDt;
@@ -767,8 +789,15 @@ void Client::Impl::handleSurvivalClicks(LocalPlayer& p) {
             effects.dust(*deps.registry, hit.block, hit.normal, hit.id, 2);
             p.dustSeconds = 0.09f;
         }
-        if (p.miningSeconds < hardness)
+        if (p.miningSeconds < hardness) {
+            p.hitSeconds -= frameDt;
+            if (p.hitSeconds <= 0.0f) { // one dig tick sound every kDigTickSeconds, the first at once
+                p.hitSeconds += SoundTracker::kDigTickSeconds;
+                p.hitSeconds = std::max(p.hitSeconds, 0.0f);
+                sounds.blockEvent(SoundKind::BlockHit, hit.block, hit.id, localOf(p));
+            }
             return;
+        }
         p.mining.reset();
         p.miningSeconds = 0.0f;
         p.edits.push_back({net::EditKind::Break, hit.block, hit.normal, world::kAir});
@@ -780,7 +809,9 @@ void Client::Impl::handleSurvivalClicks(LocalPlayer& p) {
         predicted.push_back({p.id, hit.block, hit.id, left, 0, 0});
         w.setBlock(hit.block, left);
         mesher->voxelEdited(hit.block);
+        breakLocal = localOf(p);
         effects.blockBroken(*deps.registry, hit.block, hit.id, true);
+        breakLocal = kNoLocalPlayer;
     } else if (in.wasPressed(platform::Action::Place) && useSign(p, hit)) {
         return;
     } else if (in.wasPressed(platform::Action::Place)) {
@@ -814,6 +845,7 @@ void Client::Impl::handleSurvivalClicks(LocalPlayer& p) {
             predicted.push_back({p.id, hit.block, hit.id, tilled, 0, 0});
             w.setBlock(hit.block, tilled);
             mesher->voxelEdited(hit.block);
+            sounds.blockEvent(SoundKind::BlockHit, hit.block, tilled, localOf(p)); // a hoe stroke
             swings.start(p.id, true);
             return;
         }
@@ -828,6 +860,7 @@ void Client::Impl::handleSurvivalClicks(LocalPlayer& p) {
         predicted.push_back({p.id, at, w.getBlock(at), block, 0, 0}); // air, or a fluid it displaces
         w.setBlock(at, block);
         mesher->voxelEdited(at);
+        sounds.blockEvent(SoundKind::BlockPlace, at, block, localOf(p));
         if (world::isSign(deps.registry->info(block)))
             p.signEdit = SignEdit{at, {}}; // a new sign: write on it straight away
     }
@@ -907,6 +940,10 @@ Client::Client(ClientDeps deps, const ClientConfig& config)
         s.players[i].thirdPerson = config.startInThirdPerson;
     }
     s.waterSource = world::findFluidBlocks(*s.deps.registry).water.source;
+    s.effects.setBreakListener([&s](const BreakEvent& e) {
+        s.sounds.blockEvent(SoundKind::BlockBreak, e.voxel, e.block, e.local ? s.breakLocal : kNoLocalPlayer);
+    });
+    s.ears.reserve(n);
     if (!config.avatarModel.empty())
         s.avatar.load(*s.deps.renderer, config.avatarModel, config.avatarHeight, config.avatarYawDegrees);
     s.entityView.setPlayerBoxes(!s.avatar.loaded());
@@ -936,6 +973,7 @@ std::span<const render::View> Client::frame(f32 dt, std::span<const platform::In
     DC_PROFILE_ZONE();
     Impl& s = *m_impl;
 
+    s.sounds.beginFrame();
     s.receive();
     s.reconcile();
     s.rollBackUnconfirmedEdits();
@@ -997,6 +1035,8 @@ std::span<const render::View> Client::frame(f32 dt, std::span<const platform::In
         s.combat.updateLocal(static_cast<u32>(i), held, attacking, drawing, foe, s.frameDt);
         if (s.combat.localSwings(static_cast<u32>(i)) != before)
             s.swings.start(p.id, true);
+        s.sounds.localSwings(static_cast<u32>(i), s.combat.localSwings(static_cast<u32>(i)), p.camera.position);
+        s.sounds.localBow(static_cast<u32>(i), drawing, p.camera.position);
         if (p.target && w.getBlock(p.target->block) == world::kAir)
             p.target.reset(); // just broken
     }
@@ -1015,6 +1055,19 @@ std::span<const render::View> Client::frame(f32 dt, std::span<const platform::In
     }
     if (s.deps.transport)
         s.deps.transport->flush();
+
+    // Footsteps, landings, splashes, containers and worn-out tools of our own players.
+    for (usize i = 0; i < s.players.size(); ++i) {
+        const LocalPlayer& p = s.players[i];
+        const auto local = static_cast<u32>(i);
+        if (p.hasState)
+            s.sounds.localMove(local, p.feet, p.state.velocity, p.state.onGround, s.frameDt);
+        const net::ContainerSnapshot* open = s.survival ? s.world.container(p.id) : nullptr;
+        s.sounds.localContainer(local, open);
+        s.sounds.localInventory(local, s.survival ? s.world.inventory(p.id) : nullptr, open, s.deps.content,
+                                p.camera.position);
+    }
+    s.sounds.update(s.frameDt);
 
     // Meshes for whatever changed.
     s.playerVoxels.clear();
@@ -1050,6 +1103,11 @@ std::span<const render::View> Client::frame(f32 dt, std::span<const platform::In
             v.highlightVoxel = p.target->block;
         }
         s.views.push_back(v);
+    }
+    s.ears.clear();
+    for (const render::View& v : s.views) {
+        const mat4& vm = v.viewMatrix; // world -> view: row 2 is the backward axis
+        s.ears.push_back({v.position, glm::normalize(-vec3(vm[0][2], vm[1][2], vm[2][2]))});
     }
     s.buildAvatars(dt, entityDistance); // after the views: hiding uses the real camera positions
 
@@ -1120,8 +1178,14 @@ void Client::requestCraft(u32 local, items::RecipeId recipe, u8 times) {
 }
 
 void Client::requestDrop(u32 local, u8 slot, u8 count) {
-    if (local < m_impl->players.size())
-        m_impl->players[local].inventoryOps.push_back({net::InventoryOp::Drop, 0, count, slot, 0});
+    if (local >= m_impl->players.size())
+        return;
+    m_impl->players[local].inventoryOps.push_back({net::InventoryOp::Drop, 0, count, slot, 0});
+    SoundEvent e;
+    e.kind = SoundKind::ItemDrop;
+    e.position = m_impl->players[local].camera.position;
+    e.local = local;
+    m_impl->sounds.raiseLater(e);
 }
 
 void Client::requestMoveSlot(u32 local, u8 from, u8 to, u8 count) {
@@ -1169,13 +1233,16 @@ void Client::requestSignText(u32 local, ivec3 voxel, const world::SignLines& lin
         m_impl->players[local].signOps.push_back({true, voxel, world::sanitizeSignLines(lines)});
 }
 
+// TODO(Q1): chat.
+void Client::sendChat(u32, std::string) {}
+std::vector<net::ChatMessage> Client::takeChat(u32) { return {}; }
+
 PlayerStatus Client::status(u32 local) const {
     return m_impl->combat.status(local);
 }
 
-// TODO(H): raise sound events and fill the ears (sound effects thread).
-std::span<const SoundEvent> Client::soundEvents() const { return {}; }
-std::span<const Client::Ear> Client::ears() const { return {}; }
+std::span<const SoundEvent> Client::soundEvents() const { return m_impl->sounds.events(); }
+std::span<const Client::Ear> Client::ears() const { return m_impl->ears; }
 
 u32 Client::localPlayerCount() const { return static_cast<u32>(m_impl->players.size()); }
 

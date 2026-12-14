@@ -704,6 +704,13 @@ void CreatureSystem::drainDeaths(std::vector<Death>& out) {
     m_impl->deaths.clear();
 }
 
+void CreatureSystem::setSpawnCaps(const std::array<u16, kSpawnCategoryCount>& capPerPlayer) {
+    m_impl->config.capPerPlayer = capPerPlayer;
+}
+const std::array<u16, kSpawnCategoryCount>& CreatureSystem::spawnCaps() const {
+    return m_impl->config.capPerPlayer;
+}
+
 void CreatureSystem::despawn(net::EntityId id) {
     auto it = m_impl->byId.find(id);
     if (it != m_impl->byId.end())
