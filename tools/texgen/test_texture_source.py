@@ -60,6 +60,8 @@ def main():
                 seam = sum(d(px[y][n - 1], px[y][0]) for y in range(n)) / n
                 inner = sum(d(px[y][x], px[y][x + 1]) for y in range(n) for x in range(n - 1)) / (n * (n - 1))
                 check(seam / (inner or 1) < 1.5, f"grass_side tiles left to right ({seam / (inner or 1):.2f})")
+            elif stem in meta.get("cutout", []):  # item icons (prepare_icons.py) are sprites, not tiles
+                pass
             elif not stem.endswith("_log_top"):  # log ends have a border and are not meant to tile
                 r = edge_ratio(px)
                 check(r < 1.5, f"{stem} tiles seamlessly (edge/inner step ratio {r:.2f})")

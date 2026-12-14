@@ -190,7 +190,17 @@ int main(int argc, char** argv) {
         return EXIT_FAILURE;
     }
     auto renderer = render::Renderer::create(*window);
-    renderer->loadBlockTextures(blocks.textureNames(), fs::executableDir() / "assets" / "textures" / "blocks");
+
+    // Items and recipes; without them (or with --creative) blocks are free.
+    std::shared_ptr<const items::Content> content;
+    if (!args.creative && !args.autopilot) {
+        content = game::loadGameContent(blocks);
+        if (!content)
+            DC_LOG_WARN("no item content; playing in creative mode");
+    }
+    // Block textures, then the item icons (game::textureLayerNames).
+    renderer->loadBlockTextures(game::textureLayerNames(blocks, content.get()),
+                                fs::executableDir() / "assets" / "textures" / "blocks");
 
     JobSystem jobs;
     DC_LOG_INFO("job system: {} threads", jobs.threadCount());
@@ -209,14 +219,6 @@ int main(int argc, char** argv) {
     net::LoopbackNetwork loopback;
     std::unique_ptr<sim::Server> localServer;
     std::unique_ptr<net::Transport> clientTransport;
-    // Items and recipes; without them (or with --creative) blocks are free.
-    std::shared_ptr<const items::Content> content;
-    if (!args.creative && !args.autopilot) {
-        content = game::loadGameContent(blocks);
-        if (!content)
-            DC_LOG_WARN("no item content; playing in creative mode");
-    }
-
     if (args.connect.empty()) {
         sim::ServerConfig sc;
         sc.sim.content = content;

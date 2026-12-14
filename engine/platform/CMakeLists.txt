@@ -1,6 +1,7 @@
 set(dc_platform_sources
     src/platform_null.cpp
     src/input.cpp
+    src/bindings.cpp
     src/input_router.cpp)
 if(DC_WITH_SDL)
     list(APPEND dc_platform_sources src/platform_sdl.cpp)

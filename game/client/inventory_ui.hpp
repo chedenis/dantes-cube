@@ -142,6 +142,14 @@ private:
     uvec2 m_framebuffer{0}; // from the last build(), for hit testing
 };
 
+// Item icons are layers of the block texture array after the registry's own:
+// one per item that is not a block, named after the item, in item id order
+// (an item whose name is already a registry texture reuses it). Pass
+// textureLayerNames() to Renderer::loadBlockTextures. Same rule as
+// client::itemTextureNames() for item pickups in the world.
+std::vector<std::string> textureLayerNames(const world::BlockRegistry& registry, const items::Content* content);
+i32 itemIconLayer(const world::BlockRegistry& registry, const items::Content& content, items::ItemId item);
+
 // Drawing helpers shared by the HUD and tests: an item's icon (an isometric
 // cube for blocks, a flat tile otherwise) and pixel text in the built-in font.
 void appendItemIcon(std::vector<render::UiQuad>& out, const items::Content& content,

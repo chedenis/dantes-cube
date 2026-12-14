@@ -75,7 +75,7 @@ def main():
         write_png(os.path.join(args.out, stem + ".png"), px)
 
     spec["size"] = size
-    spec["painted"] = sorted(overrides)
+    spec["painted"] = sorted(set(spec.get("painted", [])) | set(overrides))  # the base may have painted layers (item icons)
     palette = os.path.join(args.base, "palette.json")
     if os.path.isfile(palette):
         with open(palette, "rb") as f, open(os.path.join(args.out, "palette.json"), "wb") as g:
