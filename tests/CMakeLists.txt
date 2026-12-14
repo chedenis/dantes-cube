@@ -40,6 +40,7 @@ add_executable(dc_tests
     crafting_test.cpp
     furnace_test.cpp
     trading_test.cpp
+    food_test.cpp
     combat_test.cpp
     armour_test.cpp
     shore_test.cpp

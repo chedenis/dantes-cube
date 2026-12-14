@@ -14,6 +14,8 @@
 //     [item stone_pickaxe]    kind = tool, tool = pickaxe, tier = stone, speed = 4, durability = 131
 //     [mining pickaxe]        hand = ..., wood = stone ..., iron = gold_ore ...  (blocks per min tier)
 //     [till]                  dirt = farmland     (what a hoe makes of a block)
+//     [item bread]            kind = consumable, food = 5 0.6 (points, saturation), eat_seconds = 1.6,
+//                             always_edible = true, leftover = bowl (given back after eating)
 //     [fuel]                  coal charcoal = 8, tag:wood = 0.5  (smelts per item, or per tagged item)
 //     [item wheat_seeds]      block = wheat_crop  (a non-block item that plants or places a block)
 //
@@ -453,6 +455,33 @@ private:
                 // Planted or placed as this block (seeds plant their crop).
                 if (auto b = block(v, s.line))
                     d.block = *b;
+            } else if (k == "food") {
+                // food = <points> <saturation modifier>
+                const std::vector<std::string_view> w = words(v);
+                auto pts = w.size() == 2 ? parseCount(w[0]) : std::nullopt;
+                auto sat = w.size() == 2 ? parseFloat(w[1]) : std::nullopt;
+                if (!pts || *pts == 0 || *pts > 20 || !sat || *sat < 0.0f) {
+                    error(s.line, "bad food '" + v + "' (points 1..20, then saturation)");
+                    return;
+                }
+                d.food.points = static_cast<u8>(*pts);
+                d.food.saturation = *sat;
+            } else if (k == "eat_seconds") {
+                auto f = parseFloat(v);
+                if (!f || !(*f > 0.0f)) {
+                    error(s.line, "bad eat_seconds '" + v + "'");
+                    return;
+                }
+                d.food.eatSeconds = *f;
+            } else if (k == "always_edible") {
+                d.food.alwaysEdible = v == "true" || v == "yes";
+            } else if (k == "leftover") {
+                auto l = m_out.items.find(v); // like ammo: define the leftover (bowl) first
+                if (!l || *l == kNoItem) {
+                    warn(s.line, "unknown leftover '" + v + "' (define it before the food)");
+                } else {
+                    d.food.leftover = *l;
+                }
             } else {
                 error(s.line, "unknown item key '" + k + "'");
                 return;
@@ -460,6 +489,10 @@ private:
         }
         if (d.durability > 0)
             d.maxStack = 1; // worn items never stack
+        if (d.food.points == 0 && (d.food.alwaysEdible || d.food.leftover != kNoItem)) {
+            error(s.line, "item '" + s.name + "' has food options but no food = points");
+            return;
+        }
         if (m_out.items.add(std::move(d)) == kNoItem)
             error(s.line, "duplicate item '" + s.name + "'");
     }
@@ -669,6 +702,13 @@ private:
             if (e == Entry::Ok)
                 t.drops.push_back(d);
         }
+        // A later section for the same creature adds to its table (food
+        // items are defined after the first loot sections).
+        for (LootTable& old : m_out.loot)
+            if (old.creature == t.creature) {
+                old.drops.insert(old.drops.end(), t.drops.begin(), t.drops.end());
+                return;
+            }
         m_out.loot.push_back(std::move(t));
     }
 
@@ -786,6 +826,11 @@ u64 contentHash(const Content& c) {
             h = hashCombine(h, (u64{static_cast<u8>(d.armor.slot)} << 32) | (u64{d.armor.defense} << 16) |
                                    (u64{d.armor.toughness} << 8) |
                                    static_cast<u64>(d.armor.fireProtection * 100.0f));
+        if (d.isFood())
+            h = hashCombine(h, (u64{d.food.points} << 48) | (u64{d.food.leftover} << 32) |
+                                   (u64{d.food.alwaysEdible} << 31) |
+                                   (static_cast<u64>(d.food.saturation * 1000.0f) << 12) |
+                                   static_cast<u64>(d.food.eatSeconds * 100.0f));
     }
     for (usize b = 0; b < c.mining.size(); ++b)
         if (c.mining[b].tool != ToolType::None)
@@ -833,6 +878,8 @@ ContentLoadResult loadContent(std::string_view text, const world::BlockRegistry&
     out.mining.resize(blocks.size());
     out.fuel.resize(out.items.size(), 0.0f);
     out.dropRules.resize(blocks.size());
+    if (auto campfire = blocks.find("campfire"))
+        out.campfireBlock = out.familyOf(*campfire);
     out.hash = contentHash(out);
     return r;
 }
