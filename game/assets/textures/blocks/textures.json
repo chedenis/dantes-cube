@@ -141,7 +141,6 @@
     "ash_v1",
     "stick",
     "coal",
-    "apple",
     "iron_ingot",
     "gold_ingot",
     "garnet",
@@ -185,7 +184,8 @@
     "wooden_club",
     "bone_club",
     "iron_mace",
-    "hunting_bow"
+    "hunting_bow",
+    "apple"
   ],
   "tint": {
     "grass_top": "grass",

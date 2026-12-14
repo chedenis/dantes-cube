@@ -147,11 +147,6 @@ tags = fuel wood
 kind = material
 tags = fuel
 
-# From oak and dark oak leaves (1%). Food: eating comes with workstream D.
-[item apple]
-kind = consumable
-tags = food fruit
-
 [item iron_ingot]
 kind = material
 tags = metal
@@ -1176,3 +1171,13 @@ drop = garnet 1 10%
 [loot ash_imp]
 drop = ash 1-2
 drop = hellfire_shard 1 20%
+
+# ---------------------------------------------------------------------------
+# Tree and leaf drops (workstream F). New items go at the end so older item
+# ids never move.
+# ---------------------------------------------------------------------------
+
+# From oak and dark oak leaves (1%). Food: eating comes with workstream D.
+[item apple]
+kind = consumable
+tags = food fruit
