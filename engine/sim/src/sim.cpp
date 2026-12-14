@@ -1172,6 +1172,11 @@ const items::FurnaceState* Sim::furnace(ivec3 voxel) const {
     return it == m_impl->furnaces.end() ? nullptr : &it->second;
 }
 
+const items::CampfireState* Sim::campfire(ivec3 voxel) const {
+    (void)voxel; // TODO(WSD): campfires
+    return nullptr;
+}
+
 std::vector<Sim::Projectile> Sim::projectiles() const {
     return m_impl->combat->projectiles();
 }

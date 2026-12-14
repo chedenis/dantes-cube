@@ -1139,6 +1139,10 @@ PlayerStatus Client::status(u32 local) const {
     return m_impl->combat.status(local);
 }
 
+// TODO(H): raise sound events and fill the ears (sound effects thread).
+std::span<const SoundEvent> Client::soundEvents() const { return {}; }
+std::span<const Client::Ear> Client::ears() const { return {}; }
+
 u32 Client::localPlayerCount() const { return static_cast<u32>(m_impl->players.size()); }
 
 } // namespace dc::client
