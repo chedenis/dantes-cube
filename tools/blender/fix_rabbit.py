@@ -9,8 +9,8 @@ texture, so this script:
 - squares the model, turns the head straight (it was ~5 degrees yawed) and
   centres it over the body;
 - renders the face and both sides of the head (the sockets wrap round the
-  corners) as they looked, unlit and straight on; repaints the eyes and the
-  cream eye patches cleanly (paint_rabbit_eyes.py in this folder); deletes
+  corners) as they looked, unlit and straight on; keeps Tripo's painted-looking eyes (Ches likes
+  them; paint_rabbit_eyes.py in this folder only tidies them); deletes
   every piece of the head's front and sides and puts three flat quads in
   their place, textured with those images (the atlas shrinks to 3/4 to make
   room for them along the bottom);
