@@ -8,9 +8,11 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "dc/core/types.hpp"
+#include "dc/platform/bindings.hpp"
 #include "dc/platform/input.hpp"
 
 namespace dc::platform {
@@ -56,6 +58,30 @@ public:
 
     // True for the null backend (no real window, e.g. CI or a dedicated server).
     virtual bool isHeadless() const = 0;
+
+    // Settings menus. Every one has a do-nothing default, so the null window
+    // and test windows need not care.
+    //
+    // Look sensitivity, stick dead zone and invert-Y for every player.
+    virtual InputMapper::Settings inputSettings() const { return {}; }
+    virtual void setInputSettings(const InputMapper::Settings& settings) { (void)settings; }
+    // Which control triggers which action (dc/platform/bindings.hpp). Changing
+    // them releases everything held.
+    virtual Bindings bindings() const { return Bindings::defaults(); }
+    virtual void setBindings(const Bindings& bindings) { (void)bindings; }
+    // The key, mouse button, wheel step, pad button or trigger that went down
+    // most recently during the last pollEvents(), whatever it is bound to (for
+    // "press a key" rebinding prompts); kind None when nothing went down.
+    virtual Control lastPressedControl() const { return {}; }
+    // Text entry (world names, seeds, server addresses). While on, the OS may
+    // show an on-screen keyboard (Steam Deck), and textInput() returns what was
+    // typed during the last pollEvents() as UTF-8, with '\b' for each Backspace
+    // and '\n' for Enter. Keys still reach the bindings as usual.
+    virtual void setTextInput(bool on) { (void)on; }
+    virtual std::string_view textInput() const { return {}; }
+    // Borderless fullscreen on the window's display, or back to a window.
+    virtual void setFullscreen(bool on) { (void)on; }
+    virtual bool isFullscreen() const { return false; }
 };
 
 } // namespace dc::platform
