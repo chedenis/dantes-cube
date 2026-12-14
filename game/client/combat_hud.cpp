@@ -34,6 +34,25 @@ constexpr u32 kHeartShine = rgba(255, 160, 160);
 constexpr u32 kHeartEmpty = rgba(58, 30, 36, 220);
 constexpr u32 kOutline = rgba(24, 10, 12, 230);
 
+// 9x8 bread roll for the food bar (tools/texgen/make_food_art.py, HUD_BUN):
+// our own food icon, drawn like the hearts.
+constexpr const char* kBun[8] = {
+    "..cccc...",
+    ".chhccc..",
+    "chhcccscd",
+    "chccccsdd",
+    "cccccsddd",
+    "ccccsdddd",
+    "bbbbbbbbb",
+    ".bbbbbbb.",
+};
+constexpr u32 kBunHighlight = rgba(255, 226, 150);
+constexpr u32 kBunCrust = rgba(226, 150, 58);
+constexpr u32 kBunScore = rgba(156, 84, 28);
+constexpr u32 kBunShadow = rgba(132, 70, 26);
+constexpr u32 kBunBase = rgba(246, 214, 156);
+constexpr u32 kBunEmpty = rgba(58, 40, 30, 220);
+
 u32 withAlpha(u32 c, f32 a) {
     const u32 alpha = static_cast<u32>(std::clamp(static_cast<f32>(c >> 24) * a, 0.0f, 255.0f));
     return (c & 0x00FFFFFFu) | (alpha << 24);
@@ -70,6 +89,38 @@ void heart(std::vector<UiQuad>& out, vec2 lo, f32 u, u32 fill) {
             u32 c = red ? kHeartRed : kHeartEmpty;
             if (red && ((x == 1 && y == 1) || (x == 2 && y == 1) || (x == 1 && y == 2)))
                 c = kHeartShine;
+            out.push_back(rect(lo + vec2(x, y) * u, lo + vec2(x + 1, y + 1) * u, c));
+        }
+}
+
+bool bunPixel(i32 x, i32 y) {
+    return x >= 0 && y >= 0 && x < 9 && y < 8 && kBun[y][x] != '.';
+}
+
+// fill: 0 empty, 1 half (right side: the food bar empties from the left), 2 full.
+void bun(std::vector<UiQuad>& out, vec2 lo, f32 u, u32 fill) {
+    for (i32 y = -1; y <= 8; ++y)
+        for (i32 x = -1; x <= 9; ++x) {
+            if (bunPixel(x, y))
+                continue;
+            const bool edge = bunPixel(x - 1, y) || bunPixel(x + 1, y) || bunPixel(x, y - 1) || bunPixel(x, y + 1);
+            if (edge)
+                out.push_back(rect(lo + vec2(x, y) * u, lo + vec2(x + 1, y + 1) * u, kOutline));
+        }
+    for (i32 y = 0; y < 8; ++y)
+        for (i32 x = 0; x < 9; ++x) {
+            if (!bunPixel(x, y))
+                continue;
+            const bool lit = fill == 2 || (fill == 1 && x >= 4);
+            u32 c = kBunEmpty;
+            if (lit)
+                switch (kBun[y][x]) {
+                case 'h': c = kBunHighlight; break;
+                case 's': c = kBunScore; break;
+                case 'd': c = kBunShadow; break;
+                case 'b': c = kBunBase; break;
+                default: c = kBunCrust; break;
+                }
             out.push_back(rect(lo + vec2(x, y) * u, lo + vec2(x + 1, y + 1) * u, c));
         }
 }
@@ -165,6 +216,20 @@ void CombatHud::build(uvec2 fb, f32 dt, std::span<const client::PlayerStatus> st
             heart(out, lo, u, fill);
         }
 
+        // Food: ten buns at the right end of the hotbar, 2 points each,
+        // emptying from the left. They shiver when the bar is nearly empty.
+        if (s.food > 0 || s.health > 0) {
+            const bool hungry = s.food <= 6;
+            for (u32 k = 0; k < 10; ++k) {
+                const u32 pts = k * 2u;
+                const u32 fill = s.food >= pts + 2 ? 2u : s.food == pts + 1 ? 1u : 0u;
+                vec2 lo = barLo + vec2(barW - 9.0f * u - static_cast<f32>(k) * 9.0f * u, -11.0f * u);
+                if (hungry)
+                    lo.y += (std::fmod(m_time * 2.0f + static_cast<f32>(k) * 0.37f, 1.0f) < 0.15f ? 1.0f : 0.0f) * u;
+                bun(out, lo, u, fill);
+            }
+        }
+
         // Armour: a row of shields over the hearts.
         if (i < armorPoints.size() && armorPoints[i] > 0) {
             const u32 points = std::min<u32>(armorPoints[i], static_cast<u32>(items::kMaxArmorPoints));
@@ -176,7 +241,10 @@ void CombatHud::build(uvec2 fb, f32 dt, std::span<const client::PlayerStatus> st
 
         // Under the crosshair: swing cooldown or bow draw.
         const vec2 centre = vpLo + glm::floor(vpSize * 0.5f);
-        if (s.draw > 0.0f) {
+        if (s.eating > 0.0f) {
+            const vec2 size(24.0f * u, 2.0f * u);
+            bar(out, centre + vec2(-size.x * 0.5f, 9.0f * u), size, u, s.eating, kBunCrust, rgba(40, 36, 40, 180));
+        } else if (s.draw > 0.0f) {
             const vec2 size(24.0f * u, 2.0f * u);
             const u32 c = s.draw >= 1.0f ? rgba(255, 214, 90) : rgba(230, 230, 230);
             bar(out, centre + vec2(-size.x * 0.5f, 9.0f * u), size, u, s.draw, c, rgba(40, 36, 40, 180));

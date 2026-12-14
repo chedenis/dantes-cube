@@ -27,13 +27,12 @@ parity with our own look (art: `tools/texgen/make_storage_art.py`, see
 
 * `bed_red`, `bed_blue`, `bed_white`: one block, half height (slab shape),
   3 cloth + 3 oak planks at a workbench. `[beds]` section.
-* Use (any item in hand, not crouching) lies down: `PlayerInfo::hasBed/bed`
-  become the spawn point and `sleeping` is set until the player moves or
-  jumps. Death respawns beside the bed (first free side with solid ground,
+* Use (any item in hand, not crouching) makes it the spawn point
+  (`PlayerInfo::hasBed/bed`). From sunset on the player also falls asleep
+  (`sleeping`, until they move or jump); when every player has slept for 3 s
+  the clock jumps to sunrise (`Sim::setTimeOfDay(0)`). Death respawns beside the bed (first free side with solid ground,
   else on top); if the bed is gone the player goes to the world spawn and the
   bed is forgotten. Saved in `players.dcp` (`bed x y z`).
-* Skipping the night is for the day clock (workstream G): it can check that
-  every player is `sleeping`.
 
 ## Buckets
 

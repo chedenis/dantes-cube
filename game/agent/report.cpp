@@ -4,6 +4,7 @@
 #include <format>
 
 #include "dc/world/coords.hpp"
+#include "dc/world/day_cycle.hpp"
 #include "dc/world/raycast.hpp"
 
 namespace dc::agent {
@@ -68,6 +69,14 @@ std::string hudText(const Observation& obs, const world::World* world, const wor
     std::string s = std::format("X {:.1f}  Y {:.1f}  Z {:.1f}   block {} {} {}   chunk {} {} {}", obs.feet.x, obs.feet.y,
                                 obs.feet.z, cell.x, cell.y, cell.z, chunk.v.x, chunk.v.y, chunk.v.z);
     s += std::format("\nFacing {} {:.0f}   pitch {:.0f}", compass(obs.yaw), headingDegrees(obs.yaw), degrees(obs.pitch));
+    if (obs.timeOfDay >= 0.0f) {
+        const f32 h = world::clockHours(obs.timeOfDay);
+        const auto hh = static_cast<i32>(h);
+        const auto mm = static_cast<i32>((h - static_cast<f32>(hh)) * 60.0f);
+        const f32 light = world::daylightAt(obs.timeOfDay);
+        s += std::format("   day {} {:02}:{:02} {}", obs.day + 1, hh, mm,
+                         light >= 0.75f ? "" : light <= 0.25f ? "(night)" : obs.timeOfDay > world::kNoon && obs.timeOfDay < world::kMidnight ? "(dusk)" : "(dawn)");
+    }
     if (obs.immersion.fluid != world::Fluid::None) {
         if (obs.immersion.eyes)
             s += std::format("   under {} (air {:.0f} s)", fluidName(obs.immersion.fluid), static_cast<f32>(obs.breath) / 30.0f);

@@ -32,6 +32,10 @@ public:
     // The container a local player has open (latest server copy), or null.
     const ContainerSnapshot* container(PlayerId player) const;
     Tick lastServerTick() const { return m_lastTick; }
+    // Day/night from the latest update: the server's day clock and day length
+    // in ticks (0 = the server runs no cycle). See dc/world/day_cycle.hpp.
+    u32 dayClock() const { return m_dayClock; }
+    u32 dayLength() const { return m_dayLength; }
     // Text of the signs in loaded chunks (dropped with their chunk, and when
     // an edit turns the voxel into something that is not a sign).
     const world::SignStore& signs() const { return m_signs; }
@@ -44,6 +48,8 @@ private:
     std::vector<ContainerSnapshot> m_containers;
     world::SignStore m_signs;
     Tick m_lastTick = 0;
+    u32 m_dayClock = 0;
+    u32 m_dayLength = 0;
 };
 
 } // namespace dc::net
