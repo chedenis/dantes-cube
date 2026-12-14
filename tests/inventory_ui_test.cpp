@@ -480,3 +480,28 @@ TEST(InventoryUi, ItemIconsAreTextureLayers) {
         EXPECT_NE(std::find(names.begin(), names.end(), name), names.end()) << name;
     EXPECT_GE(icons, 7u);
 }
+
+TEST(InventoryUi, GroundPickupsAreCubesAndFlatPlants) {
+    Fixture f;
+    // A block drops as a little cube: six faces with the block's own textures.
+    std::vector<render::WorldQuad> cube;
+    client::appendItemPickup(cube, *f.content, f.r, f.item("dirt"), 1, vec3(0.5f, 1.0f, 0.5f), 0.0f);
+    ASSERT_EQ(cube.size(), 6u);
+    EXPECT_EQ(cube[0].texture, render::UiTexture::Block);
+    // A flower lies there as a flat picture of itself (two crossed, two-sided quads).
+    const items::ItemId flower = f.item("flower_red");
+    ASSERT_NE(flower, items::kNoItem);
+    const world::BlockId block = f.content->items.info(flower).block;
+    ASSERT_EQ(f.r.shape(block), world::BlockShape::Cross);
+    std::vector<render::WorldQuad> sprite;
+    client::appendItemPickup(sprite, *f.content, f.r, flower, 1, vec3(0.5f, 1.0f, 0.5f), 0.0f);
+    ASSERT_EQ(sprite.size(), 4u);
+    for (const render::WorldQuad& q : sprite) {
+        EXPECT_EQ(q.texture, render::UiTexture::Block);
+        EXPECT_EQ(q.layer, f.r.texture(block, world::Face::PosZ));
+    }
+    // A stack looks like a small pile.
+    std::vector<render::WorldQuad> pile;
+    client::appendItemPickup(pile, *f.content, f.r, f.item("dirt"), 20, vec3(0.5f, 1.0f, 0.5f), 0.0f);
+    EXPECT_EQ(pile.size(), 18u);
+}
