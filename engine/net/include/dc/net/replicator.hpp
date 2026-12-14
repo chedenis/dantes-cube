@@ -9,6 +9,7 @@
 
 #include "dc/core/types.hpp"
 #include "dc/net/protocol.hpp"
+#include "dc/world/signs.hpp"
 #include "dc/world/world.hpp"
 
 namespace dc::net {
@@ -22,6 +23,8 @@ struct ReplicationInput {
     std::span<const BlockEdit> edits;       // edits applied this tick
     std::span<const CommandAck> acks;       // acks for this client's players
     std::span<const InventorySnapshot> inventories; // changed inventories of this client's players
+    const world::SignStore* signs = nullptr;        // all sign text (sent with each new chunk)
+    std::span<const world::SignText> signEdits;     // sign text changed this tick (empty lines = removed)
 };
 
 struct ReplicatorSettings {
