@@ -42,6 +42,10 @@ struct SimConfig {
     // freely (tools and tests). Set = survival rules: breaking gives the drop,
     // placing spends the selected hotbar item, crafting needs inputs and station.
     std::shared_ptr<const items::Content> content;
+    // Survival: a Break is accepted only after the player held attack
+    // (PlayerCommand::attack) for most of items::breakSeconds() since the
+    // last break. Off = breaks are instant (tests that script edits).
+    bool checkBreakTime = true;
     f32 stationReach = 4.0f;            // metres from the eye to a crafting station block
     // Dropped items (a break with a full inventory, or InventoryOp::Drop) lie
     // in the world as EntityKind::Item until a player walks over them.

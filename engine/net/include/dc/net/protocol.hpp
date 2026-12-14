@@ -18,7 +18,8 @@
 
 namespace dc::net {
 
-inline constexpr u32 kProtocolVersion = 3; // 2: items in EntityState, 3: creature fields and health
+inline constexpr u32 kProtocolVersion = 4; // 2: items in EntityState, 3: creature fields and health,
+                                           // 4: tool wear, held item and swing, attack held
 inline constexpr u16 kDefaultPort = 27020;
 
 using PlayerId = u32;       // stable for a session; 0 = invalid
@@ -66,6 +67,9 @@ struct PlayerCommand {
     f32 pitch = 0.0f;       // radians, for look direction replication
     EditRequest edit;       // Place uses the item in the selected hotbar slot
     u8 selectedSlot = 0;    // hotbar slot, 0..8
+    // Primary action held this tick (Action::Break: mining, and attacking).
+    // The server times hold-to-break with it (SimConfig::checkBreakTime).
+    bool attack = false;
     InventoryRequest inventory;
 };
 
@@ -107,16 +111,24 @@ struct EntityState {
     bool crouching = false;
     // Creatures (kind Creature, Npc, Monster): which archetype in the shared
     // creature catalog (dc/creatures/catalog.hpp), its colour variant and its
-    // animation (creatures::Anim). Players leave these 0.
+    // animation (creatures::Anim). Players leave archetype and variant 0 and
+    // use `anim` for the held item: low 7 bits count swings (the server adds
+    // one per mining hit or attack; clients play one swing per change), bit 7
+    // (kAnimDrawingBow) is set while drawing a bow.
     u16 archetype = 0;
     u8 variant = 0;
     u8 anim = 0;
     u16 health = 0;     // whole points; players have 20
     u16 maxHealth = 0;
     u8 breath = 255;    // air left underwater, 255 = full (players)
-    u16 item = 0;           // EntityKind::Item: what is lying there (items::ItemId) and how many
+    // EntityKind::Item: what is lying there (items::ItemId) and how many.
+    // EntityKind::Player: the item in the selected hotbar slot (count unused).
+    u16 item = 0;
     u16 count = 0;
 };
+
+inline constexpr u8 kAnimSwingMask = 0x7F;   // player anim: swing counter
+inline constexpr u8 kAnimDrawingBow = 0x80;  // player anim: drawing a bow
 
 struct BlockEdit {
     ivec3 voxel{0};
@@ -129,6 +141,7 @@ struct SlotState {
     u16 item = 0;       // 0 = empty
     u16 count = 0;
     u32 instance = 0;   // unique-gear instance, 0 for stackable items
+    u16 wear = 0;       // items::ItemStack::wear
     bool operator==(const SlotState&) const = default;
 };
 
