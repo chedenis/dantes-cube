@@ -131,6 +131,103 @@ constexpr SpritePattern kSword = {
     "................",
 };
 
+// Weapons (combat): war axes are double-bladed, clubs swell to a knobbly
+// head, maces carry a flanged iron head, bows are a curved stave and string.
+constexpr SpritePattern kWarAxe = {
+    "................",
+    "..dmd..hh..dmd..",
+    ".dmlmddhhddmlmd.",
+    "dmllmmmhhmmmllmd",
+    "dmllmmmhhmmmllmd",
+    "dmllmmmhhmmmllmd",
+    ".dmlmddhhddmlmd.",
+    "..dmd..hh..dmd..",
+    ".......hh.......",
+    ".......hh.......",
+    ".......hh.......",
+    ".......hh.......",
+    ".......hh.......",
+    "......dhhd......",
+    ".......dd.......",
+    "................",
+};
+
+constexpr SpritePattern kClub = {
+    "......dmmd......",
+    ".....dmlmmd.....",
+    ".....mlmmdm.....",
+    ".....dmmmmd.....",
+    ".....dmmdmd.....",
+    "......mmmm......",
+    "......dmmd......",
+    "......dmmd......",
+    ".......mm.......",
+    ".......mm.......",
+    ".......hh.......",
+    ".......hh.......",
+    ".......hh.......",
+    ".......hh.......",
+    ".......dd.......",
+    "................",
+};
+
+constexpr SpritePattern kMace = {
+    ".......dd.......",
+    "....d.dmmd.d....",
+    "....dmmllmmd....",
+    "...ddmlmmmmdd...",
+    "....dmmmmmmd....",
+    "....d.dmmd.d....",
+    ".......dd.......",
+    ".......hh.......",
+    ".......hh.......",
+    ".......hh.......",
+    ".......hh.......",
+    ".......hh.......",
+    ".......hh.......",
+    "......dhhd......",
+    ".......dd.......",
+    "................",
+};
+
+constexpr SpritePattern kBow = {
+    "......hh........",
+    ".......hh.......",
+    "........hh......",
+    ".....s...hh.....",
+    ".....s....h.....",
+    ".....s....hh....",
+    ".....s.....h....",
+    ".....s.....hd...",
+    ".....s.....hd...",
+    ".....s.....h....",
+    ".....s....hh....",
+    ".....s....h.....",
+    ".....s...hh.....",
+    "........hh......",
+    ".......hh.......",
+    "......hh........",
+};
+
+constexpr SpritePattern kArrowSprite = {
+    "................",
+    ".......dd.......",
+    "......dlld......",
+    ".......hh.......",
+    ".......hh.......",
+    ".......hh.......",
+    ".......hh.......",
+    ".......hh.......",
+    ".......hh.......",
+    ".......hh.......",
+    ".......hh.......",
+    "......lhhl......",
+    ".....l.hh.l.....",
+    ".....l.hh.l.....",
+    "................",
+    "................",
+};
+
 constexpr SpritePattern kStick = {
     "................",
     "................",
@@ -146,6 +243,26 @@ constexpr SpritePattern kStick = {
     ".......hh.......",
     ".......hh.......",
     ".......hh.......",
+    "................",
+    "................",
+};
+
+// A feather: grey-white vane on a pale quill, tip at the top right.
+constexpr SpritePattern kFeather = {
+    "................",
+    "............dll.",
+    "..........dlmld.",
+    ".........dlmmd..",
+    "........dlmmd...",
+    ".......dlmmd....",
+    "......dlmmd.....",
+    ".....dlmmd......",
+    "....dlmmd.......",
+    "...dlmmd........",
+    "...dmmd.........",
+    "..s.dd..........",
+    ".s..............",
+    "s...............",
     "................",
     "................",
 };
@@ -194,6 +311,8 @@ u32 materialColor(std::string_view name) {
     if (has(name, "coal")) return rgb(52, 52, 58);
     if (has(name, "fiber")) return rgb(125, 186, 74);
     if (has(name, "stick")) return kHandle;
+    if (has(name, "bone")) return rgb(232, 224, 200);
+    if (has(name, "arrow") || has(name, "feather")) return rgb(150, 154, 162);
     return rgb(214, 160, 70); // warm amber, like the plain pickup tile
 }
 
@@ -369,6 +488,8 @@ mat4 rotZ(f32 a) { return glm::rotate(mat4(1.0f), a, vec3(0.0f, 0.0f, 1.0f)); }
 
 } // namespace
 
+u32 heldSpritePixel(char c, u32 material) { return pixelColor(c, material); }
+
 HeldSprite heldItemSprite(const items::ItemDesc& d) {
     HeldSprite s;
     s.material = materialColor(d.name);
@@ -380,7 +501,27 @@ HeldSprite heldItemSprite(const items::ItemDesc& d) {
     case items::ToolType::Shears: s.pattern = &kShears; s.material = rgb(217, 217, 222); return s;
     case items::ToolType::None: break;
     }
+    switch (d.weapon.type) {
+    case items::WeaponClass::Sword: s.pattern = &kSword; return s;
+    case items::WeaponClass::Axe: s.pattern = &kWarAxe; return s;
+    case items::WeaponClass::Club:
+        s.pattern = has(d.name, "mace") ? &kMace : &kClub;
+        if (has(d.name, "wooden"))
+            s.material = rgb(150, 104, 58);
+        return s;
+    case items::WeaponClass::Bow: s.pattern = &kBow; return s;
+    case items::WeaponClass::None: break;
+    }
     const std::string_view n = d.name;
+    if (n == "feather") {
+        s.pattern = &kFeather;
+        s.material = rgb(226, 228, 232);
+        return s;
+    }
+    if (n == "arrow") {
+        s.pattern = &kArrowSprite;
+        return s;
+    }
     if (has(n, "sword") || has(n, "dagger"))
         s.pattern = &kSword;
     else if (n == "stick")
@@ -445,6 +586,22 @@ mat4 firstPersonHeldTransform(vec3 eye, f32 yaw, f32 pitch, f32 swing, f32 walkP
     // Head up and away, leaning left; the swing chops it forward and down.
     return cam * glm::translate(mat4(1.0f), hand) * rotX(-1.25f * a) * rotZ(0.35f + 0.25f * a) * rotY(-1.15f) *
            rotX(-0.25f);
+}
+
+mat4 firstPersonBowTransform(vec3 eye, f32 yaw, f32 pitch, f32 draw) {
+    const f32 cp = std::cos(pitch);
+    const vec3 fwd(-std::sin(yaw) * cp, std::sin(pitch), -std::cos(yaw) * cp);
+    const vec3 right(std::cos(yaw), 0.0f, -std::sin(yaw));
+    const vec3 up = glm::cross(right, fwd);
+    mat4 cam(1.0f);
+    cam[0] = vec4(right, 0.0f);
+    cam[1] = vec4(up, 0.0f);
+    cam[2] = vec4(-fwd, 0.0f);
+    cam[3] = vec4(eye, 1.0f);
+    const f32 d = std::clamp(draw, 0.0f, 1.0f);
+    // Left of centre, a touch low; the string side faces the eye.
+    const vec3 at(-0.06f, -0.30f + 0.04f * d, -0.42f + 0.08f * d);
+    return cam * glm::translate(mat4(1.0f), at) * rotY(0.95f) * rotZ(-0.12f);
 }
 
 mat4 thirdPersonHeldTransform(vec3 feet, f32 yaw, f32 height, f32 swing, bool isBlock) {

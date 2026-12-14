@@ -39,6 +39,7 @@
 // right click crafts, E or left click closes). See docs/crafting.md.
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <charconv>
 #include <cmath>
@@ -54,6 +55,7 @@
 #include "agent_input.hpp"
 #include "autopilot.hpp"
 #include "blocks.hpp"
+#include "combat_hud.hpp"
 #include "inventory_ui.hpp"
 #include "item_content.hpp"
 #include "menus.hpp"
@@ -407,6 +409,9 @@ int main(int argc, char** argv) {
     game::Menus menus(blocks, settings, savesDir, settingsFile);
     game::MenuInputReader menuInput;
     std::unique_ptr<Session> session;
+    game::CombatHud combatHud;
+    std::vector<client::PlayerStatus> statuses;
+    std::array<bool, platform::kMaxLocalPlayers> hiddenFlags{};
 
     using HudMode = game::HudSetting;
     std::vector<HudMode> hudModes;
@@ -689,8 +694,17 @@ int main(int argc, char** argv) {
                 v.drawCrosshair = false;
         }
         uiQuads.clear();
-        if (session && session->inventoryUi && !session->loading)
+        if (session && session->inventoryUi && !session->loading) {
+            statuses.clear();
+            for (u32 i = 0; i < session->players(); ++i) {
+                statuses.push_back(session->client->status(i));
+                hiddenFlags[i] = session->inventoryUi->isOpen(i);
+            }
+            combatHud.build(fb, fdt, statuses,
+                            std::span<const bool>(hiddenFlags.data(), session->players()),
+                            uiQuads);
             session->inventoryUi->build(fb, fdt, uiQuads);
+        }
         uiQuads.insert(uiQuads.end(), menuQuads.begin(), menuQuads.end());
         renderer->setUiQuads(uiQuads);
         if (!session) { // nothing of a world to draw behind the menus

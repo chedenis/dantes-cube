@@ -50,6 +50,10 @@ struct HeldSprite {
 // golden_, garnet_, hellfire_). No pattern for plain materials.
 HeldSprite heldItemSprite(const items::ItemDesc& item);
 
+// RGBA8 of one sprite character for the given material; 0 (clear) for '.'.
+// tools/item_icons paints the inventory icons from the same sprites.
+u32 heldSpritePixel(char c, u32 material);
+
 // What to draw: a block (creative hotbar) or an item (survival).
 struct HeldThing {
     items::ItemId item = items::kNoItem;
@@ -72,6 +76,10 @@ f32 swingCurve(f32 progress);
 // the view. `swing` 0..1 progress (or < 0 for none); `bob` the walk phase.
 mat4 firstPersonHeldTransform(vec3 eye, f32 yaw, f32 pitch, f32 swing, f32 walkPhase, f32 walkAmount,
                               bool isBlock);
+
+// First person, drawing a bow: raised to the middle of the view, stave
+// upright and nearly edge-on, pulled closer as `draw` goes 0..1.
+mat4 firstPersonBowTransform(vec3 eye, f32 yaw, f32 pitch, f32 draw);
 
 // Third person: item space -> world for the avatar's right hand. `feet` and
 // `yaw` as the avatar is posed; `height` the avatar's height.

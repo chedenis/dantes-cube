@@ -8,6 +8,9 @@
 //     [natural]               blocks = stone dirt grass ...
 //     [unobtainable]          blocks = lava
 //     [recipe oak_planks]     in = oak_log        out = 4 oak_planks   station = workbench
+//     [item iron_sword]       weapon = sword, damage = 5-7, cooldown = 0.6, reach = 3,
+//                             knockback = 4, arc = 0, ammo = arrow (bows)
+//     [loot chicken]          drop = feather 1-2 50%     (item, count or range, chance)
 //     [item stone_pickaxe]    kind = tool, tool = pickaxe, tier = stone, speed = 4, durability = 131
 //     [mining pickaxe]        hand = ..., wood = stone ..., iron = gold_ore ...  (blocks per min tier)
 //     [till]                  dirt = farmland     (what a hoe makes of a block)
@@ -101,6 +104,38 @@ std::optional<std::pair<u32, std::string_view>> parseStackText(std::string_view 
     return std::nullopt;
 }
 
+std::optional<f32> parseFloat(std::string_view s) {
+    f32 v = 0.0f;
+    auto [p, ec] = std::from_chars(s.data(), s.data() + s.size(), v);
+    if (ec != std::errc{} || p != s.data() + s.size())
+        return std::nullopt;
+    return v;
+}
+
+// "3" or "2-5" -> (min, max).
+std::optional<std::pair<u32, u32>> parseRange(std::string_view s) {
+    const usize dash = s.find('-');
+    if (dash == std::string_view::npos) {
+        auto n = parseCount(s);
+        if (!n)
+            return std::nullopt;
+        return std::pair<u32, u32>{*n, *n};
+    }
+    auto a = parseCount(s.substr(0, dash));
+    auto b = parseCount(s.substr(dash + 1));
+    if (!a || !b || *b < *a)
+        return std::nullopt;
+    return std::pair<u32, u32>{*a, *b};
+}
+
+std::optional<WeaponClass> parseWeapon(std::string_view s) {
+    if (s == "sword") return WeaponClass::Sword;
+    if (s == "axe") return WeaponClass::Axe;
+    if (s == "club") return WeaponClass::Club;
+    if (s == "bow") return WeaponClass::Bow;
+    return std::nullopt;
+}
+
 std::optional<ItemKind> parseKind(std::string_view s) {
     if (s == "block") return ItemKind::Block;
     if (s == "material") return ItemKind::Material;
@@ -133,16 +168,8 @@ std::optional<i32> parseTier(std::string_view s) {
     return std::nullopt;
 }
 
-std::optional<f32> parseFloat(std::string_view s) {
-    f32 v = 0.0f;
-    auto [p, ec] = std::from_chars(s.data(), s.data() + s.size(), v);
-    if (ec != std::errc{} || p != s.data() + s.size())
-        return std::nullopt;
-    return v;
-}
-
 struct Section {
-    enum class Kind { None, Item, Drop, Natural, Unobtainable, Recipe, Mining, Till } kind = Kind::None;
+    enum class Kind { None, Item, Drop, Natural, Unobtainable, Recipe, Loot, Mining, Till } kind = Kind::None;
     std::string name;
     usize line = 0;
     std::vector<std::pair<std::string, std::string>> keys;
@@ -199,7 +226,8 @@ public:
                 }
                 using K = Section::Kind;
                 const std::string_view kind = w[0];
-                const bool named = kind == "item" || kind == "drop" || kind == "recipe" || kind == "mining";
+                const bool named =
+                    kind == "item" || kind == "drop" || kind == "recipe" || kind == "loot" || kind == "mining";
                 if (named != (w.size() == 2) || w.size() > 2) {
                     error(lineNo, "section '" + std::string(kind) + (named ? "' needs one name" : "' takes no name"));
                     continue;
@@ -207,6 +235,7 @@ public:
                 cur.kind = kind == "item" ? K::Item
                     : kind == "drop" ? K::Drop
                     : kind == "recipe" ? K::Recipe
+                    : kind == "loot" ? K::Loot
                     : kind == "natural" ? K::Natural
                     : kind == "unobtainable" ? K::Unobtainable
                     : kind == "mining" ? K::Mining
@@ -234,8 +263,14 @@ public:
 
     // Recipes and drops refer to items that may be defined later in the file.
     void resolveDeferred() {
-        for (const Section& s : m_deferred)
-            s.kind == Section::Kind::Drop ? drop(s) : recipe(s);
+        for (const Section& s : m_deferred) {
+            if (s.kind == Section::Kind::Drop)
+                drop(s);
+            else if (s.kind == Section::Kind::Loot)
+                loot(s);
+            else
+                recipe(s);
+        }
     }
 
 private:
@@ -269,6 +304,7 @@ private:
         case K::None: break;
         case K::Item: item(s); break;
         case K::Drop:
+        case K::Loot:
         case K::Recipe: m_deferred.push_back(s); break;
         case K::Mining: mining(s); break;
         case K::Till:
@@ -317,6 +353,38 @@ private:
                     d.tags.emplace_back(t);
             } else if (k == "display") {
                 d.displayName = v;
+            } else if (k == "weapon") {
+                auto w = parseWeapon(v);
+                if (!w) {
+                    error(s.line, "bad weapon '" + v + "' (sword, axe, club or bow)");
+                    return;
+                }
+                d.weapon.type = *w;
+            } else if (k == "damage") {
+                auto r = parseRange(v);
+                if (!r || r->first == 0 || r->second > 0xFFFF) {
+                    error(s.line, "bad damage '" + v + "'");
+                    return;
+                }
+                d.weapon.damageMin = static_cast<u16>(r->first);
+                d.weapon.damageMax = static_cast<u16>(r->second);
+            } else if (k == "cooldown" || k == "reach" || k == "knockback" || k == "arc") {
+                auto f = parseFloat(v);
+                if (!f || *f < 0.0f) {
+                    error(s.line, "bad " + k + " '" + v + "'");
+                    return;
+                }
+                (k == "cooldown" ? d.weapon.cooldown
+                 : k == "reach"  ? d.weapon.reach
+                 : k == "knockback" ? d.weapon.knockback
+                                    : d.weapon.arc) = *f;
+            } else if (k == "ammo") {
+                auto a = m_out.items.find(v); // ammunition is defined before the bow
+                if (!a) {
+                    warn(s.line, "unknown ammo '" + v + "' (define it before the bow)");
+                    return;
+                }
+                d.weapon.ammo = *a;
             } else if (k == "tool") {
                 auto t = parseTool(v);
                 if (!t) {
@@ -398,6 +466,48 @@ private:
         }
     }
 
+    void loot(const Section& s) {
+        LootTable t;
+        t.creature = s.name;
+        for (const auto& [k, v] : s.keys) {
+            if (k != "drop") {
+                error(s.line, "unknown loot key '" + k + "'");
+                return;
+            }
+            // drop = item [count or min-max] [chance%]
+            const std::vector<std::string_view> w = words(v);
+            if (w.empty() || w.size() > 3) {
+                error(s.line, "bad loot drop '" + v + "'");
+                return;
+            }
+            LootDrop d;
+            auto item = m_out.items.find(w[0]);
+            if (!item || *item == kNoItem) {
+                warn(s.line, "unknown item '" + std::string(w[0]) + "'");
+                continue;
+            }
+            d.item = *item;
+            for (usize i = 1; i < w.size(); ++i) {
+                if (w[i].back() == '%') {
+                    auto pct = parseFloat(w[i].substr(0, w[i].size() - 1));
+                    if (!pct || *pct < 0.0f || *pct > 100.0f) {
+                        error(s.line, "bad loot chance '" + std::string(w[i]) + "'");
+                        return;
+                    }
+                    d.chance = *pct / 100.0f;
+                } else if (auto r = parseRange(w[i]); r && r->second > 0 && r->second <= 0xFFFF) {
+                    d.min = static_cast<u16>(r->first);
+                    d.max = static_cast<u16>(r->second);
+                } else {
+                    error(s.line, "bad loot count '" + std::string(w[i]) + "'");
+                    return;
+                }
+            }
+            t.drops.push_back(d);
+        }
+        m_out.loot.push_back(std::move(t));
+    }
+
     void recipe(const Section& s) {
         Recipe r;
         r.name = s.name;
@@ -461,6 +571,9 @@ u64 contentHash(const Content& c) {
         const ItemDesc& d = c.items.info(static_cast<ItemId>(i));
         h = fnv(h, d.name);
         h = hashCombine(h, (u64{d.maxStack} << 16) | static_cast<u64>(d.kind));
+        if (d.isWeapon())
+            h = hashCombine(h, (u64{d.weapon.damageMin} << 40) | (u64{d.weapon.damageMax} << 24) |
+                                   (u64{d.weapon.ammo} << 8) | static_cast<u64>(d.weapon.type));
         h = hashCombine(h, (u64{d.durability} << 32) | (u64{d.tool.tier} << 8) | static_cast<u64>(d.tool.type));
         h = hashCombine(h, static_cast<u64>(d.tool.speed * 1000.0f));
     }

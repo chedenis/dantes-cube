@@ -163,7 +163,21 @@
     "hellfire_shovel",
     "hellfire_axe",
     "hellfire_hoe",
-    "shears"
+    "shears",
+    "feather",
+    "arrow",
+    "wooden_sword",
+    "stone_sword",
+    "iron_sword",
+    "garnet_sword",
+    "hellfire_sword",
+    "stone_war_axe",
+    "iron_war_axe",
+    "hellfire_war_axe",
+    "wooden_club",
+    "bone_club",
+    "iron_mace",
+    "hunting_bow"
   ],
   "tint": {
     "grass_top": "grass",
@@ -239,7 +253,21 @@
     "hellfire_shovel",
     "hellfire_axe",
     "hellfire_hoe",
-    "shears"
+    "shears",
+    "feather",
+    "arrow",
+    "wooden_sword",
+    "stone_sword",
+    "iron_sword",
+    "garnet_sword",
+    "hellfire_sword",
+    "stone_war_axe",
+    "iron_war_axe",
+    "hellfire_war_axe",
+    "wooden_club",
+    "bone_club",
+    "iron_mace",
+    "hunting_bow"
   ],
   "translucent": [
     "water",
@@ -1246,6 +1274,20 @@
     "hellfire_shovel",
     "hellfire_axe",
     "hellfire_hoe",
-    "shears"
+    "shears",
+    "feather",
+    "arrow",
+    "wooden_sword",
+    "stone_sword",
+    "iron_sword",
+    "garnet_sword",
+    "hellfire_sword",
+    "stone_war_axe",
+    "iron_war_axe",
+    "hellfire_war_axe",
+    "wooden_club",
+    "bone_club",
+    "iron_mace",
+    "hunting_bow"
   ]
 }

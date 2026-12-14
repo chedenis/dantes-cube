@@ -17,6 +17,7 @@
 #include "dc/world/shapes.hpp"
 #include "dc/world/region.hpp"
 
+#include "combat.hpp"
 #include "fluid_sim.hpp"
 
 #include <algorithm>
@@ -68,6 +69,14 @@ struct Sim::Impl {
             if (PlayerInfo* p = findPlayer(id))
                 damagePlayer(*p, amount, cause);
         };
+        env.pushPlayer = [this](net::PlayerId id, vec3 impulse) {
+            if (PlayerInfo* p = findPlayer(id)) {
+                p->move.velocity.x = impulse.x;
+                p->move.velocity.z = impulse.z;
+                p->move.velocity.y = std::max(p->move.velocity.y, impulse.y);
+                p->move.onGround = false;
+            }
+        };
         env.settlements = c.spawnCreatures ? c.settlements.get() : nullptr;
         env.seed = c.seed.value;
         creatureSystem = std::make_unique<creatures::CreatureSystem>(std::move(env), cc);
@@ -102,6 +111,7 @@ struct Sim::Impl {
     net::PlayerId nextPlayer = 1;
     net::EntityId nextEntity = 1;
     std::unique_ptr<creatures::CreatureSystem> creatureSystem; // after the world it reads
+    std::unique_ptr<Combat> combat;                            // made in Sim::Sim (needs the config)
     std::vector<creatures::Observer> observers;               // scratch
 
     mutable std::optional<vec3> spawnCache;
@@ -119,6 +129,12 @@ struct Sim::Impl {
     void damagePlayer(PlayerInfo& p, u16 amount, creatures::DamageCause cause) {
         if (amount == 0)
             return;
+        if (cause == creatures::DamageCause::Creature) {
+            // A brief grace after each monster hit, so a pack can't stun-lock you.
+            if (p.immuneSeconds > 0.0f)
+                return;
+            p.immuneSeconds = config->hurtImmunitySeconds;
+        }
         if (amount < p.health) {
             p.health = static_cast<u16>(p.health - amount);
             return;
@@ -129,6 +145,7 @@ struct Sim::Impl {
         p.breath = kMaxBreathTicks;
         p.move = world::MoveState{};
         p.move.position = spawnPoint();
+        p.attackCooldown = p.drawSeconds = p.immuneSeconds = 0.0f;
     }
 
     PlayerInfo* findPlayer(net::PlayerId id) {
@@ -660,6 +677,19 @@ Sim::Sim(const world::BlockRegistry& registry, const SimConfig& config) : m_conf
             DC_LOG_INFO("sim: {} saved player(s)", m_impl->savedPlayers.size());
         }
     }
+    Combat::Hooks hooks;
+    Impl* impl = m_impl.get();
+    hooks.damagePlayer = [impl](PlayerInfo& p, u16 amount, creatures::DamageCause cause) {
+        impl->damagePlayer(p, amount, cause);
+    };
+    hooks.spawnDropped = [impl](vec3 at, vec3 vel, items::ItemStack st, f32 delay) {
+        impl->spawnDropped(at, vel, st, delay);
+    };
+    hooks.inventoryChanged = [impl](net::PlayerId id) { impl->markInventory(id); };
+    hooks.allocateId = [impl] { return impl->nextEntity++; };
+    hooks.solid = [impl](ivec3 v) { return impl->solid(v); };
+    m_impl->combat = std::make_unique<Combat>(m_impl->world, m_config, *m_impl->creatureSystem, std::move(hooks),
+                                              m_config.seed.value);
     m_impl->tick = tick;
     if (m_impl->store)
         save(); // write the metadata now so the folder is a valid world from the start
@@ -698,6 +728,7 @@ void Sim::removePlayer(net::PlayerId id) {
             m_impl->savedPlayers[p->name] = m_impl->savedFrom(*p);
     }
     std::erase_if(m_impl->players, [&](const PlayerInfo& p) { return p.id == id; });
+    m_impl->combat->forget(id);
     m_impl->yaw.erase(id);
     m_impl->near.erase(id);
     m_impl->mining.erase(id);
@@ -715,7 +746,7 @@ u32 Sim::give(net::PlayerId id, items::ItemStack stack) {
 }
 
 std::vector<Sim::Projectile> Sim::projectiles() const {
-    return {}; // TODO(combat)
+    return m_impl->combat->projectiles();
 }
 
 std::vector<Sim::DroppedItem> Sim::droppedItems() const {
@@ -780,6 +811,7 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
             r.edits.push_back(edit);
         if (!c.attack)
             s.mining[p->id].heldSeconds = 0.0f; // after the edit: the releasing tick may carry the break
+        s.combat->command(*p, s.players, c.move.yaw, c, dt);
     }
 
     r.tick = ++s.tick;
@@ -807,6 +839,7 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
     for (const PlayerInfo& p : s.players)
         s.observers.push_back({p.id, p.entity, p.move.position});
     s.creatureSystem->tick(s.tick, dt, s.observers);
+    s.combat->tick(s.players, s.tick, dt);
 
     for (const PlayerInfo& p : s.players) {
         net::EntityState e;
@@ -825,13 +858,19 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
         e.breath = static_cast<u8>(u32{p.breath} * 255u / kMaxBreathTicks);
         if (s.config->content)
             e.item = p.inventory.slot(p.selectedSlot).item;
-        if (auto m = s.mining.find(p.id); m != s.mining.end())
-            e.anim = m->second.swings;
+        {
+            // Swings: mining/attack (held) plus bow shots; bit 7 while drawing.
+            u8 swings = s.combat->animOf(p.id);
+            if (auto m = s.mining.find(p.id); m != s.mining.end())
+                swings = static_cast<u8>(swings + m->second.swings);
+            e.anim = static_cast<u8>((swings & net::kAnimSwingMask) | (p.drawSeconds > 0.0f ? net::kAnimDrawingBow : 0));
+        }
         r.entities.push_back(e);
         if (std::find(commanded.begin(), commanded.end(), p.id) != commanded.end())
             r.acks.push_back({p.id, p.lastSequence, p.move});
     }
     s.creatureSystem->appendStates(r.entities);
+    s.combat->appendStates(r.entities);
     for (net::PlayerId id : s.inventoryDirty)
         if (const PlayerInfo* p = s.findPlayer(id))
             r.inventories.push_back(snapshotOf(id, p->inventory));
@@ -851,6 +890,7 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
     r.despawned = std::move(s.pendingDespawn);
     s.pendingDespawn.clear();
     s.creatureSystem->drainDespawned(r.despawned);
+    s.combat->drainDespawned(r.despawned);
     return r;
 }
 

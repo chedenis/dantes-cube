@@ -882,3 +882,241 @@ station = workbench
 in = 2 iron_ingot
 out = shears
 station = workbench
+
+# ---------------------------------------------------------------------------
+# Weapons and combat (docs/combat.md). Swords are quick and hit what is under
+# the crosshair; war axes are slow and cleave everything in their arc; clubs
+# knock monsters flying. Bows: hold right click to draw, let go to shoot.
+# Keys: weapon, damage (min-max), cooldown (s; bows: draw time), reach (m),
+# knockback (m/s), arc (degrees, cleave), ammo (defined before the bow).
+# ---------------------------------------------------------------------------
+
+[item feather]
+kind = material
+
+[item arrow]
+kind = material
+tags = ammo
+
+[item wooden_sword]
+kind = weapon
+max_stack = 1
+durability = 60
+weapon = sword
+damage = 2-3
+cooldown = 0.55
+reach = 3
+knockback = 3.5
+
+[item stone_sword]
+kind = weapon
+max_stack = 1
+durability = 132
+weapon = sword
+damage = 3-4
+cooldown = 0.55
+reach = 3
+knockback = 3.5
+
+[item iron_sword]
+kind = weapon
+max_stack = 1
+durability = 250
+weapon = sword
+damage = 4-6
+cooldown = 0.55
+reach = 3
+knockback = 4
+
+[item garnet_sword]
+kind = weapon
+display = Garnet blade
+max_stack = 1
+durability = 800
+weapon = sword
+damage = 6-8
+cooldown = 0.5
+reach = 3.2
+knockback = 4
+
+[item hellfire_sword]
+kind = weapon
+display = Hellfire brand
+max_stack = 1
+durability = 1600
+weapon = sword
+damage = 8-11
+cooldown = 0.5
+reach = 3.2
+knockback = 4.5
+
+[item stone_war_axe]
+kind = weapon
+display = Stone war axe
+max_stack = 1
+durability = 132
+weapon = axe
+damage = 4-6
+cooldown = 1.0
+reach = 3
+knockback = 5
+arc = 110
+
+[item iron_war_axe]
+kind = weapon
+display = Iron war axe
+max_stack = 1
+durability = 250
+weapon = axe
+damage = 6-8
+cooldown = 1.0
+reach = 3
+knockback = 5.5
+arc = 110
+
+[item hellfire_war_axe]
+kind = weapon
+display = Hellfire cleaver
+max_stack = 1
+durability = 1600
+weapon = axe
+damage = 10-13
+cooldown = 0.95
+reach = 3.2
+knockback = 6
+arc = 120
+
+[item wooden_club]
+kind = weapon
+display = Cudgel
+max_stack = 1
+durability = 60
+weapon = club
+damage = 2-4
+cooldown = 0.9
+reach = 2.8
+knockback = 8
+
+[item bone_club]
+kind = weapon
+display = Bone club
+max_stack = 1
+durability = 180
+weapon = club
+damage = 4-6
+cooldown = 0.9
+reach = 2.8
+knockback = 9
+
+[item iron_mace]
+kind = weapon
+display = Iron mace
+max_stack = 1
+durability = 250
+weapon = club
+damage = 6-8
+cooldown = 1.0
+reach = 3
+knockback = 10
+
+[item hunting_bow]
+kind = weapon
+max_stack = 1
+durability = 385
+weapon = bow
+damage = 4-7
+cooldown = 0.9
+knockback = 3
+ammo = arrow
+
+[recipe wooden_club]
+in = oak_log, stick
+out = wooden_club
+
+[recipe wooden_sword]
+in = 2 oak_planks, stick
+out = wooden_sword
+station = workbench
+
+[recipe stone_sword]
+in = 2 cobblestone, stick
+out = stone_sword
+station = workbench
+
+[recipe iron_sword]
+in = 2 iron_ingot, stick
+out = iron_sword
+station = workbench
+
+[recipe garnet_sword]
+in = 2 garnet, iron_ingot, stick
+out = garnet_sword
+station = workbench
+
+[recipe hellfire_sword]
+in = 2 hellfire_shard, garnet, stick
+out = hellfire_sword
+station = workbench
+
+[recipe stone_war_axe]
+in = 3 cobblestone, 2 stick
+out = stone_war_axe
+station = workbench
+
+[recipe iron_war_axe]
+in = 3 iron_ingot, 2 stick
+out = iron_war_axe
+station = workbench
+
+[recipe hellfire_war_axe]
+in = 3 hellfire_shard, obsidian, 2 stick
+out = hellfire_war_axe
+station = workbench
+
+[recipe bone_club]
+in = 2 bone, stick
+out = bone_club
+station = workbench
+
+[recipe iron_mace]
+in = 3 iron_ingot, stick
+out = iron_mace
+station = workbench
+
+[recipe hunting_bow]
+in = 3 stick, 3 plant_fiber
+out = hunting_bow
+station = workbench
+
+[recipe arrow]
+in = stick, cobblestone, feather
+out = 4 arrow
+station = workbench
+
+[recipe arrow_from_fiber]
+in = stick, cobblestone, 2 plant_fiber
+out = 2 arrow
+station = workbench
+
+# Loot: what a creature drops when a player kills it. "drop = item [n or
+# min-max] [chance%]"; each line rolls on its own.
+
+[loot chicken]
+drop = feather 1-2
+
+[loot duck]
+drop = feather 0-2
+
+[loot gloomling]
+drop = coal 0-2
+drop = stick 1 50%
+drop = iron_ingot 1 5%
+
+[loot bone_knight]
+drop = bone 1-2
+drop = iron_ingot 1 25%
+drop = garnet 1 10%
+
+[loot ash_imp]
+drop = ash 1-2
+drop = hellfire_shard 1 20%

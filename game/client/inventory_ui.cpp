@@ -660,7 +660,7 @@ void InventoryUi::build(uvec2 fb, f32 dt, std::vector<UiQuad>& out) {
         if (p.nameSeconds > 0.0f && !p.open) {
             const std::string name = displayName(m_content, stackAt(selected).item);
             const f32 a = std::min(1.0f, p.nameSeconds / 0.5f);
-            appendText(out, {vpLo.x + std::floor((vpSize.x - textWidth(name, u)) * 0.5f), barLo.y - 12.0f * u}, name,
+            appendText(out, {vpLo.x + std::floor((vpSize.x - textWidth(name, u)) * 0.5f), barLo.y - 24.0f * u}, name,
                        u, withAlpha(kText, a));
         }
         const net::SlotState held = stackAt(selected);

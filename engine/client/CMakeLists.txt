@@ -9,6 +9,7 @@ dc_add_module(client
         src/climate_tint.cpp
         src/entity_view.cpp
         src/block_effects.cpp
+        src/combat_view.cpp
         src/item_quads.cpp
         src/held_item.cpp
         src/mesh_scheduler.cpp

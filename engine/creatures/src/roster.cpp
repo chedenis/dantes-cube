@@ -694,6 +694,93 @@ ArchetypeDesc chicken() {
     return a;
 }
 
+// ---- Cave monsters (combat; appended, wire ids are append-only) -------------
+// The descent gets meaner layer by layer: gloomlings skulk in stone caves,
+// bone knights guard the deep, ash imps burn in hell.
+
+// Recolours a humanoid's face into a monster's: glowing eyes, no smile.
+void monsterFace(Model& m, u32 skin, u32 eye) {
+    for (ModelPart& p : m.parts)
+        if (p.color == kEye)
+            p.color = eye, p.emissive = 1.0f;
+        else if (p.color == kEyeShine || p.color == rgba(200, 110, 110))
+            p.color = skin;
+}
+
+ArchetypeDesc gloomling() {
+    ArchetypeDesc a;
+    a.name = "gloomling";
+    a.kind = net::EntityKind::Monster;
+    a.locomotion = Locomotion::Walker;
+    a.temperament = Temperament::Hostile;
+    a.halfWidth = 0.25f;
+    a.height = 0.95f;
+    a.walkSpeed = 1.8f;
+    a.runSpeed = 4.0f;
+    a.maxHealth = 8;
+    a.senseRadius = 14.0f;
+    a.attackReach = 1.4f;
+    a.attackDamage = 2;
+    a.attackCooldown = 1.0f;
+    a.attackKnockback = 3.0f;
+    a.behaviours = weights({{Behaviour::Idle, 0.6f}, {Behaviour::Wander, 0.8f}, {Behaviour::Hunt, 1.5f},
+                            {Behaviour::Attack, 2.0f}});
+    SpawnRule r = rule(SpawnCategory::Monster, {Stratum::Stone}, {}, 2, 4, 1.0f);
+    r.needsCover = true;
+    a.spawns = {r};
+    const u32 skin = rgba(92, 84, 118), rag = rgba(70, 58, 52), eye = rgba(255, 214, 90);
+    Model m = humanoid(1, 2, 3, 0.55f);
+    m.palettes = {{skin, rag, rgba(52, 44, 40)}, {rgba(78, 96, 92), rag, rgba(52, 44, 40)}};
+    monsterFace(m, skin, eye);
+    const vec3 head(0.0f, 1.2f, 0.0f);
+    // Big pointed ears and a little bone club in the right hand.
+    m.parts.push_back({{-0.46f, 1.44f, -0.04f}, {-0.26f, 1.56f, 0.04f}, head, 0, Bone::Head, 1, 0.0f});
+    m.parts.push_back({{0.26f, 1.44f, -0.04f}, {0.46f, 1.56f, 0.04f}, head, 0, Bone::Head, 1, 0.0f});
+    m.parts.push_back({{0.25f, 0.5f, -0.5f}, {0.33f, 0.62f, 0.02f}, {0.29f, 1.14f, 0.0f}, rgba(226, 216, 190),
+                       Bone::ArmRight, 0, 0.0f});
+    a.model = std::move(m);
+    return a;
+}
+
+ArchetypeDesc boneKnight() {
+    ArchetypeDesc a;
+    a.name = "bone_knight";
+    a.kind = net::EntityKind::Monster;
+    a.locomotion = Locomotion::Walker;
+    a.temperament = Temperament::Hostile;
+    a.halfWidth = 0.3f;
+    a.height = 1.8f;
+    a.walkSpeed = 1.3f;
+    a.runSpeed = 3.2f;
+    a.maxHealth = 24;
+    a.senseRadius = 16.0f;
+    a.attackReach = 1.9f;
+    a.attackDamage = 4;
+    a.attackCooldown = 1.5f;
+    a.attackKnockback = 6.0f;
+    a.knockbackResistance = 0.5f;
+    a.behaviours = weights({{Behaviour::Idle, 0.8f}, {Behaviour::Wander, 0.6f}, {Behaviour::Hunt, 1.5f},
+                            {Behaviour::Attack, 2.0f}});
+    SpawnRule r = rule(SpawnCategory::Monster, {Stratum::Deep}, {}, 1, 2, 1.0f);
+    r.needsCover = true;
+    a.spawns = {r};
+    const u32 bone = rgba(226, 218, 196), mail = rgba(92, 96, 104), eye = rgba(255, 70, 50);
+    Model m = humanoid(1, 2, 3, 1.04f);
+    m.palettes = {{bone, mail, bone}, {bone, rgba(110, 70, 52), bone}};
+    monsterFace(m, bone, eye);
+    const vec3 head(0.0f, 1.2f, 0.0f);
+    const u32 iron = rgba(70, 74, 82);
+    // Helm with a crest, a rusted blade and a round shield.
+    m.parts.push_back({{-0.28f, 1.56f, -0.28f}, {0.28f, 1.76f, 0.28f}, head, iron, Bone::Head, 0, 0.0f});
+    m.parts.push_back({{-0.03f, 1.76f, -0.2f}, {0.03f, 1.9f, 0.24f}, head, rgba(150, 40, 36), Bone::Head, 0, 0.0f});
+    m.parts.push_back({{0.26f, 0.62f, -0.85f}, {0.32f, 0.72f, -0.05f}, {0.29f, 1.14f, 0.0f}, rgba(160, 150, 140),
+                       Bone::ArmRight, 0, 0.0f});
+    m.parts.push_back({{-0.42f, 0.66f, -0.3f}, {-0.36f, 1.12f, 0.16f}, {-0.29f, 1.14f, 0.0f}, rgba(96, 64, 44),
+                       Bone::ArmLeft, 0, 0.0f});
+    a.model = std::move(m);
+    return a;
+}
+
 } // namespace
 
 void registerDefaultCreatures(Catalog& c) {
@@ -715,6 +802,8 @@ void registerDefaultCreatures(Catalog& c) {
     c.add(villager());
     c.add(ashImp());
     c.add(chicken()); // appended: wire ids are append-only
+    c.add(gloomling());
+    c.add(boneKnight());
 }
 
 const Model& playerModel() {

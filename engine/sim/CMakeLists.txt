@@ -4,6 +4,7 @@ dc_add_module(sim
     SOURCES
         src/sim.cpp
         src/fluid_sim.cpp
+        src/combat.cpp
         src/server.cpp
     DEPS
         core
