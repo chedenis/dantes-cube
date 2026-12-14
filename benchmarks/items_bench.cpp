@@ -6,6 +6,7 @@
 
 #include "blocks.hpp"
 #include "dc/items/content.hpp"
+#include "dc/items/furnace.hpp"
 #include "dc/items/inventory.hpp"
 #include "dc/items/tools.hpp"
 #include "nature_features.hpp"
@@ -146,5 +147,37 @@ void BM_GenerateChunkWithNature(benchmark::State& state) {
     state.SetItemsProcessed(state.iterations());
 }
 BENCHMARK(BM_GenerateChunkWithNature);
+
+// The server steps every furnace every tick; finding the smelting recipe
+// scans the recipe book (about 250 recipes in the game's content).
+void BM_FurnaceStep(benchmark::State& state) {
+    static const std::pair<Fixture*, items::Content> setup = [] {
+        Fixture& f = fixture();
+        std::string text = std::string(kContent) +
+                           "[item coal]\n[fuel]\ncoal = 8\n[recipe stone]\nin = cobblestone\nout = stone\n"
+                           "station = furnace\n";
+        for (int i = 0; i < 250; ++i)
+            text += "[recipe filler" + std::to_string(i) + "]\nin = 2 oak_planks\nout = stick\n";
+        items::Content c;
+        items::loadContent(text, f.r, c);
+        return std::pair{&f, std::move(c)};
+    }();
+    const items::Content& c = setup.second;
+    (void)setup.first;
+    items::FurnaceState furnace;
+    const items::ItemId cobble = *c.items.find("cobblestone");
+    const items::ItemId coal = *c.items.find("coal");
+    for (auto _ : state) {
+        if (furnace.slots[items::kFurnaceInput].empty())
+            furnace = {};
+        if (furnace.slots[items::kFurnaceInput].empty())
+            furnace.slots[items::kFurnaceInput] = {cobble, 64, 0, 0};
+        if (furnace.slots[items::kFurnaceFuel].empty())
+            furnace.slots[items::kFurnaceFuel] = {coal, 64, 0, 0};
+        benchmark::DoNotOptimize(items::stepFurnace(c, furnace, 1.0f / 30.0f, 10.0f));
+    }
+    state.SetItemsProcessed(state.iterations());
+}
+BENCHMARK(BM_FurnaceStep);
 
 } // namespace

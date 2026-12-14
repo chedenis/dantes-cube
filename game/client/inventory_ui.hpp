@@ -27,6 +27,14 @@
 //       B                     put the stack in hand back, else close
 //     The scheme follows the last device used (moving the mouse or clicking
 //     switches to mouse; any pad input to the pad). E, Esc or Start closes.
+//   * Furnace screen: using a furnace (right click / LT on it) opens the same
+//     screen with the furnace in place of the recipe list: the input slot on
+//     top, the flame (fuel left) and the fuel slot below it, the arrow (smelt
+//     progress) and the output slot to the right. Stacks move between the
+//     inventory and the furnace with the same clicks and buttons; shift-click
+//     or Y sends an item to the input if it can be smelted, else to the fuel
+//     slot, and from the furnace back into the inventory. Closing the screen
+//     closes the furnace (it keeps burning).
 //     While it is open the player's input does nothing else. Closed, Q drops
 //     one of the selected hotbar item.
 //
@@ -59,6 +67,9 @@ public:
     // onto an empty or matching slot.
     virtual void requestMoveSlot(u32 local, u8 from, u8 to, u8 count = 0) = 0;
     virtual void requestDrop(u32 local, u8 slot, u8 count) = 0;
+    // The container (furnace) the player has open, or null; closing it.
+    virtual const net::ContainerSnapshot* container(u32 /*local*/) const { return nullptr; }
+    virtual void requestCloseContainer(u32 /*local*/) {}
 };
 
 // InventoryAccess over a client::Client.
@@ -70,6 +81,8 @@ public:
     void requestCraft(u32 local, items::RecipeId recipe, u8 times) override;
     void requestMoveSlot(u32 local, u8 from, u8 to, u8 count = 0) override;
     void requestDrop(u32 local, u8 slot, u8 count) override;
+    const net::ContainerSnapshot* container(u32 local) const override;
+    void requestCloseContainer(u32 local) override;
 
 private:
     client::Client& m_client;
@@ -89,18 +102,22 @@ public:
     void build(uvec2 framebuffer, f32 dt, std::vector<render::UiQuad>& out);
 
     bool isOpen(u32 local) const { return local < m_players.size() && m_players[local].open; }
+    // Whether the open screen shows a furnace.
+    bool furnaceOpen(u32 local) const { return isOpen(local) && m_players[local].furnace; }
 
     // Where the cursor is (for tests and tools).
     struct Cursor {
-        bool inRecipes = false;
-        u32 slot = 0;            // slot under the cursor (0..8 hotbar, 9..35 backpack, 36..39 armour)
+        bool inRecipes = false;  // in the right-hand pane (recipes, or the furnace)
+        // Slot under the cursor: 0..8 hotbar, 9..35 backpack, 36..39 armour,
+        // and from net::kContainerSlotBase the furnace's input, fuel and output.
+        u32 slot = 0;
         items::RecipeId recipe = 0;
         i32 heldSlot = -1;       // mouse: slot the stack on the pointer comes from
         u32 heldCount = 0;       // mouse: how many of it are on the pointer
     };
     Cursor cursor(u32 local) const;
 
-    // Framebuffer-pixel centres of an inventory slot and of the recipe list's
+    // Framebuffer-pixel centres of an inventory or furnace slot and of the recipe list's
     // n-th visible row on the open screen, as of the last build() (tests, tools).
     vec2 slotCentre(u32 local, u32 slot) const;
     vec2 recipeRowCentre(u32 local, u32 visibleRow) const;
@@ -130,6 +147,10 @@ private:
         f32 repeatIn = 0.0f;
         u32 lastSelected = ~0u;   // for the item-name popup
         f32 nameSeconds = 0.0f;
+        // Furnace screen: the right pane shows the open furnace.
+        bool furnace = false;
+        u32 furnaceSlot = 0;      // pad cursor in the furnace pane (input, fuel, output)
+        f32 ignoreContainer = 0.0f; // after closing: seconds to ignore the server's stale copy
     };
     void navigate(PlayerUi& p, ivec2 dir);
     void padInput(u32 local, PlayerUi& p, const platform::InputSnapshot& in);
@@ -139,10 +160,15 @@ private:
     void quickMove(u32 local, u32 slot);
     void takeHeld(PlayerUi& p, u32 n);
     u32 slotUnderCursor(const PlayerUi& p) const {
+        if (p.furnace && p.inRecipes)
+            return net::kContainerSlotBase + p.furnaceSlot;
         return p.inArmor ? items::kFirstArmorSlot + p.row : p.row < 3 ? 9 + p.row * 9 + p.col : p.col;
     }
     // Whether `item` may go in `slot` (armour slots take their own piece only).
     bool fitsSlot(u32 slot, u16 item) const;
+    // An inventory or open-container slot (empty when out of range).
+    net::SlotState stackAt(u32 local, u32 slot) const;
+    void closeScreen(u32 local, PlayerUi& p);
 
     InventoryAccess& m_access;
     const items::Content& m_content;

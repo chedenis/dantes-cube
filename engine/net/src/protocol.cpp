@@ -244,13 +244,14 @@ void write(Writer& w, const PlayerCommand& c) {
     w.u8v(c.inventory.times);
     w.u8v(c.inventory.from);
     w.u8v(c.inventory.to);
+    w.ivec3v(c.inventory.container);
     if (c.sign.set) { // only commands that carry sign text pay for it
         w.ivec3v(c.sign.voxel);
         for (const std::string& line : c.sign.lines)
             w.str(line);
     }
 }
-constexpr usize kPlayerCommandBytes = 4 + 4 + (8 + 4 + 1) + 4 + 1 + 12 + 12 + 2 + 1 + 1 + (1 + 2 + 1 + 1 + 1);
+constexpr usize kPlayerCommandBytes = 4 + 4 + (8 + 4 + 1) + 4 + 1 + 12 + 12 + 2 + 1 + 1 + (1 + 2 + 1 + 1 + 1 + 12);
 void read(Reader& r, PlayerCommand& c) {
     c.player = r.u32v();
     c.sequence = r.u32v();
@@ -267,11 +268,12 @@ void read(Reader& r, PlayerCommand& c) {
     c.attack = (actions & 1u) != 0;
     c.use = (actions & 2u) != 0;
     c.sign.set = (actions & 4u) != 0;
-    c.inventory.op = r.enumv<InventoryOp>(static_cast<u8>(InventoryOp::MoveCount));
+    c.inventory.op = r.enumv<InventoryOp>(static_cast<u8>(InventoryOp::CloseContainer));
     c.inventory.recipe = r.u16v();
     c.inventory.times = r.u8v();
     c.inventory.from = r.u8v();
     c.inventory.to = r.u8v();
+    c.inventory.container = r.ivec3v();
     if (c.sign.set) {
         c.sign.voxel = r.ivec3v();
         for (std::string& line : c.sign.lines)
@@ -385,6 +387,36 @@ void read(Reader& r, InventorySnapshot& s) {
     }
 }
 
+void write(Writer& w, const ContainerSnapshot& s) {
+    w.u32v(s.player);
+    w.u8v(static_cast<u8>(s.kind));
+    w.ivec3v(s.voxel);
+    w.count(s.slots.size());
+    for (const SlotState& slot : s.slots) {
+        w.u16v(slot.item);
+        w.u16v(slot.count);
+        w.u32v(slot.instance);
+        w.u16v(slot.wear);
+    }
+    w.u8v(s.burn);
+    w.u8v(s.cook);
+}
+constexpr usize kContainerSnapshotBytes = 4 + 1 + 12 + 4 + 1 + 1;
+void read(Reader& r, ContainerSnapshot& s) {
+    s.player = r.u32v();
+    s.kind = r.enumv<ContainerKind>(static_cast<u8>(ContainerKind::Furnace));
+    s.voxel = r.ivec3v();
+    s.slots.resize(r.count(10));
+    for (SlotState& slot : s.slots) {
+        slot.item = r.u16v();
+        slot.count = r.u16v();
+        slot.instance = r.u32v();
+        slot.wear = r.u16v();
+    }
+    s.burn = r.u8v();
+    s.cook = r.u8v();
+}
+
 template <class T> void writeVec(Writer& w, const std::vector<T>& v) {
     w.count(v.size());
     for (const T& x : v)
@@ -465,6 +497,7 @@ void writeBody(Writer& w, const ServerUpdate& m) {
     for (const world::ChunkCoord& c : m.unloadChunks)
         w.ivec3v(c.v);
     writeVec(w, m.inventories);
+    writeVec(w, m.containers);
     writeVec(w, m.signs);
 }
 bool readBody(Reader& r, ServerUpdate& m) {
@@ -486,6 +519,7 @@ bool readBody(Reader& r, ServerUpdate& m) {
     for (world::ChunkCoord& c : m.unloadChunks)
         c.v = r.ivec3v();
     readVec(r, m.inventories, kInventorySnapshotBytes);
+    readVec(r, m.containers, kContainerSnapshotBytes);
     readVec(r, m.signs, kSignTextBytes);
     return r.ok();
 }

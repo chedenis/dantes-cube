@@ -69,6 +69,11 @@ void ClientWorld::apply(const ServerUpdate& u) {
                 *it = a;
         }
     }
+    for (const ContainerSnapshot& c : u.containers) {
+        std::erase_if(m_containers, [&](const ContainerSnapshot& x) { return x.player == c.player; });
+        if (c.kind != ContainerKind::None)
+            m_containers.push_back(c);
+    }
     m_lastTick = std::max(m_lastTick, u.tick);
 }
 
@@ -86,8 +91,11 @@ const InventorySnapshot* ClientWorld::inventory(PlayerId player) const {
     return nullptr;
 }
 
-const ContainerSnapshot* ClientWorld::container(PlayerId) const {
-    return nullptr; // TODO(Furnace)
+const ContainerSnapshot* ClientWorld::container(PlayerId player) const {
+    for (const ContainerSnapshot& s : m_containers)
+        if (s.player == player)
+            return &s;
+    return nullptr;
 }
 
 } // namespace dc::net

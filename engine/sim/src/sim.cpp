@@ -24,6 +24,7 @@
 #include "fluid_sim.hpp"
 
 #include <algorithm>
+#include <tuple>
 #include <optional>
 #include <tuple>
 #include <cmath>
@@ -63,6 +64,19 @@ struct NearCache {
     i32 radius = -1;
     std::vector<world::ChunkCoord> chunks;
 };
+
+struct VoxelHash {
+    usize operator()(ivec3 v) const {
+        return static_cast<usize>(static_cast<u32>(v.x) * 73856093u ^ static_cast<u32>(v.y) * 19349663u ^
+                                  static_cast<u32>(v.z) * 83492791u);
+    }
+};
+
+u8 gauge(f32 value, f32 total) {
+    if (!(total > 0.0f))
+        return 0;
+    return static_cast<u8>(std::clamp(value / total, 0.0f, 1.0f) * 255.0f + 0.5f);
+}
 
 bool isAxisNormal(ivec3 n) {
     const ivec3 a = glm::abs(n);
@@ -301,6 +315,38 @@ struct Sim::Impl {
         return sp;
     }
     std::filesystem::path playersFile() const { return config->saveDir / "players.dcp"; }
+    std::filesystem::path furnacesFile() const { return config->saveDir / "furnaces.dcf"; }
+
+    // Furnaces by voxel (made when first opened), ticked whether or not their
+    // chunk is loaded; what each player was last sent about their open one.
+    std::unordered_map<ivec3, items::FurnaceState, VoxelHash> furnaces;
+    std::unordered_map<net::PlayerId, net::ContainerSnapshot> containerSent;
+    // A container slot (net::kContainerSlotBase + i) or an inventory slot.
+    struct SlotRef {
+        items::FurnaceState* furnace = nullptr; // null: inventory slot
+        u32 index = 0;
+    };
+    std::optional<SlotRef> slotRef(PlayerInfo& p, u32 slot);
+    items::ItemStack getSlot(const PlayerInfo& p, SlotRef r) const {
+        return r.furnace ? r.furnace->slots[r.index] : p.inventory.slot(r.index);
+    }
+    void setSlot(PlayerInfo& p, SlotRef r, items::ItemStack st) {
+        if (st.count == 0)
+            st = {};
+        if (r.furnace)
+            r.furnace->slots[r.index] = st;
+        else
+            p.inventory.setSlot(r.index, st);
+    }
+    bool accepts(SlotRef r, const items::ItemStack& st) const {
+        return !r.furnace || items::furnaceAccepts(*config->content, r.index, st);
+    }
+    bool containerMove(PlayerInfo& p, u32 from, u32 to, u32 count);
+    bool openContainer(PlayerInfo& p, ivec3 voxel);
+    bool withinReach(const PlayerInfo& p, ivec3 voxel, f32 reach) const;
+    void dropFurnace(ivec3 voxel);
+    void tickFurnaces(f32 dt);
+    void containerUpdates(std::vector<net::ContainerSnapshot>& out);
     // Same rule for shaped collision (slabs, stairs, fences, ladders).
     world::VoxelCollision collision(ivec3 v) const {
         if (!world.hasChunk(world::chunkOf(v))) {
@@ -420,23 +466,31 @@ bool Sim::Impl::applyInventory(PlayerInfo& p, const net::InventoryRequest& req) 
     const items::Content& content = *config->content;
     switch (req.op) {
     case net::InventoryOp::None:
-    case net::InventoryOp::OpenContainer: // TODO(Furnace)
+        return false;
+    case net::InventoryOp::OpenContainer:
+        return openContainer(p, req.container);
     case net::InventoryOp::CloseContainer:
+        p.containerOpen = false;
         return false;
     case net::InventoryOp::MoveSlot:
+        if (req.from >= net::kContainerSlotBase || req.to >= net::kContainerSlotBase)
+            return containerMove(p, req.from, req.to, 0);
         return p.inventory.move(content.items, req.from, req.to);
     case net::InventoryOp::MoveCount:
+        if (req.from >= net::kContainerSlotBase || req.to >= net::kContainerSlotBase)
+            return containerMove(p, req.from, req.to, std::max<u32>(1, req.times));
         return p.inventory.moveCount(content.items, req.from, req.to, req.times);
     case net::InventoryOp::Drop: {
-        if (req.from >= items::kInventorySlots)
+        const std::optional<SlotRef> ref = slotRef(p, req.from);
+        if (!ref)
             return false;
-        const items::ItemStack held = p.inventory.slot(req.from);
+        const items::ItemStack held = getSlot(p, *ref);
         if (held.empty())
             return false;
         const u16 n = static_cast<u16>(std::clamp<u32>(req.times, 1, held.count));
         items::ItemStack rest = held;
         rest.count = static_cast<u16>(held.count - n);
-        p.inventory.setSlot(req.from, rest.count == 0 ? items::ItemStack{} : rest);
+        setSlot(p, *ref, rest);
         // Thrown forward from the eye, the way the player looks.
         auto yawIt = yaw.find(p.id);
         const f32 yw = yawIt == yaw.end() ? 0.0f : yawIt->second;
@@ -450,6 +504,8 @@ bool Sim::Impl::applyInventory(PlayerInfo& p, const net::InventoryRequest& req) 
         if (req.recipe >= content.recipes.size())
             return false;
         const items::Recipe& recipe = content.recipes.get(req.recipe);
+        if (recipe.smelting)
+            return false; // cooked in a furnace's slots, not crafted
         if (recipe.stationBlock != world::kInvalidBlock && !stationNear(p, recipe.stationBlock))
             return false;
         u32 made = 0;
@@ -460,6 +516,133 @@ bool Sim::Impl::applyInventory(PlayerInfo& p, const net::InventoryRequest& req) 
     }
     }
     return false;
+}
+
+bool Sim::Impl::withinReach(const PlayerInfo& p, ivec3 voxel, f32 reach) const {
+    const vec3 eye = eyeOf(p);
+    const vec3 closest = glm::clamp(eye, vec3(voxel), vec3(voxel) + vec3(1.0f));
+    return glm::distance(eye, closest) <= reach;
+}
+
+bool Sim::Impl::openContainer(PlayerInfo& p, ivec3 voxel) {
+    const items::Content& content = *config->content;
+    if (!world.hasChunk(world::chunkOf(voxel)) || !content.isFurnace(world.getBlock(voxel)) ||
+        !withinReach(p, voxel, config->maxReach))
+        return false;
+    furnaces.try_emplace(voxel);
+    p.containerOpen = true;
+    p.container = voxel;
+    return false; // the inventory itself did not change
+}
+
+std::optional<Sim::Impl::SlotRef> Sim::Impl::slotRef(PlayerInfo& p, u32 slot) {
+    if (slot < items::kInventorySlots)
+        return SlotRef{nullptr, slot};
+    if (slot < net::kContainerSlotBase || !p.containerOpen)
+        return std::nullopt;
+    const u32 index = slot - net::kContainerSlotBase;
+    auto it = furnaces.find(p.container);
+    if (it == furnaces.end() || index >= items::kFurnaceSlots)
+        return std::nullopt;
+    return SlotRef{&it->second, index};
+}
+
+// Moves between the inventory and the open container (or within it): the
+// whole stack (count 0: merge, else swap) or up to `count` items onto an
+// empty or matching slot. Furnace slots only take what they accept.
+bool Sim::Impl::containerMove(PlayerInfo& p, u32 from, u32 to, u32 count) {
+    const items::ItemRegistry& reg = config->content->items;
+    const std::optional<SlotRef> a = slotRef(p, from), b = slotRef(p, to);
+    if (!a || !b || from == to)
+        return false;
+    items::ItemStack src = getSlot(p, *a), dst = getSlot(p, *b);
+    if (src.empty())
+        return false;
+    const bool same = !dst.empty() && dst.item == src.item && src.instance == 0 && dst.instance == 0 &&
+                      reg.maxStack(src.item) > 1;
+    if (count > 0 || same) {
+        if (!dst.empty() && !same)
+            return false;
+        if (!accepts(*b, src))
+            return false;
+        const u32 room = reg.maxStack(src.item) - (dst.empty() ? 0u : dst.count);
+        const u32 n = std::min<u32>({count > 0 ? count : src.count, src.count, room});
+        if (n == 0)
+            return false;
+        if (dst.empty())
+            dst = {src.item, 0, src.instance, src.wear};
+        dst.count = static_cast<u16>(dst.count + n);
+        src.count = static_cast<u16>(src.count - n);
+        setSlot(p, *b, dst);
+        setSlot(p, *a, src);
+        return true;
+    }
+    if (!accepts(*b, src) || !accepts(*a, dst))
+        return false;
+    setSlot(p, *b, src);
+    setSlot(p, *a, dst);
+    return true;
+}
+
+// A broken furnace spills what it held.
+void Sim::Impl::dropFurnace(ivec3 voxel) {
+    auto it = furnaces.find(voxel);
+    if (it == furnaces.end())
+        return;
+    for (const items::ItemStack& st : it->second.slots)
+        if (!st.empty())
+            spawnDropped(vec3(voxel) + vec3(0.5f, 0.3f, 0.5f), breakPopVelocity(voxel), st, kBreakPickupDelaySeconds);
+    furnaces.erase(it);
+}
+
+void Sim::Impl::tickFurnaces(f32 dt) {
+    if (!config->content)
+        return;
+    const items::Content& content = *config->content;
+    for (auto it = furnaces.begin(); it != furnaces.end();) {
+        const ivec3 v = it->first;
+        if (world.hasChunk(world::chunkOf(v)) && !content.isFurnace(world.getBlock(v))) {
+            ++it;
+            dropFurnace(v); // the block is gone (should not happen: breaking drops it)
+            it = furnaces.begin();
+            continue;
+        }
+        items::stepFurnace(content, it->second, dt, config->smeltSeconds);
+        const bool idle = it->second.empty() && !it->second.burning();
+        const bool open = std::any_of(players.begin(), players.end(),
+                                      [&](const PlayerInfo& p) { return p.containerOpen && p.container == v; });
+        if (idle && !open)
+            it = furnaces.erase(it); // nothing to remember
+        else
+            ++it;
+    }
+}
+
+// Closes containers out of reach or broken, then sends each player their
+// open container when anything about it changed.
+void Sim::Impl::containerUpdates(std::vector<net::ContainerSnapshot>& out) {
+    for (PlayerInfo& p : players) {
+        if (p.containerOpen && (!furnaces.contains(p.container) || !withinReach(p, p.container, config->maxReach + 1.0f)))
+            p.containerOpen = false;
+        net::ContainerSnapshot snap;
+        snap.player = p.id;
+        if (p.containerOpen) {
+            const items::FurnaceState& f = furnaces.at(p.container);
+            snap.kind = net::ContainerKind::Furnace;
+            snap.voxel = p.container;
+            for (const items::ItemStack& st : f.slots)
+                snap.slots.push_back({st.item, st.count, st.instance, st.wear});
+            snap.burn = gauge(f.burnLeft, f.burnTotal);
+            snap.cook = gauge(f.cookSeconds, config->smeltSeconds);
+        }
+        auto [it, fresh] = containerSent.try_emplace(p.id);
+        if (fresh && snap.kind == net::ContainerKind::None)
+            it->second = snap; // never had one open: nothing to say
+        if (it->second == snap)
+            continue;
+        it->second = snap;
+        out.push_back(snap);
+    }
 }
 
 void Sim::Impl::spawnDropped(vec3 at, vec3 velocity, items::ItemStack stack, f32 pickupDelaySeconds) {
@@ -574,6 +757,7 @@ bool Sim::Impl::applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEd
                                            : world::kAir;
         world.setBlock(e.target, remains);
         out = {e.target, remains, p.id};
+        dropFurnace(e.target);
         if (content) {
             // Blocks that need a better tool break but drop nothing; leaves
             // roll their chance drops (sticks, saplings, apples).
@@ -878,6 +1062,13 @@ Sim::Sim(const world::BlockRegistry& registry, const SimConfig& config) : m_conf
                 DC_LOG_WARN("sim: players.dcp {}", w);
             DC_LOG_INFO("sim: {} saved player(s)", m_impl->savedPlayers.size());
         }
+        if (std::optional<std::string> text = fs::readText(m_impl->furnacesFile())) {
+            std::vector<std::string> warnings;
+            for (items::SavedFurnace& f : items::decodeFurnaces(*text, m_config.content->items, &warnings))
+                m_impl->furnaces[f.voxel] = f.state;
+            for (const std::string& w : warnings)
+                DC_LOG_WARN("sim: furnaces.dcf {}", w);
+        }
     }
     Combat::Hooks hooks;
     Impl* impl = m_impl.get();
@@ -945,6 +1136,7 @@ void Sim::removePlayer(net::PlayerId id) {
     m_impl->damageCarry.erase(id);
     m_impl->near.erase(id);
     m_impl->mining.erase(id);
+    m_impl->containerSent.erase(id);
     std::erase(m_impl->inventoryDirty, id);
 }
 
@@ -958,8 +1150,9 @@ u32 Sim::give(net::PlayerId id, items::ItemStack stack) {
     return left;
 }
 
-const items::FurnaceState* Sim::furnace(ivec3) const {
-    return nullptr; // TODO(Furnace)
+const items::FurnaceState* Sim::furnace(ivec3 voxel) const {
+    auto it = m_impl->furnaces.find(voxel);
+    return it == m_impl->furnaces.end() ? nullptr : &it->second;
 }
 
 std::vector<Sim::Projectile> Sim::projectiles() const {
@@ -1106,6 +1299,9 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
     }
     s.creatureSystem->appendStates(r.entities);
     s.combat->appendStates(r.entities);
+    s.tickFurnaces(dt);
+    if (m_config.content)
+        s.containerUpdates(r.containers);
     for (net::PlayerId id : s.inventoryDirty)
         if (const PlayerInfo* p = s.findPlayer(id))
             r.inventories.push_back(snapshotOf(id, p->inventory));
@@ -1188,6 +1384,14 @@ bool Sim::save() {
             all.push_back(std::move(sp));
         std::sort(all.begin(), all.end(), [](const auto& x, const auto& y) { return x.name < y.name; });
         ok &= fs::writeTextAtomic(s.playersFile(), items::encodeSavedPlayers(all, m_config.content->items));
+        std::vector<items::SavedFurnace> furnaces;
+        for (const auto& [v, f] : s.furnaces)
+            if (!f.empty() || f.burning())
+                furnaces.push_back({v, f});
+        std::sort(furnaces.begin(), furnaces.end(), [](const items::SavedFurnace& x, const items::SavedFurnace& y) {
+            return std::tie(x.voxel.x, x.voxel.y, x.voxel.z) < std::tie(y.voxel.x, y.voxel.y, y.voxel.z);
+        });
+        ok &= fs::writeTextAtomic(s.furnacesFile(), items::encodeFurnaces(furnaces, m_config.content->items));
     }
     {
         std::vector<world::SignText> all = s.signs.all();

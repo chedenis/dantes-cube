@@ -24,6 +24,7 @@
     "brown_terracotta",
     "cactus_side",
     "cactus_top",
+    "charcoal",
     "cherry_leaves",
     "cherry_log",
     "cherry_log_top",
@@ -111,6 +112,7 @@
   "cutout": [
     "azurite",
     "blue_dye",
+    "charcoal",
     "coal",
     "copper_bucket",
     "copper_ingot",
