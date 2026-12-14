@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <numbers>
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -223,8 +224,8 @@ u32 pixelColor(char c, u32 material) {
 
 // Extrudes the sprite one pixel thick: a front and back quad per run of equal
 // pixels in a row, and side quads wherever a neighbour is empty.
-void appendSprite(std::vector<render::WorldQuad>& out, const SpritePattern& pat, u32 material, const mat4& m,
-                  f32 size, u32 mask) {
+void buildSprite(std::vector<render::WorldQuad>& out, const SpritePattern& pat, u32 material, const mat4& m,
+                 f32 size, u32 mask) {
     const f32 px = size / static_cast<f32>(kSpriteSize);
     // Grip: the middle of the handle in kGripRow, or of the whole row if no handle there.
     f32 gx = 0.0f;
@@ -286,6 +287,27 @@ void appendSprite(std::vector<render::WorldQuad>& out, const SpritePattern& pat,
             }
             c = e;
         }
+    }
+}
+
+// The extrusion in item space for a 1 m item, built once per pattern and
+// colour, then only transformed each frame.
+void appendSprite(std::vector<render::WorldQuad>& out, const SpritePattern& pat, u32 material, const mat4& m,
+                  f32 size, u32 mask) {
+    thread_local std::unordered_map<u64, std::vector<render::WorldQuad>> cache;
+    const u64 key = (static_cast<u64>(reinterpret_cast<uintptr_t>(&pat)) << 24) ^ material;
+    auto it = cache.find(key);
+    if (it == cache.end()) {
+        std::vector<render::WorldQuad> local;
+        buildSprite(local, pat, material, mat4(1.0f), 1.0f, ~0u);
+        it = cache.emplace(key, std::move(local)).first;
+    }
+    const mat4 ms = m * glm::scale(mat4(1.0f), vec3(size));
+    for (render::WorldQuad q : it->second) {
+        for (vec3& p : q.pos)
+            p = xf(ms, p);
+        q.viewMask = mask;
+        out.push_back(q);
     }
 }
 
@@ -379,11 +401,14 @@ void appendHeldItem(std::vector<render::WorldQuad>& out, const items::Content* c
         const items::ItemDesc& d = content->items.info(thing.item);
         block = d.block;
         if (block == world::kInvalidBlock) {
-            if (const i32 layer = itemTextureLayer(registry, d.name); layer >= 0) {
+            // Tools and weapons have a solid 3D shape; other items show their
+            // painted icon as a card when there is one.
+            const HeldSprite s = heldItemSprite(d);
+            const bool shaped = s.pattern && s.pattern != &kLump && s.pattern != &kStick;
+            if (const i32 layer = itemTextureLayer(registry, *content, thing.item); layer >= 0 && !shaped) {
                 appendCard(out, static_cast<u32>(layer), itemToWorld, size, viewMask);
                 return;
             }
-            const HeldSprite s = heldItemSprite(d);
             appendSprite(out, s.pattern ? *s.pattern : kLump, s.material, itemToWorld, size, viewMask);
             return;
         }

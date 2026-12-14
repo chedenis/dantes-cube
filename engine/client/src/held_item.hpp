@@ -8,11 +8,10 @@
 // Items are drawn as world quads (render::WorldQuad), so they reuse the block
 // texture array:
 //   * block items: a small cube with the block's own faces;
-//   * other items with a texture layer named after the item (painted icons):
-//     a flat, double-sided card;
-//   * other items without art yet: an extruded 16x16 pixel sprite in solid
-//     colours (heldItemSprite()), coloured by material. Tools and weapons get
-//     a shape from their tool type or name; anything else is a plain tile.
+//   * tools and weapons: an extruded 16x16 pixel sprite in solid colours
+//     (heldItemSprite()), shaped by tool type or name, coloured by material;
+//   * other items with an icon layer (painted icons): a flat, double-sided card;
+//   * anything else: the extruded sprite of a plain lump.
 //
 // Item space: metres, the grip at the origin, the sprite in the XY plane
 // (x right, y up, seen from +Z), the handle running from the bottom left to
