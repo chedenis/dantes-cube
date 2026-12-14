@@ -88,6 +88,10 @@ struct ArchetypeDesc {
     Temperament temperament = Temperament::Docile;
     f32 halfWidth = 0.3f;          // collision box
     f32 height = 0.6f;
+    // Radius of the upright cylinder other creatures and players bump into; 0 =
+    // halfWidth. Larger than halfWidth for creatures drawn wider than their
+    // world box (the townsfolk figures are ~1.2 m across, but fit 1 m doors).
+    f32 bodyRadius = 0.0f;
     f32 walkSpeed = 1.5f;          // m/s
     f32 runSpeed = 3.5f;
     f32 jumpVelocity = 7.0f;
