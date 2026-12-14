@@ -38,6 +38,7 @@
 #include "dc/items/tools.hpp"
 #include "held_item.hpp"
 #include "item_quads.hpp"
+#include "sign_quads.hpp"
 #include "mesh_scheduler.hpp"
 
 #include <algorithm>
@@ -126,6 +127,8 @@ struct LocalPlayer {
     f32 dustSeconds = 0.0f; // until the next puff of digging dust
     bool drawing = false;   // right click held with a bow (PlayerCommand::use)
     bool loosed = false;    // let go since the last command: the next one must say so
+    std::optional<SignEdit> signEdit;           // waiting for the game's editor (takeSignEdit)
+    std::deque<net::SignEditRequest> signOps;   // text to send, one per command
 };
 
 constexpr f32 kWalkPhasePerMetre = 7.0f; // same cadence as creatures::EntityInterpolator
@@ -323,6 +326,7 @@ struct Client::Impl {
     f32 breakSeconds(const LocalPlayer& p, world::BlockId block) const;
     void appendHeldItems();
     void handleSurvivalClicks(LocalPlayer& p);
+    bool useSign(LocalPlayer& p, const world::RayHit& hit);
     bool placeBlocked(ivec3 at, world::BlockId block) const;
     world::BlockId heldBlock(const LocalPlayer& p) const;
     // The item in the selected hotbar slot (survival), or null.
@@ -555,6 +559,16 @@ void Client::Impl::appendHeldItems() {
     }
 }
 
+// Place on a sign (not crouching) opens its editor instead of placing against it.
+bool Client::Impl::useSign(LocalPlayer& p, const world::RayHit& hit) {
+    if (p.input.isDown(platform::Action::Crouch) || hit.id >= deps.registry->size() ||
+        !world::isSign(deps.registry->info(hit.id)))
+        return false;
+    const world::SignLines* lines = world.signs().find(hit.block);
+    p.signEdit = SignEdit{hit.block, lines ? *lines : world::SignLines{}};
+    return true;
+}
+
 void Client::Impl::handleClicks(LocalPlayer& p) {
     const platform::InputSnapshot& in = p.input;
     if (!in.connected || !p.hasState)
@@ -594,6 +608,8 @@ void Client::Impl::handleClicks(LocalPlayer& p) {
         w.setBlock(hit.block, left);
         mesher->voxelEdited(hit.block);
         effects.blockBroken(reg, hit.block, hit.id, true);
+    } else if (in.wasPressed(platform::Action::Place) && useSign(p, hit)) {
+        return;
     } else if (in.wasPressed(platform::Action::Place) && !hotbar.empty()) {
         const world::BlockId held = hotbar[p.slot];
         // Predict the orientation the server picks for stairs, slabs and ladders.
@@ -605,6 +621,8 @@ void Client::Impl::handleClicks(LocalPlayer& p) {
         predicted.push_back({p.id, at, w.getBlock(at), block, 0, 0}); // air, or a fluid it displaces
         w.setBlock(at, block);
         mesher->voxelEdited(at);
+        if (world::isSign(deps.registry->info(block)))
+            p.signEdit = SignEdit{at, {}}; // a new sign: write on it straight away
     }
 }
 
@@ -742,6 +760,8 @@ void Client::Impl::handleSurvivalClicks(LocalPlayer& p) {
         w.setBlock(hit.block, left);
         mesher->voxelEdited(hit.block);
         effects.blockBroken(*deps.registry, hit.block, hit.id, true);
+    } else if (in.wasPressed(platform::Action::Place) && useSign(p, hit)) {
+        return;
     } else if (in.wasPressed(platform::Action::Place)) {
         // Using a furnace opens it (crouch to place a block against it instead).
         if (deps.content && deps.content->isFurnace(hit.id) && !in.isDown(platform::Action::Crouch)) {
@@ -777,6 +797,8 @@ void Client::Impl::handleSurvivalClicks(LocalPlayer& p) {
         predicted.push_back({p.id, at, w.getBlock(at), block, 0, 0}); // air, or a fluid it displaces
         w.setBlock(at, block);
         mesher->voxelEdited(at);
+        if (world::isSign(deps.registry->info(block)))
+            p.signEdit = SignEdit{at, {}}; // a new sign: write on it straight away
     }
 }
 
@@ -807,6 +829,10 @@ void Client::Impl::tick() {
         if (!p.inventoryOps.empty()) {
             c.inventory = p.inventoryOps.front();
             p.inventoryOps.pop_front();
+        }
+        if (!p.signOps.empty()) {
+            c.sign = p.signOps.front();
+            p.signOps.pop_front();
         }
         if (!p.edits.empty()) {
             c.edit = p.edits.front();
@@ -856,7 +882,7 @@ Client::Client(ClientDeps deps, const ClientConfig& config)
     for (world::BlockId id = 1; id < s.deps.registry->size(); ++id) {
         const world::BlockInfo& info = s.deps.registry->info(id);
         // One slot per family: orientation variants are picked when placing.
-        if (info.solid && info.hardness >= 0.0f && info.family == id)
+        if ((info.solid || world::isSign(info)) && info.hardness >= 0.0f && info.family == id)
             s.hotbar.push_back(id);
     }
     if (!s.deps.transport) {
@@ -1021,6 +1047,7 @@ std::span<const render::View> Client::frame(f32 dt, std::span<const platform::In
             s.cameraEyes.push_back(s.views[i].position);
         }
         s.combat.appendQuads(s.worldQuads, s.cameraRights, s.cameraEyes);
+        appendSignTexts(s.worldQuads, w, s.world.signs(), s.cameraEyes);
         s.appendHeldItems();
         s.deps.renderer->setWorldQuads(s.worldQuads);
     }
@@ -1091,6 +1118,19 @@ void Client::requestCloseContainer(u32 local) {
     net::InventoryRequest close;
     close.op = net::InventoryOp::CloseContainer;
     m_impl->players[local].inventoryOps.push_back(close);
+}
+
+std::optional<SignEdit> Client::takeSignEdit(u32 local) {
+    if (local >= m_impl->players.size())
+        return std::nullopt;
+    std::optional<SignEdit> e = std::move(m_impl->players[local].signEdit);
+    m_impl->players[local].signEdit.reset();
+    return e;
+}
+
+void Client::requestSignText(u32 local, ivec3 voxel, const world::SignLines& lines) {
+    if (local < m_impl->players.size())
+        m_impl->players[local].signOps.push_back({true, voxel, world::sanitizeSignLines(lines)});
 }
 
 PlayerStatus Client::status(u32 local) const {

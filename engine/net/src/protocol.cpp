@@ -238,13 +238,18 @@ void write(Writer& w, const PlayerCommand& c) {
     w.ivec3v(c.edit.normal);
     w.u16v(c.edit.block);
     w.u8v(c.selectedSlot);
-    w.u8v(static_cast<u8>((c.attack ? 1u : 0u) | (c.use ? 2u : 0u)));
+    w.u8v(static_cast<u8>((c.attack ? 1u : 0u) | (c.use ? 2u : 0u) | (c.sign.set ? 4u : 0u)));
     w.u8v(static_cast<u8>(c.inventory.op));
     w.u16v(c.inventory.recipe);
     w.u8v(c.inventory.times);
     w.u8v(c.inventory.from);
     w.u8v(c.inventory.to);
     w.ivec3v(c.inventory.container);
+    if (c.sign.set) { // only commands that carry sign text pay for it
+        w.ivec3v(c.sign.voxel);
+        for (const std::string& line : c.sign.lines)
+            w.str(line);
+    }
 }
 constexpr usize kPlayerCommandBytes = 4 + 4 + (8 + 4 + 1) + 4 + 1 + 12 + 12 + 2 + 1 + 1 + (1 + 2 + 1 + 1 + 1 + 12);
 void read(Reader& r, PlayerCommand& c) {
@@ -258,16 +263,34 @@ void read(Reader& r, PlayerCommand& c) {
     c.edit.block = r.u16v();
     c.selectedSlot = r.u8v();
     const u8 actions = r.u8v();
-    if (actions > 3)
+    if (actions > 7)
         r.fail();
     c.attack = (actions & 1u) != 0;
     c.use = (actions & 2u) != 0;
+    c.sign.set = (actions & 4u) != 0;
     c.inventory.op = r.enumv<InventoryOp>(static_cast<u8>(InventoryOp::CloseContainer));
     c.inventory.recipe = r.u16v();
     c.inventory.times = r.u8v();
     c.inventory.from = r.u8v();
     c.inventory.to = r.u8v();
     c.inventory.container = r.ivec3v();
+    if (c.sign.set) {
+        c.sign.voxel = r.ivec3v();
+        for (std::string& line : c.sign.lines)
+            line = r.str();
+    }
+}
+
+void write(Writer& w, const world::SignText& s) {
+    w.ivec3v(s.voxel);
+    for (const std::string& line : s.lines)
+        w.str(line);
+}
+constexpr usize kSignTextBytes = 12 + 4 * world::kSignLines;
+void read(Reader& r, world::SignText& s) {
+    s.voxel = r.ivec3v();
+    for (std::string& line : s.lines)
+        line = r.str();
 }
 
 void write(Writer& w, const EntityState& e) {
@@ -475,6 +498,7 @@ void writeBody(Writer& w, const ServerUpdate& m) {
         w.ivec3v(c.v);
     writeVec(w, m.inventories);
     writeVec(w, m.containers);
+    writeVec(w, m.signs);
 }
 bool readBody(Reader& r, ServerUpdate& m) {
     m.tick = r.u32v();
@@ -496,6 +520,7 @@ bool readBody(Reader& r, ServerUpdate& m) {
         c.v = r.ivec3v();
     readVec(r, m.inventories, kInventorySnapshotBytes);
     readVec(r, m.containers, kContainerSnapshotBytes);
+    readVec(r, m.signs, kSignTextBytes);
     return r.ok();
 }
 

@@ -20,12 +20,22 @@ void ClientWorld::apply(const ServerUpdate& u) {
     for (const ChunkSnapshot& s : u.chunks)
         if (auto data = world::decodeChunk(s.data))
             m_world.insertChunk(s.coord, std::move(*data));
-    for (const world::ChunkCoord& c : u.unloadChunks)
+    for (const world::ChunkCoord& c : u.unloadChunks) {
         m_world.removeChunk(c);
-    const auto blockCount = static_cast<world::BlockId>(m_world.registry().size());
+        m_signs.eraseChunk(c);
+    }
+    const world::BlockRegistry& reg = m_world.registry();
+    const auto blockCount = static_cast<world::BlockId>(reg.size());
     for (const BlockEdit& e : u.edits)
-        if (e.block < blockCount)
+        if (e.block < blockCount) {
             m_world.setBlock(e.voxel, e.block);
+            if (!world::isSign(reg.info(e.block)))
+                m_signs.erase(e.voxel);
+        }
+    // Sign text after the chunks and edits it belongs to; only for loaded chunks.
+    for (const world::SignText& s : u.signs)
+        if (m_world.hasChunk(world::chunkOf(s.voxel)))
+            m_signs.set(s.voxel, s.lines);
 
     // Inventories travel on the reliable channel, in order: the latest one wins.
     for (const InventorySnapshot& inv : u.inventories) {
