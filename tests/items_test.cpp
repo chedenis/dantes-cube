@@ -202,6 +202,35 @@ TEST(Inventory, MoveMergesOrSwapsAndTakeOne) {
     EXPECT_FALSE(inv.takeOne(0));
 }
 
+TEST(Inventory, MoveCountSplitsOntoEmptyOrMatchingSlots) {
+    Blocks b;
+    Content c;
+    ASSERT_TRUE(loadContent(kSample, b.r, c).ok());
+    const ItemId stick = c.items.find("stick").value();
+    const ItemId stone = c.items.itemForBlock(b.core.stone);
+    Inventory inv;
+    inv.setSlot(0, {stick, 10, 0});
+    inv.setSlot(2, {stone, 3, 0});
+    EXPECT_TRUE(inv.moveCount(c.items, 0, 1, 5)); // half onto an empty slot
+    EXPECT_EQ(inv.slot(0).count, 5);
+    EXPECT_EQ(inv.slot(1).count, 5);
+    EXPECT_EQ(inv.slot(1).item, stick);
+    EXPECT_TRUE(inv.moveCount(c.items, 0, 1, 1)); // one at a time onto a match
+    EXPECT_EQ(inv.slot(0).count, 4);
+    EXPECT_EQ(inv.slot(1).count, 6);
+    EXPECT_FALSE(inv.moveCount(c.items, 0, 2, 1)); // different item: no swap
+    EXPECT_EQ(inv.slot(2).count, 3);
+    inv.setSlot(3, {stick, 15, 0});
+    EXPECT_TRUE(inv.moveCount(c.items, 0, 3, 4)); // only as many as fit (16)
+    EXPECT_EQ(inv.slot(3).count, 16);
+    EXPECT_EQ(inv.slot(0).count, 3);
+    EXPECT_FALSE(inv.moveCount(c.items, 0, 3, 1));
+    EXPECT_TRUE(inv.moveCount(c.items, 0, 4, 99)); // more than held moves it all
+    EXPECT_TRUE(inv.slot(0).empty());
+    EXPECT_EQ(inv.slot(4).count, 3);
+    EXPECT_FALSE(inv.moveCount(c.items, 0, 4, 1));
+}
+
 TEST(Inventory, CraftIsAllOrNothing) {
     Blocks b;
     Content c;

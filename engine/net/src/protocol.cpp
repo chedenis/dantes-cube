@@ -255,7 +255,7 @@ void read(Reader& r, PlayerCommand& c) {
     c.edit.normal = r.ivec3v();
     c.edit.block = r.u16v();
     c.selectedSlot = r.u8v();
-    c.inventory.op = r.enumv<InventoryOp>(static_cast<u8>(InventoryOp::Drop));
+    c.inventory.op = r.enumv<InventoryOp>(static_cast<u8>(InventoryOp::MoveCount));
     c.inventory.recipe = r.u16v();
     c.inventory.times = r.u8v();
     c.inventory.from = r.u8v();

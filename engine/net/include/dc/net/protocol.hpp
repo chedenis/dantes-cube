@@ -47,14 +47,16 @@ struct EditRequest {
 
 // Inventory and crafting. Items and recipes are numbered by the shared content
 // file (dc::items::Content); ServerWelcome::contentHash guards against a mismatch.
-enum class InventoryOp : u8 { None = 0, Craft, MoveSlot, Drop };
+// MoveCount moves `times` items from `from` onto `to` when `to` is empty or
+// holds the same stackable item (splitting stacks, placing one at a time).
+enum class InventoryOp : u8 { None = 0, Craft, MoveSlot, Drop, MoveCount };
 
 struct InventoryRequest {
     InventoryOp op = InventoryOp::None;
     u16 recipe = 0;   // Craft: index into the RecipeBook
-    u8 times = 1;     // Craft: repeat count (stops early when inputs run out); Drop: how many
+    u8 times = 1;     // Craft: repeat count (stops early when inputs run out); Drop, MoveCount: how many
     u8 from = 0;      // MoveSlot, Drop: source slot
-    u8 to = 0;        // MoveSlot: destination slot (merge or swap)
+    u8 to = 0;        // MoveSlot: destination slot (merge or swap); MoveCount: destination
 };
 
 struct PlayerCommand {

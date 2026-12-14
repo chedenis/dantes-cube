@@ -38,6 +38,9 @@ public:
     // Moves the stack in `from` onto `to`: merges when they hold the same
     // stackable item, otherwise swaps. False on an invalid slot.
     bool move(const ItemRegistry& items, u32 from, u32 to);
+    // Moves up to `count` items from `from` onto `to` if `to` is empty or holds
+    // the same stackable item (as many as fit). False if nothing moved.
+    bool moveCount(const ItemRegistry& items, u32 from, u32 to, u32 count);
 
     // Whether the inputs are here and the output fits after taking them.
     bool canCraft(const ItemRegistry& items, const Recipe& recipe) const;

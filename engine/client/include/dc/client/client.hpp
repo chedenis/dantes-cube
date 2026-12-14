@@ -71,7 +71,9 @@ public:
     // Queues a craft or slot move; it goes out with that player's next command
     // and the server applies it if the inputs, room and station check out.
     void requestCraft(u32 local, items::RecipeId recipe, u8 times = 1);
-    void requestMoveSlot(u32 local, u8 from, u8 to);
+    // count 0 moves the whole stack (merge or swap); otherwise up to `count`
+    // items go onto an empty or matching slot.
+    void requestMoveSlot(u32 local, u8 from, u8 to, u8 count = 0);
     // Throws `count` items from `slot` in front of the player.
     void requestDrop(u32 local, u8 slot, u8 count = 1);
 
