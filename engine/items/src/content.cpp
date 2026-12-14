@@ -171,7 +171,7 @@ std::optional<i32> parseTier(std::string_view s) {
 }
 
 struct Section {
-    enum class Kind { None, Item, Drop, Natural, Unobtainable, Recipe, Loot, Mining, Till, Fuel } kind = Kind::None;
+    enum class Kind { None, Item, Drop, Natural, Unobtainable, Recipe, Loot, Mining, Till, Fuel, Profession } kind = Kind::None;
     std::string name;
     usize line = 0;
     std::vector<std::pair<std::string, std::string>> keys;
@@ -229,7 +229,8 @@ public:
                 using K = Section::Kind;
                 const std::string_view kind = w[0];
                 const bool named =
-                    kind == "item" || kind == "drop" || kind == "recipe" || kind == "loot" || kind == "mining";
+                    kind == "item" || kind == "drop" || kind == "recipe" || kind == "loot" || kind == "mining" ||
+                    kind == "profession";
                 if (named != (w.size() == 2) || w.size() > 2) {
                     error(lineNo, "section '" + std::string(kind) + (named ? "' needs one name" : "' takes no name"));
                     continue;
@@ -243,6 +244,7 @@ public:
                     : kind == "mining" ? K::Mining
                     : kind == "till" ? K::Till
                     : kind == "fuel" ? K::Fuel
+                    : kind == "profession" ? K::Profession
                     : K::None;
                 if (cur.kind == K::None)
                     error(lineNo, "unknown section '" + std::string(kind) + "'");
@@ -273,6 +275,8 @@ public:
                 loot(s);
             else if (s.kind == Section::Kind::Fuel)
                 fuel(s);
+            else if (s.kind == Section::Kind::Profession)
+                profession(s);
             else
                 recipe(s);
         }
@@ -311,7 +315,8 @@ private:
         case K::Drop:
         case K::Loot:
         case K::Recipe:
-        case K::Fuel: m_deferred.push_back(s); break;
+        case K::Fuel:
+        case K::Profession: m_deferred.push_back(s); break;
         case K::Mining: mining(s); break;
         case K::Till:
             for (const auto& [k, v] : s.keys) {
@@ -554,6 +559,93 @@ private:
         return Entry::Ok;
     }
 
+    // [profession farmer]: title, workstation blocks and offers
+    // ("offer = 20 wheat -> 1 jade", "offer = 3 jade + 1 stick -> 1 iron_hoe uses 3").
+    // Offers naming unknown items are skipped with a warning.
+    void profession(const Section& s) {
+        for (const Profession& p : m_out.professions)
+            if (p.name == s.name) {
+                error(s.line, "duplicate profession '" + s.name + "'");
+                return;
+            }
+        Profession p;
+        p.name = s.name;
+        p.title = s.name;
+        if (!p.title.empty() && p.title[0] >= 'a' && p.title[0] <= 'z')
+            p.title[0] = static_cast<char>(p.title[0] - 'a' + 'A');
+        for (const auto& [k, v] : s.keys) {
+            if (k == "title") {
+                p.title = v;
+            } else if (k == "workstation") {
+                for (std::string_view name : words(v))
+                    if (auto id = block(name, s.line))
+                        p.workstations.push_back(m_out.familyOf(*id));
+            } else if (k == "offer") {
+                const Entry e = offer(v, s.line, p.offers);
+                if (e == Entry::Bad)
+                    return;
+            } else {
+                error(s.line, "unknown profession key '" + k + "'");
+                return;
+            }
+        }
+        if (m_out.professions.size() >= kNoProfession) {
+            error(s.line, "too many professions");
+            return;
+        }
+        m_out.professions.push_back(std::move(p));
+    }
+
+    Entry offer(const std::string& v, usize line, std::vector<TradeOffer>& out) {
+        const usize arrow = v.find("->");
+        if (arrow == std::string::npos) {
+            error(line, "bad offer '" + v + "' (expected 'price -> goods')");
+            return Entry::Bad;
+        }
+        TradeOffer o;
+        std::string_view right = trim(std::string_view(v).substr(arrow + 2));
+        if (const usize u = right.find(" uses "); u != std::string_view::npos) {
+            auto n = parseCount(trim(right.substr(u + 6)));
+            if (!n || *n == 0 || *n > 255) {
+                error(line, "bad offer uses in '" + v + "'");
+                return Entry::Bad;
+            }
+            o.maxUses = static_cast<u8>(*n);
+            right = trim(right.substr(0, u));
+        }
+        const std::vector<std::string_view> costs = split(std::string_view(v).substr(0, arrow), '+');
+        if (costs.empty() || costs.size() > 2) {
+            error(line, "bad offer price in '" + v + "' (one or two stacks)");
+            return Entry::Bad;
+        }
+        bool known = true;
+        const auto parse = [&](std::string_view text, ItemStack& into) {
+            auto parsed = parseStackText(text);
+            if (!parsed)
+                return false;
+            auto item = m_out.items.find(parsed->second);
+            if (!item || *item == kNoItem) {
+                warn(line, "unknown item '" + std::string(parsed->second) + "' in offer");
+                known = false;
+                return true;
+            }
+            into = ItemStack{*item, static_cast<u16>(parsed->first), 0};
+            return true;
+        };
+        if (!parse(costs[0], o.cost) || (costs.size() == 2 && !parse(costs[1], o.cost2)) || !parse(right, o.result)) {
+            error(line, "bad item stack in offer '" + v + "'");
+            return Entry::Bad;
+        }
+        if (!known)
+            return Entry::Skip;
+        if (o.result.count > m_out.items.maxStack(o.result.item)) {
+            error(line, "offer gives more than one stack in '" + v + "'");
+            return Entry::Bad;
+        }
+        out.push_back(o);
+        return Entry::Ok;
+    }
+
     void loot(const Section& s) {
         LootTable t;
         t.creature = s.name;
@@ -708,6 +800,15 @@ u64 contentHash(const Content& c) {
     for (usize i = 0; i < c.fuel.size(); ++i)
         if (c.fuel[i] > 0.0f)
             h = hashCombine(h, (u64{i} << 32) | static_cast<u64>(c.fuel[i] * 1000.0f));
+    for (const Profession& p : c.professions) {
+        h = fnv(h, p.name);
+        h = fnv(h, p.title);
+        for (world::BlockId b : p.workstations)
+            h = hashCombine(h, b);
+        for (const TradeOffer& o : p.offers)
+            for (const ItemStack& st : {o.cost, o.cost2, o.result})
+                h = hashCombine(h, (u64{o.maxUses} << 32) | (u64{st.item} << 16) | st.count);
+    }
     return h;
 }
 
