@@ -15,6 +15,7 @@
 #include "dc/creatures/settlement.hpp"
 #include "dc/creatures/system.hpp"
 #include "dc/items/content.hpp"
+#include "dc/items/furnace.hpp"
 #include "dc/items/inventory.hpp"
 #include "dc/net/protocol.hpp"
 #include "dc/sim/growth.hpp"
@@ -59,6 +60,9 @@ struct SimConfig {
     // last break. Off = breaks are instant (tests that script edits).
     bool checkBreakTime = true;
     f32 stationReach = 4.0f;            // metres from the eye to a crafting station block
+    // Furnaces: seconds per smelt (fuel values count smelts). A furnace keeps
+    // burning while its chunk is unloaded; players open one within maxReach.
+    f32 smeltSeconds = 10.0f;
     // Dropped items (a break with a full inventory, or InventoryOp::Drop) lie
     // in the world as EntityKind::Item until a player walks over them.
     f32 itemPickupRadius = 1.5f;        // metres from the player's feet-to-eye segment
@@ -80,6 +84,7 @@ struct TickResult {
     u32 fluidUpdates = 0;                     // flow-sim cells stepped this tick (edits are in `edits`)
     u32 fluidPending = 0;                     // cells still scheduled
     std::vector<net::InventorySnapshot> inventories; // players whose inventory changed (or joined)
+    std::vector<net::ContainerSnapshot> containers;  // players whose open container changed (kind None: closed)
     std::vector<world::SignText> signs;       // sign text changed this tick (empty lines = removed)
 };
 
@@ -106,6 +111,9 @@ struct PlayerInfo {
     f32 immuneSeconds = 0.0f;
     items::Inventory inventory;   // empty unless SimConfig::content is set
     u8 selectedSlot = 0;          // hotbar slot from the latest command
+    // The container (furnace) this player has open, if any.
+    bool containerOpen = false;
+    ivec3 container{0};
 };
 
 class Sim : NonCopyable {
@@ -126,6 +134,8 @@ public:
     // commands). Returns how many did not fit. Needs SimConfig::content.
     u32 give(net::PlayerId player, items::ItemStack stack);
 
+    // The furnace at `voxel`, or null (no furnace block there, or never used).
+    const items::FurnaceState* furnace(ivec3 voxel) const;
     // Text of every sign in the world (loaded with the save, kept while the
     // chunk is unloaded). Breaking a sign removes its text.
     const world::SignStore& signs() const;
@@ -168,7 +178,7 @@ public:
     };
     std::vector<Projectile> projectiles() const;
 
-    // Writes dirty chunks, metadata, sign text and players (inventory,
+    // Writes dirty chunks, metadata, sign text, furnaces and players (inventory,
     // position; keyed by name, restored by addPlayer) to config.saveDir.
     bool save();
 

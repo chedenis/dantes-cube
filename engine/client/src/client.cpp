@@ -1088,6 +1088,11 @@ void Client::requestMoveSlot(u32 local, u8 from, u8 to, u8 count) {
     else
         m_impl->players[local].inventoryOps.push_back({net::InventoryOp::MoveCount, 0, count, from, to});
 }
+// TODO(Furnace): containers.
+const net::ContainerSnapshot* Client::container(u32) const { return nullptr; }
+void Client::requestOpenContainer(u32, ivec3) {}
+void Client::requestCloseContainer(u32) {}
+
 std::optional<SignEdit> Client::takeSignEdit(u32 local) {
     if (local >= m_impl->players.size())
         return std::nullopt;

@@ -86,4 +86,8 @@ const InventorySnapshot* ClientWorld::inventory(PlayerId player) const {
     return nullptr;
 }
 
+const ContainerSnapshot* ClientWorld::container(PlayerId) const {
+    return nullptr; // TODO(Furnace)
+}
+
 } // namespace dc::net
