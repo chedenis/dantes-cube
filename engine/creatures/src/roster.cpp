@@ -698,6 +698,10 @@ ArchetypeDesc chicken() {
 // The descent gets meaner layer by layer: gloomlings skulk in stone caves,
 // bone knights guard the deep, ash imps burn in hell.
 
+// Monsters spawn only where light is at most this (Minecraft's rule of thumb:
+// a torch every few blocks keeps an area safe).
+constexpr u8 kMonsterMaxLight = 7;
+
 // Recolours a humanoid's face into a monster's: glowing eyes, no smile.
 void monsterFace(Model& m, u32 skin, u32 eye) {
     for (ModelPart& p : m.parts)
@@ -727,6 +731,7 @@ ArchetypeDesc gloomling() {
                             {Behaviour::Attack, 2.0f}});
     SpawnRule r = rule(SpawnCategory::Monster, {Stratum::Stone}, {}, 2, 4, 1.0f);
     r.needsCover = true;
+    r.maxLight = kMonsterMaxLight; // torch-lit tunnels stay safe
     a.spawns = {r};
     const u32 skin = rgba(92, 84, 118), rag = rgba(70, 58, 52), eye = rgba(255, 214, 90);
     Model m = humanoid(1, 2, 3, 0.55f);
@@ -763,6 +768,7 @@ ArchetypeDesc boneKnight() {
                             {Behaviour::Attack, 2.0f}});
     SpawnRule r = rule(SpawnCategory::Monster, {Stratum::Deep}, {}, 1, 2, 1.0f);
     r.needsCover = true;
+    r.maxLight = kMonsterMaxLight;
     a.spawns = {r};
     const u32 bone = rgba(226, 218, 196), mail = rgba(92, 96, 104), eye = rgba(255, 70, 50);
     Model m = humanoid(1, 2, 3, 1.04f);
@@ -778,6 +784,107 @@ ArchetypeDesc boneKnight() {
     m.parts.push_back({{-0.42f, 0.66f, -0.3f}, {-0.36f, 1.12f, 0.16f}, {-0.29f, 1.14f, 0.0f}, rgba(96, 64, 44),
                        Bone::ArmLeft, 0, 0.0f});
     a.model = std::move(m);
+    return a;
+}
+
+// ---- Surface at night ------------------------------------------------------
+// They come out after dusk anywhere dark on the surface. Spooky but still in
+// the storybook style: soft silhouettes, big glowing eyes, no gore.
+
+// A night spawn on the surface: dark (no torches nearby) and only after dusk.
+SpawnRule nightRule(u8 gmin, u8 gmax, f32 weight) {
+    SpawnRule r = rule(SpawnCategory::Monster, {Stratum::Surface}, {}, gmin, gmax, weight);
+    r.nightOnly = true;
+    r.maxLight = kMonsterMaxLight;
+    return r;
+}
+
+// Shade: a hooded wisp of dusk in a tattered cloak that shambles after
+// players. Burns away in sunlight unless it finds shade or water.
+ArchetypeDesc shade() {
+    ArchetypeDesc a;
+    a.name = "shade";
+    a.kind = net::EntityKind::Monster;
+    a.locomotion = Locomotion::Walker;
+    a.temperament = Temperament::Hostile;
+    a.halfWidth = 0.3f;
+    a.height = 1.75f;
+    a.walkSpeed = 1.1f;
+    a.runSpeed = 2.7f;
+    a.maxHealth = 20;
+    a.senseRadius = 18.0f;
+    a.attackReach = 1.6f;
+    a.attackDamage = 3;
+    a.attackCooldown = 1.2f;
+    a.attackKnockback = 4.0f;
+    a.daylight = DaylightReaction::Burn;
+    a.behaviours = weights({{Behaviour::Idle, 0.6f}, {Behaviour::Wander, 0.7f}, {Behaviour::Hunt, 1.5f},
+                            {Behaviour::Attack, 2.0f}});
+    a.spawns = {nightRule(1, 3, 1.0f)};
+    const u32 skin = rgba(58, 52, 96), cloak = rgba(40, 38, 70), eye = rgba(170, 240, 255);
+    Model m = humanoid(1, 2, 3, 1.0f);
+    m.palettes = {{skin, cloak, rgba(30, 28, 52)}, {rgba(52, 70, 92), rgba(36, 48, 66), rgba(26, 34, 48)},
+                  {rgba(76, 56, 96), rgba(52, 36, 70), rgba(34, 26, 48)}};
+    monsterFace(m, skin, eye);
+    const vec3 head(0.0f, 1.2f, 0.0f);
+    // A pointed hood over the head, a ragged hem and wisps trailing behind.
+    m.parts.push_back({{-0.3f, 1.5f, -0.22f}, {0.3f, 1.78f, 0.3f}, head, 0, Bone::Head, 2, 0.0f});
+    m.parts.push_back({{-0.12f, 1.78f, -0.02f}, {0.12f, 1.92f, 0.22f}, head, 0, Bone::Head, 2, 0.0f});
+    m.parts.push_back({{-0.3f, 1.2f, 0.26f}, {0.3f, 1.62f, 0.32f}, head, 0, Bone::Head, 2, 0.0f});
+    m.parts.push_back({{-0.26f, 0.5f, -0.15f}, {0.26f, 0.66f, 0.15f}, vec3(0.0f), 0, Bone::Body, 2, 0.0f});
+    m.parts.push_back({{-0.08f, 0.9f, 0.14f}, {0.08f, 1.04f, 0.36f}, {0.0f, 0.97f, 0.14f}, rgba(120, 130, 190),
+                       Bone::Tail, 0, 0.35f});
+    m.parts.push_back({{-0.05f, 0.72f, 0.2f}, {0.05f, 0.8f, 0.44f}, {0.0f, 0.76f, 0.2f}, rgba(120, 130, 190),
+                       Bone::Tail, 0, 0.35f});
+    a.model = std::move(m);
+    return a;
+}
+
+// Bramble hound: a low, quick hound of thorns and moss that hunts in small
+// packs. It does not burn; at dawn the pack slips away into the undergrowth.
+ArchetypeDesc brambleHound() {
+    ArchetypeDesc a;
+    a.name = "bramble_hound";
+    a.kind = net::EntityKind::Monster;
+    a.locomotion = Locomotion::Walker;
+    a.temperament = Temperament::Hostile;
+    a.halfWidth = 0.35f;
+    a.height = 0.8f;
+    a.bodyRadius = 0.45f;
+    a.walkSpeed = 2.0f;
+    a.runSpeed = 5.2f;
+    a.jumpVelocity = 8.6f;
+    a.maxHealth = 12;
+    a.thinkHz = 5.0f;
+    a.senseRadius = 20.0f;
+    a.attackReach = 1.5f;
+    a.attackDamage = 2;
+    a.attackCooldown = 0.8f;
+    a.attackKnockback = 3.0f;
+    a.daylight = DaylightReaction::Fade;
+    a.behaviours = weights({{Behaviour::Idle, 0.4f}, {Behaviour::Wander, 1.0f}, {Behaviour::Hunt, 1.6f},
+                            {Behaviour::Attack, 2.0f}});
+    a.spawns = {nightRule(2, 3, 0.6f)};
+    const vec3 head(0.0f, 0.62f, -0.42f);
+    const u32 thorn = rgba(214, 196, 150), eye = rgba(255, 190, 70);
+    a.model = ModelBuilder{}
+                  .slot({-0.22f, 0.32f, -0.48f}, {0.22f, 0.68f, 0.42f}, 1)                    // body
+                  .slot({-0.18f, 0.66f, -0.3f}, {0.18f, 0.74f, 0.3f}, 2)                      // mossy back
+                  .slot({-0.18f, 0.42f, -0.8f}, {0.18f, 0.74f, -0.44f}, 1, Bone::Head, head)  // head
+                  .slot({-0.1f, 0.42f, -0.94f}, {0.1f, 0.58f, -0.78f}, 3, Bone::Head, head)   // snout
+                  .box({-0.03f, 0.53f, -0.95f}, {0.03f, 0.58f, -0.94f}, kEye, Bone::Head, head)
+                  .eyes(0.64f, -0.805f, 0.2f, 0.08f, Bone::Head, head, eye, 1.0f)
+                  .slot({-0.2f, 0.72f, -0.58f}, {-0.1f, 0.86f, -0.5f}, 2, Bone::Head, head)   // ears
+                  .slot({0.1f, 0.72f, -0.58f}, {0.2f, 0.86f, -0.5f}, 2, Bone::Head, head)
+                  .slot({-0.05f, 0.58f, 0.4f}, {0.05f, 0.68f, 0.7f}, 2, Bone::Tail, {0.0f, 0.63f, 0.4f})
+                  .legs(0.14f, -0.34f, 0.3f, 0.36f, 0.06f, 0, 3)
+                  .build();
+    // Thorns along the spine.
+    for (f32 z : {-0.24f, -0.04f, 0.16f, 0.34f})
+        a.model.parts.push_back({{-0.03f, 0.74f, z - 0.03f}, {0.03f, 0.86f, z + 0.03f}, vec3(0.0f), thorn,
+                                 Bone::Body, 0, 0.0f});
+    a.model.palettes = {{rgba(62, 70, 52), rgba(86, 112, 64), rgba(44, 46, 38)},
+                        {rgba(70, 58, 50), rgba(104, 92, 60), rgba(48, 40, 36)}};
     return a;
 }
 
@@ -804,6 +911,8 @@ void registerDefaultCreatures(Catalog& c) {
     c.add(chicken()); // appended: wire ids are append-only
     c.add(gloomling());
     c.add(boneKnight());
+    c.add(shade());        // night monsters (day/night thread)
+    c.add(brambleHound());
 }
 
 const Model& playerModel() {
