@@ -17,6 +17,7 @@
 #include "dc/items/content.hpp"
 #include "dc/items/inventory.hpp"
 #include "dc/net/protocol.hpp"
+#include "dc/sim/growth.hpp"
 #include "dc/world/signs.hpp"
 #include "dc/world/world.hpp"
 #include "dc/worldgen/generator.hpp"
@@ -50,6 +51,9 @@ struct SimConfig {
     // freely (tools and tests). Set = survival rules: breaking gives the drop,
     // placing spends the selected hotbar item, crafting needs inputs and station.
     std::shared_ptr<const items::Content> content;
+    // Blocks that grow over time (saplings into trees; dc/sim/growth.hpp).
+    // Null = nothing grows.
+    std::shared_ptr<const GrowthRules> growth;
     // Survival: a Break is accepted only after the player held attack
     // (PlayerCommand::attack) for most of items::breakSeconds() since the
     // last break. Off = breaks are instant (tests that script edits).

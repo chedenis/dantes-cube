@@ -73,8 +73,9 @@ hand = oak_sign pine_sign birch_sign blackwood_sign
 hand = hay_bale thatch
 
 [mining shears]
-# Leaves only drop with shears; cloth comes off faster.
-wood = oak_leaves pine_needles birch_leaves jungle_leaves acacia_leaves dark_oak_leaves cherry_leaves
+# Leaves break in a moment by hand and drop themselves (Ches: leaves break
+# faster than dirt by hand); shears are just quicker. Cloth comes off faster.
+hand = oak_leaves pine_needles birch_leaves jungle_leaves acacia_leaves dark_oak_leaves cherry_leaves
 hand = cloth_red cloth_blue cloth_white banner
 
 # What a hoe makes of a block (used on its top face, air above).
@@ -573,7 +574,7 @@ station = furnace
 kind = tool
 tool = pickaxe
 tier = wood
-speed = 1.5
+speed = 2
 durability = 60
 tags = tool wooden
 
@@ -581,7 +582,7 @@ tags = tool wooden
 kind = tool
 tool = shovel
 tier = wood
-speed = 1.5
+speed = 2
 durability = 60
 tags = tool wooden
 
@@ -589,7 +590,7 @@ tags = tool wooden
 kind = tool
 tool = axe
 tier = wood
-speed = 1.5
+speed = 2
 durability = 60
 tags = tool wooden
 
@@ -597,7 +598,7 @@ tags = tool wooden
 kind = tool
 tool = hoe
 tier = wood
-speed = 1.5
+speed = 2
 durability = 60
 tags = tool wooden
 
@@ -606,7 +607,7 @@ tags = tool wooden
 kind = tool
 tool = pickaxe
 tier = stone
-speed = 2.5
+speed = 4
 durability = 132
 tags = tool stone
 
@@ -614,7 +615,7 @@ tags = tool stone
 kind = tool
 tool = shovel
 tier = stone
-speed = 2.5
+speed = 4
 durability = 132
 tags = tool stone
 
@@ -622,7 +623,7 @@ tags = tool stone
 kind = tool
 tool = axe
 tier = stone
-speed = 2.5
+speed = 4
 durability = 132
 tags = tool stone
 
@@ -630,7 +631,7 @@ tags = tool stone
 kind = tool
 tool = hoe
 tier = stone
-speed = 2.5
+speed = 4
 durability = 132
 tags = tool stone
 
@@ -639,7 +640,7 @@ tags = tool stone
 kind = tool
 tool = pickaxe
 tier = iron
-speed = 4
+speed = 6
 durability = 250
 tags = tool iron
 
@@ -647,7 +648,7 @@ tags = tool iron
 kind = tool
 tool = shovel
 tier = iron
-speed = 4
+speed = 6
 durability = 250
 tags = tool iron
 
@@ -655,7 +656,7 @@ tags = tool iron
 kind = tool
 tool = axe
 tier = iron
-speed = 4
+speed = 6
 durability = 250
 tags = tool iron
 
@@ -663,7 +664,7 @@ tags = tool iron
 kind = tool
 tool = hoe
 tier = iron
-speed = 4
+speed = 6
 durability = 250
 tags = tool iron
 
@@ -672,7 +673,7 @@ tags = tool iron
 kind = tool
 tool = pickaxe
 tier = stone
-speed = 7
+speed = 12
 durability = 33
 tags = tool gold
 
@@ -680,7 +681,7 @@ tags = tool gold
 kind = tool
 tool = shovel
 tier = stone
-speed = 7
+speed = 12
 durability = 33
 tags = tool gold
 
@@ -688,7 +689,7 @@ tags = tool gold
 kind = tool
 tool = axe
 tier = stone
-speed = 7
+speed = 12
 durability = 33
 tags = tool gold
 
@@ -696,7 +697,7 @@ tags = tool gold
 kind = tool
 tool = hoe
 tier = stone
-speed = 7
+speed = 12
 durability = 33
 tags = tool gold
 
@@ -705,7 +706,7 @@ tags = tool gold
 kind = tool
 tool = pickaxe
 tier = garnet
-speed = 5.5
+speed = 8
 durability = 900
 tags = tool garnet
 
@@ -713,7 +714,7 @@ tags = tool garnet
 kind = tool
 tool = shovel
 tier = garnet
-speed = 5.5
+speed = 8
 durability = 900
 tags = tool garnet
 
@@ -721,7 +722,7 @@ tags = tool garnet
 kind = tool
 tool = axe
 tier = garnet
-speed = 5.5
+speed = 8
 durability = 900
 tags = tool garnet
 
@@ -729,7 +730,7 @@ tags = tool garnet
 kind = tool
 tool = hoe
 tier = garnet
-speed = 5.5
+speed = 8
 durability = 900
 tags = tool garnet
 
@@ -738,7 +739,7 @@ tags = tool garnet
 kind = tool
 tool = pickaxe
 tier = hellfire
-speed = 7
+speed = 9
 durability = 1600
 tags = tool hellfire
 
@@ -746,7 +747,7 @@ tags = tool hellfire
 kind = tool
 tool = shovel
 tier = hellfire
-speed = 7
+speed = 9
 durability = 1600
 tags = tool hellfire
 
@@ -754,7 +755,7 @@ tags = tool hellfire
 kind = tool
 tool = axe
 tier = hellfire
-speed = 7
+speed = 9
 durability = 1600
 tags = tool hellfire
 
@@ -762,7 +763,7 @@ tags = tool hellfire
 kind = tool
 tool = hoe
 tier = hellfire
-speed = 7
+speed = 9
 durability = 1600
 tags = tool hellfire
 

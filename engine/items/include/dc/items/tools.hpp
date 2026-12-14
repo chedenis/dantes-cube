@@ -11,6 +11,8 @@
 // A block that needs a tier (MiningRule::minTier >= 0) breaks without one
 // but drops nothing.
 
+#include <vector>
+
 #include "dc/core/types.hpp"
 #include "dc/items/content.hpp"
 #include "dc/items/item.hpp"
@@ -28,6 +30,13 @@ bool isRightTool(const Content& content, world::BlockId block, const ItemStack& 
 
 // Whether breaking `block` with `held` gives its drop.
 bool canHarvest(const Content& content, world::BlockId block, const ItemStack& held);
+
+// Everything breaking `block` with `held` gives, in order: nothing when
+// canHarvest() fails; the block itself when `held` is its BlockDropRule's
+// keepWith tool; otherwise the fixed drop (if any) and then each chance drop
+// that rolls. The rolls are a pure function of `seed` (the server hashes the
+// voxel and tick), so tests and replays get the same items.
+std::vector<ItemStack> harvestDrops(const Content& content, world::BlockId block, const ItemStack& held, u64 seed);
 
 // Seconds to break `block` holding `held`. 0 = instant; < 0 = unbreakable.
 f32 breakSeconds(const Content& content, const world::BlockRegistry& blocks, world::BlockId block,
