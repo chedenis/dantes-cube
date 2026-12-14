@@ -124,8 +124,25 @@ void moveHorizontal(MoveState& s, const PlayerShape& shape, const CollisionQuery
     s.position.z += sweepAxis(playerBounds(s, shape), 2, s.velocity.z * dt, q, bz);
 }
 
+// The tuning with the state's status-effect and shield modifiers applied.
+MoveTuning scaledTuning(const MoveState& s, const MoveTuning& base) {
+    if (s.speedScale == 1.0f && s.jumpScale == 1.0f && !s.slowFalling)
+        return base;
+    MoveTuning t = base;
+    const f32 k = std::max(s.speedScale, 0.0f);
+    t.walkSpeed *= k;
+    t.sprintSpeed *= k;
+    t.crouchSpeed *= k;
+    t.swimSpeed *= k;
+    t.jumpVelocity *= std::max(s.jumpScale, 0.0f);
+    if (s.slowFalling)
+        t.maxFallSpeed = std::min(t.maxFallSpeed, kSlowFallSpeed);
+    return t;
+}
+
 MoveState stepImpl(const MoveState& state, const MoveInput& input, const CollisionQuery& query,
-                   const FluidQuery& fluidAt, f32 dt, const PlayerShape& shape, const MoveTuning& tuning) {
+                   const FluidQuery& fluidAt, f32 dt, const PlayerShape& shape, const MoveTuning& baseTuning) {
+    const MoveTuning tuning = scaledTuning(state, baseTuning);
     MoveState s = state;
     if (!(dt > 0.0f))
         return s;

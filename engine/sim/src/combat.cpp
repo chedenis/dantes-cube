@@ -222,8 +222,15 @@ bool Combat::swing(PlayerInfo& p, std::span<PlayerInfo> everyone, f32 yaw, const
     const usize count = w.arc > 0.0f ? std::min<usize>(hits.size(), kMaxCleaveTargets) : 1;
     for (usize i = 0; i < count; ++i) {
         const Candidate& c = hits[i];
-        const u16 dmg = roll(w.damageMin, w.damageMax);
+        // Strength adds to every blow, weakness takes away (a blow can do nothing).
+        const i32 rolled = static_cast<i32>(roll(w.damageMin, w.damageMax)) + items::meleeDamageBonus(p.effects);
+        if (rolled <= 0)
+            continue;
+        const u16 dmg = static_cast<u16>(std::min(rolled, 0xFFFF));
         if (c.player) {
+            if (m_hooks.shieldStops && m_hooks.shieldStops(*c.player, p.move.position, dmg,
+                                                           w.type == items::WeaponClass::Axe))
+                continue;
             m_hooks.damagePlayer(*c.player, dmg, creatures::DamageCause::Melee);
             vec3 away = c.player->move.position - p.move.position;
             away.y = 0.0f;
@@ -335,6 +342,10 @@ void Combat::stepArrow(Arrow& a, std::span<PlayerInfo> players, f32 dt, bool& re
         return;
     }
     if (bestPlayer) {
+        if (m_hooks.shieldStops && m_hooks.shieldStops(*bestPlayer, a.p.position - dir * 2.0f, a.p.damage, false)) {
+            remove = true; // deflected
+            return;
+        }
         m_hooks.damagePlayer(*bestPlayer, a.p.damage, creatures::DamageCause::Projectile);
         remove = true;
         return;

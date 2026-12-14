@@ -3,6 +3,7 @@
 #include "dc/world/block.hpp"
 #include "dc/worldgen/generator.hpp"
 #include "biome_blocks.hpp"
+#include "brewing_blocks.hpp"
 #include "crafting_blocks.hpp"
 #include "crop_blocks.hpp"
 #include "ore_blocks.hpp"
@@ -26,6 +27,7 @@ struct GameBlocks {
     SaplingBlocks saplings;            // saplings that grow into trees
     SignBlocks signs;                  // oak/pine/birch/blackwood signs (after everything: ids stay put)
     CropBlocks crops;                  // farm crops, a block per growth stage
+    BrewingBlocks brewing;             // brewing stand (potions)
 };
 
 GameBlocks registerGameBlocks(world::BlockRegistry& registry);

@@ -20,6 +20,7 @@
 #include "dc/world/region.hpp"
 #include "dc/world/signs.hpp"
 
+#include "alchemy.hpp"
 #include "combat.hpp"
 #include "fluid_sim.hpp"
 
@@ -103,6 +104,8 @@ struct Sim::Impl {
         };
         env.pushPlayer = [this](net::PlayerId id, vec3 impulse) {
             if (PlayerInfo* p = findPlayer(id)) {
+                if (alchemy && alchemy->blocking(*p))
+                    impulse *= 0.5f; // a raised shield takes half the push
                 p->move.velocity.x = impulse.x;
                 p->move.velocity.z = impulse.z;
                 p->move.velocity.y = std::max(p->move.velocity.y, impulse.y);
@@ -157,6 +160,7 @@ struct Sim::Impl {
     net::EntityId nextEntity = 1;
     std::unique_ptr<creatures::CreatureSystem> creatureSystem; // after the world it reads
     std::unique_ptr<Combat> combat;                            // made in Sim::Sim (needs the config)
+    std::unique_ptr<Alchemy> alchemy;                          // effects, potions, shields (Sim::Sim)
     std::vector<creatures::Observer> observers;               // scratch
 
     mutable std::optional<vec3> spawnCache;
@@ -172,6 +176,12 @@ struct Sim::Impl {
     // The one damage path for players (creatures, fluids, falls). Death respawns
     // at the world spawn with full health; the client snaps to it through its ack.
     void damagePlayer(PlayerInfo& p, u16 amount, creatures::DamageCause cause) {
+        if (amount == 0)
+            return;
+        if (cause == creatures::DamageCause::Creature && alchemy && alchemy->shieldStopsCreature(p, amount))
+            return; // a raised shield took it
+        if (alchemy)
+            amount = alchemy->filterDamage(p, amount, cause); // resistance, fire resistance
         if (amount == 0)
             return;
         if (cause == creatures::DamageCause::Creature) {
@@ -194,6 +204,8 @@ struct Sim::Impl {
         p.move = world::MoveState{};
         p.move.position = spawnPoint();
         p.attackCooldown = p.drawSeconds = p.immuneSeconds = 0.0f;
+        items::clearEffects(p.effects);
+        p.shieldUpSeconds = p.shieldDisabledSeconds = 0.0f;
     }
 
     // Worn armour (dc/items/armor.hpp): hits are cut by defense and wear every
@@ -312,10 +324,14 @@ struct Sim::Impl {
         sp.position = p.move.position;
         sp.selectedSlot = p.selectedSlot;
         sp.inventory = p.inventory;
+        sp.effects = p.effects;
         return sp;
     }
     std::filesystem::path playersFile() const { return config->saveDir / "players.dcp"; }
     std::filesystem::path furnacesFile() const { return config->saveDir / "furnaces.dcf"; }
+    std::filesystem::path brewingFile() const { return config->saveDir / "brewing.dcb"; }
+    // Brewing stands by voxel, like furnaces (dc/items/brewing.hpp).
+    std::unordered_map<ivec3, items::BrewingState, VoxelHash> brewing;
 
     // Furnaces by voxel (made when first opened), ticked whether or not their
     // chunk is loaded; what each player was last sent about their open one.
@@ -325,22 +341,35 @@ struct Sim::Impl {
     struct SlotRef {
         items::FurnaceState* furnace = nullptr; // null: inventory slot
         u32 index = 0;
+        items::BrewingState* stand = nullptr;   // brewing stand slot
     };
     std::optional<SlotRef> slotRef(PlayerInfo& p, u32 slot);
     items::ItemStack getSlot(const PlayerInfo& p, SlotRef r) const {
-        return r.furnace ? r.furnace->slots[r.index] : p.inventory.slot(r.index);
+        return r.furnace ? r.furnace->slots[r.index] : r.stand ? r.stand->slots[r.index] : p.inventory.slot(r.index);
     }
     void setSlot(PlayerInfo& p, SlotRef r, items::ItemStack st) {
         if (st.count == 0)
             st = {};
         if (r.furnace)
             r.furnace->slots[r.index] = st;
+        else if (r.stand)
+            r.stand->slots[r.index] = st;
         else
             p.inventory.setSlot(r.index, st);
     }
     bool accepts(SlotRef r, const items::ItemStack& st) const {
+        if (r.stand)
+            return items::brewingAccepts(*config->content, r.index, st);
         return !r.furnace || items::furnaceAccepts(*config->content, r.index, st);
     }
+    // Most a slot holds of `item` (a brewing stand's bottle slots hold one).
+    u32 slotMax(SlotRef r, items::ItemId item) const {
+        if (r.stand && r.index < items::kBrewBottles)
+            return 1;
+        return config->content->items.maxStack(item);
+    }
+    void dropBrewing(ivec3 voxel);
+    void tickBrewing(f32 dt);
     bool containerMove(PlayerInfo& p, u32 from, u32 to, u32 count);
     bool openContainer(PlayerInfo& p, ivec3 voxel);
     bool withinReach(const PlayerInfo& p, ivec3 voxel, f32 reach) const;
@@ -558,10 +587,15 @@ bool Sim::Impl::withinReach(const PlayerInfo& p, ivec3 voxel, f32 reach) const {
 
 bool Sim::Impl::openContainer(PlayerInfo& p, ivec3 voxel) {
     const items::Content& content = *config->content;
-    if (!world.hasChunk(world::chunkOf(voxel)) || !content.isFurnace(world.getBlock(voxel)) ||
-        !withinReach(p, voxel, config->maxReach))
+    if (!world.hasChunk(world::chunkOf(voxel)) || !withinReach(p, voxel, config->maxReach))
         return false;
-    furnaces.try_emplace(voxel);
+    const world::BlockId b = world.getBlock(voxel);
+    if (content.isBrewingStand(b))
+        brewing.try_emplace(voxel);
+    else if (content.isFurnace(b))
+        furnaces.try_emplace(voxel);
+    else
+        return false;
     p.containerOpen = true;
     p.container = voxel;
     return false; // the inventory itself did not change
@@ -573,6 +607,11 @@ std::optional<Sim::Impl::SlotRef> Sim::Impl::slotRef(PlayerInfo& p, u32 slot) {
     if (slot < net::kContainerSlotBase || !p.containerOpen)
         return std::nullopt;
     const u32 index = slot - net::kContainerSlotBase;
+    if (auto st = brewing.find(p.container); st != brewing.end()) {
+        if (index >= items::kBrewSlots)
+            return std::nullopt;
+        return SlotRef{nullptr, index, &st->second};
+    }
     auto it = furnaces.find(p.container);
     if (it == furnaces.end() || index >= items::kFurnaceSlots)
         return std::nullopt;
@@ -583,7 +622,6 @@ std::optional<Sim::Impl::SlotRef> Sim::Impl::slotRef(PlayerInfo& p, u32 slot) {
 // whole stack (count 0: merge, else swap) or up to `count` items onto an
 // empty or matching slot. Furnace slots only take what they accept.
 bool Sim::Impl::containerMove(PlayerInfo& p, u32 from, u32 to, u32 count) {
-    const items::ItemRegistry& reg = config->content->items;
     const std::optional<SlotRef> a = slotRef(p, from), b = slotRef(p, to);
     if (!a || !b || from == to)
         return false;
@@ -591,13 +629,13 @@ bool Sim::Impl::containerMove(PlayerInfo& p, u32 from, u32 to, u32 count) {
     if (src.empty())
         return false;
     const bool same = !dst.empty() && dst.item == src.item && src.instance == 0 && dst.instance == 0 &&
-                      reg.maxStack(src.item) > 1;
+                      slotMax(*b, src.item) > 1;
     if (count > 0 || same) {
         if (!dst.empty() && !same)
             return false;
         if (!accepts(*b, src))
             return false;
-        const u32 room = reg.maxStack(src.item) - (dst.empty() ? 0u : dst.count);
+        const u32 room = slotMax(*b, src.item) - std::min<u32>(dst.empty() ? 0u : dst.count, slotMax(*b, src.item));
         const u32 n = std::min<u32>({count > 0 ? count : src.count, src.count, room});
         if (n == 0)
             return false;
@@ -611,9 +649,45 @@ bool Sim::Impl::containerMove(PlayerInfo& p, u32 from, u32 to, u32 count) {
     }
     if (!accepts(*b, src) || !accepts(*a, dst))
         return false;
+    if (src.count > slotMax(*b, src.item) || (!dst.empty() && dst.count > slotMax(*a, dst.item)))
+        return false; // a stack can't be swapped into a one-bottle slot
     setSlot(p, *b, src);
     setSlot(p, *a, dst);
     return true;
+}
+
+// A broken brewing stand spills what it held.
+void Sim::Impl::dropBrewing(ivec3 voxel) {
+    auto it = brewing.find(voxel);
+    if (it == brewing.end())
+        return;
+    for (const items::ItemStack& st : it->second.slots)
+        if (!st.empty())
+            spawnDropped(vec3(voxel) + vec3(0.5f, 0.3f, 0.5f), breakPopVelocity(voxel), st, kBreakPickupDelaySeconds);
+    brewing.erase(it);
+}
+
+void Sim::Impl::tickBrewing(f32 dt) {
+    if (!config->content)
+        return;
+    const items::Content& content = *config->content;
+    for (auto it = brewing.begin(); it != brewing.end();) {
+        const ivec3 v = it->first;
+        if (world.hasChunk(world::chunkOf(v)) && !content.isBrewingStand(world.getBlock(v))) {
+            ++it;
+            dropBrewing(v);
+            it = brewing.begin();
+            continue;
+        }
+        items::stepBrewing(content, it->second, dt, config->brewSeconds);
+        const bool idle = it->second.empty() && it->second.fuel == 0;
+        const bool open = std::any_of(players.begin(), players.end(),
+                                      [&](const PlayerInfo& p) { return p.containerOpen && p.container == v; });
+        if (idle && !open)
+            it = brewing.erase(it);
+        else
+            ++it;
+    }
 }
 
 // A broken furnace spills what it held.
@@ -654,11 +728,21 @@ void Sim::Impl::tickFurnaces(f32 dt) {
 // open container when anything about it changed.
 void Sim::Impl::containerUpdates(std::vector<net::ContainerSnapshot>& out) {
     for (PlayerInfo& p : players) {
-        if (p.containerOpen && (!furnaces.contains(p.container) || !withinReach(p, p.container, config->maxReach + 1.0f)))
+        const bool isStand = brewing.contains(p.container);
+        if (p.containerOpen && ((!isStand && !furnaces.contains(p.container)) ||
+                                !withinReach(p, p.container, config->maxReach + 1.0f)))
             p.containerOpen = false;
         net::ContainerSnapshot snap;
         snap.player = p.id;
-        if (p.containerOpen) {
+        if (p.containerOpen && isStand) {
+            const items::BrewingState& b = brewing.at(p.container);
+            snap.kind = net::ContainerKind::BrewingStand;
+            snap.voxel = p.container;
+            for (const items::ItemStack& st : b.slots)
+                snap.slots.push_back({st.item, st.count, st.instance, st.wear});
+            snap.burn = gauge(static_cast<f32>(b.fuel), static_cast<f32>(std::max<u16>(1, config->content->brewsPerFuel)));
+            snap.cook = b.active() ? gauge(b.brewSeconds, config->brewSeconds) : 0;
+        } else if (p.containerOpen) {
             const items::FurnaceState& f = furnaces.at(p.container);
             snap.kind = net::ContainerKind::Furnace;
             snap.voxel = p.container;
@@ -778,7 +862,8 @@ bool Sim::Impl::applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEd
             // most of the break time since the last break (client frames and
             // server ticks don't line up exactly, so allow 20% and two ticks).
             MiningState& m = mining[p.id];
-            const f32 need = items::breakSeconds(*content, registry, targetBlock, held);
+            const f32 need = items::breakSeconds(*content, registry, targetBlock, held) /
+                             std::max(0.01f, items::miningSpeedScale(p.effects));
             if (m.heldSeconds + 2.0f / static_cast<f32>(config->tickRateHz) < need * 0.8f)
                 return false;
             m.heldSeconds = 0.0f;
@@ -790,6 +875,7 @@ bool Sim::Impl::applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEd
         world.setBlock(e.target, remains);
         out = {e.target, remains, p.id};
         dropFurnace(e.target);
+        dropBrewing(e.target);
         if (content) {
             // Blocks that need a better tool break but drop nothing; leaves
             // roll their chance drops (sticks, saplings, apples).
@@ -910,7 +996,7 @@ bool Sim::Impl::applyTill(PlayerInfo& p, const net::EditRequest& e, net::BlockEd
 
 void Sim::Impl::tickBreath(PlayerInfo& p, net::Tick now) {
     const world::Immersion imm = world::playerImmersion(p.move, [this](ivec3 v) { return fluid(v); });
-    if (imm.eyes && imm.fluid == world::Fluid::Water) {
+    if (imm.eyes && imm.fluid == world::Fluid::Water && !p.effects.has(items::EffectType::WaterBreathing)) {
         if (p.breath > 0)
             --p.breath;
         else if (now % kDrownIntervalTicks == 0)
@@ -1060,6 +1146,70 @@ void Sim::Impl::unloadFarChunks(i32 radius) {
     }
 }
 
+namespace {
+
+// /effect <name|clear> [amplifier] [seconds] [player]: status effects (cheat).
+void registerEffectCommand(Sim& sim) {
+    CommandInfo info;
+    info.name = "effect";
+    info.usage = "/effect <effect|clear> [level] [seconds] [player]";
+    info.help = "Gives a status effect (speed, poison, night_vision, ...) or clears them";
+    info.cheat = true;
+    sim.commands().add(std::move(info), [](CommandContext& ctx) {
+        if (ctx.args.empty()) {
+            ctx.error("usage: /effect <effect|clear> [level] [seconds] [player]");
+            return;
+        }
+        const PlayerInfo* target = ctx.sim.player(ctx.sender);
+        if (ctx.args.size() >= 4) {
+            target = ctx.sim.findPlayer(ctx.args[3]);
+            if (!target) {
+                ctx.error("no player called " + std::string(ctx.args[3]));
+                return;
+            }
+        }
+        if (!target) {
+            ctx.error("name a player");
+            return;
+        }
+        if (ctx.args[0] == "clear") {
+            ctx.sim.clearEffects(target->entity);
+            ctx.reply("cleared effects on " + target->name);
+            return;
+        }
+        const std::optional<items::EffectType> type = items::effectFromName(ctx.args[0]);
+        if (!type) {
+            ctx.error("unknown effect " + std::string(ctx.args[0]));
+            return;
+        }
+        items::EffectGrant g;
+        g.type = *type;
+        if (ctx.args.size() >= 2) {
+            const std::optional<i32> level = parseInteger(ctx.args[1]);
+            if (!level || *level < 1 || *level > 255) {
+                ctx.error("level is 1..255");
+                return;
+            }
+            g.amplifier = static_cast<u8>(*level - 1);
+        }
+        g.seconds = 30.0f;
+        if (ctx.args.size() >= 3) {
+            const std::optional<i32> secs = parseInteger(ctx.args[2]);
+            if (!secs || *secs < 1 || *secs > 1000000) {
+                ctx.error("seconds is 1..1000000");
+                return;
+            }
+            g.seconds = static_cast<f32>(*secs);
+        }
+        if (items::isInstant(*type))
+            g.seconds = 0.0f;
+        ctx.sim.applyEffect(target->entity, g);
+        ctx.reply("gave " + items::effectDisplayName(*type, g.amplifier) + " to " + target->name);
+    });
+}
+
+} // namespace
+
 Sim::Sim(const world::BlockRegistry& registry, const SimConfig& config) : m_config(config) {
     std::unique_ptr<world::RegionStore> store;
     net::Tick tick = 0;
@@ -1104,6 +1254,13 @@ Sim::Sim(const world::BlockRegistry& registry, const SimConfig& config) : m_conf
             for (const std::string& w : warnings)
                 DC_LOG_WARN("sim: furnaces.dcf {}", w);
         }
+        if (std::optional<std::string> text = fs::readText(m_impl->brewingFile())) {
+            std::vector<std::string> warnings;
+            for (items::SavedBrewingStand& b : items::decodeBrewingStands(*text, m_config.content->items, &warnings))
+                m_impl->brewing[b.voxel] = b.state;
+            for (const std::string& w : warnings)
+                DC_LOG_WARN("sim: brewing.dcb {}", w);
+        }
     }
     Combat::Hooks hooks;
     Impl* impl = m_impl.get();
@@ -1116,8 +1273,22 @@ Sim::Sim(const world::BlockRegistry& registry, const SimConfig& config) : m_conf
     hooks.inventoryChanged = [impl](net::PlayerId id) { impl->markInventory(id); };
     hooks.allocateId = [impl] { return impl->nextEntity++; };
     hooks.solid = [impl](ivec3 v) { return impl->solid(v); };
+    hooks.shieldStops = [impl](PlayerInfo& p, vec3 from, u16 amount, bool axe) {
+        return impl->alchemy->shieldStops(p, from, amount, axe);
+    };
     m_impl->combat = std::make_unique<Combat>(m_impl->world, m_config, *m_impl->creatureSystem, std::move(hooks),
                                               m_config.seed.value);
+    Alchemy::Hooks ah;
+    ah.damagePlayer = [impl](PlayerInfo& p, u16 amount, creatures::DamageCause cause) {
+        impl->damagePlayer(p, amount, cause);
+    };
+    ah.spawnDropped = [impl](vec3 at, vec3 vel, items::ItemStack st, f32 delay) { impl->spawnDropped(at, vel, st, delay); };
+    ah.inventoryChanged = [impl](net::PlayerId id) { impl->markInventory(id); };
+    ah.allocateId = [impl] { return impl->nextEntity++; };
+    ah.solid = [impl](ivec3 v) { return impl->solid(v); };
+    ah.fluid = [impl](ivec3 v) { return impl->fluid(v); };
+    m_impl->alchemy = std::make_unique<Alchemy>(m_config, *m_impl->creatureSystem, std::move(ah), m_config.seed.value);
+    registerEffectCommand(*this);
     if (m_impl->store)
         if (std::optional<std::vector<std::byte>> bytes = fs::readBinary(m_impl->signsFile())) {
             if (std::optional<std::vector<world::SignText>> list = world::decodeSigns(*bytes)) {
@@ -1148,6 +1319,7 @@ net::PlayerId Sim::addPlayer(std::string_view name) {
     if (m_config.content && saved != m_impl->savedPlayers.end() && !nameInUse) {
         p.inventory = saved->second.inventory;
         p.selectedSlot = saved->second.selectedSlot;
+        p.effects = saved->second.effects;
         if (saved->second.hasPosition)
             p.move.position = saved->second.position;
         m_impl->savedPlayers.erase(saved);
@@ -1167,6 +1339,7 @@ void Sim::removePlayer(net::PlayerId id) {
     }
     std::erase_if(m_impl->players, [&](const PlayerInfo& p) { return p.id == id; });
     m_impl->combat->forget(id);
+    m_impl->alchemy->forget(id);
     m_impl->yaw.erase(id);
     m_impl->damageCarry.erase(id);
     m_impl->near.erase(id);
@@ -1188,6 +1361,23 @@ u32 Sim::give(net::PlayerId id, items::ItemStack stack) {
 const items::FurnaceState* Sim::furnace(ivec3 voxel) const {
     auto it = m_impl->furnaces.find(voxel);
     return it == m_impl->furnaces.end() ? nullptr : &it->second;
+}
+
+const items::BrewingState* Sim::brewingStand(ivec3 voxel) const {
+    auto it = m_impl->brewing.find(voxel);
+    return it == m_impl->brewing.end() ? nullptr : &it->second;
+}
+
+bool Sim::applyEffect(net::EntityId target, const items::EffectGrant& grant) {
+    return m_impl->alchemy->applyEffect(m_impl->players, target, grant);
+}
+
+const items::EffectState* Sim::effects(net::EntityId target) const {
+    return m_impl->alchemy->effectsOf(m_impl->players, target);
+}
+
+void Sim::clearEffects(net::EntityId target) {
+    m_impl->alchemy->clear(m_impl->players, target);
 }
 
 const items::CampfireState* Sim::campfire(ivec3 voxel) const {
@@ -1249,6 +1439,7 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
         p->lastSequence = c.sequence;
         world::MoveInput move = c.move;
         move.pitch = c.pitch; // not on the wire inside MoveInput (swimming follows the look)
+        s.alchemy->prepareMove(*p);
         p->move = world::stepMovement(p->move, move, world::CollisionQuery(solid), world::FluidQuery(fluid), dt);
         p->pitch = glm::clamp(c.pitch, -1.5707964f, 1.5707964f);
         s.yaw[p->id] = c.move.yaw;
@@ -1268,6 +1459,7 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
         if (!c.attack)
             s.mining[p->id].heldSeconds = 0.0f; // after the edit: the releasing tick may carry the break
         s.combat->command(*p, s.players, c.move.yaw, c, dt);
+        s.alchemy->command(*p, c.move.yaw, c, dt);
     }
 
     r.tick = ++s.tick;
@@ -1306,6 +1498,7 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
         s.observers.push_back({p.id, p.entity, p.move.position});
     s.creatureSystem->tick(s.tick, dt, s.observers);
     s.combat->tick(s.players, s.tick, dt);
+    s.alchemy->tick(s.players, dt);
 
     for (const PlayerInfo& p : s.players) {
         net::EntityState e;
@@ -1340,7 +1533,11 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
     }
     s.creatureSystem->appendStates(r.entities);
     s.combat->appendStates(r.entities);
+    s.alchemy->decorate(s.players, r.entities);
+    s.alchemy->appendStates(r.entities);
+    s.alchemy->effectUpdates(s.players, r.effects);
     s.tickFurnaces(dt);
+    s.tickBrewing(dt);
     if (m_config.content)
         s.containerUpdates(r.containers);
     for (net::PlayerId id : s.inventoryDirty)
@@ -1363,6 +1560,7 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
     s.pendingDespawn.clear();
     s.creatureSystem->drainDespawned(r.despawned);
     s.combat->drainDespawned(r.despawned);
+    s.alchemy->drainDespawned(r.despawned);
     return r;
 }
 
@@ -1433,6 +1631,14 @@ bool Sim::save() {
             return std::tie(x.voxel.x, x.voxel.y, x.voxel.z) < std::tie(y.voxel.x, y.voxel.y, y.voxel.z);
         });
         ok &= fs::writeTextAtomic(s.furnacesFile(), items::encodeFurnaces(furnaces, m_config.content->items));
+        std::vector<items::SavedBrewingStand> stands;
+        for (const auto& [v, b] : s.brewing)
+            if (!b.empty() || b.fuel > 0)
+                stands.push_back({v, b});
+        std::sort(stands.begin(), stands.end(), [](const items::SavedBrewingStand& x, const items::SavedBrewingStand& y) {
+            return std::tie(x.voxel.x, x.voxel.y, x.voxel.z) < std::tie(y.voxel.x, y.voxel.y, y.voxel.z);
+        });
+        ok &= fs::writeTextAtomic(s.brewingFile(), items::encodeBrewingStands(stands, m_config.content->items));
     }
     {
         std::vector<world::SignText> all = s.signs.all();
