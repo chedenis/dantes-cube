@@ -71,6 +71,33 @@ static void BM_CreatureTick200(benchmark::State& state) {
 }
 BENCHMARK(BM_CreatureTick200)->Unit(benchmark::kMicrosecond);
 
+// 200 townsfolk packed into a 15 m square plaza: body collision (spatial hash)
+// runs every tick with many touching pairs.
+static void BM_CreatureCrowdTick200(benchmark::State& state) {
+    FlatWorld fw(2);
+    net::EntityId next = 1;
+    CreatureEnv env;
+    env.world = &fw.world;
+    env.generator = &fw.gen;
+    env.allocateId = [&] { return next++; };
+    env.seed = 2;
+    CreatureConfig cfg;
+    cfg.capPerPlayer.fill(0);
+    CreatureSystem sys(std::move(env), cfg);
+    const ArchetypeId villager = *sys.catalog().find("villager");
+    for (int i = 0; i < 200; ++i)
+        sys.spawn(villager, vec3(static_cast<f32>(i % 15) + 0.5f, 0.0f, static_cast<f32>(i / 15) + 0.5f),
+                  static_cast<u8>(i));
+    const Observer player{1, 1, vec3(7.5f, 0.0f, 7.5f)};
+    net::Tick tick = 0;
+    for (int i = 0; i < 30; ++i)
+        sys.tick(++tick, 1.0f / 30.0f, std::span(&player, 1));
+    for (auto _ : state)
+        sys.tick(++tick, 1.0f / 30.0f, std::span(&player, 1));
+    state.counters["creatures"] = static_cast<double>(sys.count());
+}
+BENCHMARK(BM_CreatureCrowdTick200)->Unit(benchmark::kMicrosecond);
+
 static void BM_PathfindOpenField(benchmark::State& state) {
     FlatWorld fw(2);
     const MediumTable media(fw.reg);

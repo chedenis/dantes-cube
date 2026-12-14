@@ -117,6 +117,21 @@ void moveBox(const Env& w, vec3& pos, vec3& vel, f32 halfWidth, f32 height, vec3
              bool& blocked);
 bool boxFree(const Env& w, vec3 pos, f32 halfWidth, f32 height);
 
+// bodies.cpp: creature-creature and creature-player collision. Bodies are
+// upright cylinders (feet at pos); mass 0 means immovable (players).
+struct Body {
+    vec3 pos{0.0f};
+    f32 radius = 0.3f;
+    f32 height = 1.0f;
+    f32 mass = 1.0f;
+    vec2 heading{0.0f}; // unit horizontal walking direction, or zero when still
+};
+struct BodyScratch {
+    std::vector<std::pair<u64, u32>> grid; // (cell key, body index), sorted
+};
+// Horizontal displacements (one per body) that push overlapping bodies apart.
+void resolveOverlaps(std::span<const Body> bodies, std::vector<vec2>& push, BodyScratch& scratch);
+
 // brain.cpp: utility scoring and behaviour setup.
 struct ThinkContext {
     const Env& w;

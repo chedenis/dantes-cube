@@ -37,6 +37,21 @@ Adding a hostile hell monster: add an `ArchetypeDesc` with `kind = Monster`,
 `Monster` and the hell strata, and a model. Append it to the end of
 `roster.cpp`: archetype ids are wire ids and must never be reordered.
 
+## Bodies
+
+Creatures do not walk through each other or through players. After movement
+each tick, every active creature is an upright cylinder (feet at its position,
+radius `ArchetypeDesc::bodyRadius`, or `halfWidth` when that is 0) and players
+are immovable cylinders (0.3 m, 1.8 m). One spatial hash finds touching pairs
+(`engine/creatures/src/bodies.cpp`); each overlap is resolved 60% per tick,
+shared by mass, so crowds spread smoothly instead of jittering. Pushes go
+through the voxel `moveBox`, so walls always win, and fish and bats are never
+shoved out of their water or air. Walkers that meet head-on also step to
+their right, so they slide past instead of stalling. Townsfolk use a 0.45 m
+body (their figures are ~1.2 m across) while keeping a 0.3 m world box that
+fits doors. Players are not pushed back by creatures (that would fight client
+prediction); they shove creatures aside instead.
+
 ## Spawning
 
 Rules per archetype: category, strata, ground / nearby blocks, y range, depth,

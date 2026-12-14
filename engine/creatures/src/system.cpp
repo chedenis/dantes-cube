@@ -4,7 +4,8 @@
 //   3. thinking (staggered, at each archetype's rate) -> goals
 //   4. path searches within the per-tick node budget
 //   5. movement, hazards (lava, suffocation) and attacks
-//   6. animation state for the client
+//   6. body collision: creatures push each other (and are pushed by players) apart
+//   7. animation state for the client
 
 #include "dc/creatures/system.hpp"
 
@@ -69,6 +70,9 @@ constexpr u32 kChickensPerSettlement = 3; // pecking round the plaza of every to
 constexpr f32 kNeighbourCell = 4.0f;
 // Schoolmates further than this lose each other (steering and goals).
 constexpr f32 kSchoolRadius = 8.0f;
+// Players as bodies for creature collision (matches world::MoveParams).
+constexpr f32 kPlayerRadius = 0.3f;
+constexpr f32 kPlayerHeight = 1.8f;
 
 u64 cellKey(vec3 p) {
     const ivec3 c(glm::floor(p / kNeighbourCell));
@@ -135,6 +139,10 @@ struct CreatureSystem::Impl {
     std::vector<std::pair<u64, entt::entity>> grid; // sorted by cell key
     std::vector<Neighbour> neighbours;
     std::vector<entt::entity> doomed;
+    std::vector<Body> bodies;
+    std::vector<entt::entity> bodyOwners; // creature per body; players come last
+    std::vector<vec2> pushes;
+    BodyScratch bodyScratch;
 
     net::EntityId create(ArchetypeId archetype, vec3 pos, u8 variant, SpawnCategory category) {
         if (archetype == kNoArchetype || archetype >= catalog.size() || !env.allocateId)
@@ -342,6 +350,53 @@ struct CreatureSystem::Impl {
         }
     }
 
+    // Pushes overlapping creatures apart, and out of players (who do not move).
+    void separateBodies(std::span<const Observer> players) {
+        bodies.clear();
+        bodyOwners.clear();
+        for (auto [e, ident, m, v] : reg.view<Identity, Motion, Vitals>(entt::exclude<Frozen>).each()) {
+            if (v.deadTicks > 0)
+                continue;
+            const ArchetypeDesc& a = catalog.get(ident.archetype);
+            Body b;
+            b.pos = m.pos;
+            b.radius = a.bodyRadius > 0.0f ? a.bodyRadius : a.halfWidth;
+            b.height = a.height;
+            b.mass = std::max(1e-3f, a.halfWidth * a.halfWidth * a.height);
+            const vec2 hv(m.vel.x, m.vel.z);
+            const f32 speed = glm::length(hv);
+            b.heading = speed > 0.1f ? hv / speed : vec2(0.0f);
+            bodies.push_back(b);
+            bodyOwners.push_back(e);
+        }
+        if (bodies.empty())
+            return;
+        for (const Observer& o : players) {
+            Body b;
+            b.pos = o.position;
+            b.radius = kPlayerRadius;
+            b.height = kPlayerHeight;
+            b.mass = 0.0f;
+            bodies.push_back(b);
+        }
+        resolveOverlaps(bodies, pushes, bodyScratch);
+        for (usize i = 0; i < bodyOwners.size(); ++i) {
+            const vec2 p = pushes[i];
+            if (p.x == 0.0f && p.y == 0.0f)
+                continue;
+            const entt::entity e = bodyOwners[i];
+            Motion& m = reg.get<Motion>(e);
+            const ArchetypeDesc& a = catalog.get(reg.get<Identity>(e).archetype);
+            const vec3 before = m.pos;
+            vec3 vel = m.vel;
+            bool onGround = m.onGround, blocked = false;
+            moveBox(w, m.pos, vel, a.halfWidth, a.height, vec3(p.x, 0.0f, p.y), onGround, blocked);
+            // Fish and bats are never shoved out of the water or air they live in.
+            if (isSwimmerLike(a) && w.at(m.pos + vec3(0.0f, a.height * 0.5f, 0.0f)) != m.medium)
+                m.pos = before;
+        }
+    }
+
     void tickAll(net::Tick now, f32 dt, std::span<const Observer> players) {
         tick = now;
         stats.thinks = stats.pathSearches = stats.pathNodes = stats.frozen = 0;
@@ -504,6 +559,9 @@ struct CreatureSystem::Impl {
             }
             b.anim = animFor(a, m, b, v);
         }
+
+        // 6. Bodies do not overlap.
+        separateBodies(players);
 
         // Stats.
         stats.alive = static_cast<u32>(reg.storage<Identity>().size());
