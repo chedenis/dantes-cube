@@ -10,7 +10,7 @@
 //               [--world DIR] [--seed N] [--no-save] [--size WxH]
 //               [--autopilot] [--fixed-dt] [--overlay] [--stress-jobs] [--creative]
 //               [--avatar FILE.glb] [--third-person]
-//               [--agent SCRIPT|-] [--agent-log FILE|-] [--no-hud]
+//               [--agent SCRIPT|-] [--agent-log FILE|-] [--no-hud] [--mute]
 //     --menu         start on the title screen even with other arguments
 //     --players N    local split-screen players (1-4)
 //     --connect A    join a dedicated or player-hosted server at host:port
@@ -30,6 +30,7 @@
 //                    from file S, or typed on stdin with "-" (goto X Y Z, dig, map, ...)
 //     --agent-log F  agent events and a state line per second as JSON lines ("-" = stdout)
 //     --no-hud       hide the coordinate HUD (F3 cycles: compact, detailed, off)
+//     --mute         no sound device (music and volumes still follow the settings)
 //
 // Controls: mouse look, WASD move, Space jump, Ctrl crouch, Shift sprint,
 // left click break, right click place, wheel picks the hotbar slot, F5 third person, Esc pauses.
@@ -59,12 +60,14 @@
 #include "inventory_ui.hpp"
 #include "item_content.hpp"
 #include "menus.hpp"
+#include "music_zone.hpp"
 #include "nature_features.hpp"
 #include "settings.hpp"
 #include "settlements.hpp"
 #include "town_ground.hpp"
 #include "towns.hpp"
 #include "worlds.hpp"
+#include "dc/audio/audio.hpp"
 #include "dc/client/client.hpp"
 #include "dc/core/file.hpp"
 #include "dc/core/jobs.hpp"
@@ -106,6 +109,7 @@ struct Args {
     std::string agentLog;
     bool hud = true;
     bool menu = false;     // --menu
+    bool mute = false;     // --mute
     bool direct = false;   // a world argument was given: skip the title screen
 };
 
@@ -175,6 +179,8 @@ bool parseArgs(int argc, char** argv, Args& a) {
             a.hud = false;
         else if (k == "--menu")
             a.menu = true;
+        else if (k == "--mute")
+            a.mute = true;
         else {
             DC_LOG_ERROR("unknown or invalid argument '{}'", k);
             return false;
@@ -387,6 +393,17 @@ int main(int argc, char** argv) {
     };
     applySettings();
 
+    // Background music (assets/music/music.cfg): softly on the menus and in game.
+    // A headless run (tests, CI) never opens a sound device.
+    audio::AudioDesc ad;
+    ad.musicDir = fs::executableDir() / "assets" / "music";
+    ad.silent = window->isHeadless() || args.mute;
+    auto sound = audio::AudioEngine::create(ad);
+    auto applyVolumes = [&] {
+        sound->setVolumes({settings.masterVolume, settings.musicVolume, settings.effectsVolume});
+    };
+    applyVolumes();
+
     JobSystem jobs;
     DC_LOG_INFO("job system: {} threads", jobs.threadCount());
 
@@ -569,6 +586,7 @@ int main(int argc, char** argv) {
             }
             if (menus.takeSettingsChanged()) {
                 applySettings();
+                applyVolumes();
                 if (session)
                     resetHud(session->players());
             }
@@ -580,6 +598,14 @@ int main(int argc, char** argv) {
             const SessionPlan plan = *pendingPlan;
             pendingPlan.reset();
             begin(plan);
+        }
+
+        // ---- music: the zone follows where the player is (music_zone.hpp) ----
+        {
+            game::MusicZoneInput mz;
+            mz.inWorld = session && !session->loading;
+            sound->setMusicZone(game::musicZone(mz));
+            sound->update(fdt);
         }
 
         // ---- the game ----
