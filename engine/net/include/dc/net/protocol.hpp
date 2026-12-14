@@ -21,11 +21,12 @@
 
 namespace dc::net {
 
-inline constexpr u32 kProtocolVersion = 12; // 2: items in EntityState, 3: creature fields and health,
+inline constexpr u32 kProtocolVersion = 13; // 2: items in EntityState, 3: creature fields and health,
                                            // 4: tool wear, held item and swing, attack held,
                                            // 5: use held (bows), projectiles, 6: worn armour,
                                            // 7: sign text, 8: containers (furnaces), 9: food bar,
-                                           // 10: chat, 11: day clock, 12: experience, enchantments, stations
+                                           // 10: chat, 11: day clock, 12: chests,
+                                           // 13: experience, enchantments, stations
 inline constexpr u16 kDefaultPort = 27020;
 
 using PlayerId = u32;       // stable for a session; 0 = invalid
@@ -45,6 +46,11 @@ enum class Channel : u8 { Reliable = 0, Unreliable, Chunks, Count };
 
 enum class EditKind : u8 { None = 0, Break, Place };
 
+// Place with block = kAir uses the held item or the target block instead of
+// placing: a hoe tills `target`, an empty bucket scoops the fluid source at
+// `target` (the client's ray stops at fluid sources while one is held), a
+// filled bucket pours at target + normal, and any item used on a bed lies
+// down in it (the bed becomes the player's spawn point).
 struct EditRequest {
     EditKind kind = EditKind::None;
     ivec3 target{0};        // the voxel the crosshair hit
@@ -57,7 +63,7 @@ struct EditRequest {
 // MoveCount moves `times` items from `from` onto `to` when `to` is empty or
 // holds the same stackable item (splitting stacks, placing one at a time).
 //
-// Containers (furnaces; later chests): OpenContainer opens the block at
+// Containers (furnaces, chests, barrels): OpenContainer opens the block at
 // `container` for this player (within reach); from then on slot numbers from
 // kContainerSlotBase up name the open container's slots in MoveSlot,
 // MoveCount and Drop, so stacks move between the inventory and the container
@@ -223,8 +229,8 @@ struct InventorySnapshot {
     std::vector<SlotState> slots;
 };
 
-// Chests take the next free value when they land; append only.
-enum class ContainerKind : u8 { None = 0, Furnace, EnchantingTable, Anvil, Grindstone, SmithingTable };
+// Append only.
+enum class ContainerKind : u8 { None = 0, Furnace, Chest, EnchantingTable, Anvil, Grindstone, SmithingTable };
 
 // One enchanting table offer: the level it needs (0 = none) and one
 // enchantment it gives (items::EnchantOffer on the wire).
@@ -237,7 +243,10 @@ struct EnchantOfferState {
 
 // The container a player has open, sent reliably to its owner when it opens,
 // changes or closes (kind None = closed). Furnaces: slots are input, fuel,
-// output; burn and cook are the flame and arrow gauges, 0..255.
+// output; burn and cook are the flame and arrow gauges, 0..255. Chest: plain
+// storage (chests and barrels), 27 slots, or 54 when two chests stand side by
+// side (a double chest: `voxel` is the half that was opened, the lower-x / z
+// half's 27 slots come first).
 // Enchanting table: slots item, azurite; `offers` are the three choices.
 // Anvil, grindstone, smithing table: slots left, right, output preview;
 // `levelCost` is what taking the anvil's output costs (255 = too expensive).
