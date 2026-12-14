@@ -163,7 +163,8 @@ TEST(Signs, GameRegistersWoodSignsAfterEverythingElse) {
     const game::GameBlocks b = game::registerGameBlocks(r);
     ASSERT_EQ(b.signs.all.size(), 4u);
     EXPECT_EQ(r.info(b.signs.oak).name, "oak_sign");
-    EXPECT_EQ(static_cast<usize>(b.signs.all.back()) + 8, r.size()); // last ids: older saves keep theirs
+    // After everything older (only newer blocks such as the campfire follow): older saves keep their ids.
+    EXPECT_EQ(static_cast<usize>(b.signs.all.back()) + 8, static_cast<usize>(b.food.campfire));
     EXPECT_EQ(r.texture(b.signs.pine, world::Face::PosZ), r.texture(*r.find("pine_planks"), world::Face::PosZ));
 }
 

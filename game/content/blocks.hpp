@@ -4,6 +4,7 @@
 #include "dc/worldgen/generator.hpp"
 #include "biome_blocks.hpp"
 #include "crafting_blocks.hpp"
+#include "food_blocks.hpp"
 #include "ore_blocks.hpp"
 #include "sapling_blocks.hpp"
 #include "shaped_blocks.hpp"
@@ -24,6 +25,7 @@ struct GameBlocks {
     OreBlocks ores;                    // copper, azurite, jade, copper lantern
     SaplingBlocks saplings;            // saplings that grow into trees
     SignBlocks signs;                  // oak/pine/birch/blackwood signs (after everything: ids stay put)
+    FoodBlocks food;                   // campfire (newest: ids stay put)
 };
 
 GameBlocks registerGameBlocks(world::BlockRegistry& registry);
