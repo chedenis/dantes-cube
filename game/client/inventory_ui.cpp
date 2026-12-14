@@ -246,8 +246,11 @@ void appendText(std::vector<UiQuad>& out, vec2 topLeft, std::string_view text, f
 
 namespace {
 
-bool hasIconLayer(std::span<const std::string> base, const items::ItemDesc& d) {
-    return d.block == world::kInvalidBlock && std::find(base.begin(), base.end(), d.name) == base.end();
+// Items that are not blocks have a painted icon layer, and so do items that
+// plant a block of another name (wheat seeds plant wheat_crop).
+bool hasIconLayer(const world::BlockRegistry& registry, std::span<const std::string> base, const items::ItemDesc& d) {
+    const bool ownLook = d.block == world::kInvalidBlock || d.block >= registry.size() || registry.info(d.block).name != d.name;
+    return ownLook && std::find(base.begin(), base.end(), d.name) == base.end();
 }
 
 } // namespace
@@ -258,22 +261,24 @@ std::vector<std::string> textureLayerNames(const world::BlockRegistry& registry,
     if (!content)
         return names;
     for (usize id = 1; id < content->items.size(); ++id)
-        if (const items::ItemDesc& d = content->items.info(static_cast<items::ItemId>(id)); hasIconLayer(base, d))
+        if (const items::ItemDesc& d = content->items.info(static_cast<items::ItemId>(id)); hasIconLayer(registry, base, d))
             names.push_back(d.name);
     return names;
 }
 
 i32 itemIconLayer(const world::BlockRegistry& registry, const items::Content& content, items::ItemId item) {
-    if (!content.items.valid(item) || content.items.info(item).block != world::kInvalidBlock)
+    if (!content.items.valid(item))
         return -1;
     const auto base = registry.textureNames();
+    if (!hasIconLayer(registry, base, content.items.info(item)) && content.items.info(item).block != world::kInvalidBlock)
+        return -1;
     if (const auto it = std::find(base.begin(), base.end(), content.items.info(item).name); it != base.end())
         return static_cast<i32>(it - base.begin());
     i32 layer = static_cast<i32>(base.size());
     for (usize id = 1; id < content.items.size(); ++id) {
         if (id == item)
             return layer;
-        if (hasIconLayer(base, content.items.info(static_cast<items::ItemId>(id))))
+        if (hasIconLayer(registry, base, content.items.info(static_cast<items::ItemId>(id))))
             ++layer;
     }
     return -1;
@@ -284,7 +289,18 @@ void appendItemIcon(std::vector<UiQuad>& out, const items::Content& content, con
     if (!content.items.valid(item))
         return;
     const items::ItemDesc& d = content.items.info(item);
-    if (d.block != world::kInvalidBlock && d.block < registry.size()) {
+    const i32 icon = itemIconLayer(registry, content, item);
+    // Plants (saplings, flowers) show their picture flat, like in the world.
+    if (icon < 0 && d.block != world::kInvalidBlock && d.block < registry.size() &&
+        registry.shape(d.block) == world::BlockShape::Cross) {
+        const vec2 lo = c - vec2(size * 0.5f), hi = c + vec2(size * 0.5f);
+        UiQuad q = rect(lo, hi, withAlpha(shade(iconTint(registry, registry.texture(d.block, world::Face::PosZ)), 1.0f), alpha));
+        q.texture = render::UiTexture::Block;
+        q.layer = registry.texture(d.block, world::Face::PosZ);
+        out.push_back(q);
+        return;
+    }
+    if (icon < 0 && d.block != world::kInvalidBlock && d.block < registry.size()) {
         // Isometric cube: top, left (south) and right (east) faces.
         const f32 h = size * 0.5f, w = size * 0.4330127f, q4 = size * 0.25f;
         const vec2 T(c.x, c.y - h), UL(c.x - w, c.y - q4), UR(c.x + w, c.y - q4), C = c, LL(c.x - w, c.y + q4),
@@ -310,8 +326,8 @@ void appendItemIcon(std::vector<UiQuad>& out, const items::Content& content, con
         }
         return;
     }
-    // Not a block: its painted icon (a cutout filling the slot), else a tile with its initial.
-    const i32 layer = itemIconLayer(registry, content, item);
+    // Not a block (or seeds): its painted icon (a cutout filling the slot), else a tile with its initial.
+    const i32 layer = icon;
     if (layer >= 0) {
         const vec2 lo = c - vec2(size * 0.5f), hi = c + vec2(size * 0.5f);
         UiQuad q = rect(lo, hi, withAlpha(rgba(255, 255, 255), alpha));
