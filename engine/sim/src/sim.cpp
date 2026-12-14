@@ -41,6 +41,8 @@ constexpr u32 kMaxGeneratePerTick = 64;  // chunk generation budget per tick
 constexpr u32 kUnloadIntervalTicks = 30; // how often far chunks are dropped
 constexpr i32 kUnloadMarginChunks = 1;   // hysteresis beyond the view radius
 constexpr f32 kRestHeight = 0.01f;       // dropped items rest this far above the block below
+constexpr f32 kNightStarts = 0.5f;  // time of day (sunset) from which a bed lets you sleep
+constexpr f32 kSleepSeconds = 3.0f; // everyone asleep this long skips to sunrise
 constexpr f32 kBreakPickupDelaySeconds = 0.6f; // a broken block's drop lies visible this long before pickup
 
 // A small hop out of the broken block, sideways by a direction hashed from
@@ -123,6 +125,7 @@ struct Sim::Impl {
     const world::BlockRegistry& registry;
     // Day/night clock (ticks) and day length in ticks (0 = no cycle).
     u32 dayClock = 0;
+    u32 sleepTicks = 0; // how long every player has been asleep
     u32 dayLength = 0;
     world::World world;
     worldgen::Generator generator;
@@ -978,10 +981,11 @@ bool Sim::Impl::applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEd
 }
 
 // Lying down in a bed makes it the spawn point (no block changes).
+// At night the player also falls asleep (a bed in daylight only sets the spawn).
 bool Sim::Impl::useBed(PlayerInfo& p, ivec3 bed) {
     p.hasBed = true;
     p.bed = bed;
-    p.sleeping = true;
+    p.sleeping = dayLength == 0 || world::timeOfDayAt(dayClock, dayLength) >= kNightStarts;
     return false;
 }
 
@@ -1523,6 +1527,16 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
         s.observers.push_back({p.id, p.entity, p.move.position});
     if (s.dayLength > 0 && m_config.rules.doDaylightCycle)
         ++s.dayClock;
+    // Everyone asleep for a few seconds at night: morning comes.
+    const bool allAsleep = !s.players.empty() && std::all_of(s.players.begin(), s.players.end(),
+                                                             [](const PlayerInfo& p) { return p.sleeping; });
+    s.sleepTicks = allAsleep ? s.sleepTicks + 1 : 0u;
+    if (s.dayLength > 0 && s.sleepTicks >= s.ticksFor(kSleepSeconds)) {
+        setTimeOfDay(0.0f);
+        for (PlayerInfo& p : s.players)
+            p.sleeping = false;
+        s.sleepTicks = 0;
+    }
     s.creatureSystem->tick(s.tick, dt, s.observers);
     s.combat->tick(s.players, s.tick, dt);
 
