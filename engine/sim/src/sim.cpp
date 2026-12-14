@@ -1418,6 +1418,10 @@ std::vector<Sim::Projectile> Sim::projectiles() const {
     return m_impl->combat->projectiles();
 }
 
+BossStatus Sim::bossStatus() const {
+    return {}; // TODO(M): the boss fight (workstream M, Phase 4)
+}
+
 std::vector<Sim::DroppedItem> Sim::droppedItems() const {
     std::vector<DroppedItem> out;
     for (const Impl::Dropped& d : m_impl->dropped)
