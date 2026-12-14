@@ -57,6 +57,8 @@ struct PlayerStatus {
     u16 health = 0;         // whole points from the server (0 before the first update)
     u16 maxHealth = 0;
     u8 breath = 255;        // 255 = full
+    u8 food = 0;            // food bar 0..20 from the server (0 before the first update)
+    f32 eating = 0.0f;      // 0..1 progress eating the held food (predicted locally; 0 = not eating)
     f32 hurt = 0.0f;        // 1 right after losing health, fading to 0 (screen flash, heart shake)
     f32 attackReady = 1.0f; // 0 just after a swing .. 1 ready (predicted locally)
     f32 draw = 0.0f;        // bow draw 0..1 (0 = not drawing)

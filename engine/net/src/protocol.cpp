@@ -310,9 +310,11 @@ void write(Writer& w, const EntityState& e) {
     w.u8v(e.breath);
     w.u16v(e.item);
     w.u16v(e.count);
-    if (e.kind == EntityKind::Player)
+    if (e.kind == EntityKind::Player) {
         for (u16 a : e.armor)
             w.u16v(a);
+        w.u8v(e.food);
+    }
 }
 constexpr usize kEntityStateBytes = 4 + 1 + 4 + 12 + 12 + 4 + 4 + 1 + 2 + 1 + 1 + 2 + 2 + 1 + 2 + 2;
 void read(Reader& r, EntityState& e) {
@@ -336,9 +338,11 @@ void read(Reader& r, EntityState& e) {
     e.breath = r.u8v();
     e.item = r.u16v();
     e.count = r.u16v();
-    if (e.kind == EntityKind::Player)
+    if (e.kind == EntityKind::Player) {
         for (u16& a : e.armor)
             a = r.u16v();
+        e.food = r.u8v();
+    }
 }
 
 void write(Writer& w, const BlockEdit& e) {
