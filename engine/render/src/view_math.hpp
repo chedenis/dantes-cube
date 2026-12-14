@@ -42,6 +42,8 @@ static_assert(sizeof(GpuView) == 64 + 96 + 16 * 4 + 64 + 16 * 10, "GpuView layou
 
 struct AtmosphereBand;
 // Writes the atmosphere fields of a GPU view.
+void applyAtmosphere(GpuView& g, const AtmosphereBand& a, vec3 sunDir);
+// Same with the fixed afternoon sun.
 void applyAtmosphere(GpuView& g, const AtmosphereBand& a);
 
 // True when depth decreases with distance (reverse-Z projection).
