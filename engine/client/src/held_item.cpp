@@ -646,6 +646,13 @@ void appendHeldItem(std::vector<render::WorldQuad>& out, const items::Content* c
             return;
         const items::ItemDesc& d = content->items.info(thing.item);
         block = d.block;
+        // Seeds and other items that plant a block show their own icon.
+        if (block != world::kInvalidBlock) {
+            if (const i32 layer = itemTextureLayer(registry, *content, thing.item); layer >= 0) {
+                appendCard(out, static_cast<u32>(layer), itemToWorld, size, viewMask);
+                return;
+            }
+        }
         if (block == world::kInvalidBlock) {
             // Tools and weapons have a solid 3D shape; other items show their
             // painted icon as a card when there is one.

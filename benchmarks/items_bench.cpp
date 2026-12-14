@@ -135,6 +135,24 @@ void BM_GrowSapling(benchmark::State& state) {
 }
 BENCHMARK(BM_GrowSapling);
 
+// A crop stage growing on dry farmland: the worst case, every attempt scans
+// the 9x2x9 blocks around it for water before rolling.
+void BM_GrowCropDry(benchmark::State& state) {
+    Fixture& f = fixture();
+    static const auto growth = game::makeGameGrowth(f.r);
+    const world::BlockId crop = f.r.find("wheat_crop").value();
+    const world::BlockId farmland = f.r.find("farmland").value();
+    const auto at = [&](ivec3 v) { return v.y < 0 ? farmland : v == ivec3(0) ? crop : world::kAir; };
+    std::vector<std::pair<ivec3, world::BlockId>> out;
+    u64 seed = 0;
+    for (auto _ : state) {
+        out.clear();
+        growth->grow(at, ivec3(0), crop, ++seed * 0x9E3779B97F4A7C15ull, out);
+        benchmark::DoNotOptimize(out.data());
+    }
+}
+BENCHMARK(BM_GrowCropDry);
+
 // Surface chunk with trees, plants and pockets; compare BM_GenerateChunk.
 void BM_GenerateChunkWithNature(benchmark::State& state) {
     Fixture& f = fixture();

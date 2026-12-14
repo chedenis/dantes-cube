@@ -39,8 +39,11 @@ bool isRegistryTexture(const world::BlockRegistry& registry, std::string_view na
     return false;
 }
 
+// Items that are not blocks have a painted icon layer, and so do items that
+// plant a block of another name (wheat seeds plant wheat_crop).
 bool hasIconLayer(const world::BlockRegistry& registry, const items::ItemDesc& d) {
-    return d.block == world::kInvalidBlock && !isRegistryTexture(registry, d.name);
+    const bool ownLook = d.block == world::kInvalidBlock || d.block >= registry.size() || registry.info(d.block).name != d.name;
+    return ownLook && !isRegistryTexture(registry, d.name);
 }
 
 } // namespace
@@ -63,7 +66,7 @@ i32 itemTextureLayer(const world::BlockRegistry& registry, const items::Content&
         return -1;
     const auto base = registry.textureNames();
     const items::ItemDesc& want = content.items.info(item);
-    if (want.block != world::kInvalidBlock)
+    if (want.block != world::kInvalidBlock && !hasIconLayer(registry, want))
         return -1;
     for (usize i = 0; i < base.size(); ++i)
         if (base[i] == want.name)
@@ -107,7 +110,8 @@ void appendItemPickup(std::vector<render::WorldQuad>& out, const items::Content&
     const u32 copies = count >= 16 ? 3u : count >= 2 ? 2u : 1u; // a stack looks like a small pile
     for (u32 k = 0; k < copies; ++k) {
         const vec3 at = base + vec3(0.08f * static_cast<f32>(k), 0.06f * static_cast<f32>(k), -0.05f * static_cast<f32>(k));
-        const bool isBlock = d.block != world::kInvalidBlock && d.block < registry.size();
+        const bool isBlock = d.block != world::kInvalidBlock && d.block < registry.size() &&
+                             itemTextureLayer(registry, content, item) < 0; // seeds show their icon
         // Flowers, grass and ladders drop as a flat picture of themselves, like
         // the plant in the world; other blocks as a little spinning cube.
         const bool flat = isBlock && (registry.shape(d.block) == world::BlockShape::Cross ||

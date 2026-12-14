@@ -53,7 +53,7 @@ int main(int argc, char** argv) {
 
     world::BlockRegistry blocks;
     game::registerGameBlocks(blocks);
-    config.sim.growth = game::makeTreeGrowth(blocks); // saplings grow into trees
+    config.sim.growth = game::makeGameGrowth(blocks); // saplings grow into trees, crops ripen
     { // nature first (keeping off town ground), then towns; their villagers live there
         auto towns = std::make_shared<game::TownPass>(blocks);
         config.sim.featurePasses.push_back(game::makeNatureFeatures(blocks, game::townReservedGround(towns)));

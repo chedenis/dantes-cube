@@ -17,6 +17,7 @@
 //     [item bread]            kind = consumable, food = 5 0.6 (points, saturation), eat_seconds = 1.6,
 //                             always_edible = true, leftover = bowl (given back after eating)
 //     [fuel]                  coal charcoal = 8, tag:wood = 0.5  (smelts per item, or per tagged item)
+//     [item wheat_seeds]      block = wheat_crop  (a non-block item that plants or places a block)
 //
 // A name that is not registered (a block another branch adds later) skips
 // that entry with a warning, so content and blocks can land in any order.
@@ -445,6 +446,10 @@ private:
                     return;
                 }
                 d.durability = static_cast<u16>(*n);
+            } else if (k == "block") {
+                // Planted or placed as this block (seeds plant their crop).
+                if (auto b = block(v, s.line))
+                    d.block = *b;
             } else if (k == "food") {
                 // food = <points> <saturation modifier>
                 const std::vector<std::string_view> w = words(v);

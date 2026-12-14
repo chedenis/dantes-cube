@@ -256,6 +256,8 @@ Content keys: `[item]` takes `tool = pickaxe|shovel|axe|hoe|shears`,
 `tier = wood|stone|iron|garnet|hellfire`, `speed` and `durability`;
 `[mining <tool>]` lists blocks under the lowest tier that harvests them
 (`hand` = no tool needed), and `[till]` maps a block to what a hoe makes of it.
+An `[item]` with `block = <name>` plants or places that block without being
+the block's own item (seeds plant their crop, see [farming.md](farming.md)).
 Food items take `food = <points> <saturation>`, `eat_seconds`, `always_edible` and
 `leftover` ([food.md](food.md)); a second `[loot <creature>]` section adds to the first.
 

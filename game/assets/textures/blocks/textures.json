@@ -1,5 +1,5 @@
 {
-  "comment": "Block texture set (32x32). 'layers' is the texture array order: world::registerCoreBlocks, game::registerSurfaceBlocks, game::registerTownBlocks, worldgen::registerWorldgenBlocks, the sea (water, seaweed, coral), then game::registerShapedBlocks (plants, then ladder); textures no block uses yet (door, trapdoor, vines), then game::registerBiomeBlocks (biome surfaces, woods, plants), then game::registerOreBlocks (copper, azurite, jade, copper lantern), game::registerSaplingBlocks, the campfire (campfire_side, campfire_top), then the variant layers, and last the item icons (one layer per item that is not a block, named after the item; painted, cutout). The renderer matches layers by stem name. 'blocks' gives each block's face textures in dc::world::Face order: +X, -X, +Y, -Y, +Z, -Z. See docs/textures.md for tint, tintMask, cutout, translucent, rotate and variants. tools/texgen/pack_block_textures.py checks it all and builds the array.",
+  "comment": "Block texture set (32x32). 'layers' is the texture array order: world::registerCoreBlocks, game::registerSurfaceBlocks, game::registerTownBlocks, worldgen::registerWorldgenBlocks, the sea (water, seaweed, coral), then game::registerShapedBlocks (plants, then ladder); textures no block uses yet (door, trapdoor, vines), then game::registerBiomeBlocks (biome surfaces, woods, plants), then game::registerOreBlocks (copper, azurite, jade, copper lantern), game::registerSaplingBlocks, game::registerCropBlocks, game::registerFoodBlocks (campfire), then the variant layers, and last the item icons (one layer per item that is not a block, named after the item; painted, cutout). The renderer matches layers by stem name. 'blocks' gives each block's face textures in dc::world::Face order: +X, -X, +Y, -Y, +Z, -Z. See docs/textures.md for tint, tintMask, cutout, translucent, rotate and variants. tools/texgen/pack_block_textures.py checks it all and builds the array.",
   "size": 32,
   "layers": [
     "stone",
@@ -135,6 +135,22 @@
     "acacia_sapling",
     "dark_oak_sapling",
     "cherry_sapling",
+    "wheat_crop",
+    "wheat_crop_1",
+    "wheat_crop_2",
+    "wheat_crop_3",
+    "carrot_crop",
+    "carrot_crop_1",
+    "carrot_crop_2",
+    "carrot_crop_3",
+    "potato_crop",
+    "potato_crop_1",
+    "potato_crop_2",
+    "potato_crop_3",
+    "glowberry_crop",
+    "glowberry_crop_1",
+    "glowberry_crop_2",
+    "glowberry_crop_3",
     "campfire_side",
     "campfire_top",
     "stone_v1",
@@ -216,6 +232,11 @@
     "blue_dye",
     "copper_bucket",
     "apple",
+    "wheat_seeds",
+    "wheat",
+    "carrot",
+    "potato",
+    "glowberry",
     "raw_venison",
     "cooked_venison",
     "raw_rabbit",
@@ -356,6 +377,27 @@
     "dark_oak_sapling",
     "cherry_sapling",
     "apple",
+    "wheat_crop",
+    "wheat_crop_1",
+    "wheat_crop_2",
+    "wheat_crop_3",
+    "carrot_crop",
+    "carrot_crop_1",
+    "carrot_crop_2",
+    "carrot_crop_3",
+    "potato_crop",
+    "potato_crop_1",
+    "potato_crop_2",
+    "potato_crop_3",
+    "glowberry_crop",
+    "glowberry_crop_1",
+    "glowberry_crop_2",
+    "glowberry_crop_3",
+    "wheat_seeds",
+    "wheat",
+    "carrot",
+    "potato",
+    "glowberry",
     "campfire_side",
     "campfire_top",
     "raw_venison",
@@ -1435,6 +1477,134 @@
       "cherry_sapling",
       "cherry_sapling",
       "cherry_sapling"
+    ],
+    "wheat_crop": [
+      "wheat_crop",
+      "wheat_crop",
+      "wheat_crop",
+      "wheat_crop",
+      "wheat_crop",
+      "wheat_crop"
+    ],
+    "wheat_crop_1": [
+      "wheat_crop_1",
+      "wheat_crop_1",
+      "wheat_crop_1",
+      "wheat_crop_1",
+      "wheat_crop_1",
+      "wheat_crop_1"
+    ],
+    "wheat_crop_2": [
+      "wheat_crop_2",
+      "wheat_crop_2",
+      "wheat_crop_2",
+      "wheat_crop_2",
+      "wheat_crop_2",
+      "wheat_crop_2"
+    ],
+    "wheat_crop_3": [
+      "wheat_crop_3",
+      "wheat_crop_3",
+      "wheat_crop_3",
+      "wheat_crop_3",
+      "wheat_crop_3",
+      "wheat_crop_3"
+    ],
+    "carrot_crop": [
+      "carrot_crop",
+      "carrot_crop",
+      "carrot_crop",
+      "carrot_crop",
+      "carrot_crop",
+      "carrot_crop"
+    ],
+    "carrot_crop_1": [
+      "carrot_crop_1",
+      "carrot_crop_1",
+      "carrot_crop_1",
+      "carrot_crop_1",
+      "carrot_crop_1",
+      "carrot_crop_1"
+    ],
+    "carrot_crop_2": [
+      "carrot_crop_2",
+      "carrot_crop_2",
+      "carrot_crop_2",
+      "carrot_crop_2",
+      "carrot_crop_2",
+      "carrot_crop_2"
+    ],
+    "carrot_crop_3": [
+      "carrot_crop_3",
+      "carrot_crop_3",
+      "carrot_crop_3",
+      "carrot_crop_3",
+      "carrot_crop_3",
+      "carrot_crop_3"
+    ],
+    "potato_crop": [
+      "potato_crop",
+      "potato_crop",
+      "potato_crop",
+      "potato_crop",
+      "potato_crop",
+      "potato_crop"
+    ],
+    "potato_crop_1": [
+      "potato_crop_1",
+      "potato_crop_1",
+      "potato_crop_1",
+      "potato_crop_1",
+      "potato_crop_1",
+      "potato_crop_1"
+    ],
+    "potato_crop_2": [
+      "potato_crop_2",
+      "potato_crop_2",
+      "potato_crop_2",
+      "potato_crop_2",
+      "potato_crop_2",
+      "potato_crop_2"
+    ],
+    "potato_crop_3": [
+      "potato_crop_3",
+      "potato_crop_3",
+      "potato_crop_3",
+      "potato_crop_3",
+      "potato_crop_3",
+      "potato_crop_3"
+    ],
+    "glowberry_crop": [
+      "glowberry_crop",
+      "glowberry_crop",
+      "glowberry_crop",
+      "glowberry_crop",
+      "glowberry_crop",
+      "glowberry_crop"
+    ],
+    "glowberry_crop_1": [
+      "glowberry_crop_1",
+      "glowberry_crop_1",
+      "glowberry_crop_1",
+      "glowberry_crop_1",
+      "glowberry_crop_1",
+      "glowberry_crop_1"
+    ],
+    "glowberry_crop_2": [
+      "glowberry_crop_2",
+      "glowberry_crop_2",
+      "glowberry_crop_2",
+      "glowberry_crop_2",
+      "glowberry_crop_2",
+      "glowberry_crop_2"
+    ],
+    "glowberry_crop_3": [
+      "glowberry_crop_3",
+      "glowberry_crop_3",
+      "glowberry_crop_3",
+      "glowberry_crop_3",
+      "glowberry_crop_3",
+      "glowberry_crop_3"
     ],
     "campfire": [
       "campfire_side",

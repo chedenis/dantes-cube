@@ -47,14 +47,11 @@ that instead of eating.
 | raw fish / cooked fish | 2 / 5 | 0.1 / 0.6 | minnow, reef fish |
 | raw crab / cooked crab | 2 / 5 | 0.1 / 0.6 | crab |
 | apple | 4 | 0.3 | oak leaves |
+| carrot / potato / glowberry | 3 / 1 / 2 | 0.6 / 0.3 / 0.1 | farming (eaten when not aimed at farmland) |
 | bread | 5 | 0.6 | 3 wheat (farming) |
 | baked potato | 5 | 0.6 | potato in a furnace or on a campfire |
 | harvest stew | 10 | 0.6 | bowl, baked potato, carrot, glowberry; leaves the bowl |
 | gilded apple | 4 | 1.2 | apple and 8 gold ingots; always edible |
-
-Recipes naming farming's items (wheat, carrot, potato, glowberry) load once
-farming is on main; until then they are skipped with a warning. Carrot, potato
-and glowberry get their own food values in the farming follow-up.
 
 A second `[loot <creature>]` section adds to the first, so the meat drops sit
 with the food items at the end of the file.
@@ -80,7 +77,6 @@ with the food items at the end of the file.
 ## Follow-ups
 
 * Bone meal, melons, pumpkins and sugar cane (needs farming's growth code).
-* Food values for carrot, potato and glowberry once farming lands.
 * Difficulty (Q1): scale exhaustion by `hungerDrainScale`, starve floor per difficulty, gate healing on the natural-regeneration game rule.
 * Status effects (L): pufferfish poison, gilded apple regeneration.
 * Food drawn on the campfire for other players, smoke and crackle sounds (H).
