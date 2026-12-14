@@ -569,6 +569,7 @@ private:
                 return;
             }
         Profession p;
+        bool namedWorkstation = false;
         p.name = s.name;
         p.title = s.name;
         if (!p.title.empty() && p.title[0] >= 'a' && p.title[0] <= 'z')
@@ -577,6 +578,7 @@ private:
             if (k == "title") {
                 p.title = v;
             } else if (k == "workstation") {
+                namedWorkstation = true;
                 for (std::string_view name : words(v))
                     if (auto id = block(name, s.line))
                         p.workstations.push_back(m_out.familyOf(*id));
@@ -588,6 +590,12 @@ private:
                 error(s.line, "unknown profession key '" + k + "'");
                 return;
             }
+        }
+        // Its workstation block is not in this build: no villager can take it
+        // up, and it must not become the fallback trade either.
+        if (namedWorkstation && p.workstations.empty()) {
+            warn(s.line, "profession '" + s.name + "' has no known workstation: skipped");
+            return;
         }
         if (m_out.professions.size() >= kNoProfession) {
             error(s.line, "too many professions");
