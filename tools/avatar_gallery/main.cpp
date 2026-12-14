@@ -4,7 +4,8 @@
 // For reviewing a new avatar model without running the game. With the
 // townsfolk models (game/assets/models/townsfolk) next to it, also a lineup of
 // the player and every townsfolk with chickens, and with --frames a walk cycle
-// of the whole town.
+// of the whole town. Also armour.png / armour_back.png: bare, then full
+// leather, iron, garnet and hellfire sets.
 //
 //   avatar_gallery [--model FILE.glb] [--out DIR] [--size WxH] [--frames N]
 
@@ -16,7 +17,9 @@
 #include <string>
 #include <string_view>
 
+#include "armor_view.hpp"
 #include "avatar.hpp"
+#include "item_content.hpp"
 #include "figures.hpp"
 #include "blocks.hpp"
 #include "dc/core/file.hpp"
@@ -124,6 +127,39 @@ int main(int argc, char** argv) {
     shoot(vec3(0.0f, 1.6f, 6.5f), vec3(0.0f, 0.9f, 0.0f), "turnaround.png");
     r->setModelInstances(std::span(instances.data(), 1));
     shoot(vec3(-2.0f, 1.5f, 2.2f), vec3(-3.0f, 1.0f, 0.0f), "closeup.png");
+
+    // Armour: bare, then a full set of each material, front and back.
+    if (const auto content =
+            game::loadGameContent(blocks, (fs::executableDir() / "assets" / "data" / "content.dcc").string())) {
+        const char* sets[][4] = {{"", "", "", ""},
+                                 {"leather_cap", "leather_tunic", "leather_trousers", "leather_boots"},
+                                 {"iron_helmet", "iron_chestplate", "iron_leggings", "iron_boots"},
+                                 {"garnet_helmet", "garnet_chestplate", "garnet_leggings", "garnet_boots"},
+                                 {"hellfire_helmet", "hellfire_chestplate", "hellfire_leggings", "hellfire_boots"}};
+        for (const f32 baseYaw : {kPi, 0.6f}) {
+            std::vector<render::ModelInstance> dudes;
+            std::vector<render::WorldQuad> quads;
+            for (usize i = 0; i < std::size(sets); ++i) {
+                client::AvatarPose p;
+                p.feet = vec3(static_cast<f32>(i) * 1.5f - 3.0f, 0.0f, 0.0f);
+                p.yaw = baseYaw - (i == 4 ? 0.5f : 0.0f);
+                p.time = 0.5f;
+                dudes.push_back(client::poseAvatar(avatar.model(), p, avatar.height(), 0));
+                std::array<u16, 4> worn{};
+                for (usize k = 0; k < 4; ++k)
+                    if (auto id = content->items.find(sets[i][k]))
+                        worn[k] = *id;
+                client::appendWornArmor(quads, *content, worn, dudes.back(), avatar.height(), ~0u);
+            }
+            r->setModelInstances(dudes);
+            r->setWorldQuads(quads);
+            shoot(vec3(0.0f, 1.6f, baseYaw > 1.0f ? 6.5f : -6.5f), vec3(0.0f, 0.9f, 0.0f),
+                  baseYaw > 1.0f ? "armour.png" : "armour_back.png");
+            if (baseYaw > 1.0f)
+                shoot(vec3(0.0f, 1.3f, 3.0f), vec3(0.0f, 0.75f, 0.0f), "armour_closeup.png");
+        }
+        r->setWorldQuads({});
+    }
 
     // Townsfolk: a two-row lineup of the player and every villager variant
     // (as modelled), a close-up of the five newest, and a crowd showing the

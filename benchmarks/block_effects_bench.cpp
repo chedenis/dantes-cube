@@ -90,3 +90,39 @@ static void BM_HeldItemsFrame(benchmark::State& state) {
     state.counters["quads"] = static_cast<f64>(quads.size());
 }
 BENCHMARK(BM_HeldItemsFrame);
+
+#include "armor_view.hpp"
+
+// Worn armour, every frame: 16 players (4 local, 12 remote) in full iron,
+// walking (boots step), drawn in every view.
+static void BM_WornArmorFrame(benchmark::State& state) {
+    world::BlockRegistry r;
+    world::registerCoreBlocks(r);
+    items::Content content;
+    items::loadContent("[item iron_helmet]\nkind = armor\narmor = head\ndefense = 2\n"
+                       "[item iron_chestplate]\nkind = armor\narmor = chest\ndefense = 6\n"
+                       "[item iron_leggings]\nkind = armor\narmor = legs\ndefense = 5\n"
+                       "[item iron_boots]\nkind = armor\narmor = feet\ndefense = 2\n",
+                       r, content);
+    std::array<u16, 4> worn{};
+    const char* names[4] = {"iron_helmet", "iron_chestplate", "iron_leggings", "iron_boots"};
+    for (u32 k = 0; k < 4; ++k)
+        worn[k] = content.items.find(names[k]).value();
+    std::vector<render::WorldQuad> quads;
+    f32 t = 0.0f;
+    for (auto _ : state) {
+        quads.clear();
+        t += 1.0f / 60.0f;
+        for (u32 i = 0; i < 16; ++i) {
+            render::ModelInstance pose;
+            pose.position = vec3(static_cast<f32>(i) * 2.0f, 64.0f, 0.0f);
+            pose.rotation = vec4(0.0f, std::sin(t * 0.5f), 0.0f, std::cos(t * 0.5f));
+            pose.walkPhase = t * 7.0f + static_cast<f32>(i);
+            pose.stepHeight = 0.1f;
+            client::appendWornArmor(quads, content, worn, pose, 1.8f, 0xFu);
+        }
+        benchmark::DoNotOptimize(quads.data());
+    }
+    state.counters["quads"] = static_cast<f64>(quads.size());
+}
+BENCHMARK(BM_WornArmorFrame);

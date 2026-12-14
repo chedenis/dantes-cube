@@ -28,6 +28,7 @@
 #include "dc/tools/debug_ui.hpp"
 #include "dc/world/physics.hpp"
 #include "dc/world/shapes.hpp"
+#include "armor_view.hpp"
 #include "avatar.hpp"
 #include "block_effects.hpp"
 #include "combat_view.hpp"
@@ -205,8 +206,27 @@ struct Client::Impl {
     // Avatar model instances: every local player (hidden in its own view in
     // first person) from its smoothed prediction, every other player from
     // the replicated, interpolated entity.
+    // Worn armour to draw this frame, on the avatar poses just built.
+    struct ArmorDraw {
+        render::ModelInstance pose;
+        std::array<u16, 4> worn{};
+    };
+    std::vector<ArmorDraw> armorDraws;
+    void noteArmor(const render::ModelInstance& pose, const std::array<u16, 4>& worn) {
+        if (worn != std::array<u16, 4>{})
+            armorDraws.push_back({pose, worn});
+    }
+    void appendArmor() {
+        if (!deps.content || !avatar.loaded())
+            return;
+        const u32 all = views.size() >= 32 ? ~0u : (1u << views.size()) - 1u;
+        for (const ArmorDraw& a : armorDraws)
+            appendWornArmor(worldQuads, *deps.content, a.worn, a.pose, avatar.height(), all & ~a.pose.hiddenInViews);
+    }
+
     void buildAvatars(f32 dt, f32 maxDistance) {
         avatarInstances.clear();
+        armorDraws.clear();
         const std::span<const render::ModelInstance> creatureModels = entityView.models();
         if (!avatar.loaded()) {
             deps.renderer->setModelInstances(creatureModels);
@@ -226,11 +246,15 @@ struct Client::Impl {
             pose.airborne = !p.state.onGround;
             pose.crouching = p.state.crouching;
             pose.time = avatarTime + static_cast<f32>(i) * 1.3f;
+            std::array<u16, 4> armor{};
             for (const PlayerSighting& e : seen)
-                if (e.owner == p.id)
+                if (e.owner == p.id) {
                     pose.hurt = e.hurt;
+                    armor = e.armor;
+                }
             const u32 hidden = (p.thirdPerson ? 0u : (1u << i)) | insideMask(p.feet, i);
             avatarInstances.push_back(poseAvatar(avatar.model(), pose, avatar.height(), hidden));
+            noteArmor(avatarInstances.back(), armor);
         }
         const f32 max2 = maxDistance * maxDistance;
         for (const PlayerSighting& e : seen) {
@@ -252,6 +276,7 @@ struct Client::Impl {
             pose.hurt = e.hurt;
             pose.time = avatarTime + static_cast<f32>(e.owner % 17u) * 0.7f;
             avatarInstances.push_back(poseAvatar(avatar.model(), pose, avatar.height(), insideMask(e.position, ~0u)));
+            noteArmor(avatarInstances.back(), e.armor);
         }
         avatarInstances.insert(avatarInstances.end(), creatureModels.begin(), creatureModels.end());
         deps.renderer->setModelInstances(avatarInstances);
@@ -662,6 +687,18 @@ void Client::Impl::handleSurvivalClicks(LocalPlayer& p) {
                     break;
                 }
     }
+    // Use (right click / RT) with armour in hand puts it on, swapping out
+    // whatever was worn in that slot.
+    if (in.wasPressed(platform::Action::Place) && deps.content) {
+        const items::ItemStack held = heldStack(p);
+        if (!held.empty() && deps.content->items.valid(held.item)) {
+            const u32 wear = items::armorSlot(deps.content->items.info(held.item).armor.slot);
+            if (wear < items::kTotalSlots) {
+                p.inventoryOps.push_back({net::InventoryOp::MoveSlot, 0, 1, static_cast<u8>(p.slot), static_cast<u8>(wear)});
+                return;
+            }
+        }
+    }
     if (!p.target || !in.isDown(platform::Action::Break)) {
         p.mining.reset();
         p.miningSeconds = 0.0f;
@@ -959,6 +996,7 @@ std::span<const render::View> Client::frame(f32 dt, std::span<const platform::In
     s.combat.update(s.frameDt);
     if (s.deps.renderer) {
         s.worldQuads.clear();
+        s.appendArmor();
         const f32 t = static_cast<f32>(std::fmod(s.time, 3600.0));
         if (s.deps.content)
             for (const net::EntityState& e : s.entityView.items())

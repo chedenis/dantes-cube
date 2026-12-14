@@ -749,7 +749,8 @@ TEST(GameContent, OresNeedTheRightPickaxe) {
     EXPECT_TRUE(items::canHarvest(c, iron, held("golden_pickaxe")));
     EXPECT_FALSE(items::canHarvest(c, obsidian, held("iron_pickaxe")));
     EXPECT_TRUE(items::canHarvest(c, obsidian, held("garnet_pickaxe")));
-    // Dirt, logs and leaves drop by hand (shears only cut leaves faster).
+    // Dirt, logs and leaves drop by hand (leaves roll their chance drops;
+    // shears keep them whole, see LeafDrops tests).
     EXPECT_TRUE(items::canHarvest(c, g.b.core.dirt, {}));
     EXPECT_TRUE(items::canHarvest(c, g.b.surface.oakLog, {}));
     EXPECT_TRUE(items::canHarvest(c, g.b.surface.oakLeaves, {}));

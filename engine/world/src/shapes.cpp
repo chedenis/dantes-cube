@@ -104,6 +104,9 @@ ShapeBoxes shapeBoxes(const BlockInfo& info, u8 links, bool collision) {
     }
     case BlockShape::Cross:
         break;
+    case BlockShape::Sign:
+    case BlockShape::WallSign:
+        break; // TODO(signs): board and post boxes
     }
     return out;
 }

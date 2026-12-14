@@ -97,6 +97,42 @@ void BM_ToolBreakTime(benchmark::State& state) {
 }
 BENCHMARK(BM_ToolBreakTime);
 
+// Every break on the server: leaves roll three chance drops on top of the
+// fixed drop (sticks, a sapling, an apple).
+void BM_HarvestLeafDrops(benchmark::State& state) {
+    static const std::pair<world::BlockRegistry, items::Content> g = [] {
+        std::pair<world::BlockRegistry, items::Content> out;
+        world::registerCoreBlocks(out.first);
+        out.first.add(world::BlockDesc::uniform("bench_leaves", "stone"));
+        items::loadContent("[item stick]\n[item apple]\n[drop bench_leaves]\nitem = none\nkeep = shears\n"
+                           "chance = stick 1 20%\nchance = dirt 1 5%\nchance = apple 1 1%\n",
+                           out.first, out.second);
+        return out;
+    }();
+    const world::BlockId leaves = g.first.find("bench_leaves").value();
+    u64 seed = 0;
+    for (auto _ : state)
+        benchmark::DoNotOptimize(items::harvestDrops(g.second, leaves, {}, ++seed));
+}
+BENCHMARK(BM_HarvestLeafDrops);
+
+// A sapling growing: the tree's shape plus the room check, once per grown tree.
+void BM_GrowSapling(benchmark::State& state) {
+    Fixture& f = fixture();
+    static const auto growth = game::makeTreeGrowth(f.r);
+    const world::BlockId sapling = f.r.find("oak_sapling").value();
+    const world::BlockId grass = f.b.core.grass;
+    const auto at = [&](ivec3 v) { return v.y < 0 ? grass : v == ivec3(0) ? sapling : world::kAir; };
+    std::vector<std::pair<ivec3, world::BlockId>> out;
+    u64 seed = 0;
+    for (auto _ : state) {
+        out.clear();
+        growth->grow(at, ivec3(0), sapling, ++seed, out);
+        benchmark::DoNotOptimize(out.data());
+    }
+}
+BENCHMARK(BM_GrowSapling);
+
 // Surface chunk with trees, plants and pockets; compare BM_GenerateChunk.
 void BM_GenerateChunkWithNature(benchmark::State& state) {
     Fixture& f = fixture();

@@ -28,13 +28,40 @@ bool canHarvest(const Content& content, world::BlockId block, const ItemStack& h
 }
 
 std::vector<ItemStack> harvestDrops(const Content& content, world::BlockId block, const ItemStack& held, u64 seed) {
-    // TODO(F): keepWith tools and chance drops (tree and leaf drops workstream).
-    (void)seed;
     std::vector<ItemStack> out;
+    const BlockDropRule* rule = content.dropRuleFor(block);
+    if (rule && rule->keepWith != ToolType::None) {
+        const ToolStats* t = toolOf(content, held);
+        if (t && t->type == rule->keepWith) {
+            if (const ItemId self = content.items.itemForBlock(content.familyOf(block)); self != kNoItem)
+                out.push_back({self, 1});
+            return out;
+        }
+    }
     if (!canHarvest(content, block, held))
         return out;
     if (const ItemStack d = content.dropFor(block); !d.empty())
         out.push_back(d);
+    if (!rule)
+        return out;
+    u64 h = seed;
+    const auto next = [&h] {
+        h += 0x9E3779B97F4A7C15ull; // splitmix64
+        u64 z = h;
+        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+        z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+        return z ^ (z >> 31);
+    };
+    for (const LootDrop& l : rule->chance) {
+        const f32 r = static_cast<f32>(next() >> 40) * (1.0f / 16777216.0f);
+        if (r >= l.chance)
+            continue;
+        const u16 lo = std::min(l.min, l.max), hi = std::max(l.min, l.max);
+        const u16 n = static_cast<u16>(lo + next() % (u64{hi} - lo + 1));
+        if (n == 0 || !content.items.valid(l.item))
+            continue;
+        out.push_back({l.item, n});
+    }
     return out;
 }
 

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <charconv>
 #include <format>
+#include <string>
 
 namespace dc::items {
 namespace {
@@ -32,7 +33,7 @@ std::string encodeSavedPlayers(std::span<const SavedPlayer> players, const ItemR
         if (p.hasPosition)
             out += std::format("pos {} {} {}\n", p.position.x, p.position.y, p.position.z);
         out += std::format("hotbar {}\n", p.selectedSlot);
-        for (u32 i = 0; i < kInventorySlots; ++i) {
+        for (u32 i = 0; i < kTotalSlots; ++i) { // storage, then worn armour
             const ItemStack& s = p.inventory.slot(i);
             if (s.empty() || !items.valid(s.item))
                 continue;
@@ -103,7 +104,7 @@ std::vector<SavedPlayer> decodeSavedPlayers(std::string_view text, const ItemReg
             const std::string_view cs = nextWord(rest);
             const std::string_view inst = nextWord(rest);
             const std::string_view ws = nextWord(rest);
-            if (!parse(is, index) || index >= kInventorySlots || !parse(cs, count) || count == 0 || count > 0xFFFF ||
+            if (!parse(is, index) || index >= kTotalSlots || !parse(cs, count) || count == 0 || count > 0xFFFF ||
                 (!inst.empty() && !parse(inst, instance)) || (!ws.empty() && (!parse(ws, wear) || wear > 0xFFFF))) {
                 warn(lineNo, "bad slot");
                 continue;
@@ -111,6 +112,10 @@ std::vector<SavedPlayer> decodeSavedPlayers(std::string_view text, const ItemReg
             const auto item = items.find(name);
             if (!item || *item == kNoItem) {
                 warn(lineNo, "unknown item '" + std::string(name) + "'");
+                continue;
+            }
+            if (isArmorSlot(index) && armorSlot(items.info(*item).armor.slot) != index) {
+                warn(lineNo, "'" + std::string(name) + "' is not armour for slot " + std::to_string(index));
                 continue;
             }
             const u32 max = instance != 0 ? 1u : items.maxStack(*item);

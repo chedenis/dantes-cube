@@ -5,8 +5,11 @@
 //   * HUD: the hotbar (number keys, scroll wheel or shoulder buttons select),
 //     the selected item's name for a moment after it changes, and the held
 //     block in the corner.
-//   * Inventory screen (Inventory: E / pad Y): all 36 slots and the recipe
+//   * Inventory screen (Inventory: E / pad Y): the 4 armour slots (head,
+//     chest, legs, feet) with the armour total, all 36 slots and the recipe
 //     list side by side; every split-screen player has their own screen.
+//     Armour slots only take the matching piece; shift-click / Y on a piece
+//     puts it on (or takes it off into the backpack).
 //     With the mouse (the game frees the pointer while it is open):
 //       left click            pick up / put down / swap a stack; craft one
 //       right click           pick up half; put down one at a time
@@ -41,6 +44,7 @@
 
 #include "dc/core/types.hpp"
 #include "dc/items/content.hpp"
+#include "dc/items/inventory.hpp"
 #include "dc/net/protocol.hpp"
 #include "dc/platform/input.hpp"
 #include "dc/render/ui.hpp"
@@ -104,8 +108,8 @@ public:
     // Where the cursor is (for tests and tools).
     struct Cursor {
         bool inRecipes = false;  // in the right-hand pane (recipes, or the furnace)
-        // Slot under the cursor: 0..8 hotbar, 9..35 backpack, and from
-        // net::kContainerSlotBase the furnace's input, fuel and output.
+        // Slot under the cursor: 0..8 hotbar, 9..35 backpack, 36..39 armour,
+        // and from net::kContainerSlotBase the furnace's input, fuel and output.
         u32 slot = 0;
         items::RecipeId recipe = 0;
         i32 heldSlot = -1;       // mouse: slot the stack on the pointer comes from
@@ -135,6 +139,7 @@ private:
         items::ItemId heldItem = items::kNoItem;
         f32 heldGrace = 0.0f;     // seconds to wait for the server before checking the held stack
         u32 row = 3, col = 0;     // grid cursor: rows 0..2 backpack, row 3 hotbar
+        bool inArmor = false;     // cursor in the armour column (row = head..feet)
         bool inRecipes = false;
         u32 recipeRow = 0;        // index into the recipe list
         u32 recipeScroll = 0;
@@ -157,8 +162,10 @@ private:
     u32 slotUnderCursor(const PlayerUi& p) const {
         if (p.furnace && p.inRecipes)
             return net::kContainerSlotBase + p.furnaceSlot;
-        return p.row < 3 ? 9 + p.row * 9 + p.col : p.col;
+        return p.inArmor ? items::kFirstArmorSlot + p.row : p.row < 3 ? 9 + p.row * 9 + p.col : p.col;
     }
+    // Whether `item` may go in `slot` (armour slots take their own piece only).
+    bool fitsSlot(u32 slot, u16 item) const;
     // An inventory or open-container slot (empty when out of range).
     net::SlotState stackAt(u32 local, u32 slot) const;
     void closeScreen(u32 local, PlayerUi& p);

@@ -9,6 +9,7 @@
 #include <span>
 
 #include "dc/client/client.hpp"
+#include "dc/items/armor.hpp"
 #include "dc/items/inventory.hpp"
 
 namespace dc::game {
@@ -59,6 +60,53 @@ void frame(std::vector<UiQuad>& out, vec2 lo, vec2 hi, f32 t, u32 color) {
     out.push_back(rect({hi.x - t, lo.y + t}, {hi.x, hi.y - t}, color));
 }
 
+// A small 8x8 shield (the armour points), top-left at `at`, `u` px per art pixel.
+void appendShield(std::vector<UiQuad>& out, vec2 at, f32 u, u32 color) {
+    static constexpr const char* kArt[8] = {"########", "#oooooo#", "#oooooo#", "#oooooo#",
+                                            ".#oooo#.", ".#oooo#.", "..#oo#..", "...##..."};
+    for (u32 y = 0; y < 8; ++y)
+        for (u32 x = 0; x < 8; ++x) {
+            const char c = kArt[y][x];
+            if (c == '.')
+                continue;
+            const vec2 lo = at + vec2(static_cast<f32>(x), static_cast<f32>(y)) * u;
+            out.push_back(rect(lo, lo + vec2(u), c == '#' ? shade(color, 0.6f) : color));
+        }
+}
+
+// A faint outline of the piece an empty armour slot takes.
+void appendArmorHint(std::vector<UiQuad>& out, items::ArmorSlot slot, vec2 c, f32 size) {
+    const u32 col = rgba(255, 244, 214, 22);
+    const f32 s = size / 12.0f;
+    auto box = [&](f32 x0, f32 y0, f32 x1, f32 y1) {
+        out.push_back(rect(c + vec2(x0, y0) * s, c + vec2(x1, y1) * s, col));
+    };
+    switch (slot) {
+    case items::ArmorSlot::Head:
+        box(-4, -4, 4, -1);
+        box(-5, -1, -3, 3);
+        box(3, -1, 5, 3);
+        break;
+    case items::ArmorSlot::Chest:
+        box(-5, -5, -1, -2);
+        box(1, -5, 5, -2);
+        box(-3, -2, 3, 5);
+        break;
+    case items::ArmorSlot::Legs:
+        box(-3, -5, 3, -2);
+        box(-3, -2, -1, 5);
+        box(1, -2, 3, 5);
+        break;
+    case items::ArmorSlot::Feet:
+        box(-5, -1, -2, 3);
+        box(2, -1, 5, 3);
+        box(-5, 3, -1, 4);
+        box(2, 3, 6, 4);
+        break;
+    case items::ArmorSlot::None: break;
+    }
+}
+
 // Foliage, grass tops and water are greyscale in the texture set and tinted
 // by biome in the world; icons use a fixed tint.
 u32 iconTint(const world::BlockRegistry& registry, u32 layer) {
@@ -81,7 +129,7 @@ items::Inventory toInventory(const net::InventorySnapshot* snap) {
     items::Inventory inv;
     if (!snap)
         return inv;
-    for (u32 i = 0; i < items::kInventorySlots && i < snap->slots.size(); ++i)
+    for (u32 i = 0; i < items::kTotalSlots && i < snap->slots.size(); ++i)
         inv.setSlot(i, {snap->slots[i].item, snap->slots[i].count, snap->slots[i].instance, snap->slots[i].wear});
     return inv;
 }
@@ -101,8 +149,10 @@ struct Layout {
     f32 u, slot, gap, barW;
     vec2 barLo;
     f32 gridW, gridH, listW, rowH, pad, titleH, hintScale, panelW, panelH;
-    vec2 panelLo, gridLo, listLo;
+    vec2 panelLo, gridLo, listLo, armorLo;
     u32 visible;
+
+    vec2 armorSlotLo(u32 r) const { return armorLo + vec2(0.0f, static_cast<f32>(r) * (slot + gap) + (r == 3 ? 4.0f * u : 0.0f)); }
 
     vec2 gridSlotLo(u32 r, u32 c) const {
         return gridLo + vec2(static_cast<f32>(c) * (slot + gap), static_cast<f32>(r) * (slot + gap) + (r == 3 ? 4.0f * u : 0.0f));
@@ -137,11 +187,12 @@ Layout layoutFor(uvec2 fb, const render::Viewport& v) {
     L.pad = 6.0f * u;
     L.titleH = 12.0f * u;
     L.hintScale = std::max(1.0f, std::floor(u * 0.5f));
-    L.panelW = L.pad + L.gridW + L.pad + L.listW + L.pad;
+    L.panelW = L.pad + L.slot + L.pad + L.gridW + L.pad + L.listW + L.pad;
     L.panelH = L.pad + L.titleH + L.gridH + L.pad + 2.0f * L.rowH + 10.0f * L.hintScale + L.pad;
     L.panelLo = L.vpLo + glm::floor((L.vpSize - vec2(L.panelW, L.panelH)) * 0.5f);
-    L.gridLo = L.panelLo + vec2(L.pad, L.pad + L.titleH);
-    L.listLo = L.panelLo + vec2(L.pad + L.gridW + L.pad, L.pad + L.titleH);
+    L.armorLo = L.panelLo + vec2(L.pad, L.pad + L.titleH);
+    L.gridLo = L.armorLo + vec2(L.slot + L.pad, 0.0f);
+    L.listLo = L.gridLo + vec2(L.gridW + L.pad, 0.0f);
     L.visible = std::max(1u, static_cast<u32>(L.gridH / L.rowH));
     return L;
 }
@@ -316,8 +367,10 @@ vec2 InventoryUi::slotCentre(u32 local, u32 slot) const {
     const Layout L = layoutFor(m_framebuffer, vps[local]);
     if (slot >= net::kContainerSlotBase && slot < net::kContainerSlotBase + items::kFurnaceSlots)
         return L.furnaceSlotLo(slot - net::kContainerSlotBase) + vec2(L.slot * 0.5f);
-    if (slot >= items::kInventorySlots)
+    if (slot >= items::kTotalSlots)
         return vec2(-1.0f);
+    if (items::isArmorSlot(slot))
+        return L.armorSlotLo(slot - items::kFirstArmorSlot) + vec2(L.slot * 0.5f);
     const u32 r = slot < kHotbar ? 3 : (slot - kHotbar) / kHotbar, c = slot % kHotbar;
     return L.gridSlotLo(r, c) + vec2(L.slot * 0.5f);
 }
@@ -334,7 +387,7 @@ void InventoryUi::navigate(PlayerUi& p, ivec2 d) {
     const auto recipes = static_cast<u32>(m_content.recipes.size());
     if (p.furnace) {
         if (!p.inRecipes) {
-            if (d.x > 0 && p.col == kHotbar - 1) {
+            if (d.x > 0 && p.col == kHotbar - 1 && !p.inArmor) {
                 p.inRecipes = true;
                 p.furnaceSlot = items::kFurnaceInput;
                 return;
@@ -360,6 +413,18 @@ void InventoryUi::navigate(PlayerUi& p, ivec2 d) {
             p.recipeRow = static_cast<u32>((static_cast<i32>(p.recipeRow) + d.y + static_cast<i32>(recipes)) %
                                            static_cast<i32>(recipes));
         }
+        return;
+    }
+    if (p.inArmor) {
+        if (d.x > 0) {
+            p.inArmor = false;
+            p.col = 0;
+        }
+        p.row = static_cast<u32>((static_cast<i32>(p.row) + d.y + static_cast<i32>(kRows)) % static_cast<i32>(kRows));
+        return;
+    }
+    if (d.x < 0 && p.col == 0) {
+        p.inArmor = true;
         return;
     }
     if (d.x > 0 && p.col == kHotbar - 1 && recipes > 0) {
@@ -438,6 +503,23 @@ void InventoryUi::quickMove(u32 local, u32 slot) {
             m_access.requestMoveSlot(local, static_cast<u8>(slot), to, static_cast<u8>(std::min<u32>(s.count, max - t.count)));
         return;
     }
+    // Armour: off into the backpack (else the hotbar), or on when its slot is free.
+    if (items::isArmorSlot(slot)) {
+        for (u32 pass = 0; pass < 2; ++pass)
+            for (u32 i = pass == 0 ? kHotbar : 0; i < (pass == 0 ? items::kInventorySlots : kHotbar); ++i)
+                if (i < inv->slots.size() && inv->slots[i].count == 0) {
+                    m_access.requestMoveSlot(local, static_cast<u8>(slot), static_cast<u8>(i), 0);
+                    return;
+                }
+        return;
+    }
+    if (m_content.items.valid(s.item)) {
+        const u32 wear = items::armorSlot(m_content.items.info(s.item).armor.slot);
+        if (wear < inv->slots.size() && inv->slots[wear].count == 0) {
+            m_access.requestMoveSlot(local, static_cast<u8>(slot), static_cast<u8>(wear), 0);
+            return;
+        }
+    }
     const u32 lo = slot >= net::kContainerSlotBase ? 0 : slot < kHotbar ? kHotbar : 0;
     const u32 hi = slot >= net::kContainerSlotBase ? items::kInventorySlots
                    : slot < kHotbar                ? items::kInventorySlots
@@ -484,12 +566,14 @@ void InventoryUi::clickSlot(u32 local, PlayerUi& p, u32 slot, bool left, bool sh
         p.heldGrace = 0.0f;
         return;
     }
-    // Furnace slots take only what they accept (nothing goes into the output).
+    // Furnace slots take only what they accept (nothing goes into the output);
+    // armour slots take their own piece only, and a swap must suit both slots.
     const auto accepts = [&](u32 i, items::ItemId item) {
         return i < net::kContainerSlotBase || item == items::kNoItem ||
                items::furnaceAccepts(m_content, i - net::kContainerSlotBase, {item, 1, 0, 0});
     };
-    if (!accepts(slot, p.heldItem))
+    if (!accepts(slot, p.heldItem) || !fitsSlot(slot, p.heldItem) ||
+        (s.count > 0 && s.item != p.heldItem && !fitsSlot(from, s.item)))
         return;
     const u32 max = m_content.items.maxStack(p.heldItem);
     const bool fits = s.count == 0 || (s.item == p.heldItem && s.instance == 0 && stackAt(from).instance == 0);
@@ -510,6 +594,12 @@ void InventoryUi::clickSlot(u32 local, PlayerUi& p, u32 slot, bool left, bool sh
         p.heldCount = s.count;
         p.heldGrace = 0.5f;
     }
+}
+
+bool InventoryUi::fitsSlot(u32 slot, u16 item) const {
+    if (!items::isArmorSlot(slot) || item == items::kNoItem)
+        return true;
+    return m_content.items.valid(item) && items::armorSlot(m_content.items.info(item).armor.slot) == slot;
 }
 
 // The stack in hand must still be in its slot (once the server has caught
@@ -551,12 +641,22 @@ void InventoryUi::handleMouse(u32 local, PlayerUi& p, const platform::InputSnaps
                 p.row = r;
                 p.col = c;
                 hoverSlot = gridSlot(r, c);
+                p.inArmor = false;
             }
+    for (u32 r = 0; r < items::kArmorSlots; ++r)
+        if (inside(p.pointer, L.armorSlotLo(r), vec2(L.slot))) {
+            p.hover = Hover::Slot;
+            p.inRecipes = false;
+            p.inArmor = true;
+            p.row = r;
+            hoverSlot = items::kFirstArmorSlot + r;
+        }
     if (p.furnace)
         for (u32 i = 0; i < items::kFurnaceSlots; ++i)
             if (inside(p.pointer, L.furnaceSlotLo(i), vec2(L.slot))) {
                 p.hover = Hover::Slot;
                 p.inRecipes = true;
+                p.inArmor = false;
                 p.furnaceSlot = i;
                 hoverSlot = net::kContainerSlotBase + i;
             }
@@ -638,6 +738,7 @@ void InventoryUi::handleInput(u32 local, platform::InputSnapshot& in, f32 dt) {
             p.row = kRows - 1; // start on the selected hotbar slot
             p.col = std::min(m_access.selectedSlot(local), kHotbar - 1);
             p.inRecipes = false;
+            p.inArmor = false;
             in.pressed[static_cast<usize>(Action::Inventory)] = false;
         } else if (in.wasPressed(Action::Drop)) {
             const net::InventorySnapshot* inv = m_access.inventory(local);
@@ -780,15 +881,15 @@ void InventoryUi::build(uvec2 fb, f32 dt, std::vector<UiQuad>& out) {
         // ---- Inventory screen.
         out.push_back(rect(vpLo, vpLo + vpSize, kDim));
         const items::Inventory items = toInventory(inv);
-        const f32 gridW = L.gridW, gridH = L.gridH, listW = L.listW, rowH = L.rowH, pad = L.pad, titleH = L.titleH;
+        const f32 gridH = L.gridH, listW = L.listW, rowH = L.rowH, pad = L.pad, titleH = L.titleH;
         const f32 hintScale = L.hintScale, panelW = L.panelW, panelH = L.panelH;
         const vec2 panelLo = L.panelLo;
         const bool hoverSlot = !mouse || p.hover == Hover::Slot;
         const bool hoverRecipe = !mouse || p.hover == Hover::Recipe;
         out.push_back(rect(panelLo, panelLo + vec2(panelW, panelH), kPanelBg));
         frame(out, panelLo, panelLo + vec2(panelW, panelH), u, rgba(90, 70, 110));
-        appendText(out, panelLo + vec2(pad, pad), "Inventory", u, kTitle);
-        appendText(out, panelLo + vec2(pad + gridW + pad, pad), p.furnace ? "Furnace" : "Crafting", u, kTitle);
+        appendText(out, L.gridLo + vec2(0.0f, -titleH), "Inventory", u, kTitle);
+        appendText(out, L.listLo + vec2(0.0f, -titleH), p.furnace ? "Furnace" : "Crafting", u, kTitle);
 
         // Grid: three backpack rows, then the hotbar a little apart.
         for (u32 r = 0; r < kRows; ++r)
@@ -796,7 +897,7 @@ void InventoryUi::build(uvec2 fb, f32 dt, std::vector<UiQuad>& out) {
                 const u32 i = gridSlot(r, c);
                 const vec2 lo = L.gridSlotLo(r, c);
                 drawSlot(lo, i, r == 3 ? kSlotBgHotbar : kSlotBg, 1.0f);
-                if (hoverSlot && !p.inRecipes && r == p.row && c == p.col) {
+                if (hoverSlot && !p.inRecipes && !p.inArmor && r == p.row && c == p.col) {
                     if (mouse)
                         out.push_back(rect(lo, lo + vec2(slot), rgba(255, 244, 214, 32)));
                     frame(out, lo - vec2(u), lo + vec2(slot + u), u, kFrame);
@@ -844,6 +945,28 @@ void InventoryUi::build(uvec2 fb, f32 dt, std::vector<UiQuad>& out) {
             if (cook > 0.0f)
                 out.push_back(rect({ax0, ay - 2.0f * u}, {ax0 + (ax1 + 4.0f * u - ax0) * cook, ay + 2.0f * u},
                                    rgba(255, 244, 214)));
+        }
+
+        // Armour column: head, chest, legs, feet, an outline of the piece in
+        // empty slots, and the armour total over it.
+        for (u32 r = 0; r < items::kArmorSlots; ++r) {
+            const vec2 lo = L.armorSlotLo(r);
+            const u32 i = items::kFirstArmorSlot + r;
+            drawSlot(lo, i, kSlotBg, 1.0f);
+            if (shownAt(i).count == 0)
+                appendArmorHint(out, static_cast<items::ArmorSlot>(r + 1), lo + vec2(slot * 0.5f), slot - 8.0f * u);
+            if (hoverSlot && !p.inRecipes && p.inArmor && r == p.row) {
+                if (mouse)
+                    out.push_back(rect(lo, lo + vec2(slot), rgba(255, 244, 214, 32)));
+                frame(out, lo - vec2(u), lo + vec2(slot + u), u, kFrame);
+            }
+        }
+        {
+            const u32 points = items::wornArmor(m_content.items, items).defense;
+            const std::string a = std::to_string(points);
+            const vec2 at = L.armorLo + vec2(std::floor((slot - textWidth(a, u) - 9.0f * u) * 0.5f), -L.titleH);
+            appendShield(out, at, u, rgba(200, 206, 220));
+            appendText(out, at + vec2(9.0f * u, 0.0f), a, u, points > 0 ? kText : kTextDim);
         }
 
         // Recipe list: output icon and name; dim when the inputs are missing.
@@ -903,8 +1026,16 @@ void InventoryUi::build(uvec2 fb, f32 dt, std::vector<UiQuad>& out) {
         } else if (hoverSlot && (!p.inRecipes || p.furnace)) {
             const net::SlotState s = stackAt(slotUnderCursor(p));
             if (s.count > 0) {
-                appendText(out, detailLo + vec2(0.0f, 2.0f * u),
-                           std::format("{} x{}", displayName(m_content, s.item), s.count), u, kText);
+                const items::ItemDesc& d = m_content.items.info(s.item);
+                std::string line = s.count > 1 ? std::format("{} x{}", d.displayName, s.count) : d.displayName;
+                if (d.isArmor()) {
+                    line += std::format("   Armour +{}", d.armor.defense);
+                    if (d.armor.toughness > 0)
+                        line += std::format("  Toughness +{}", d.armor.toughness);
+                    if (d.armor.fireProtection > 0.0f)
+                        line += std::format("  Fire -{}%", static_cast<u32>(d.armor.fireProtection * 100.0f + 0.5f));
+                }
+                appendText(out, detailLo + vec2(0.0f, 2.0f * u), line, u, kText);
                 // What a furnace does with it.
                 std::string use;
                 const items::RecipeId smelt = items::smeltingRecipeFor(m_content, {s.item, 0xFFFF, 0, 0});

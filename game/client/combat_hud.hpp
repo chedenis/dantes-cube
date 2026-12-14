@@ -4,6 +4,8 @@
 //
 //   * Hearts above the hotbar's left end: 2 health per heart, half hearts,
 //     a shake when hit and a pulse when low.
+//   * Armour above the hearts: one shield per 2 armour points (half shields
+//     too), only while wearing any (Minecraft-style).
 //   * A red flash at the screen edges when hurt.
 //   * Under the crosshair: the swing cooldown and the bow's draw.
 //   * Top centre: the name and health bar of the creature under the
@@ -13,17 +15,23 @@
 #include <vector>
 
 #include "dc/client/client.hpp"
+#include "dc/items/content.hpp"
+#include "dc/net/protocol.hpp"
 #include "dc/core/types.hpp"
 #include "dc/render/ui.hpp"
 
 namespace dc::game {
 
+// Armour points worn in an inventory snapshot (items::wornArmor().defense).
+u32 wornArmorPoints(const items::Content& content, const net::InventorySnapshot* inventory);
+
 class CombatHud {
 public:
     // statuses: one per local player (client::Client::status). Skips players
-    // whose inventory screen is open (hidden[i]).
+    // whose inventory screen is open (hidden[i]). armorPoints[i]: worn
+    // armour defense (wornArmorPoints), none drawn when empty or 0.
     void build(uvec2 framebuffer, f32 dt, std::span<const client::PlayerStatus> statuses, std::span<const bool> hidden,
-               std::vector<render::UiQuad>& out);
+               std::vector<render::UiQuad>& out, std::span<const u32> armorPoints = {});
 
     // The display name of a creature archetype ("bone_knight" -> "Bone knight").
     static std::string creatureName(u16 archetype);
