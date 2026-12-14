@@ -51,6 +51,7 @@ net::PlayerCommand SimDriver::step() {
     c.move.jump = a.jump;
     c.move.crouch = a.crouch;
     c.move.sprint = a.sprint;
+    c.attack = a.breakBlock; // the server times hold-to-break from it
     if (a.breakBlock || a.placeBlock) {
         // What the crosshair hits, exactly as the client computes it.
         const world::PlayerShape shape;

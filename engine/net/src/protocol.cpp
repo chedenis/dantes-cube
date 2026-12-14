@@ -238,13 +238,14 @@ void write(Writer& w, const PlayerCommand& c) {
     w.ivec3v(c.edit.normal);
     w.u16v(c.edit.block);
     w.u8v(c.selectedSlot);
+    w.u8v(c.attack ? 1 : 0);
     w.u8v(static_cast<u8>(c.inventory.op));
     w.u16v(c.inventory.recipe);
     w.u8v(c.inventory.times);
     w.u8v(c.inventory.from);
     w.u8v(c.inventory.to);
 }
-constexpr usize kPlayerCommandBytes = 4 + 4 + (8 + 4 + 1) + 4 + 1 + 12 + 12 + 2 + 1 + (1 + 2 + 1 + 1 + 1);
+constexpr usize kPlayerCommandBytes = 4 + 4 + (8 + 4 + 1) + 4 + 1 + 12 + 12 + 2 + 1 + 1 + (1 + 2 + 1 + 1 + 1);
 void read(Reader& r, PlayerCommand& c) {
     c.player = r.u32v();
     c.sequence = r.u32v();
@@ -255,6 +256,7 @@ void read(Reader& r, PlayerCommand& c) {
     c.edit.normal = r.ivec3v();
     c.edit.block = r.u16v();
     c.selectedSlot = r.u8v();
+    c.attack = r.u8v() != 0;
     c.inventory.op = r.enumv<InventoryOp>(static_cast<u8>(InventoryOp::MoveCount));
     c.inventory.recipe = r.u16v();
     c.inventory.times = r.u8v();
@@ -335,6 +337,7 @@ void write(Writer& w, const InventorySnapshot& s) {
         w.u16v(slot.item);
         w.u16v(slot.count);
         w.u32v(slot.instance);
+        w.u16v(slot.wear);
     }
 }
 constexpr usize kInventorySnapshotBytes = 4 + 4;
@@ -345,6 +348,7 @@ void read(Reader& r, InventorySnapshot& s) {
         slot.item = r.u16v();
         slot.count = r.u16v();
         slot.instance = r.u32v();
+        slot.wear = r.u16v();
     }
 }
 

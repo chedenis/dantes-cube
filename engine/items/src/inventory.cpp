@@ -35,7 +35,7 @@ u32 Inventory::add(const ItemRegistry& items, ItemStack stack) {
         if (!s.empty())
             continue;
         const u32 n = stack.instance == 0 ? std::min(left, max) : 1u;
-        s = {stack.item, static_cast<u16>(n), stack.instance};
+        s = {stack.item, static_cast<u16>(n), stack.instance, stack.wear};
         left -= n;
     }
     return left;

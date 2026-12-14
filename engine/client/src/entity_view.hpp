@@ -28,6 +28,8 @@ struct PlayerSighting {
     f32 walkPhase = 0.0f;
     f32 hurt = 0.0f;
     bool local = false;
+    u16 item = 0;  // held item (items::ItemId), 0 = empty hand
+    u8 anim = 0;   // swing counter and bow bit (net::EntityState::anim)
 };
 
 class EntityView {

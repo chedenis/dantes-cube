@@ -10,6 +10,7 @@ dc_add_module(client
         src/entity_view.cpp
         src/block_effects.cpp
         src/item_quads.cpp
+        src/held_item.cpp
         src/mesh_scheduler.cpp
     DEPS
         core

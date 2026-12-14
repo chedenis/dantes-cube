@@ -11,6 +11,7 @@
 #include "dc/core/file.hpp"
 #include "dc/core/log.hpp"
 #include "dc/items/player_save.hpp"
+#include "dc/items/tools.hpp"
 #include "dc/core/profile.hpp"
 #include "dc/world/physics.hpp"
 #include "dc/world/shapes.hpp"
@@ -158,6 +159,28 @@ struct Sim::Impl {
 
     void tickBreath(PlayerInfo& p, net::Tick now);
 
+    // Hold-to-break timing and the held item's swing, per player.
+    struct MiningState {
+        f32 heldSeconds = 0.0f;   // attack held since the last accepted break
+        bool held = false;
+        u32 swingTicks = 0;       // ticks since the last swing
+        u8 swings = 0;            // replicated in EntityState::anim
+    };
+    std::unordered_map<net::PlayerId, MiningState> mining;
+    static constexpr u32 kSwingTicks = 8; // one swing per ~0.27 s while attack is held
+    void trackAttack(PlayerInfo& p, bool attack, f32 dt) {
+        MiningState& m = mining[p.id];
+        if (attack) {
+            if (!m.held || ++m.swingTicks >= kSwingTicks) {
+                m.swings = static_cast<u8>((m.swings + 1) & net::kAnimSwingMask);
+                m.swingTicks = 0;
+            }
+            m.heldSeconds += dt;
+        }
+        m.held = attack;
+    }
+    bool applyTill(PlayerInfo& p, const net::EditRequest& e, net::BlockEdit& out);
+
     bool applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEdit& out);
     bool applyInventory(PlayerInfo& p, const net::InventoryRequest& req);
     bool stationNear(const PlayerInfo& p, world::BlockId station) const;
@@ -248,7 +271,7 @@ bool Sim::Impl::applyInventory(PlayerInfo& p, const net::InventoryRequest& req) 
         const f32 cp = std::cos(p.pitch);
         const vec3 fwd(-std::sin(yw) * cp, std::sin(p.pitch), -std::cos(yw) * cp);
         spawnDropped(eyeOf(p) + fwd * 0.4f - vec3(0.0f, 0.3f, 0.0f), fwd * 4.0f + vec3(0.0f, 1.5f, 0.0f),
-                     {held.item, n, held.instance}, config->dropPickupDelaySeconds);
+                     {held.item, n, held.instance, held.wear}, config->dropPickupDelaySeconds);
         return true;
     }
     case net::InventoryOp::Craft: {
@@ -362,6 +385,17 @@ bool Sim::Impl::applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEd
     if (e.kind == net::EditKind::Break) {
         if (targetBlock == world::kAir || registry.info(targetBlock).hardness < 0.0f)
             return false;
+        items::ItemStack held = content ? p.inventory.slot(p.selectedSlot) : items::ItemStack{};
+        if (content && config->checkBreakTime) {
+            // Hold to break, timed here too: attack must have been held for
+            // most of the break time since the last break (client frames and
+            // server ticks don't line up exactly, so allow 20% and two ticks).
+            MiningState& m = mining[p.id];
+            const f32 need = items::breakSeconds(*content, registry, targetBlock, held);
+            if (m.heldSeconds + 2.0f / static_cast<f32>(config->tickRateHz) < need * 0.8f)
+                return false;
+            m.heldSeconds = 0.0f;
+        }
         // Breaking a waterlogged plant (seaweed, coral fan) leaves its water behind.
         const world::BlockId remains = registry.info(targetBlock).fluid == world::Fluid::Water && fluidIds.valid()
                                            ? fluidIds.water.source
@@ -369,18 +403,28 @@ bool Sim::Impl::applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEd
         world.setBlock(e.target, remains);
         out = {e.target, remains, p.id};
         if (content) {
-            // The block goes straight into the breaker's inventory; with no room it is lost.
-            const items::ItemStack drop = content->dropFor(targetBlock);
+            // Blocks that need a better tool break but drop nothing.
+            const items::ItemStack drop =
+                items::canHarvest(*content, targetBlock, held) ? content->dropFor(targetBlock) : items::ItemStack{};
+            // Tools wear one use per block that takes any time to break.
+            if (items::toolOf(*content, held) && registry.info(targetBlock).hardness > 0.0f) {
+                const bool broke = items::addWear(*content, held, 1);
+                p.inventory.setSlot(p.selectedSlot, broke ? items::ItemStack{} : held);
+                markInventory(p.id);
+            }
             const u32 left = drop.empty() ? 0u : p.inventory.add(content->items, drop);
             if (!drop.empty() && left != drop.count)
                 markInventory(p.id);
             if (left > 0) // no room: it pops out of the block for later
                 spawnDropped(vec3(e.target) + vec3(0.5f, 0.25f, 0.5f), vec3(0.0f, 2.0f, 0.0f),
-                             {drop.item, static_cast<u16>(left), drop.instance}, 0.0f);
+                             {drop.item, static_cast<u16>(left), drop.instance, drop.wear}, 0.0f);
         }
     } else if (e.kind == net::EditKind::Place) {
         if (!isAxisNormal(e.normal) || targetBlock == world::kAir)
             return false;
+        if (content && items::toolOf(*content, p.inventory.slot(p.selectedSlot)) &&
+            items::toolOf(*content, p.inventory.slot(p.selectedSlot))->type == items::ToolType::Hoe)
+            return applyTill(p, e, out);
         if (e.block == world::kAir || e.block >= registry.size())
             return false;
         if (content) {
@@ -411,6 +455,29 @@ bool Sim::Impl::applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEd
     } else {
         return false;
     }
+    editedChunks.insert(world::chunkOf(out.voxel));
+    fluids.onBlockChanged(world, out.voxel, tick);
+    return true;
+}
+
+// A hoe on the top face of dirt or grass (with air above) makes farmland.
+bool Sim::Impl::applyTill(PlayerInfo& p, const net::EditRequest& e, net::BlockEdit& out) {
+    const items::Content& content = *config->content;
+    const world::BlockId target = world.getBlock(e.target);
+    const world::BlockId tilled = content.tilledFrom(target);
+    if (tilled == world::kInvalidBlock || e.normal != ivec3(0, 1, 0))
+        return false;
+    const ivec3 above = e.target + ivec3(0, 1, 0);
+    if (!world.hasChunk(world::chunkOf(above)) || world.getBlock(above) != world::kAir)
+        return false;
+    world.setBlock(e.target, tilled);
+    out = {e.target, tilled, p.id};
+    items::ItemStack held = p.inventory.slot(p.selectedSlot);
+    const bool broke = items::addWear(content, held, 1);
+    p.inventory.setSlot(p.selectedSlot, broke ? items::ItemStack{} : held);
+    markInventory(p.id);
+    MiningState& m = mining[p.id];
+    m.swings = static_cast<u8>((m.swings + 1) & net::kAnimSwingMask);
     editedChunks.insert(world::chunkOf(out.voxel));
     fluids.onBlockChanged(world, out.voxel, tick);
     return true;
@@ -633,6 +700,7 @@ void Sim::removePlayer(net::PlayerId id) {
     std::erase_if(m_impl->players, [&](const PlayerInfo& p) { return p.id == id; });
     m_impl->yaw.erase(id);
     m_impl->near.erase(id);
+    m_impl->mining.erase(id);
     std::erase(m_impl->inventoryDirty, id);
 }
 
@@ -662,7 +730,7 @@ net::InventorySnapshot snapshotOf(net::PlayerId player, const items::Inventory& 
     s.player = player;
     s.slots.reserve(items::kInventorySlots);
     for (const items::ItemStack& st : inventory.slots())
-        s.slots.push_back({st.item, st.count, st.instance});
+        s.slots.push_back({st.item, st.count, st.instance, st.wear});
     return s;
 }
 
@@ -706,9 +774,12 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
         p->selectedSlot = static_cast<u8>(std::min<u32>(c.selectedSlot, items::kHotbarSlots - 1));
         if (c.inventory.op != net::InventoryOp::None && s.applyInventory(*p, c.inventory))
             s.markInventory(p->id);
+        s.trackAttack(*p, c.attack, dt);
         net::BlockEdit edit;
         if (c.edit.kind != net::EditKind::None && s.applyEdit(*p, c.edit, edit))
             r.edits.push_back(edit);
+        if (!c.attack)
+            s.mining[p->id].heldSeconds = 0.0f; // after the edit: the releasing tick may carry the break
     }
 
     r.tick = ++s.tick;
@@ -752,6 +823,10 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
         e.health = p.health;
         e.maxHealth = p.maxHealth;
         e.breath = static_cast<u8>(u32{p.breath} * 255u / kMaxBreathTicks);
+        if (s.config->content)
+            e.item = p.inventory.slot(p.selectedSlot).item;
+        if (auto m = s.mining.find(p.id); m != s.mining.end())
+            e.anim = m->second.swings;
         r.entities.push_back(e);
         if (std::find(commanded.begin(), commanded.end(), p.id) != commanded.end())
             r.acks.push_back({p.id, p.lastSequence, p.move});
