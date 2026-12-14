@@ -36,6 +36,7 @@ add_executable(dc_tests
     mesh_scheduler_test.cpp
     fluid_test.cpp
     creatures_test.cpp
+    husbandry_test.cpp
     items_test.cpp
     crafting_test.cpp
     furnace_test.cpp

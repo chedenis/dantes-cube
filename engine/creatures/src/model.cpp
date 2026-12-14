@@ -108,7 +108,7 @@ Pose computePose(const PoseInput& in) {
         set(Bone::LegBackLeft, axisAngle(X, 1.25f));
         set(Bone::LegBackRight, axisAngle(X, 1.25f));
         set(Bone::Tail, axisAngle(Y, std::sin(t * 2.0f) * 0.3f));
-        p.sitTilt = 0.38f;
+        p.sitTilt = 0.6f;
         break;
     case Anim::Idle:
         p.bodyOffset.y = std::sin(t * 1.7f) * 0.01f;
@@ -141,8 +141,6 @@ void poseModel(const Model& model, const PoseInput& in, std::vector<PosedBox>& o
     const quat tilt = (in.anim == Anim::Swim || in.anim == Anim::Fly) ? glm::angleAxis(in.pitch, vec3(1, 0, 0))
                                                                       : quat(1.0f, 0.0f, 0.0f, 0.0f);
     const quat roll = glm::angleAxis(pose.roll, vec3(0, 0, 1));
-    // Sitting tips the body back about its tail end (+Z), so the hind quarters stay on the ground.
-    const quat sit = glm::angleAxis(pose.sitTilt, vec3(1, 0, 0));
     const quat whole = body * tilt * roll;
     const std::array<u32, 3>* palette =
         model.palettes.empty() ? nullptr : &model.palettes[in.variant % model.palettes.size()];
@@ -151,17 +149,27 @@ void poseModel(const Model& model, const PoseInput& in, std::vector<PosedBox>& o
     const f32 size = 0.5f + 0.5f * grow;
     const f32 headBoost = 1.0f + 0.35f * (1.0f - grow);
     const vec3 scale = pose.bodyScale * model.scale * size;
-    // Sitting tips the body nose-up about its hind end, which drops to the
-    // ground as the back legs fold under it.
+    // Sitting: the body tips nose-up about the front feet, so the haunches
+    // come down to the ground (back legs folded under) and the front legs
+    // stay planted. The tilt is capped so the hind end never sinks below
+    // the ground.
     vec3 sitPivot(0.0f);
+    quat sit(1.0f, 0.0f, 0.0f, 0.0f);
     if (pose.sitTilt != 0.0f) {
-        f32 legH = 0.0f;
-        for (const ModelPart& part : model.parts)
-            if (part.bone == Bone::LegBackLeft || part.bone == Bone::LegBackRight) {
+        f32 legH = 0.0f, front = 1e9f, hind = -1e9f;
+        for (const ModelPart& part : model.parts) {
+            if (part.bone == Bone::Body)
+                hind = std::max(hind, part.max.z); // the rump, not the tail
+            if (part.bone == Bone::LegBackLeft || part.bone == Bone::LegBackRight)
                 legH = std::max(legH, part.max.y - part.min.y);
-                sitPivot.z = std::max(sitPivot.z, part.max.z);
-            }
-        sitPivot.y = legH * 0.6f;
+            if (part.bone == Bone::LegFrontLeft || part.bone == Bone::LegFrontRight)
+                front = std::min(front, (part.min.z + part.max.z) * 0.5f);
+        }
+        if (front > hind)
+            front = 0.0f;
+        sitPivot = vec3(0.0f, 0.0f, front);
+        const f32 reach = std::max(hind - front, 0.05f);
+        sit = glm::angleAxis(std::min(pose.sitTilt, std::atan2(legH, reach)), vec3(1, 0, 0));
     }
     for (const ModelPart& part : model.parts) {
         if (part.fleece && in.sheared)
@@ -176,8 +184,7 @@ void poseModel(const Model& model, const PoseInput& in, std::vector<PosedBox>& o
         vec3 local = part.pivot + bq * (centre - part.pivot);
         quat r = whole * bq;
         if (pose.sitTilt != 0.0f) {
-            // Around the hip, then down by the folded leg height.
-            local = sitPivot + sit * (local - sitPivot) - vec3(0.0f, sitPivot.y, 0.0f);
+            local = sitPivot + sit * (local - sitPivot);
             r = whole * sit * bq;
         }
         PosedBox b;
