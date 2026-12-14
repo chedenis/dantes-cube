@@ -64,6 +64,10 @@ using namespace detail;
 namespace {
 
 constexpr u16 kDeathTicks = 20;
+// DaylightReaction::Fade: after dawn each fading monster further than this
+// from every player vanishes after kFadeSeconds on average.
+constexpr f32 kFadeMinDistance = 24.0f;
+constexpr f32 kFadeSeconds = 20.0f;
 constexpr u32 kSettlementScanTicks = 40;
 constexpr f32 kSettlementQueryRadius = 128.0f;
 constexpr u32 kChickensPerSettlement = 3; // pecking round the plaza of every town
@@ -133,6 +137,7 @@ struct CreatureSystem::Impl {
     Rng rng;
     CreatureStats stats;
     net::Tick tick = 0;
+    f32 daylight = 1.0f;     // this tick's CreatureEnv::daylight
     std::unordered_map<ivec3, SettlementRecord, IVec3Hash> settlements;
 
     // Per tick scratch.
@@ -199,8 +204,10 @@ struct CreatureSystem::Impl {
         if (v.deadTicks > 0)
             return true;
         v.health = amount >= v.health ? 0 : static_cast<u16>(v.health - amount);
-        v.panic = 3.0f;
-        v.panicFrom = from;
+        if (cause != DamageCause::Fire) { // burning in the sun is no reason to charge a player
+            v.panic = 3.0f;
+            v.panicFrom = from;
+        }
         if (attacker != net::kInvalidPlayer)
             v.lastAttacker = attacker;
         reg.get<Brain>(e).nextThink = tick; // react now
@@ -286,7 +293,8 @@ struct CreatureSystem::Impl {
                 continue;
             const SpawnCategory cat = open[static_cast<usize>(rng.rangeInt(0, static_cast<i32>(n) - 1))];
             const std::optional<SpawnSpot> spot = findSpawn(w, env.generator, catalog, cat, players[pi].position,
-                                                            config.spawnMinDistance, config.spawnMaxDistance, rng);
+                                                            config.spawnMinDistance, config.spawnMaxDistance, rng,
+                                                            daylight);
             if (!spot)
                 continue;
             bool tooClose = false;
@@ -427,6 +435,7 @@ struct CreatureSystem::Impl {
 
     void tickAll(net::Tick now, f32 dt, std::span<const Observer> players) {
         tick = now;
+        daylight = env.daylight ? std::clamp(env.daylight(), 0.0f, 1.0f) : 1.0f;
         stats.thinks = stats.pathSearches = stats.pathNodes = stats.frozen = 0;
 
         // 1. Active, frozen or gone.
@@ -441,6 +450,13 @@ struct CreatureSystem::Impl {
             }
             const bool loaded = env.world->hasChunk(world::chunkOf(ivec3(glm::floor(m.pos))));
             if (best > despawn2 || !loaded || (v.deadTicks > 0 && v.deadTicks >= kDeathTicks)) {
+                doomed.push_back(e);
+                continue;
+            }
+            // Dawn: fading night monsters melt away a few at a time, never in front of a player.
+            if (daylight > 0.5f && v.deadTicks == 0 && best > kFadeMinDistance * kFadeMinDistance &&
+                catalog.get(ident.archetype).daylight == DaylightReaction::Fade &&
+                rng.uniform() < dt / kFadeSeconds) {
                 doomed.push_back(e);
                 continue;
             }
@@ -589,6 +605,12 @@ struct CreatureSystem::Impl {
             if (inLava && !a.fireproof && v.hazardTimer <= 0.0f) {
                 hurt(e, 2, m.pos, DamageCause::Lava);
                 v.hazardTimer = 0.5f;
+            } else if (a.daylight == DaylightReaction::Burn && daylight > 0.5f && v.hazardTimer <= 0.0f &&
+                       m.medium != Medium::Water && m.feetMedium != Medium::Water &&
+                       openSky(w, ivec3(glm::floor(m.pos + vec3(0.0f, a.height - 0.1f, 0.0f))))) {
+                // Sunlight burns: one point a second while under open sky (water or shade saves it).
+                hurt(e, 1, m.pos + vec3(0.0f, a.height + 1.0f, 0.0f), DamageCause::Fire);
+                v.hazardTimer = 1.0f;
             } else if (v.outOfMedium > 4.0f && v.hazardTimer <= 0.0f) {
                 hurt(e, 1, m.pos, DamageCause::Suffocate);
                 v.hazardTimer = 1.0f;
@@ -702,6 +724,13 @@ void CreatureSystem::query(vec3 centre, f32 radius, std::vector<Target>& out) co
 void CreatureSystem::drainDeaths(std::vector<Death>& out) {
     out.insert(out.end(), m_impl->deaths.begin(), m_impl->deaths.end());
     m_impl->deaths.clear();
+}
+
+void CreatureSystem::setSpawnCaps(const std::array<u16, kSpawnCategoryCount>& capPerPlayer) {
+    m_impl->config.capPerPlayer = capPerPlayer;
+}
+const std::array<u16, kSpawnCategoryCount>& CreatureSystem::spawnCaps() const {
+    return m_impl->config.capPerPlayer;
 }
 
 void CreatureSystem::despawn(net::EntityId id) {

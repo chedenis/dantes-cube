@@ -58,6 +58,8 @@ ServerUpdate Replicator::buildUpdate(ConnectionId client, const ReplicationInput
     ServerUpdate u;
     u.tick = in.tick;
     u.acks.assign(in.acks.begin(), in.acks.end());
+    u.dayClock = in.dayClock;
+    u.dayLength = in.dayLength;
 
     auto found = m_impl->clients.find(client);
     if (found == m_impl->clients.end())
@@ -70,6 +72,7 @@ ServerUpdate Replicator::buildUpdate(ConnectionId client, const ReplicationInput
 
     u.inventories.assign(in.inventories.begin(), in.inventories.end());
     u.containers.assign(in.containers.begin(), in.containers.end());
+    u.chat.assign(in.chat.begin(), in.chat.end());
 
     // Edits first, against the chunks held before this update.
     for (const BlockEdit& e : in.edits)

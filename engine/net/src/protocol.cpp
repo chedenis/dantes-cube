@@ -34,6 +34,22 @@ MessageType messageType(const Message& m) {
         m);
 }
 
+std::string sanitizeChat(std::string_view text) {
+    std::string out;
+    out.reserve(std::min<usize>(text.size(), kMaxChatChars));
+    for (char ch : text)
+        if (ch >= 32 && ch <= 126)
+            out.push_back(ch);
+    const usize first = out.find_first_not_of(' ');
+    if (first == std::string::npos)
+        return {};
+    out.erase(0, first);
+    out.erase(out.find_last_not_of(' ') + 1);
+    if (out.size() > kMaxChatChars)
+        out.resize(kMaxChatChars);
+    return out;
+}
+
 namespace {
 
 constexpr u32 kMaxStringBytes = 256;
@@ -238,7 +254,8 @@ void write(Writer& w, const PlayerCommand& c) {
     w.ivec3v(c.edit.normal);
     w.u16v(c.edit.block);
     w.u8v(c.selectedSlot);
-    w.u8v(static_cast<u8>((c.attack ? 1u : 0u) | (c.use ? 2u : 0u) | (c.sign.set ? 4u : 0u)));
+    w.u8v(static_cast<u8>((c.attack ? 1u : 0u) | (c.use ? 2u : 0u) | (c.sign.set ? 4u : 0u) |
+                          (c.chat.empty() ? 0u : 8u)));
     w.u8v(static_cast<u8>(c.inventory.op));
     w.u16v(c.inventory.recipe);
     w.u8v(c.inventory.times);
@@ -250,6 +267,8 @@ void write(Writer& w, const PlayerCommand& c) {
         for (const std::string& line : c.sign.lines)
             w.str(line);
     }
+    if (!c.chat.empty())
+        w.str(c.chat);
 }
 constexpr usize kPlayerCommandBytes = 4 + 4 + (8 + 4 + 1) + 4 + 1 + 12 + 12 + 2 + 1 + 1 + (1 + 2 + 1 + 1 + 1 + 12);
 void read(Reader& r, PlayerCommand& c) {
@@ -263,7 +282,7 @@ void read(Reader& r, PlayerCommand& c) {
     c.edit.block = r.u16v();
     c.selectedSlot = r.u8v();
     const u8 actions = r.u8v();
-    if (actions > 7)
+    if (actions > 15)
         r.fail();
     c.attack = (actions & 1u) != 0;
     c.use = (actions & 2u) != 0;
@@ -279,6 +298,24 @@ void read(Reader& r, PlayerCommand& c) {
         for (std::string& line : c.sign.lines)
             line = r.str();
     }
+    if ((actions & 8u) != 0)
+        c.chat = r.str();
+}
+
+void write(Writer& w, const ChatMessage& m) {
+    w.u8v(static_cast<u8>(m.kind));
+    w.u32v(m.from);
+    w.u32v(m.to);
+    w.str(m.fromName);
+    w.str(m.text);
+}
+constexpr usize kChatMessageBytes = 1 + 4 + 4 + 4 + 4;
+void read(Reader& r, ChatMessage& m) {
+    m.kind = r.enumv<ChatKind>(static_cast<u8>(ChatKind::Error));
+    m.from = r.u32v();
+    m.to = r.u32v();
+    m.fromName = r.str();
+    m.text = r.str();
 }
 
 void write(Writer& w, const world::SignText& s) {
@@ -503,6 +540,9 @@ void writeBody(Writer& w, const ServerUpdate& m) {
     writeVec(w, m.inventories);
     writeVec(w, m.containers);
     writeVec(w, m.signs);
+    writeVec(w, m.chat);
+    w.u32v(m.dayClock);
+    w.u32v(m.dayLength);
 }
 bool readBody(Reader& r, ServerUpdate& m) {
     m.tick = r.u32v();
@@ -525,6 +565,9 @@ bool readBody(Reader& r, ServerUpdate& m) {
     readVec(r, m.inventories, kInventorySnapshotBytes);
     readVec(r, m.containers, kContainerSnapshotBytes);
     readVec(r, m.signs, kSignTextBytes);
+    readVec(r, m.chat, kChatMessageBytes);
+    m.dayClock = r.u32v();
+    m.dayLength = r.u32v();
     return r.ok();
 }
 

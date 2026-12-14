@@ -10,7 +10,7 @@
 //               [--world DIR] [--seed N] [--no-save] [--size WxH]
 //               [--autopilot] [--fixed-dt] [--overlay] [--stress-jobs] [--creative]
 //               [--avatar FILE.glb] [--third-person]
-//               [--agent SCRIPT|-] [--agent-log FILE|-] [--no-hud] [--mute]
+//               [--agent SCRIPT|-] [--agent-log FILE|-] [--no-hud] [--mute] [--time T]
 //     --menu         start on the title screen even with other arguments
 //     --players N    local split-screen players (1-4)
 //     --connect A    join a dedicated or player-hosted server at host:port
@@ -31,6 +31,7 @@
 //     --agent-log F  agent events and a state line per second as JSON lines ("-" = stdout)
 //     --no-hud       hide the coordinate HUD (F3 cycles: compact, detailed, off)
 //     --mute         no sound device (music and volumes still follow the settings)
+//     --time T       set the clock as the world starts: dawn, noon, dusk, midnight or 0..1 (0 = sunrise)
 //
 // Controls: mouse look, WASD move, Space jump, Ctrl crouch, Shift sprint,
 // left click break, right click place, wheel picks the hotbar slot, F5 third person, Esc pauses.
@@ -65,12 +66,14 @@
 #include "nature_features.hpp"
 #include "settings.hpp"
 #include "settlements.hpp"
+#include "sound_events.hpp"
 #include "town_ground.hpp"
 #include "towns.hpp"
 #include "worlds.hpp"
 #include "dc/audio/audio.hpp"
 #include "dc/client/client.hpp"
 #include "dc/core/file.hpp"
+#include "dc/creatures/catalog.hpp"
 #include "dc/core/jobs.hpp"
 #include "dc/core/log.hpp"
 #include "dc/core/profile.hpp"
@@ -79,6 +82,7 @@
 #include "dc/platform/window.hpp"
 #include "dc/render/renderer.hpp"
 #include "dc/sim/server.hpp"
+#include "dc/world/day_cycle.hpp"
 #include "dc/tools/debug_ui.hpp"
 
 #if DC_WITH_IMGUI
@@ -112,7 +116,21 @@ struct Args {
     bool menu = false;     // --menu
     bool mute = false;     // --mute
     bool direct = false;   // a world argument was given: skip the title screen
+    float timeOfDay = -1.0f; // --time: set the clock when the world starts (in-process server only)
 };
+
+// --time: dawn, noon, dusk, midnight/night, or a fraction of a day (0 = sunrise).
+bool parseTimeOfDay(std::string_view s, float& out) {
+    if (s == "dawn") out = dc::world::kSunrise;
+    else if (s == "noon" || s == "day") out = dc::world::kNoon;
+    else if (s == "dusk") out = dc::world::kSunset;
+    else if (s == "midnight" || s == "night") out = dc::world::kMidnight;
+    else {
+        auto [p, ec] = std::from_chars(s.data(), s.data() + s.size(), out);
+        return ec == std::errc{} && p == s.data() + s.size() && out >= 0.0f;
+    }
+    return true;
+}
 
 bool parseU64(std::string_view s, dc::u64& out) {
     auto [p, ec] = std::from_chars(s.data(), s.data() + s.size(), out);
@@ -182,6 +200,8 @@ bool parseArgs(int argc, char** argv, Args& a) {
             a.menu = true;
         else if (k == "--mute")
             a.mute = true;
+        else if (k == "--time" && parseTimeOfDay(next(), a.timeOfDay)) {
+        }
         else {
             DC_LOG_ERROR("unknown or invalid argument '{}'", k);
             return false;
@@ -229,6 +249,7 @@ struct Session {
     std::shared_ptr<const items::Content> content;
     std::unique_ptr<client::Client> client;
     std::unique_ptr<game::ClientInventoryAccess> access;
+    std::unique_ptr<game::SoundingInventoryAccess> soundingAccess; // queues ui.click / ui.craft
     std::unique_ptr<game::InventoryUi> inventoryUi;
     std::unique_ptr<game::ClientSignAccess> signAccess;
     std::unique_ptr<game::SignUi> signUi; // sign text editor (survival and creative)
@@ -258,7 +279,8 @@ struct Session {
 
 std::unique_ptr<Session> startSession(const SessionPlan& plan, const world::BlockRegistry& blocks,
                                       render::Renderer& renderer, JobSystem& jobs,
-                                      const std::shared_ptr<const items::Content>& gameContent, std::string& error) {
+                                      const std::shared_ptr<const items::Content>& gameContent,
+                                      std::vector<game::UiSound>& uiSounds, std::string& error) {
     auto s = std::make_unique<Session>();
     s->names = plan.names;
     s->save = plan.save && plan.connect.empty();
@@ -335,8 +357,9 @@ std::unique_ptr<Session> startSession(const SessionPlan& plan, const world::Bloc
     s->client = std::make_unique<client::Client>(
         client::ClientDeps{&blocks, &renderer, &jobs, std::move(clientTransport), content}, cc);
     s->access = std::make_unique<game::ClientInventoryAccess>(*s->client);
+    s->soundingAccess = std::make_unique<game::SoundingInventoryAccess>(*s->access, uiSounds, content);
     if (content)
-        s->inventoryUi = std::make_unique<game::InventoryUi>(*s->access, *content, blocks, s->players());
+        s->inventoryUi = std::make_unique<game::InventoryUi>(*s->soundingAccess, *content, blocks, s->players());
     s->signAccess = std::make_unique<game::ClientSignAccess>(*s->client);
     s->signUi = std::make_unique<game::SignUi>(*s->signAccess, s->players());
     s->signUi->setTextures(blocks);
@@ -405,8 +428,29 @@ int main(int argc, char** argv) {
     // A headless run (tests, CI) never opens a sound device.
     audio::AudioDesc ad;
     ad.musicDir = fs::executableDir() / "assets" / "music";
+    ad.soundDir = fs::executableDir() / "assets" / "sounds";
     ad.silent = window->isHeadless() || args.mute;
     auto sound = audio::AudioEngine::create(ad);
+
+    // Sound effects: what each block sounds like (materials.cfg) and the
+    // creature names, both built once for this registry and catalog.
+    game::BlockMaterials materials;
+    if (const std::optional<std::string> text = fs::readText(ad.soundDir / "materials.cfg")) {
+        u32 bad = 0;
+        materials = game::BlockMaterials::parse(*text, &bad);
+        if (bad > 0)
+            DC_LOG_WARN("materials.cfg: {} bad lines skipped", bad);
+    } else {
+        DC_LOG_WARN("no {}; block sounds use their plain names", (ad.soundDir / "materials.cfg").string());
+    }
+    materials.resolve(blocks);
+    const std::vector<std::string> archetypes = game::archetypeNames(creatures::defaultCatalog());
+    std::string soundNameBuffer;
+    soundNameBuffer.reserve(64);
+    std::vector<audio::Listener> listeners;
+    std::vector<game::UiSound> uiSounds;
+    game::ScreenSounds screenSounds;
+    std::array<bool, platform::kMaxLocalPlayers> screenOpen{};
     auto applyVolumes = [&] {
         sound->setVolumes({settings.masterVolume, settings.musicVolume, settings.effectsVolume});
     };
@@ -490,6 +534,7 @@ int main(int argc, char** argv) {
             return;
         session->saveWorld();
         session.reset();
+        screenSounds = {};
         renderer->setEntityBoxes({});
         renderer->setModelInstances({});
         renderer->setWorldQuads({});
@@ -507,12 +552,14 @@ int main(int argc, char** argv) {
         }
         pendingPlan.reset();
         std::string error;
-        session = startSession(plan, blocks, *renderer, jobs, gameContent, error);
+        session = startSession(plan, blocks, *renderer, jobs, gameContent, uiSounds, error);
         if (!session) {
             DC_LOG_ERROR("{}", error);
             menus.showMessage("Oh no", error);
             return false;
         }
+        if (args.timeOfDay >= 0.0f && session->server)
+            session->server->sim().setTimeOfDay(args.timeOfDay);
         resetHud(session->players());
         if (plan.showLoading)
             menus.showLoading(plan.connect.empty() ? "Growing the world" : "Joining the server");
@@ -568,6 +615,7 @@ int main(int argc, char** argv) {
             const game::MenuInput mi =
                 menuInput.read(raw, window->textInput(), window->lastPressedControl(), menus.typing(), fdt);
             const game::MenuRequest req = menus.update(mi, fb, fdt, inGame, menuQuads);
+            menus.ui().takeSounds(uiSounds);
             using Kind = game::MenuRequest::Kind;
             switch (req.kind) {
             case Kind::None:
@@ -707,9 +755,34 @@ int main(int argc, char** argv) {
                     menus.close();
                 }
             }
+            // ---- sound effects: where each player hears from, then what happened ----
+            if (session) {
+                listeners.clear();
+                for (const client::Client::Ear& ear : session->client->ears())
+                    listeners.push_back({ear.position, ear.forward});
+                sound->setListeners(listeners);
+                const u32 localPlayers = session->players();
+                for (const client::SoundEvent& e : session->client->soundEvents())
+                    sound->playSound(game::toRequest(
+                        e, game::soundName(e, materials, archetypes, soundNameBuffer), localPlayers));
+                const u32 screens = std::min<u32>(localPlayers, platform::kMaxLocalPlayers);
+                for (u32 i = 0; i < screens; ++i)
+                    screenOpen[i] = (session->inventoryUi && session->inventoryUi->isOpen(i)) ||
+                                    (session->signUi && session->signUi->isOpen(i));
+                screenSounds.update(std::span<const bool>(screenOpen.data(), screens), uiSounds);
+            }
         } else if (interactive && window->isMouseCaptured()) {
             window->setMouseCaptured(false);
         }
+        if (!session)
+            sound->setListeners({}); // menus only: nothing in the world is heard
+        // UI cues from the menus and the inventory: not in the world.
+        for (const game::UiSound u : uiSounds) {
+            audio::SoundRequest r;
+            r.name = game::uiSoundName(u);
+            sound->playSound(r);
+        }
+        uiSounds.clear();
 
         if (args.stressJobs) {
             DC_PROFILE_ZONE_NAMED("stress jobs");

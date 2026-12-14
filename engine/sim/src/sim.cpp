@@ -7,6 +7,7 @@
 // movement step and every edit is checked for reach, support and overlap.
 
 #include "dc/sim/sim.hpp"
+#include "dc/world/day_cycle.hpp"
 
 #include "dc/core/file.hpp"
 #include "dc/core/hash.hpp"
@@ -29,6 +30,7 @@
 #include <optional>
 #include <tuple>
 #include <cmath>
+#include <format>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -112,10 +114,16 @@ struct Sim::Impl {
         };
         env.settlements = c.spawnCreatures ? c.settlements.get() : nullptr;
         env.seed = c.seed.value;
+        env.daylight = [this] {
+            return dayLength > 0 ? dc::world::daylightAt(dc::world::timeOfDayAt(dayClock, dayLength)) : 1.0f;
+        };
         creatureSystem = std::make_unique<creatures::CreatureSystem>(std::move(env), cc);
     }
 
     const world::BlockRegistry& registry;
+    // Day/night clock (ticks) and day length in ticks (0 = no cycle).
+    u32 dayClock = 0;
+    u32 dayLength = 0;
     world::World world;
     worldgen::Generator generator;
     FluidSim fluids;
@@ -1245,9 +1253,12 @@ void Sim::Impl::unloadFarChunks(i32 radius) {
     }
 }
 
+void registerTimeCommand(CommandRegistry& registry); // /time, defined with the day clock below
+
 Sim::Sim(const world::BlockRegistry& registry, const SimConfig& config) : m_config(config) {
     std::unique_ptr<world::RegionStore> store;
     net::Tick tick = 0;
+    std::optional<u32> savedDayClock;
     if (!m_config.saveDir.empty()) {
         store = world::RegionStore::open(m_config.saveDir);
         if (!store) {
@@ -1257,6 +1268,7 @@ Sim::Sim(const world::BlockRegistry& registry, const SimConfig& config) : m_conf
             // An existing world keeps its own seed, whatever the config asked for.
             m_config.seed.value = meta->seed;
             tick = static_cast<net::Tick>(meta->gameTick);
+            savedDayClock = meta->dayClock;
             DC_LOG_INFO("sim: loaded world {} (seed {:#x}, tick {})", m_config.saveDir.string(), meta->seed, tick);
         } else {
             DC_LOG_INFO("sim: new world {} (seed {:#x})", m_config.saveDir.string(), m_config.seed.value);
@@ -1321,6 +1333,15 @@ Sim::Sim(const world::BlockRegistry& registry, const SimConfig& config) : m_conf
             }
         }
     m_impl->tick = tick;
+    {
+        const f32 len = m_config.dayLengthSeconds * static_cast<f32>(m_config.tickRateHz);
+        m_impl->dayLength = len >= 1.0f && std::isfinite(len) ? static_cast<u32>(std::lround(len)) : 0u;
+        if (savedDayClock)
+            m_impl->dayClock = *savedDayClock;
+        else
+            setTimeOfDay(m_config.startTimeOfDay);
+    }
+    registerTimeCommand(commands());
     if (m_impl->store)
         save(); // write the metadata now so the folder is a valid world from the start
 }
@@ -1500,6 +1521,8 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
     s.observers.clear();
     for (const PlayerInfo& p : s.players)
         s.observers.push_back({p.id, p.entity, p.move.position});
+    if (s.dayLength > 0 && m_config.rules.doDaylightCycle)
+        ++s.dayClock;
     s.creatureSystem->tick(s.tick, dt, s.observers);
     s.combat->tick(s.players, s.tick, dt);
 
@@ -1612,6 +1635,7 @@ bool Sim::save() {
     world::WorldMeta meta;
     meta.seed = m_config.seed.value;
     meta.gameTick = s.tick;
+    meta.dayClock = s.dayClock;
     ok &= s.store->saveMeta(meta);
     if (m_config.content) {
         // Everyone who has played in this world; live players win over older records.
@@ -1656,6 +1680,22 @@ bool Sim::save() {
     return ok;
 }
 
+// TODO(Q1): difficulty, game rules, chat and commands (workstream Q1).
+world::Difficulty Sim::difficulty() const { return m_config.difficulty; }
+void Sim::setDifficulty(world::Difficulty difficulty) { m_config.difficulty = difficulty; }
+const world::GameRules& Sim::rules() const { return m_config.rules; }
+void Sim::setRules(const world::GameRules& rules) { m_config.rules = rules; }
+bool Sim::cheatsAllowed() const { return m_config.cheats; }
+void Sim::setCheatsAllowed(bool allowed) { m_config.cheats = allowed; }
+CommandResult Sim::runCommand(net::PlayerId, std::string_view) { return {}; }
+void Sim::say(net::ChatMessage) {}
+CommandRegistry& Sim::commands() {
+    static CommandRegistry stub;
+    return stub;
+}
+const PlayerInfo* Sim::findPlayer(std::string_view) const { return nullptr; }
+void Sim::teleport(net::PlayerId, vec3) {}
+
 std::vector<world::ChunkCoord> chunksInRadius(world::ChunkCoord centre, i32 radius) {
     std::vector<world::ChunkCoord> out;
     if (radius < 0)
@@ -1674,6 +1714,84 @@ std::vector<world::ChunkCoord> chunksInRadius(world::ChunkCoord centre, i32 radi
         return dist2(a) < dist2(b);
     });
     return out;
+}
+
+} // namespace dc::sim
+
+namespace dc::sim {
+
+// /time set <day|noon|night|midnight|dawn|dusk|ticks> | /time add <ticks> | /time query
+// (day/night, workstream G). Uses only the context's Sim, so it is safe in a
+// registry shared between Sims.
+void registerTimeCommand(CommandRegistry& registry) {
+    registry.add({"time", "/time set <day|noon|dusk|night|midnight|dawn|ticks> | /time add <ticks> | /time query",
+                  "Change or show the time of day", true, {}},
+                 [](CommandContext& ctx) {
+                     Sim& sim = ctx.sim;
+                     const u32 len = sim.dayLengthTicks();
+                     auto show = [&] {
+                         const f32 h = world::clockHours(sim.timeOfDay());
+                         const auto hh = static_cast<i32>(h);
+                         const auto mm = static_cast<i32>((h - static_cast<f32>(hh)) * 60.0f);
+                         ctx.reply(std::format("Day {}, {:02}:{:02} (clock {} of {} ticks per day)", sim.dayNumber() + 1,
+                                               hh, mm, len ? sim.dayClock() % len : 0u, len));
+                     };
+                     if (ctx.args.empty() || ctx.args[0] == "query") {
+                         show();
+                         return;
+                     }
+                     if (len == 0) {
+                         ctx.error("This world has no day/night cycle");
+                         return;
+                     }
+                     if (ctx.args.size() < 2) {
+                         ctx.error("Usage: /time set <day|noon|dusk|night|midnight|dawn|ticks> | /time add <ticks>");
+                         return;
+                     }
+                     const std::string_view what = ctx.args[1];
+                     if (ctx.args[0] == "set") {
+                         f32 t = -1.0f;
+                         if (what == "day") t = world::kSunrise + 1.25f * world::kTwilight; // morning, full daylight
+                         else if (what == "noon") t = world::kNoon;
+                         else if (what == "dusk" || what == "sunset") t = world::kSunset;
+                         else if (what == "night") t = world::kSunset + 2.0f * world::kTwilight;
+                         else if (what == "midnight") t = world::kMidnight;
+                         else if (what == "dawn" || what == "sunrise") t = world::kSunrise;
+                         else if (const std::optional<i32> ticks = parseInteger(what); ticks && *ticks >= 0)
+                             t = static_cast<f32>(*ticks % static_cast<i32>(len)) / static_cast<f32>(len);
+                         if (t < 0.0f) {
+                             ctx.error(std::format("Unknown time '{}'", what));
+                             return;
+                         }
+                         sim.setTimeOfDay(t);
+                     } else if (ctx.args[0] == "add") {
+                         const std::optional<i32> ticks = parseInteger(what);
+                         if (!ticks || *ticks < 0) {
+                             ctx.error("/time add needs a positive number of ticks");
+                             return;
+                         }
+                         sim.setTimeOfDay(sim.timeOfDay() + static_cast<f32>(*ticks % static_cast<i32>(len)) / static_cast<f32>(len));
+                     } else {
+                         ctx.error(std::format("Unknown /time action '{}'", ctx.args[0]));
+                         return;
+                     }
+                     show();
+                 });
+}
+
+u32 Sim::dayClock() const { return m_impl->dayClock; }
+u32 Sim::dayLengthTicks() const { return m_impl->dayLength; }
+f32 Sim::timeOfDay() const { return world::timeOfDayAt(m_impl->dayClock, m_impl->dayLength); }
+f32 Sim::daylight() const { return m_impl->dayLength > 0 ? world::daylightAt(timeOfDay()) : 1.0f; }
+u32 Sim::dayNumber() const { return m_impl->dayLength > 0 ? m_impl->dayClock / m_impl->dayLength : 0u; }
+
+void Sim::setTimeOfDay(f32 timeOfDay) {
+    const u32 len = m_impl->dayLength;
+    if (len == 0)
+        return;
+    const u32 now = m_impl->dayClock % len;
+    const auto target = static_cast<u32>(std::lround(world::wrapTimeOfDay(timeOfDay) * static_cast<f32>(len))) % len;
+    m_impl->dayClock += target >= now ? target - now : len - now + target;
 }
 
 } // namespace dc::sim

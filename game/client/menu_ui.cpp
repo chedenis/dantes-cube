@@ -224,6 +224,13 @@ void MenuUi::end(std::vector<render::UiQuad>& out) {
         navigate();
     m_helpShown = m_help;
     m_oskTarget = nullptr;
+    // Hover cue: the pointer moved onto another widget, or keys / a pad moved the focus.
+    const bool hoverMoved = m_hot != 0 && m_hot != m_prevHot;
+    const bool focusMoved = !m_pointerMode && m_focus != 0 && m_prevFocus != 0 && m_focus != m_prevFocus;
+    if ((hoverMoved || focusMoved) && m_sounds.empty())
+        cue(UiSound::Hover);
+    m_prevHot = m_hot;
+    m_prevFocus = m_focus;
     out.insert(out.end(), m_out.begin(), m_out.end());
 }
 
@@ -450,6 +457,10 @@ bool MenuUi::button(WidgetId id, Rect r, std::string_view label, ButtonStyle sty
             TextAlign::Centre, style != ButtonStyle::Flat && enabled);
     if (it.highlight && !help.empty())
         m_help = std::string(help);
+    if (it.activate)
+        cue(UiSound::Click);
+    else if (!enabled && m_interactive && !m_osk && m_in.click && m_in.hasPointer && r.contains(m_in.pointer))
+        cue(UiSound::Error);
     return it.activate;
 }
 
@@ -500,6 +511,8 @@ bool MenuUi::toggle(WidgetId id, Rect r, std::string_view label, bool& value, st
          TextAlign::Right);
     if (it.highlight && !help.empty())
         m_help = std::string(help);
+    if (changed)
+        cue(UiSound::Click);
     return changed;
 }
 
@@ -544,6 +557,8 @@ bool MenuUi::slider(WidgetId id, Rect r, std::string_view label, f32& value, f32
     textFit(vec2(p.control.hi.x - 2 * u, r.centre().y - 4 * ts), valueText, ts, valueW - 4 * u, kInk, TextAlign::Right);
     if (it.highlight && !help.empty())
         m_help = std::string(help);
+    if (value != before && (m_drag == id || (it.focused && m_in.nav.x != 0))) // a step the player made
+        cue(UiSound::Click);
     return value != before;
 }
 
@@ -581,6 +596,8 @@ bool MenuUi::choice(WidgetId id, Rect r, std::string_view label, u32& index, std
             TextAlign::Centre);
     if (it.highlight && !help.empty())
         m_help = std::string(help);
+    if (index != before)
+        cue(UiSound::Click);
     return index != before;
 }
 
@@ -609,6 +626,7 @@ bool MenuUi::textField(WidgetId id, Rect r, std::string_view label, std::string&
         textFit(vec2(p.label.lo.x + 4 * u, r.centre().y - 4 * ts), label, ts, p.label.size().x - 6 * u, kInk);
     const std::string before = value;
     if (it.activate && !editing) {
+        cue(UiSound::Click);
         m_editing = id;
         m_osk = m_in.focusInput && !m_in.click; // a controller gets the on-screen keyboard
         m_oskKey = ivec2(0, 1);
@@ -663,6 +681,8 @@ bool MenuUi::listRow(WidgetId list, u32 index, u32 count, Rect r, bool selected)
     if (selected)
         fill({r.lo, vec2(r.lo.x + 2 * u, r.hi.y)}, kGold);
     fill({vec2(r.lo.x, r.hi.y - u), r.hi}, rgba(220, 198, 160));
+    if (it.activate)
+        cue(UiSound::Click);
     return it.activate;
 }
 

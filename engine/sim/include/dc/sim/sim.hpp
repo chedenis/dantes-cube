@@ -20,7 +20,9 @@
 #include "dc/items/hunger.hpp"
 #include "dc/items/inventory.hpp"
 #include "dc/net/protocol.hpp"
+#include "dc/sim/commands.hpp"
 #include "dc/sim/growth.hpp"
+#include "dc/world/rules.hpp"
 #include "dc/world/signs.hpp"
 #include "dc/world/world.hpp"
 #include "dc/worldgen/generator.hpp"
@@ -81,6 +83,18 @@ struct SimConfig {
     f32 arrowGravity = 12.0f;           // m/s^2
     f32 arrowStuckSeconds = 20.0f;      // an arrow in a block stays this long
     f32 hurtImmunitySeconds = 0.5f;     // after a creature hits a player, other creature hits are ignored
+    // Day and night (dc/world/day_cycle.hpp): a day lasts dayLengthSeconds,
+    // half daylight and half night. 0 = no cycle (always the fixed afternoon).
+    // Night monsters spawn in the dark and burn or fade at dawn.
+    f32 dayLengthSeconds = 1200.0f;
+    f32 startTimeOfDay = 0.02f;         // new worlds start just after sunrise
+    // Difficulty, game rules and cheats (dc/world/rules.hpp, dc/sim/commands.hpp):
+    // the starting values for a new world. A saved world keeps its own
+    // (rules.dcr in saveDir), changed in play by /difficulty and /gamerule.
+    // rules.pvp starts as true when `pvp` above is set.
+    world::Difficulty difficulty = world::Difficulty::Normal;
+    world::GameRules rules;
+    bool cheats = false;                // players may run cheat commands (/give, /tp, /gamerule ...)
 };
 
 struct TickResult {
@@ -94,6 +108,7 @@ struct TickResult {
     std::vector<net::InventorySnapshot> inventories; // players whose inventory changed (or joined)
     std::vector<net::ContainerSnapshot> containers;  // players whose open container changed (kind None: closed)
     std::vector<world::SignText> signs;       // sign text changed this tick (empty lines = removed)
+    std::vector<net::ChatMessage> chat;       // chat and command replies this tick, in order
 };
 
 inline constexpr u16 kMaxBreathTicks = 300; // 10 s at 30 Hz
@@ -175,9 +190,44 @@ public:
     creatures::CreatureSystem& creatureSystem();
     const creatures::CreatureSystem& creatureSystem() const;
 
+    // Day and night. The clock counts ticks and is saved with the world; time
+    // of day = (dayClock % dayLengthTicks) / dayLengthTicks.
+    u32 dayClock() const;
+    u32 dayLengthTicks() const;   // 0 = no cycle
+    f32 timeOfDay() const;        // 0 sunrise, 0.25 noon, 0.5 sunset, 0.75 midnight
+    f32 daylight() const;         // world::daylightAt(timeOfDay()); 1 with no cycle
+    u32 dayNumber() const;        // whole days since the world began, from 0
+    // Moves the clock forward to the next moment it reads timeOfDay (beds skip
+    // to morning; commands set the time). Never runs it backwards.
+    void setTimeOfDay(f32 timeOfDay);
+
     // Hurts a player. At 0 health the player respawns at their bed (if it is
     // still there) or the world spawn with full health (deaths counts it). Fluids (drowning, lava) and creatures use this.
     void damagePlayer(net::PlayerId player, u16 amount, creatures::DamageCause cause);
+
+    // Difficulty and game rules (dc/world/rules.hpp). Changing them announces
+    // the change in chat; Peaceful removes every monster on the next tick.
+    world::Difficulty difficulty() const;
+    void setDifficulty(world::Difficulty difficulty);
+    const world::GameRules& rules() const;
+    void setRules(const world::GameRules& rules);
+    bool cheatsAllowed() const;
+    void setCheatsAllowed(bool allowed);
+
+    // Chat. runCommand runs one line as if `sender` typed it (leading '/'
+    // optional; kInvalidPlayer = the server console, which may always cheat);
+    // replies also go to the sender's chat. say() queues a message for the
+    // next TickResult (fromName is filled in from `from` when empty).
+    CommandResult runCommand(net::PlayerId sender, std::string_view line);
+    void say(net::ChatMessage message);
+    // Built-in commands (help, list, msg, me, seed, give, tp, kill, gamerule,
+    // difficulty, ...); modules add their own here.
+    CommandRegistry& commands();
+    // A connected player by name (case-insensitive), or null.
+    const PlayerInfo* findPlayer(std::string_view name) const;
+    // Moves a player (feet position) and resets their velocity; the client
+    // snaps there through its next ack.
+    void teleport(net::PlayerId player, vec3 feet);
 
     // Items lying in the world (for tests and debug views).
     struct DroppedItem {
