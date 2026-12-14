@@ -45,6 +45,7 @@ add_executable(dc_tests
     agent_test.cpp
     inventory_ui_test.cpp
     block_effects_test.cpp
+    client_sounds_test.cpp
     mining_tools_test.cpp
     progression_test.cpp
     leaf_drops_test.cpp
