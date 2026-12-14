@@ -4,6 +4,7 @@
 // model), poses it and culls by distance. Local players are not drawn (the
 // camera is inside them).
 
+#include <array>
 #include <span>
 #include <vector>
 
@@ -30,6 +31,7 @@ struct PlayerSighting {
     bool local = false;
     u16 item = 0;  // held item (items::ItemId), 0 = empty hand
     u8 anim = 0;   // swing counter and bow bit (net::EntityState::anim)
+    std::array<u16, 4> armor{}; // worn armour items, head first (net::EntityState::armor)
 };
 
 class EntityView {

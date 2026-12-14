@@ -1122,6 +1122,247 @@ in = stick, cobblestone, 2 plant_fiber
 out = 2 arrow
 station = workbench
 
+# ---------------------------------------------------------------------------
+# Armour (docs/armour.md). Four worn slots: head, chest, legs, feet. Keys:
+# armor (slot), defense (armour points; a full garnet or hellfire set is 20),
+# toughness (big hits cut through less), fire_protection (0..1 off lava and
+# fire, per piece, capped at 0.8), durability (hits it takes; each hit wears
+# every worn piece by max(1, damage / 4)). Costs: helmet 5, chestplate 8,
+# leggings 7, boots 4 of the material, at a workbench.
+# ---------------------------------------------------------------------------
+
+[item leather]
+kind = material
+tags = hide
+
+[item rabbit_hide]
+kind = material
+tags = hide
+
+[recipe leather_from_rabbit_hide]
+in = 4 rabbit_hide
+out = leather
+
+[item leather_cap]
+kind = armor
+max_stack = 1
+durability = 55
+armor = head
+defense = 1
+tags = armor leather
+
+[item leather_tunic]
+kind = armor
+max_stack = 1
+durability = 80
+armor = chest
+defense = 3
+tags = armor leather
+
+[item leather_trousers]
+kind = armor
+max_stack = 1
+durability = 75
+armor = legs
+defense = 2
+tags = armor leather
+
+[item leather_boots]
+kind = armor
+max_stack = 1
+durability = 65
+armor = feet
+defense = 1
+tags = armor leather
+
+[item iron_helmet]
+kind = armor
+max_stack = 1
+durability = 165
+armor = head
+defense = 2
+tags = armor iron
+
+[item iron_chestplate]
+kind = armor
+max_stack = 1
+durability = 240
+armor = chest
+defense = 6
+tags = armor iron
+
+[item iron_leggings]
+kind = armor
+max_stack = 1
+durability = 225
+armor = legs
+defense = 5
+tags = armor iron
+
+[item iron_boots]
+kind = armor
+max_stack = 1
+durability = 195
+armor = feet
+defense = 2
+tags = armor iron
+
+[item garnet_helmet]
+kind = armor
+max_stack = 1
+durability = 363
+armor = head
+defense = 3
+toughness = 2
+tags = armor garnet
+
+[item garnet_chestplate]
+kind = armor
+max_stack = 1
+durability = 528
+armor = chest
+defense = 8
+toughness = 2
+tags = armor garnet
+
+[item garnet_leggings]
+kind = armor
+max_stack = 1
+durability = 495
+armor = legs
+defense = 6
+toughness = 2
+tags = armor garnet
+
+[item garnet_boots]
+kind = armor
+max_stack = 1
+durability = 429
+armor = feet
+defense = 3
+toughness = 2
+tags = armor garnet
+
+[item hellfire_helmet]
+kind = armor
+max_stack = 1
+durability = 407
+armor = head
+defense = 3
+toughness = 3
+fire_protection = 0.2
+tags = armor hellfire
+
+[item hellfire_chestplate]
+kind = armor
+max_stack = 1
+durability = 592
+armor = chest
+defense = 8
+toughness = 3
+fire_protection = 0.2
+tags = armor hellfire
+
+[item hellfire_leggings]
+kind = armor
+max_stack = 1
+durability = 555
+armor = legs
+defense = 6
+toughness = 3
+fire_protection = 0.2
+tags = armor hellfire
+
+[item hellfire_boots]
+kind = armor
+max_stack = 1
+durability = 481
+armor = feet
+defense = 3
+toughness = 3
+fire_protection = 0.2
+tags = armor hellfire
+
+[recipe leather_cap]
+in = 5 leather
+out = leather_cap
+station = workbench
+
+[recipe leather_tunic]
+in = 8 leather
+out = leather_tunic
+station = workbench
+
+[recipe leather_trousers]
+in = 7 leather
+out = leather_trousers
+station = workbench
+
+[recipe leather_boots]
+in = 4 leather
+out = leather_boots
+station = workbench
+
+[recipe iron_helmet]
+in = 5 iron_ingot
+out = iron_helmet
+station = workbench
+
+[recipe iron_chestplate]
+in = 8 iron_ingot
+out = iron_chestplate
+station = workbench
+
+[recipe iron_leggings]
+in = 7 iron_ingot
+out = iron_leggings
+station = workbench
+
+[recipe iron_boots]
+in = 4 iron_ingot
+out = iron_boots
+station = workbench
+
+[recipe garnet_helmet]
+in = 5 garnet
+out = garnet_helmet
+station = workbench
+
+[recipe garnet_chestplate]
+in = 8 garnet
+out = garnet_chestplate
+station = workbench
+
+[recipe garnet_leggings]
+in = 7 garnet
+out = garnet_leggings
+station = workbench
+
+[recipe garnet_boots]
+in = 4 garnet
+out = garnet_boots
+station = workbench
+
+[recipe hellfire_helmet]
+in = 5 hellfire_shard
+out = hellfire_helmet
+station = workbench
+
+[recipe hellfire_chestplate]
+in = 8 hellfire_shard
+out = hellfire_chestplate
+station = workbench
+
+[recipe hellfire_leggings]
+in = 7 hellfire_shard
+out = hellfire_leggings
+station = workbench
+
+[recipe hellfire_boots]
+in = 4 hellfire_shard
+out = hellfire_boots
+station = workbench
+
 # Loot: what a creature drops when a player kills it. "drop = item [n or
 # min-max] [chance%]"; each line rolls on its own.
 
@@ -1144,6 +1385,12 @@ drop = garnet 1 10%
 [loot ash_imp]
 drop = ash 1-2
 drop = hellfire_shard 1 20%
+
+[loot fawn]
+drop = leather 0-2
+
+[loot rabbit]
+drop = rabbit_hide 0-1
 
 # ---------------------------------------------------------------------------
 # Later ores: copper, azurite, jade (docs/gameplay-plan.md, workstream B).

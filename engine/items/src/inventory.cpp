@@ -18,6 +18,14 @@ auto storage(A& slots) {
     return std::span(slots.data(), kInventorySlots);
 }
 
+// Whether `s` may sit in slot `index`: anything in storage, only a matching
+// piece (or nothing) in an armour slot.
+bool fits(const ItemRegistry& items, u32 index, const ItemStack& s) {
+    if (!isArmorSlot(index) || s.empty())
+        return true;
+    return items.valid(s.item) && armorSlot(items.info(s.item).armor.slot) == index;
+}
+
 } // namespace
 
 u32 Inventory::add(const ItemRegistry& items, ItemStack stack) {
@@ -95,12 +103,15 @@ bool Inventory::takeOne(u32 index) {
 }
 
 bool Inventory::move(const ItemRegistry& items, u32 from, u32 to) {
-    if (from >= kInventorySlots || to >= kInventorySlots)
+    if (from >= kTotalSlots || to >= kTotalSlots)
         return false;
     if (from == to)
         return true;
     ItemStack& a = m_slots[from];
     ItemStack& b = m_slots[to];
+    // A merge leaves both slots holding what they held; a swap must suit both.
+    if (!fits(items, to, a) || !fits(items, from, b))
+        return false;
     if (!a.empty() && !b.empty() && a.item == b.item && a.instance == 0 && b.instance == 0) {
         const u32 max = items.maxStack(a.item);
         const u32 n = std::min<u32>(a.count, max - std::min<u32>(b.count, max));
@@ -115,11 +126,11 @@ bool Inventory::move(const ItemRegistry& items, u32 from, u32 to) {
 }
 
 bool Inventory::moveCount(const ItemRegistry& items, u32 from, u32 to, u32 count) {
-    if (from >= kInventorySlots || to >= kInventorySlots || from == to || count == 0)
+    if (from >= kTotalSlots || to >= kTotalSlots || from == to || count == 0)
         return false;
     ItemStack& a = m_slots[from];
     ItemStack& b = m_slots[to];
-    if (a.empty())
+    if (a.empty() || !fits(items, to, a))
         return false;
     u32 n = std::min<u32>(count, a.count);
     if (b.empty()) {
@@ -141,9 +152,14 @@ bool Inventory::moveCount(const ItemRegistry& items, u32 from, u32 to, u32 count
 }
 
 bool Inventory::equip(const ItemRegistry& items, u32 from) {
-    (void)items;
-    (void)from;
-    return false; // TODO(armour): swap into armorSlot(); stub until the armour impl PR
+    if (from >= kTotalSlots || m_slots[from].empty() || !items.valid(m_slots[from].item))
+        return false;
+    const u32 to = armorSlot(items.info(m_slots[from].item).armor.slot);
+    if (to >= kTotalSlots)
+        return false;
+    if (to != from)
+        std::swap(m_slots[from], m_slots[to]);
+    return true;
 }
 
 bool Inventory::canCraft(const ItemRegistry& items, const Recipe& recipe) const {

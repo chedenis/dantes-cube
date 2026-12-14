@@ -10,6 +10,7 @@
 
 #include "dc/core/file.hpp"
 #include "dc/core/log.hpp"
+#include "dc/items/armor.hpp"
 #include "dc/items/player_save.hpp"
 #include "dc/items/tools.hpp"
 #include "dc/core/profile.hpp"
@@ -104,6 +105,7 @@ struct Sim::Impl {
     std::vector<world::ChunkCoord> fluidScan; // loaded chunks waiting for FluidSim::onChunkLoaded
     std::vector<PlayerInfo> players;
     std::unordered_map<net::PlayerId, f32> yaw;
+    std::unordered_map<net::PlayerId, f32> damageCarry; // armour: damage fraction not yet taken
     std::unordered_map<net::PlayerId, NearCache> near;
     std::vector<net::EntityId> pendingDespawn;
     // Chunks changed by players since they were last written. Without a save
@@ -149,6 +151,9 @@ struct Sim::Impl {
                 return;
             p.immuneSeconds = config->hurtImmunitySeconds;
         }
+        amount = armorAbsorb(p, amount, cause);
+        if (amount == 0)
+            return;
         if (amount < p.health) {
             p.health = static_cast<u16>(p.health - amount);
             return;
@@ -160,6 +165,40 @@ struct Sim::Impl {
         p.move = world::MoveState{};
         p.move.position = spawnPoint();
         p.attackCooldown = p.drawSeconds = p.immuneSeconds = 0.0f;
+    }
+
+    // Worn armour (dc/items/armor.hpp): hits are cut by defense and wear every
+    // worn piece; lava and fire by fire protection. The fraction left over is
+    // carried per player, so many small hits still add up. Other causes
+    // (falls, drowning, suffocation) go straight through.
+    u16 armorAbsorb(PlayerInfo& p, u16 amount, creatures::DamageCause cause) {
+        using creatures::DamageCause;
+        const bool hit = cause == DamageCause::Creature || cause == DamageCause::Melee ||
+                         cause == DamageCause::Projectile;
+        const bool fire = cause == DamageCause::Lava || cause == DamageCause::Fire;
+        if (!config->content || (!hit && !fire))
+            return amount;
+        const items::Content& content = *config->content;
+        const items::ArmorTotals worn = items::wornArmor(content.items, p.inventory);
+        if (worn.pieces == 0)
+            return amount;
+        const f32 raw = static_cast<f32>(amount);
+        const f32 left = hit ? items::armorReducedDamage(raw, worn) : items::fireReducedDamage(raw, worn);
+        if (hit) {
+            const u16 wear = items::armorWearForHit(raw);
+            for (u32 i = items::kFirstArmorSlot; i < items::kTotalSlots; ++i) {
+                items::ItemStack st = p.inventory.slot(i);
+                if (st.empty())
+                    continue;
+                p.inventory.setSlot(i, items::addWear(content, st, wear) ? items::ItemStack{} : st);
+            }
+            markInventory(p.id);
+        }
+        f32& carry = damageCarry[p.id];
+        carry += left;
+        const f32 whole = std::floor(carry + 1e-4f); // 10 * 0.2 is 1.99999 in floats
+        carry -= whole;
+        return static_cast<u16>(std::min(whole, 65535.0f));
     }
 
     PlayerInfo* findPlayer(net::PlayerId id) {
@@ -797,6 +836,7 @@ void Sim::removePlayer(net::PlayerId id) {
     std::erase_if(m_impl->players, [&](const PlayerInfo& p) { return p.id == id; });
     m_impl->combat->forget(id);
     m_impl->yaw.erase(id);
+    m_impl->damageCarry.erase(id);
     m_impl->near.erase(id);
     m_impl->mining.erase(id);
     std::erase(m_impl->inventoryDirty, id);
@@ -931,8 +971,11 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
         e.health = p.health;
         e.maxHealth = p.maxHealth;
         e.breath = static_cast<u8>(u32{p.breath} * 255u / kMaxBreathTicks);
-        if (s.config->content)
+        if (s.config->content) {
             e.item = p.inventory.slot(p.selectedSlot).item;
+            for (u32 a = 0; a < items::kArmorSlots; ++a)
+                e.armor[a] = p.inventory.armor()[a].item;
+        }
         {
             // Swings: mining/attack (held) plus bow shots; bit 7 while drawing.
             u8 swings = s.combat->animOf(p.id);
