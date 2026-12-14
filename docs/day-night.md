@@ -16,6 +16,9 @@ Weather comes later.
 * New worlds start just after sunrise (`startTimeOfDay`). The clock is saved
   in `world.meta` (the 4 bytes after the game tick, which older saves left
   as 0, so an old world loads at sunrise).
+* `/time set <day|noon|dusk|night|midnight|dawn|ticks>`, `/time add <ticks>`,
+  `/time query` (a cheat command, registered on `Sim::commands()`).
+  `GameRules::doDaylightCycle = false` stops the clock.
 * `Sim::setTimeOfDay(t)` only moves the clock forward to the next time it
   reads `t`, so `dayNumber()` keeps counting. Beds (skip to morning) and the
   `/time` command use it.

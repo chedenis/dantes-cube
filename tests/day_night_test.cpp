@@ -388,3 +388,38 @@ TEST(NightMonsters, HoundsFadeAtDawnAwayFromPlayers) {
     h.run(30 * 120, std::span(&player, 1));
     EXPECT_FALSE(h.sys->info(farHound).has_value());
 }
+
+TEST(DayNightSim, GameRuleStopsTheClockAndTimeCommandSetsIt) {
+    world::BlockRegistry r;
+    world::registerCoreBlocks(r);
+    sim::SimConfig c = quietConfig();
+    c.dayLengthSeconds = 20.0f;
+    c.startTimeOfDay = world::kNoon;
+    c.rules.doDaylightCycle = false;
+    sim::Sim s(r, c);
+    const u32 before = s.dayClock();
+    for (int i = 0; i < 10; ++i)
+        s.tick({});
+    EXPECT_EQ(s.dayClock(), before);
+
+    const sim::CommandHandler* time = s.commands().handler("time");
+    ASSERT_NE(time, nullptr);
+    ASSERT_NE(s.commands().find("time"), nullptr);
+    EXPECT_TRUE(s.commands().find("time")->cheat);
+    auto run = [&](std::vector<std::string_view> args) {
+        sim::CommandContext ctx{s, net::kInvalidPlayer, "time", args, "", {}, {}};
+        (*time)(ctx);
+        return ctx;
+    };
+    EXPECT_TRUE(run({"set", "midnight"}).errors.empty());
+    EXPECT_NEAR(s.timeOfDay(), world::kMidnight, 1e-3f);
+    EXPECT_TRUE(run({"set", "day"}).errors.empty());
+    EXPECT_GT(s.daylight(), 0.9f);
+    EXPECT_EQ(s.dayNumber(), 1u);
+    EXPECT_TRUE(run({"add", "150"}).errors.empty());
+    EXPECT_NEAR(s.timeOfDay(), 0.05f + 0.25f, 2e-3f);
+    const sim::CommandContext q = run({"query"});
+    ASSERT_EQ(q.replies.size(), 1u);
+    EXPECT_NE(q.replies[0].find("Day 2"), std::string::npos);
+    EXPECT_FALSE(run({"set", "teatime"}).errors.empty());
+}
