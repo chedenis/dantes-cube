@@ -50,7 +50,8 @@ public:
                      const std::optional<EntityPick>& target, f32 dt);
     // Once per frame per local player: whether it is eating the held food
     // (use held on food), for the progress bar. The server does the eating.
-    void updateEating(u32 local, const items::ItemDesc* held, bool eating, f32 dt);
+    // Returns true when a bite finishes (for the eat sound).
+    bool updateEating(u32 local, const items::ItemDesc* held, bool eating, f32 dt);
     void update(f32 dt);
 
     // Food bar from the server (0 before the first update).

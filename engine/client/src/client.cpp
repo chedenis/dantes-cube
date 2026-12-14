@@ -1030,7 +1030,13 @@ std::span<const render::View> Client::frame(f32 dt, std::span<const platform::In
             p.loosed = true; // a release shorter than a tick still fires
         p.drawing = drawing;
         p.eating = p.input.connected && s.state == ClientState::Connected && s.wantsToEat(p, held, s.combat.food(static_cast<u32>(i)));
-        s.combat.updateEating(static_cast<u32>(i), held, p.eating, s.frameDt);
+        if (s.combat.updateEating(static_cast<u32>(i), held, p.eating, s.frameDt)) {
+            SoundEvent bite;
+            bite.kind = SoundKind::Eat;
+            bite.position = p.camera.position;
+            bite.local = static_cast<u32>(i);
+            s.sounds.raiseLater(bite);
+        }
         const u32 before = s.combat.localSwings(static_cast<u32>(i));
         s.combat.updateLocal(static_cast<u32>(i), held, attacking, drawing, foe, s.frameDt);
         if (s.combat.localSwings(static_cast<u32>(i)) != before)

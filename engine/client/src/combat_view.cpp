@@ -139,18 +139,20 @@ void CombatView::updateLocal(u32 local, const items::ItemDesc* held, bool attack
     }
 }
 
-void CombatView::updateEating(u32 local, const items::ItemDesc* held, bool eating, f32 dt) {
+bool CombatView::updateEating(u32 local, const items::ItemDesc* held, bool eating, f32 dt) {
     if (local >= m_local.size())
-        return;
+        return false;
     Local& l = m_local[local];
     if (!eating || !held || !held->isFood()) {
         l.eatSeconds = 0.0f;
-        return;
+        return false;
     }
     l.eatFull = std::max(0.05f, held->food.eatSeconds);
     l.eatSeconds += dt;
-    if (l.eatSeconds >= l.eatFull)
-        l.eatSeconds -= l.eatFull; // the server eats one and starts on the next while use stays held
+    if (l.eatSeconds < l.eatFull)
+        return false;
+    l.eatSeconds -= l.eatFull; // the server eats one and starts on the next while use stays held
+    return true;
 }
 
 void CombatView::update(f32 dt) {
