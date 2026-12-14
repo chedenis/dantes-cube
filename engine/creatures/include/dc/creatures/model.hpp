@@ -14,7 +14,7 @@
 namespace dc::creatures {
 
 enum class Anim : u8 {
-    Idle = 0, Walk, Run, Swim, Fly, Hop, Graze, Hide, Attack, Hurt, Talk, Roost, Dead, Count
+    Idle = 0, Walk, Run, Swim, Fly, Hop, Graze, Hide, Attack, Hurt, Talk, Roost, Dead, Sleep, Count
 };
 
 enum class Bone : u8 {

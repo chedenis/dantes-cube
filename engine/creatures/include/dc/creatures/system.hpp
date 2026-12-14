@@ -108,6 +108,11 @@ struct CreatureInfo {
     SpawnCategory category = SpawnCategory::None;
     vec3 goal{0.0f};
     bool hasPath = false;
+    // Settlement creatures (villagers, guardians, plaza chickens): their home
+    // (a villager's front door) and the settlement centre it belongs to.
+    bool hasHome = false;
+    vec3 home{0.0f};
+    ivec3 settlement{0};
 };
 
 class CreatureSystem : NonCopyable {

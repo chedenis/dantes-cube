@@ -21,11 +21,11 @@
 
 namespace dc::net {
 
-inline constexpr u32 kProtocolVersion = 10; // 2: items in EntityState, 3: creature fields and health,
+inline constexpr u32 kProtocolVersion = 11; // 2: items in EntityState, 3: creature fields and health,
                                            // 4: tool wear, held item and swing, attack held,
                                            // 5: use held (bows), projectiles, 6: worn armour,
                                            // 7: sign text, 8: containers (furnaces), 9: food bar,
-                                           // 10: chat
+                                           // 10: chat, 11: trading (villager offers)
 inline constexpr u16 kDefaultPort = 27020;
 
 using PlayerId = u32;       // stable for a session; 0 = invalid
@@ -63,17 +63,26 @@ struct EditRequest {
 // MoveCount and Drop, so stacks move between the inventory and the container
 // with the same ops. The server closes it when the player walks out of reach
 // or the block is broken; CloseContainer closes it from the client.
-enum class InventoryOp : u8 { None = 0, Craft, MoveSlot, Drop, MoveCount, OpenContainer, CloseContainer };
+//
+// Trading: OpenTrade opens the trade screen of the villager `entity` (within
+// reach and awake); the server answers with a ContainerKind::Trader snapshot
+// listing its offers. Trade buys offer `recipe` of the open trader up to
+// `times` times (stops early when the price runs out, the offer sells out or
+// the goods no longer fit). CloseContainer closes the trade screen too.
+enum class InventoryOp : u8 {
+    None = 0, Craft, MoveSlot, Drop, MoveCount, OpenContainer, CloseContainer, OpenTrade, Trade
+};
 
 inline constexpr u8 kContainerSlotBase = 64;
 
 struct InventoryRequest {
     InventoryOp op = InventoryOp::None;
-    u16 recipe = 0;   // Craft: index into the RecipeBook
-    u8 times = 1;     // Craft: repeat count (stops early when inputs run out); Drop, MoveCount: how many
+    u16 recipe = 0;   // Craft: index into the RecipeBook; Trade: index into the open trader's offers
+    u8 times = 1;     // Craft, Trade: repeat count (stops early when inputs run out); Drop, MoveCount: how many
     u8 from = 0;      // MoveSlot, Drop: source slot
     u8 to = 0;        // MoveSlot: destination slot (merge or swap); MoveCount: destination
     ivec3 container{0}; // OpenContainer: the container block
+    EntityId entity = kInvalidEntity; // OpenTrade: the villager (sent only with OpenTrade)
 };
 
 // Writes the text of the sign at `voxel` (after placing it, or editing it
@@ -211,11 +220,25 @@ struct InventorySnapshot {
     std::vector<SlotState> slots;
 };
 
-enum class ContainerKind : u8 { None = 0, Furnace };
+enum class ContainerKind : u8 { None = 0, Furnace, Trader };
+
+// One offer on a trader's screen: pay `cost` (and `cost2` when it is not
+// empty), get `result`. `uses` counts trades since the last restock; at
+// `maxUses` the offer is sold out until the villager restocks.
+struct TradeOfferState {
+    SlotState cost;
+    SlotState cost2;
+    SlotState result;
+    u8 uses = 0;
+    u8 maxUses = 0;
+    bool operator==(const TradeOfferState&) const = default;
+};
 
 // The container a player has open, sent reliably to its owner when it opens,
 // changes or closes (kind None = closed). Furnaces: slots are input, fuel,
-// output; burn and cook are the flame and arrow gauges, 0..255.
+// output; burn and cook are the flame and arrow gauges, 0..255. Trader: no
+// slots; `entity` is the villager, `profession` its index in the content's
+// professions (items::Content::professions) and `offers` what it sells and buys.
 struct ContainerSnapshot {
     PlayerId player = kInvalidPlayer;
     ContainerKind kind = ContainerKind::None;
@@ -223,6 +246,9 @@ struct ContainerSnapshot {
     std::vector<SlotState> slots;
     u8 burn = 0;
     u8 cook = 0;
+    EntityId entity = kInvalidEntity;
+    u16 profession = 0;
+    std::vector<TradeOfferState> offers;
     bool operator==(const ContainerSnapshot&) const = default;
 };
 

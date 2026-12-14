@@ -12,6 +12,7 @@
 
 #include "dc/core/types.hpp"
 #include "dc/items/item.hpp"
+#include "dc/items/trading.hpp"
 #include "dc/world/block.hpp"
 
 namespace dc::items {
@@ -106,6 +107,9 @@ struct Content {
     std::vector<f32> fuel;
     // The block whose recipes are smelting (the "furnace" station), or kInvalidBlock.
     world::BlockId furnaceBlock = world::kInvalidBlock;
+    // Villager professions and their trades ([profession <name>] sections,
+    // dc/items/trading.hpp), in file order: ProfessionId indexes this.
+    std::vector<Profession> professions;
     // The "campfire" block (dc/items/campfire.hpp), or kInvalidBlock.
     world::BlockId campfireBlock = world::kInvalidBlock;
     u64 hash = 0; // of item names and recipes, compared at connect time
@@ -157,7 +161,7 @@ struct ContentLoadResult {
 
 // Registers one Block item per registered block whose family is itself (air
 // and variants are skipped), then applies the text: [item], [drop],
-// [natural], [unobtainable], [recipe] and [fuel] sections.
+// [natural], [unobtainable], [recipe], [fuel] and [profession] sections.
 ContentLoadResult loadContent(std::string_view text, const world::BlockRegistry& blocks, Content& out,
                               const BlockFamilyFn& family = {});
 

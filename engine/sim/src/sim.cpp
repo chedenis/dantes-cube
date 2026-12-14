@@ -504,6 +504,9 @@ bool Sim::Impl::applyInventory(PlayerInfo& p, const net::InventoryRequest& req) 
     case net::InventoryOp::CloseContainer:
         p.containerOpen = false;
         return false;
+    case net::InventoryOp::OpenTrade:
+    case net::InventoryOp::Trade:
+        return false; // TODO(K): trading
     case net::InventoryOp::MoveSlot:
         if (req.from >= net::kContainerSlotBase || req.to >= net::kContainerSlotBase)
             return containerMove(p, req.from, req.to, 0);
@@ -1485,5 +1488,12 @@ std::vector<world::ChunkCoord> chunksInRadius(world::ChunkCoord centre, i32 radi
     });
     return out;
 }
+
+} // namespace dc::sim
+
+namespace dc::sim {
+
+// TODO(K): stub until the trading implementation lands.
+const items::TraderState* Sim::trader(net::EntityId) const { return nullptr; }
 
 } // namespace dc::sim
