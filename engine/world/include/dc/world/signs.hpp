@@ -63,6 +63,12 @@ public:
     void collectChunk(ChunkCoord c, std::vector<SignText>& out) const;
     void eraseChunk(ChunkCoord c);
     std::vector<SignText> all() const;
+    // Calls fn(const SignText&) for every sign, without allocating (per-frame drawing).
+    template <class Fn> void forEach(Fn&& fn) const {
+        for (const auto& [chunk, list] : m_byChunk)
+            for (const SignText& s : list)
+                fn(s);
+    }
 
 private:
     std::unordered_map<ChunkCoord, std::vector<SignText>, ChunkCoordHash> m_byChunk;
