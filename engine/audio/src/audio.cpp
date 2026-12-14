@@ -16,6 +16,10 @@ f32 musicAmplitude(const MusicVoice& voice, const Volumes& v) {
     return voice.gain * std::clamp(v.music, 0.0f, 1.0f) * std::clamp(v.master, 0.0f, 1.0f);
 }
 
+f32 effectAmplitude(const SfxVoice& voice, const Volumes& v) {
+    return voice.gain * std::clamp(v.effects, 0.0f, 1.0f) * std::clamp(v.master, 0.0f, 1.0f);
+}
+
 struct AudioEngine::Impl {
     struct Sound {
         u32 voiceId = 0;
@@ -24,6 +28,7 @@ struct AudioEngine::Impl {
 
     std::filesystem::path musicDir;
     MusicDirector director;
+    SfxMixer effects; // TODO(H): load sounds.cfg and play the voices
     Volumes volumes;
     bool haveEngine = false;
     ma_engine engine{};
@@ -154,6 +159,10 @@ void AudioEngine::update(f32 dt) {
     if (m_impl->haveEngine)
         m_impl->sync();
 }
+
+void AudioEngine::setListeners(std::span<const Listener> listeners) { m_impl->effects.setListeners(listeners); }
+u32 AudioEngine::playSound(const SoundRequest& request) { return m_impl->effects.play(request); }
+const SfxMixer& AudioEngine::effects() const { return m_impl->effects; }
 
 const MusicDirector& AudioEngine::music() const { return m_impl->director; }
 u32 AudioEngine::playingSounds() const { return static_cast<u32>(m_impl->sounds.size()); }
