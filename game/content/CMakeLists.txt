@@ -14,6 +14,7 @@ add_library(dc_game_content STATIC
     sapling_blocks.cpp
     sign_blocks.cpp
     crop_blocks.cpp
+    food_blocks.cpp
     nature_features.cpp
     item_content.cpp)
 add_library(dc::game_content ALIAS dc_game_content)

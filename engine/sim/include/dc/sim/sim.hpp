@@ -22,6 +22,7 @@
 #include "dc/net/protocol.hpp"
 #include "dc/sim/commands.hpp"
 #include "dc/sim/growth.hpp"
+#include "dc/sim/structures.hpp"
 #include "dc/world/rules.hpp"
 #include "dc/world/map.hpp"
 #include "dc/world/signs.hpp"
@@ -53,6 +54,16 @@ struct SimConfig {
     // appending the signs inside that chunk. Text a player already wrote there
     // wins; entries on voxels that are not signs are ignored.
     std::function<void(const worldgen::Generator&, world::ChunkCoord, std::vector<world::SignText>&)> generatedSigns;
+    // Loot chests that generation passes place (dungeons, mineshafts, ruins;
+    // dc/sim/structures.hpp). Called like generatedSigns when a chunk is
+    // generated; each chest listed is filled from its loot table once per world
+    // (the Sim remembers it, so a chest emptied by a player stays empty when an
+    // unedited chunk is generated again). Needs content; entries on voxels that
+    // are not chests or barrels are ignored.
+    GeneratedChestSource generatedChests;
+    // Monster spawner blocks and what they spawn (dc/sim/structures.hpp).
+    std::vector<SpawnerRule> spawners;
+    SpawnerParams spawner;
     // Items, drops and recipes. Null = no inventories: any block may be placed
     // freely (tools and tests). Set = survival rules: breaking gives the drop,
     // placing spends the selected hotbar item, crafting needs inputs and station.
@@ -143,9 +154,17 @@ struct PlayerInfo {
     f32 eatSeconds = 0.0f;
     items::Inventory inventory;   // empty unless SimConfig::content is set
     u8 selectedSlot = 0;          // hotbar slot from the latest command
-    // The container (furnace) this player has open, if any.
+    // The container (furnace, chest, barrel) this player has open, if any.
     bool containerOpen = false;
     ivec3 container{0};
+    // Spawn point: the bed this player last slept in (saved with the player).
+    // A player who dies respawns beside it while it is still a bed, else at
+    // the world spawn (and the bed is forgotten).
+    bool hasBed = false;
+    ivec3 bed{0};
+    // Lying in a bed: set by using one, cleared by moving or jumping. The day
+    // clock (workstream G) skips the night when every player is asleep.
+    bool sleeping = false;
 };
 
 class Sim : NonCopyable {
@@ -202,8 +221,8 @@ public:
     // to morning; commands set the time). Never runs it backwards.
     void setTimeOfDay(f32 timeOfDay);
 
-    // Hurts a player. At 0 health the player respawns at the world spawn with
-    // full health (deaths counts it). Fluids (drowning, lava) and creatures use this.
+    // Hurts a player. At 0 health the player respawns at their bed (if it is
+    // still there) or the world spawn with full health (deaths counts it). Fluids (drowning, lava) and creatures use this.
     void damagePlayer(net::PlayerId player, u16 amount, creatures::DamageCause cause);
 
     // Difficulty and game rules (dc/world/rules.hpp). Changing them announces
@@ -251,8 +270,9 @@ public:
     };
     std::vector<Projectile> projectiles() const;
 
-    // Writes dirty chunks, metadata, sign text, furnaces, campfires and players
-    // (inventory, position, hunger; keyed by name, restored by addPlayer) to config.saveDir.
+    // Writes dirty chunks, metadata, sign text, furnaces, campfires, chests and
+    // players (inventory, position, hunger, bed; keyed by name, restored by
+    // addPlayer) to config.saveDir.
     bool save();
 
 private:
