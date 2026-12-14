@@ -20,6 +20,7 @@
 #include "dc/world/region.hpp"
 #include "dc/world/signs.hpp"
 
+#include "chests.hpp"
 #include "combat.hpp"
 #include "fluid_sim.hpp"
 
@@ -193,6 +194,13 @@ struct Sim::Impl {
         p.breath = kMaxBreathTicks;
         p.move = world::MoveState{};
         p.move.position = spawnPoint();
+        p.sleeping = false;
+        if (p.hasBed) {
+            if (const std::optional<vec3> at = bedSpawn(p.bed))
+                p.move.position = *at;
+            else
+                p.hasBed = false; // the bed is gone: back to the world spawn from now on
+        }
         p.attackCooldown = p.drawSeconds = p.immuneSeconds = 0.0f;
     }
 
@@ -311,33 +319,67 @@ struct Sim::Impl {
         sp.hasPosition = true;
         sp.position = p.move.position;
         sp.selectedSlot = p.selectedSlot;
+        sp.hasBed = p.hasBed;
+        sp.bed = p.bed;
         sp.inventory = p.inventory;
         return sp;
     }
     std::filesystem::path playersFile() const { return config->saveDir / "players.dcp"; }
     std::filesystem::path furnacesFile() const { return config->saveDir / "furnaces.dcf"; }
+    std::filesystem::path chestsFile() const { return config->saveDir / "chests.dcc"; }
 
     // Furnaces by voxel (made when first opened), ticked whether or not their
     // chunk is loaded; what each player was last sent about their open one.
     std::unordered_map<ivec3, items::FurnaceState, VoxelHash> furnaces;
     std::unordered_map<net::PlayerId, net::ContainerSnapshot> containerSent;
+    // Chests and barrels by voxel (made when first opened, forgotten again
+    // once empty and closed), saved to chests.dcc.
+    std::unordered_map<ivec3, ChestSlots, VoxelHash> chests;
+    bool isChestAt(ivec3 v) const {
+        return config->content && world.hasChunk(world::chunkOf(v)) && config->content->isChest(world.getBlock(v));
+    }
+    bool isStorageAt(ivec3 v) const {
+        return config->content && world.hasChunk(world::chunkOf(v)) && config->content->isStorage(world.getBlock(v));
+    }
+    // The halves of the storage opened at `v`: one voxel, or a double chest's
+    // two (lower x, then lower z, first).
+    std::vector<ivec3> storageHalves(ivec3 v) const {
+        std::vector<ivec3> out{v};
+        if (isChestAt(v))
+            if (const std::optional<ivec3> other = chestPartner(v, [this](ivec3 n) { return isChestAt(n); })) {
+                out.push_back(*other);
+                if (other->x < v.x || other->z < v.z)
+                    std::swap(out[0], out[1]);
+            }
+        return out;
+    }
+    void dropChest(ivec3 voxel);
+    void sweepChests();
     // A container slot (net::kContainerSlotBase + i) or an inventory slot.
     struct SlotRef {
-        items::FurnaceState* furnace = nullptr; // null: inventory slot
-        u32 index = 0;
+        items::FurnaceState* furnace = nullptr; // furnace slot
+        ChestSlots* chest = nullptr;            // chest or barrel slot
+        u32 index = 0;                          // inventory slot when both are null
     };
     std::optional<SlotRef> slotRef(PlayerInfo& p, u32 slot);
     items::ItemStack getSlot(const PlayerInfo& p, SlotRef r) const {
-        return r.furnace ? r.furnace->slots[r.index] : p.inventory.slot(r.index);
+        return r.furnace ? r.furnace->slots[r.index] : r.chest ? (*r.chest)[r.index] : p.inventory.slot(r.index);
     }
     void setSlot(PlayerInfo& p, SlotRef r, items::ItemStack st) {
         if (st.count == 0)
             st = {};
         if (r.furnace)
             r.furnace->slots[r.index] = st;
+        else if (r.chest)
+            (*r.chest)[r.index] = st;
         else
             p.inventory.setSlot(r.index, st);
     }
+    // Beds and buckets: Place with no block (see net::EditRequest).
+    bool useBed(PlayerInfo& p, ivec3 bed);
+    bool useBucket(PlayerInfo& p, const net::EditRequest& e, net::BlockEdit& out);
+    // Where a player whose bed is at `bed` gets up: a free spot beside it, else on top.
+    std::optional<vec3> bedSpawn(ivec3 bed) const;
     bool accepts(SlotRef r, const items::ItemStack& st) const {
         return !r.furnace || items::furnaceAccepts(*config->content, r.index, st);
     }
@@ -526,10 +568,16 @@ bool Sim::Impl::withinReach(const PlayerInfo& p, ivec3 voxel, f32 reach) const {
 
 bool Sim::Impl::openContainer(PlayerInfo& p, ivec3 voxel) {
     const items::Content& content = *config->content;
-    if (!world.hasChunk(world::chunkOf(voxel)) || !content.isFurnace(world.getBlock(voxel)) ||
-        !withinReach(p, voxel, config->maxReach))
+    if (!world.hasChunk(world::chunkOf(voxel)) || !withinReach(p, voxel, config->maxReach))
         return false;
-    furnaces.try_emplace(voxel);
+    const world::BlockId b = world.getBlock(voxel);
+    if (content.isFurnace(b))
+        furnaces.try_emplace(voxel);
+    else if (content.isStorage(b))
+        for (const ivec3& half : storageHalves(voxel))
+            chests.try_emplace(half);
+    else
+        return false;
     p.containerOpen = true;
     p.container = voxel;
     return false; // the inventory itself did not change
@@ -537,14 +585,21 @@ bool Sim::Impl::openContainer(PlayerInfo& p, ivec3 voxel) {
 
 std::optional<Sim::Impl::SlotRef> Sim::Impl::slotRef(PlayerInfo& p, u32 slot) {
     if (slot < items::kInventorySlots)
-        return SlotRef{nullptr, slot};
+        return SlotRef{nullptr, nullptr, slot};
     if (slot < net::kContainerSlotBase || !p.containerOpen)
         return std::nullopt;
     const u32 index = slot - net::kContainerSlotBase;
+    if (isStorageAt(p.container)) {
+        const std::vector<ivec3> halves = storageHalves(p.container);
+        const u32 half = index / kChestSlots;
+        if (half >= halves.size())
+            return std::nullopt;
+        return SlotRef{nullptr, &chests[halves[half]], index % kChestSlots};
+    }
     auto it = furnaces.find(p.container);
     if (it == furnaces.end() || index >= items::kFurnaceSlots)
         return std::nullopt;
-    return SlotRef{&it->second, index};
+    return SlotRef{&it->second, nullptr, index};
 }
 
 // Moves between the inventory and the open container (or within it): the
@@ -595,6 +650,43 @@ void Sim::Impl::dropFurnace(ivec3 voxel) {
     furnaces.erase(it);
 }
 
+// A broken chest or barrel spills what it held (only its own half of a double chest).
+void Sim::Impl::dropChest(ivec3 voxel) {
+    auto it = chests.find(voxel);
+    if (it == chests.end())
+        return;
+    u32 n = 0;
+    for (const items::ItemStack& st : it->second)
+        if (!st.empty())
+            spawnDropped(vec3(voxel) + vec3(0.5f, 0.3f, 0.5f), breakPopVelocity(voxel, n++), st, kBreakPickupDelaySeconds);
+    chests.erase(it);
+}
+
+// Forgets empty chests nobody has open, and spills any whose block is gone.
+void Sim::Impl::sweepChests() {
+    std::vector<ivec3> spill, forget;
+    for (const auto& [v, slots] : chests) {
+        if (world.hasChunk(world::chunkOf(v)) && !isStorageAt(v)) {
+            spill.push_back(v);
+            continue;
+        }
+        if (!chestEmpty(slots))
+            continue;
+        const bool open = std::any_of(players.begin(), players.end(), [&](const PlayerInfo& p) {
+            if (!p.containerOpen)
+                return false;
+            const std::vector<ivec3> halves = storageHalves(p.container);
+            return std::find(halves.begin(), halves.end(), v) != halves.end();
+        });
+        if (!open)
+            forget.push_back(v);
+    }
+    for (const ivec3& v : spill)
+        dropChest(v);
+    for (const ivec3& v : forget)
+        chests.erase(v);
+}
+
 void Sim::Impl::tickFurnaces(f32 dt) {
     if (!config->content)
         return;
@@ -622,11 +714,21 @@ void Sim::Impl::tickFurnaces(f32 dt) {
 // open container when anything about it changed.
 void Sim::Impl::containerUpdates(std::vector<net::ContainerSnapshot>& out) {
     for (PlayerInfo& p : players) {
-        if (p.containerOpen && (!furnaces.contains(p.container) || !withinReach(p, p.container, config->maxReach + 1.0f)))
+        const bool storage = p.containerOpen && isStorageAt(p.container);
+        if (p.containerOpen && ((!storage && !furnaces.contains(p.container)) ||
+                                !withinReach(p, p.container, config->maxReach + 1.0f)))
             p.containerOpen = false;
         net::ContainerSnapshot snap;
         snap.player = p.id;
-        if (p.containerOpen) {
+        if (p.containerOpen && storage) {
+            snap.kind = net::ContainerKind::Chest;
+            snap.voxel = p.container;
+            for (const ivec3& half : storageHalves(p.container)) {
+                const ChestSlots& slots = chests[half]; // made on open; a new partner chest starts empty
+                for (const items::ItemStack& st : slots)
+                    snap.slots.push_back({st.item, st.count, st.instance, st.wear});
+            }
+        } else if (p.containerOpen) {
             const items::FurnaceState& f = furnaces.at(p.container);
             snap.kind = net::ContainerKind::Furnace;
             snap.voxel = p.container;
@@ -758,6 +860,7 @@ bool Sim::Impl::applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEd
         world.setBlock(e.target, remains);
         out = {e.target, remains, p.id};
         dropFurnace(e.target);
+        dropChest(e.target);
         if (content) {
             // Blocks that need a better tool break but drop nothing; leaves
             // roll their chance drops (sticks, saplings, apples).
@@ -783,6 +886,15 @@ bool Sim::Impl::applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEd
     } else if (e.kind == net::EditKind::Place) {
         if (!isAxisNormal(e.normal) || targetBlock == world::kAir)
             return false;
+        // Use, not place: lie down in a bed, scoop or pour with a bucket.
+        if (content && e.block == world::kAir) {
+            if (content->isBed(targetBlock))
+                return useBed(p, e.target);
+            const items::ItemId held = p.inventory.slot(p.selectedSlot).item;
+            if (held != items::kNoItem &&
+                (held == content->emptyBucket || held == content->waterBucket || held == content->lavaBucket))
+                return useBucket(p, e, out);
+        }
         if (content && items::toolOf(*content, p.inventory.slot(p.selectedSlot)) &&
             items::toolOf(*content, p.inventory.slot(p.selectedSlot))->type == items::ToolType::Hoe)
             return applyTill(p, e, out);
@@ -819,6 +931,79 @@ bool Sim::Impl::applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEd
     }
     editedChunks.insert(world::chunkOf(out.voxel));
     fluids.onBlockChanged(world, out.voxel, tick);
+    return true;
+}
+
+// Lying down in a bed makes it the spawn point (no block changes).
+bool Sim::Impl::useBed(PlayerInfo& p, ivec3 bed) {
+    p.hasBed = true;
+    p.bed = bed;
+    p.sleeping = true;
+    return false;
+}
+
+std::optional<vec3> Sim::Impl::bedSpawn(ivec3 bed) const {
+    if (world.hasChunk(world::chunkOf(bed)) && !(config->content && config->content->isBed(world.getBlock(bed))))
+        return std::nullopt;
+    if (!world.hasChunk(world::chunkOf(bed)))
+        return vec3(bed) + vec3(0.5f, 0.5f, 0.5f); // can't check while unloaded: trust the save
+    auto open = [&](ivec3 v) {
+        return world.hasChunk(world::chunkOf(v)) && !registry.isSolid(world.getBlock(v)) &&
+               !world::isPureFluid(registry.info(world.getBlock(v)));
+    };
+    static constexpr ivec3 kSides[4] = {{0, 0, 1}, {1, 0, 0}, {0, 0, -1}, {-1, 0, 0}};
+    for (const ivec3& d : kSides) {
+        const ivec3 feet = bed + d;
+        const ivec3 below = feet - ivec3(0, 1, 0);
+        if (open(feet) && open(feet + ivec3(0, 1, 0)) && world.hasChunk(world::chunkOf(below)) &&
+            registry.isSolid(world.getBlock(below)))
+            return vec3(feet) + vec3(0.5f, 0.0f, 0.5f);
+    }
+    return vec3(bed) + vec3(0.5f, 0.5f, 0.5f); // on the bed itself (half a block high)
+}
+
+// An empty bucket scoops the water or lava source it is pointed at; a full
+// one pours a source into the space in front of the clicked face (air or
+// flowing fluid) and is empty again.
+bool Sim::Impl::useBucket(PlayerInfo& p, const net::EditRequest& e, net::BlockEdit& out) {
+    const items::Content& content = *config->content;
+    if (!fluidIds.valid())
+        return false;
+    const items::ItemStack held = p.inventory.slot(p.selectedSlot);
+    const world::BlockId target = world.getBlock(e.target);
+    items::ItemId result = items::kNoItem;
+    if (held.item == content.emptyBucket) {
+        if (target == fluidIds.water.source)
+            result = content.waterBucket;
+        else if (target == fluidIds.lava.source)
+            result = content.lavaBucket;
+        if (result == items::kNoItem)
+            return false;
+        world.setBlock(e.target, world::kAir);
+        out = {e.target, world::kAir, p.id};
+    } else {
+        const ivec3 at = world::isPureFluid(registry.info(target)) ? e.target : e.target + e.normal;
+        if (!world.hasChunk(world::chunkOf(at)))
+            return false;
+        const world::BlockId there = world.getBlock(at);
+        if (there != world::kAir && !world::isPureFluid(registry.info(there)))
+            return false;
+        const world::BlockId source = held.item == content.lavaBucket ? fluidIds.lava.source : fluidIds.water.source;
+        if (there == source)
+            return false;
+        world.setBlock(at, source);
+        out = {at, source, p.id};
+        result = content.emptyBucket;
+    }
+    // The bucket in hand changes; from a stack of empties the full one goes elsewhere.
+    if (held.count <= 1) {
+        p.inventory.setSlot(p.selectedSlot, {result, 1, 0, 0});
+    } else {
+        p.inventory.takeOne(p.selectedSlot);
+        if (p.inventory.add(content.items, {result, 1, 0, 0}) > 0)
+            spawnDropped(eyeOf(p), vec3(0.0f), {result, 1, 0, 0}, config->dropPickupDelaySeconds);
+    }
+    markInventory(p.id);
     return true;
 }
 
@@ -1069,6 +1254,13 @@ Sim::Sim(const world::BlockRegistry& registry, const SimConfig& config) : m_conf
             for (const std::string& w : warnings)
                 DC_LOG_WARN("sim: furnaces.dcf {}", w);
         }
+        if (std::optional<std::string> text = fs::readText(m_impl->chestsFile())) {
+            std::vector<std::string> warnings;
+            for (SavedChest& c : decodeChests(*text, m_config.content->items, &warnings))
+                m_impl->chests[c.voxel] = c.slots;
+            for (const std::string& w : warnings)
+                DC_LOG_WARN("sim: chests.dcc {}", w);
+        }
     }
     Combat::Hooks hooks;
     Impl* impl = m_impl.get();
@@ -1115,6 +1307,8 @@ net::PlayerId Sim::addPlayer(std::string_view name) {
         p.selectedSlot = saved->second.selectedSlot;
         if (saved->second.hasPosition)
             p.move.position = saved->second.position;
+        p.hasBed = saved->second.hasBed;
+        p.bed = saved->second.bed;
         m_impl->savedPlayers.erase(saved);
     }
     m_impl->players.push_back(std::move(p));
@@ -1207,6 +1401,8 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
         if (c.sequence <= p->lastSequence)
             continue;
         p->lastSequence = c.sequence;
+        if (p->sleeping && (c.move.jump || glm::length(c.move.move) > 0.1f))
+            p->sleeping = false; // getting up
         world::MoveInput move = c.move;
         move.pitch = c.pitch; // not on the wire inside MoveInput (swimming follows the look)
         p->move = world::stepMovement(p->move, move, world::CollisionQuery(solid), world::FluidQuery(fluid), dt);
@@ -1300,6 +1496,8 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
     s.creatureSystem->appendStates(r.entities);
     s.combat->appendStates(r.entities);
     s.tickFurnaces(dt);
+    if (s.tick % 64 == 0)
+        s.sweepChests();
     if (m_config.content)
         s.containerUpdates(r.containers);
     for (net::PlayerId id : s.inventoryDirty)
@@ -1392,6 +1590,14 @@ bool Sim::save() {
             return std::tie(x.voxel.x, x.voxel.y, x.voxel.z) < std::tie(y.voxel.x, y.voxel.y, y.voxel.z);
         });
         ok &= fs::writeTextAtomic(s.furnacesFile(), items::encodeFurnaces(furnaces, m_config.content->items));
+        std::vector<SavedChest> chests;
+        for (const auto& [v, slots] : s.chests)
+            if (!chestEmpty(slots))
+                chests.push_back({v, slots});
+        std::sort(chests.begin(), chests.end(), [](const SavedChest& x, const SavedChest& y) {
+            return std::tie(x.voxel.x, x.voxel.y, x.voxel.z) < std::tie(y.voxel.x, y.voxel.y, y.voxel.z);
+        });
+        ok &= fs::writeTextAtomic(s.chestsFile(), encodeChests(chests, m_config.content->items));
     }
     {
         std::vector<world::SignText> all = s.signs.all();

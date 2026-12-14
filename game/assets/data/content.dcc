@@ -1575,3 +1575,108 @@ station = workbench
 [item apple]
 kind = consumable
 tags = food fruit
+
+# ---------------------------------------------------------------------------
+# Storage and furniture (workstream E): chests, barrels, beds, buckets,
+# carpets and paintings. New items go at the end so older item ids never move.
+# ---------------------------------------------------------------------------
+
+# Plain storage: 27 slots each; two chests side by side open as one double
+# chest (54 slots). Breaking one spills what it holds.
+[storage]
+chests = chest
+barrels = barrel
+
+# Using a bed (right click / RT, any item in hand) lies down and makes it the
+# player's spawn point.
+[beds]
+blocks = bed_red bed_blue bed_white
+
+# An empty bucket scoops a water or lava source; a full one pours it back.
+[buckets]
+empty = copper_bucket
+water = water_bucket
+lava = lava_bucket
+
+[item water_bucket]
+kind = material
+display = Water bucket
+max_stack = 1
+tags = bucket
+
+[item lava_bucket]
+kind = material
+display = Lava bucket
+max_stack = 1
+tags = bucket
+
+[mining axe]
+hand = chest bed_red bed_blue bed_white
+hand = painting_meadow painting_sea painting_peaks painting_sunset
+
+[mining shears]
+hand = carpet_red carpet_blue carpet_white
+
+[recipe chest]
+in = 8 oak_planks
+out = chest
+station = workbench
+
+[recipe chest_pine]
+in = 8 pine_planks
+out = chest
+station = workbench
+
+[recipe chest_birch]
+in = 8 birch_planks
+out = chest
+station = workbench
+
+[recipe bed_red]
+in = 3 cloth_red, 3 oak_planks
+out = bed_red
+station = workbench
+
+[recipe bed_blue]
+in = 3 cloth_blue, 3 oak_planks
+out = bed_blue
+station = workbench
+
+[recipe bed_white]
+in = 3 cloth_white, 3 oak_planks
+out = bed_white
+station = workbench
+
+[recipe carpet_red]
+in = 2 cloth_red
+out = 3 carpet_red
+
+[recipe carpet_blue]
+in = 2 cloth_blue
+out = 3 carpet_blue
+
+[recipe carpet_white]
+in = 2 cloth_white
+out = 3 carpet_white
+
+[recipe painting_meadow]
+in = 8 stick, cloth_white, flower_gold
+out = painting_meadow
+station = workbench
+
+[recipe painting_sea]
+in = 8 stick, cloth_white, blue_dye
+out = painting_sea
+station = workbench
+
+[recipe painting_peaks]
+in = 8 stick, cloth_white, snow
+out = painting_peaks
+station = workbench
+
+[recipe painting_sunset]
+in = 8 stick, cloth_white, flower_red
+out = painting_sunset
+station = workbench
+
+# Buckets of water and lava are filled from sources in the world, never crafted.

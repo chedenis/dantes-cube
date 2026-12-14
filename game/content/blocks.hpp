@@ -8,6 +8,7 @@
 #include "sapling_blocks.hpp"
 #include "shaped_blocks.hpp"
 #include "sign_blocks.hpp"
+#include "storage_blocks.hpp"
 #include "surface_blocks.hpp"
 #include "town_blocks.hpp"
 
@@ -24,6 +25,7 @@ struct GameBlocks {
     OreBlocks ores;                    // copper, azurite, jade, copper lantern
     SaplingBlocks saplings;            // saplings that grow into trees
     SignBlocks signs;                  // oak/pine/birch/blackwood signs (after everything: ids stay put)
+    StorageBlocks storage;             // chest, beds, carpets, paintings (newest: last)
 };
 
 GameBlocks registerGameBlocks(world::BlockRegistry& registry);
