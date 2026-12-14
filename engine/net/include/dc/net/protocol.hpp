@@ -18,8 +18,9 @@
 
 namespace dc::net {
 
-inline constexpr u32 kProtocolVersion = 4; // 2: items in EntityState, 3: creature fields and health,
-                                           // 4: tool wear, held item and swing, attack held
+inline constexpr u32 kProtocolVersion = 5; // 2: items in EntityState, 3: creature fields and health,
+                                           // 4: tool wear, held item and swing, attack held,
+                                           // 5: use held (bows), projectiles
 inline constexpr u16 kDefaultPort = 27020;
 
 using PlayerId = u32;       // stable for a session; 0 = invalid
@@ -70,6 +71,9 @@ struct PlayerCommand {
     // Primary action held this tick (Action::Break: mining, and attacking).
     // The server times hold-to-break with it (SimConfig::checkBreakTime).
     bool attack = false;
+    // Secondary action held this tick (Action::Place) while holding a bow:
+    // the server draws the bow while it is held and shoots when it is let go.
+    bool use = false;
     InventoryRequest inventory;
 };
 
@@ -97,7 +101,9 @@ struct ServerWelcome {
 
 // Player: a connected player. Creature: animals and fish (passive or skittish).
 // Npc: villagers and other friendly people. Monster: hostile.
-enum class EntityKind : u8 { Player = 0, Item, Monster, Creature, Npc };
+// Projectile: an arrow in flight or stuck in a block; `item` says what it is,
+// yaw/pitch its flight direction (kept once it stops), `owner` who shot it.
+enum class EntityKind : u8 { Player = 0, Item, Monster, Creature, Npc, Projectile };
 
 struct EntityState {
     EntityId id = kInvalidEntity;
@@ -123,6 +129,7 @@ struct EntityState {
     u8 breath = 255;    // air left underwater, 255 = full (players)
     // EntityKind::Item: what is lying there (items::ItemId) and how many.
     // EntityKind::Player: the item in the selected hotbar slot (count unused).
+    // EntityKind::Projectile: the ammunition item (arrow).
     u16 item = 0;
     u16 count = 0;
 };

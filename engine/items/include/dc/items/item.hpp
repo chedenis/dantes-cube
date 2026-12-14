@@ -41,6 +41,25 @@ struct ToolStats {
     f32 speed = 1.0f; // break-speed multiplier on blocks this tool is right for
 };
 
+// Weapons. Swords hit the one target under the crosshair quickly; axes are
+// slower and cleave everything in an arc; clubs are slow and knock targets
+// far back. Bows shoot the `ammo` item: hold to draw, release to fire.
+enum class WeaponClass : u8 { None = 0, Sword, Axe, Club, Bow };
+
+struct WeaponStats {
+    WeaponClass type = WeaponClass::None;
+    u16 damageMin = 1;     // rolled per hit, inclusive (bows: at full draw)
+    u16 damageMax = 1;
+    f32 cooldown = 0.4f;   // seconds between swings; bows: seconds to full draw
+    f32 reach = 2.5f;      // metres from the eye
+    f32 knockback = 3.0f;  // m/s (bows: arrow knockback at full draw)
+    f32 arc = 0.0f;        // degrees: > 0 hits every target inside the arc (cleave)
+    ItemId ammo = kNoItem; // bows: what each shot uses up
+};
+
+// Bare hands (and anything that is not a weapon).
+inline constexpr WeaponStats kFistStats{WeaponClass::None, 1, 1, 0.4f, 2.5f, 3.0f, 0.0f, kNoItem};
+
 struct ItemDesc {
     std::string name;                    // unique, e.g. "oak_planks", "iron_ingot"
     std::string displayName;             // empty = derived from name ("Iron ingot")
@@ -52,7 +71,12 @@ struct ItemDesc {
     // Uses before the item breaks (tools, weapons); 0 = never wears out.
     // ItemStack::wear counts the uses so far.
     u16 durability = 0;
+    // Weapon stats; type None for everything that is not a weapon. Items
+    // that are not weapons hit like bare hands (kFistStats).
+    WeaponStats weapon;
 
+    bool isWeapon() const { return weapon.type != WeaponClass::None; }
+    const WeaponStats& weaponOrFist() const { return isWeapon() ? weapon : kFistStats; }
     bool hasTag(std::string_view tag) const;
 };
 

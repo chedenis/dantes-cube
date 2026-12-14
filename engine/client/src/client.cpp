@@ -856,6 +856,11 @@ void Client::requestMoveSlot(u32 local, u8 from, u8 to, u8 count) {
     else
         m_impl->players[local].inventoryOps.push_back({net::InventoryOp::MoveCount, 0, count, from, to});
 }
+PlayerStatus Client::status(u32 local) const {
+    (void)local;
+    return {}; // TODO(combat)
+}
+
 u32 Client::localPlayerCount() const { return static_cast<u32>(m_impl->players.size()); }
 
 } // namespace dc::client

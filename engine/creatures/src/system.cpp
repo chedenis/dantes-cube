@@ -622,6 +622,18 @@ bool CreatureSystem::damage(net::EntityId id, u16 amount, DamageCause) {
     return m_impl->hurt(it->second, amount, m_impl->reg.get<Motion>(it->second).pos);
 }
 
+bool CreatureSystem::hit(net::EntityId id, const Hit& h) {
+    return damage(id, h.amount, h.cause); // TODO(combat): knockback, flinch, aggro, deaths
+}
+
+void CreatureSystem::query(vec3, f32, std::vector<Target>& out) const {
+    out.clear(); // TODO(combat)
+}
+
+void CreatureSystem::drainDeaths(std::vector<Death>& out) {
+    (void)out; // TODO(combat)
+}
+
 void CreatureSystem::despawn(net::EntityId id) {
     auto it = m_impl->byId.find(id);
     if (it != m_impl->byId.end())
