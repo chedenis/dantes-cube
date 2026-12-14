@@ -16,6 +16,7 @@
 //                 ends a second after the script finishes (or at --frames)
 //     --give ITEM survival rules (inventories, tool tiers, hold-to-break) and
 //                 every player starts holding ITEM (repeatable: hotbar order)
+//     --wear ITEM like --give, then every player puts the armour piece on
 
 #include <charconv>
 #include <cstdlib>
@@ -35,6 +36,7 @@
 #include "dc/core/file.hpp"
 #include "dc/core/jobs.hpp"
 #include "dc/core/log.hpp"
+#include "dc/items/inventory.hpp"
 #include "dc/net/transport.hpp"
 #include "dc/sim/server.hpp"
 #include "nature_features.hpp"
@@ -60,6 +62,7 @@ struct Args {
     std::string agent;
     bool towns = false;
     std::vector<std::string> give;
+    std::vector<std::string> wear;
 };
 
 bool parseU64(std::string_view s, u64& out) {
@@ -95,6 +98,8 @@ bool parse(int argc, char** argv, Args& a) {
             a.towns = true;
         } else if (k == "--give") {
             a.give.emplace_back(next());
+        } else if (k == "--wear") {
+            a.wear.emplace_back(next());
         } else if (k == "--heading") {
             a.heading = std::stof(std::string(next()));
         } else if (k == "--size") {
@@ -151,7 +156,7 @@ int main(int argc, char** argv) {
         sc.sim.settlements = game::makeTownSettlements(towns, blocks, sc.sim.seed, sc.sim.generator);
     }
     std::shared_ptr<const items::Content> content;
-    if (!args.give.empty()) {
+    if (!args.give.empty() || !args.wear.empty()) {
         content = game::loadGameContent(blocks);
         if (!content)
             return EXIT_FAILURE;
@@ -198,6 +203,20 @@ int main(int argc, char** argv) {
                         server.sim().give(p->id, {*item, 1, 0});
                     else
                         DC_LOG_WARN("--give: no item '{}'", name);
+                for (const std::string& name : args.wear) {
+                    const auto item = content->items.find(name);
+                    if (!item || !content->items.info(*item).isArmor()) {
+                        DC_LOG_WARN("--wear: no armour '{}'", name);
+                        continue;
+                    }
+                    server.sim().give(p->id, {*item, 1, 0});
+                    for (u32 s = 0; s < items::kInventorySlots; ++s)
+                        if (p->inventory.slot(s).item == *item) {
+                            gameClient.requestMoveSlot(i, static_cast<u8>(s),
+                                                       static_cast<u8>(items::armorSlot(content->items.info(*item).armor.slot)));
+                            break;
+                        }
+                }
             }
         for (u32 i = 0; i < args.players; ++i)
             inputs[i] = agent && i == 0 ? agent->input(&server.sim(), playerOf(0), dt) : autopilot.input(i, t, dt);

@@ -256,6 +256,11 @@ No crack or particle art ships with the GhibliBlocks pack (checked
 2026-12-13: no `destroy_stage_*` or `textures/particle`), so there is no
 loader for it.
 
+## Armour
+
+Four worn slots (36..39) and leather, iron, garnet and hellfire sets:
+`docs/armour.md`.
+
 ## Ready for Diablo-style items
 
 `ItemKind` already has tool, weapon, armor and consumable; `ItemStack::instance`

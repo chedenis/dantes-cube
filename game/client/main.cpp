@@ -427,6 +427,7 @@ int main(int argc, char** argv) {
     game::MenuInputReader menuInput;
     std::unique_ptr<Session> session;
     game::CombatHud combatHud;
+    std::vector<u32> armorPoints; // per local player, for the HUD
     std::vector<client::PlayerStatus> statuses;
     std::array<bool, platform::kMaxLocalPlayers> hiddenFlags{};
 
@@ -722,13 +723,17 @@ int main(int argc, char** argv) {
         uiQuads.clear();
         if (session && session->inventoryUi && !session->loading) {
             statuses.clear();
+            armorPoints.clear();
             for (u32 i = 0; i < session->players(); ++i) {
                 statuses.push_back(session->client->status(i));
                 hiddenFlags[i] = session->inventoryUi->isOpen(i);
+                armorPoints.push_back(session->content ? game::wornArmorPoints(*session->content,
+                                                                               session->client->inventory(i))
+                                                       : 0u);
             }
             combatHud.build(fb, fdt, statuses,
                             std::span<const bool>(hiddenFlags.data(), session->players()),
-                            uiQuads);
+                            uiQuads, armorPoints);
             session->inventoryUi->build(fb, fdt, uiQuads);
         }
         uiQuads.insert(uiQuads.end(), menuQuads.begin(), menuQuads.end());

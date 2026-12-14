@@ -406,6 +406,31 @@ private:
                     return;
                 }
                 d.tool.speed = *f;
+            } else if (k == "armor") {
+                const ArmorSlot slot = v == "head"    ? ArmorSlot::Head
+                                       : v == "chest" ? ArmorSlot::Chest
+                                       : v == "legs"  ? ArmorSlot::Legs
+                                       : v == "feet"  ? ArmorSlot::Feet
+                                                      : ArmorSlot::None;
+                if (slot == ArmorSlot::None) {
+                    error(s.line, "bad armor slot '" + v + "' (head, chest, legs or feet)");
+                    return;
+                }
+                d.armor.slot = slot;
+            } else if (k == "defense" || k == "toughness") {
+                auto n = parseCount(v);
+                if (!n || *n > 0xFF) {
+                    error(s.line, "bad " + k + " '" + v + "'");
+                    return;
+                }
+                (k == "defense" ? d.armor.defense : d.armor.toughness) = static_cast<u8>(*n);
+            } else if (k == "fire_protection") {
+                auto f = parseFloat(v);
+                if (!f || *f < 0.0f || *f > 1.0f) {
+                    error(s.line, "bad fire_protection '" + v + "'");
+                    return;
+                }
+                d.armor.fireProtection = *f;
             } else if (k == "durability") {
                 auto n = parseCount(v);
                 if (!n || *n > 0xFFFF) {
@@ -576,6 +601,10 @@ u64 contentHash(const Content& c) {
                                    (u64{d.weapon.ammo} << 8) | static_cast<u64>(d.weapon.type));
         h = hashCombine(h, (u64{d.durability} << 32) | (u64{d.tool.tier} << 8) | static_cast<u64>(d.tool.type));
         h = hashCombine(h, static_cast<u64>(d.tool.speed * 1000.0f));
+        if (d.isArmor())
+            h = hashCombine(h, (u64{static_cast<u8>(d.armor.slot)} << 32) | (u64{d.armor.defense} << 16) |
+                                   (u64{d.armor.toughness} << 8) |
+                                   static_cast<u64>(d.armor.fireProtection * 100.0f));
     }
     for (usize b = 0; b < c.mining.size(); ++b)
         if (c.mining[b].tool != ToolType::None)
