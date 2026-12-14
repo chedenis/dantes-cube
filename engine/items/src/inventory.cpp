@@ -1,6 +1,7 @@
 #include "dc/items/inventory.hpp"
 
 #include <algorithm>
+#include <span>
 
 #include "dc/items/content.hpp"
 
@@ -11,6 +12,12 @@ bool stackable(const ItemStack& s, ItemId item) {
     return s.item == item && s.instance == 0 && s.count > 0;
 }
 
+// Storage slots only: armour slots are worn gear.
+template <typename A>
+auto storage(A& slots) {
+    return std::span(slots.data(), kInventorySlots);
+}
+
 } // namespace
 
 u32 Inventory::add(const ItemRegistry& items, ItemStack stack) {
@@ -19,7 +26,7 @@ u32 Inventory::add(const ItemRegistry& items, ItemStack stack) {
     const u32 max = items.maxStack(stack.item);
     u32 left = stack.count;
     if (stack.instance == 0) {
-        for (ItemStack& s : m_slots) {
+        for (ItemStack& s : storage(m_slots)) {
             if (left == 0)
                 break;
             if (!stackable(s, stack.item) || s.count >= max)
@@ -29,7 +36,7 @@ u32 Inventory::add(const ItemRegistry& items, ItemStack stack) {
             left -= n;
         }
     }
-    for (ItemStack& s : m_slots) {
+    for (ItemStack& s : storage(m_slots)) {
         if (left == 0)
             break;
         if (!s.empty())
@@ -46,7 +53,7 @@ u32 Inventory::room(const ItemRegistry& items, ItemId item) const {
         return 0;
     const u32 max = items.maxStack(item);
     u32 n = 0;
-    for (const ItemStack& s : m_slots) {
+    for (const ItemStack& s : storage(m_slots)) {
         if (s.empty())
             n += max;
         else if (stackable(s, item))
@@ -57,7 +64,7 @@ u32 Inventory::room(const ItemRegistry& items, ItemId item) const {
 
 u32 Inventory::count(ItemId item) const {
     u32 n = 0;
-    for (const ItemStack& s : m_slots)
+    for (const ItemStack& s : storage(m_slots))
         if (s.item == item)
             n += s.count;
     return n;
@@ -66,7 +73,7 @@ u32 Inventory::count(ItemId item) const {
 bool Inventory::remove(ItemId item, u32 amount) {
     if (item == kNoItem || count(item) < amount)
         return false;
-    for (auto it = m_slots.rbegin(); it != m_slots.rend() && amount > 0; ++it) {
+    for (auto it = m_slots.rbegin() + kArmorSlots; it != m_slots.rend() && amount > 0; ++it) {
         if (it->item != item)
             continue;
         const u32 n = std::min<u32>(amount, it->count);
@@ -131,6 +138,12 @@ bool Inventory::moveCount(const ItemRegistry& items, u32 from, u32 to, u32 count
     if (a.count == 0)
         a = {};
     return true;
+}
+
+bool Inventory::equip(const ItemRegistry& items, u32 from) {
+    (void)items;
+    (void)from;
+    return false; // TODO(armour): swap into armorSlot(); stub until the armour impl PR
 }
 
 bool Inventory::canCraft(const ItemRegistry& items, const Recipe& recipe) const {

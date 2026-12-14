@@ -5,6 +5,7 @@
 // PlayerCommands and receives ServerUpdates; nothing else moves game state.
 // Changing a struct here means bumping kProtocolVersion.
 
+#include <array>
 #include <optional>
 #include <span>
 #include <string>
@@ -18,9 +19,9 @@
 
 namespace dc::net {
 
-inline constexpr u32 kProtocolVersion = 5; // 2: items in EntityState, 3: creature fields and health,
+inline constexpr u32 kProtocolVersion = 6; // 2: items in EntityState, 3: creature fields and health,
                                            // 4: tool wear, held item and swing, attack held,
-                                           // 5: use held (bows), projectiles
+                                           // 5: use held (bows), projectiles, 6: worn armour
 inline constexpr u16 kDefaultPort = 27020;
 
 using PlayerId = u32;       // stable for a session; 0 = invalid
@@ -132,6 +133,9 @@ struct EntityState {
     // EntityKind::Projectile: the ammunition item (arrow).
     u16 item = 0;
     u16 count = 0;
+    // EntityKind::Player: worn armour items (items::ItemId; head, chest, legs,
+    // feet; 0 = none), so every client draws the gear on the avatar.
+    std::array<u16, 4> armor{};
 };
 
 inline constexpr u8 kAnimSwingMask = 0x7F;   // player anim: swing counter
