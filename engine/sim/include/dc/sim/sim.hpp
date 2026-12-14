@@ -54,7 +54,7 @@ struct SimConfig {
     f32 dropPickupDelaySeconds = 1.5f;  // before anyone can pick up an item thrown on purpose
     // Combat. Players hit monsters and animals, never villagers; pvp lets them hit each other.
     bool pvp = false;
-    f32 arrowGravity = 20.0f;           // m/s^2
+    f32 arrowGravity = 12.0f;           // m/s^2
     f32 arrowStuckSeconds = 20.0f;      // an arrow in a block stays this long
     f32 hurtImmunitySeconds = 0.5f;     // after a creature hits a player, other creature hits are ignored
 };
