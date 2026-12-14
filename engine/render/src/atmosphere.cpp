@@ -4,6 +4,8 @@
 #include <array>
 #include <cmath>
 
+#include "dc/world/day_cycle.hpp"
+
 namespace dc::render {
 namespace {
 
@@ -123,6 +125,41 @@ AtmosphereBand neutralAtmosphere(vec3 background) {
 }
 
 vec3 sunDirection() { return glm::normalize(vec3(0.45f, 0.8f, 0.3f)); }
+
+vec3 sunDirectionFor(f32 timeOfDay) {
+    return timeOfDay < 0.0f ? sunDirection() : world::sunDirectionAt(timeOfDay);
+}
+
+Atmosphere applyTimeOfDay(const Atmosphere& a, f32 y, f32 timeOfDay) {
+    if (timeOfDay < 0.0f)
+        return a;
+    // How much of the sky this camera sees: 1 at the surface band, 0 by the shallows.
+    const f32 surfaceY = kBands[0].y, shallowsY = kBands[1].y;
+    f32 surface = std::clamp((y - shallowsY) / (surfaceY - shallowsY), 0.0f, 1.0f);
+    surface = surface * surface * (3.0f - 2.0f * surface);
+    if (surface <= 0.0f)
+        return a;
+    const f32 day = world::daylightAt(timeOfDay);
+    const f32 night = (1.0f - day) * surface;
+    // Dusk and dawn glow peaks halfway through twilight.
+    const f32 glow = (1.0f - std::abs(2.0f * day - 1.0f)) * surface;
+
+    const vec3 nightZenith = srgb(20, 28, 64), nightHorizon = srgb(40, 52, 96);
+    const vec3 duskZenith = srgb(118, 132, 196), duskHorizon = srgb(250, 172, 128);
+    const vec3 moon = srgb(150, 172, 240);
+
+    Atmosphere r = a;
+    r.skyZenith = blend(blend(a.skyZenith, nightZenith, night), duskZenith, glow * 0.6f);
+    r.skyHorizon = blend(blend(a.skyHorizon, nightHorizon, night), duskHorizon, glow * 0.7f);
+    r.fogColor = blend(blend(a.fogColor, nightHorizon, night), duskHorizon, glow * 0.5f);
+    // Moonlit nights stay readable (a cute game, not a horror one): about a
+    // quarter of daylight, cool blue, plus a little extra blue ambient.
+    r.daylight = a.daylight * (1.0f - 0.8f * night);
+    r.sunColor = blend(blend(a.sunColor, moon, night), srgb(255, 196, 150), glow * 0.5f);
+    r.ambient = a.ambient + vec3(0.008f, 0.012f, 0.03f) * night;
+    r.saturation = a.saturation * (1.0f - 0.15f * night);
+    return r;
+}
 
 f32 lightLevelCurve(u32 level) {
     // Roughly 0.82x per level below 15; 0 is fully dark (ambient covers it).

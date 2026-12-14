@@ -1380,7 +1380,9 @@ void VulkanRenderer::render(std::span<const View> allViews) {
     auto* gpuViews = static_cast<GpuView*>(f.views.mapped);
     for (u32 v = 0; v < views.size(); ++v) {
         GpuView g = makeGpuView(views[v], v, m_extent);
-        applyAtmosphere(g, sampleAtmosphere(m_bands, views[v].position.y));
+        const f32 camY = views[v].position.y;
+        applyAtmosphere(g, applyTimeOfDay(sampleAtmosphere(m_bands, camY), camY, views[v].timeOfDay),
+                        sunDirectionFor(views[v].timeOfDay));
         const PixelRect rect = viewportPixels(views[v].viewport, m_extent);
         const uvec2 hizSize{prevPow2(rect.width), prevPow2(rect.height)};
         if (!ensureHiZ(v, hizSize))
