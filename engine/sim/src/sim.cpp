@@ -230,6 +230,8 @@ bool Sim::Impl::applyInventory(PlayerInfo& p, const net::InventoryRequest& req) 
         return false;
     case net::InventoryOp::MoveSlot:
         return p.inventory.move(content.items, req.from, req.to);
+    case net::InventoryOp::MoveCount:
+        return p.inventory.moveCount(content.items, req.from, req.to, req.times);
     case net::InventoryOp::Drop: {
         if (req.from >= items::kInventorySlots)
             return false;

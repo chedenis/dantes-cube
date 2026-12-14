@@ -836,9 +836,13 @@ void Client::requestDrop(u32 local, u8 slot, u8 count) {
         m_impl->players[local].inventoryOps.push_back({net::InventoryOp::Drop, 0, count, slot, 0});
 }
 
-void Client::requestMoveSlot(u32 local, u8 from, u8 to) {
-    if (local < m_impl->players.size())
+void Client::requestMoveSlot(u32 local, u8 from, u8 to, u8 count) {
+    if (local >= m_impl->players.size())
+        return;
+    if (count == 0)
         m_impl->players[local].inventoryOps.push_back({net::InventoryOp::MoveSlot, 0, 1, from, to});
+    else
+        m_impl->players[local].inventoryOps.push_back({net::InventoryOp::MoveCount, 0, count, from, to});
 }
 u32 Client::localPlayerCount() const { return static_cast<u32>(m_impl->players.size()); }
 

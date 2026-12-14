@@ -107,6 +107,32 @@ bool Inventory::move(const ItemRegistry& items, u32 from, u32 to) {
     return true;
 }
 
+bool Inventory::moveCount(const ItemRegistry& items, u32 from, u32 to, u32 count) {
+    if (from >= kInventorySlots || to >= kInventorySlots || from == to || count == 0)
+        return false;
+    ItemStack& a = m_slots[from];
+    ItemStack& b = m_slots[to];
+    if (a.empty())
+        return false;
+    u32 n = std::min<u32>(count, a.count);
+    if (b.empty()) {
+        b = a;
+        b.count = static_cast<u16>(n);
+    } else {
+        if (b.item != a.item || a.instance != 0 || b.instance != 0)
+            return false;
+        const u32 max = items.maxStack(a.item);
+        n = std::min<u32>(n, max - std::min<u32>(b.count, max));
+        if (n == 0)
+            return false;
+        b.count = static_cast<u16>(b.count + n);
+    }
+    a.count = static_cast<u16>(a.count - n);
+    if (a.count == 0)
+        a = {};
+    return true;
+}
+
 bool Inventory::canCraft(const ItemRegistry& items, const Recipe& recipe) const {
     Inventory copy = *this;
     return copy.craft(items, recipe);

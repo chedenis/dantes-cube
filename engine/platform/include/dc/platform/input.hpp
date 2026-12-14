@@ -36,6 +36,7 @@ enum class Action : u8 {
     Hotbar7,
     Hotbar8,
     Hotbar9,
+    Drop, // throw one of the held item (Q; no gamepad binding: the pad drops from the inventory screen)
     Count
 };
 inline constexpr usize kActionCount = static_cast<usize>(Action::Count);
@@ -52,6 +53,12 @@ struct InputSnapshot {
     std::bitset<kActionCount> down;     // held this frame
     std::bitset<kActionCount> pressed;  // went down this frame
     std::bitset<kActionCount> released; // went up this frame
+
+    // Mouse pointer in framebuffer pixels (top-left origin) for the keyboard+
+    // mouse player while the mouse is free (not captured) and over the window.
+    // Menus use it; hasCursor is false otherwise and for gamepad players.
+    vec2 cursor{0.0f};
+    bool hasCursor = false;
 
     DeviceKind device = DeviceKind::None;
     bool connected = false;
