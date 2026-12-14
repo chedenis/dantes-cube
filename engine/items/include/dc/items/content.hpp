@@ -7,6 +7,7 @@
 #include <functional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "dc/core/types.hpp"
@@ -66,6 +67,9 @@ struct Content {
     std::vector<world::BlockId> blockFamily;
     // Mining rule per family block id (default: no right tool, drops by hand).
     std::vector<MiningRule> mining;
+    // What a hoe turns a block into when used on its top face ([till]
+    // section, "dirt = farmland"), as (from, to) pairs.
+    std::vector<std::pair<world::BlockId, world::BlockId>> tilling;
     u64 hash = 0; // of item names and recipes, compared at connect time
 
     world::BlockId familyOf(world::BlockId b) const { return b < blockFamily.size() ? blockFamily[b] : b; }
@@ -75,6 +79,13 @@ struct Content {
     MiningRule miningFor(world::BlockId b) const {
         const world::BlockId f = familyOf(b);
         return f < mining.size() ? mining[f] : MiningRule{};
+    }
+    // What a hoe turns `b` into, or kInvalidBlock.
+    world::BlockId tilledFrom(world::BlockId b) const {
+        for (const auto& [from, to] : tilling)
+            if (from == b)
+                return to;
+        return world::kInvalidBlock;
     }
 };
 
