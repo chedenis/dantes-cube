@@ -275,7 +275,7 @@ std::unique_ptr<Session> startSession(const SessionPlan& plan, const world::Bloc
         sc.sim.generator = o.generator;
         sc.sim.spawnCreatures = o.creatures;
         sc.sim.viewRadiusChunks = static_cast<i32>(plan.renderDistance);
-        sc.sim.growth = game::makeTreeGrowth(blocks); // saplings grow into trees
+        sc.sim.growth = game::makeGameGrowth(blocks); // saplings grow into trees, crops ripen
         // Nature first (keeping off town ground), then towns; their villagers live there.
         std::shared_ptr<game::TownPass> towns;
         if (o.towns)

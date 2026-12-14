@@ -11,7 +11,8 @@ GameBlocks registerGameBlocks(world::BlockRegistry& registry) {
     b.crafting = registerCraftingBlocks(registry);
     b.shaped = registerShapedBlocks(registry); // reuses earlier textures, adds plants + ladder layers
     b.biome = registerBiomeBlocks(registry);     // texture layer order (docs/textures.md)
-    b.saplings = registerSaplingBlocks(registry); // last: texture layer order
+    b.saplings = registerSaplingBlocks(registry); // texture layer order
+    b.crops = registerCropBlocks(registry);       // last: texture layer order
     return b;
 }
 

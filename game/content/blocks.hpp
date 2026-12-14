@@ -4,6 +4,7 @@
 #include "dc/worldgen/generator.hpp"
 #include "biome_blocks.hpp"
 #include "crafting_blocks.hpp"
+#include "crop_blocks.hpp"
 #include "sapling_blocks.hpp"
 #include "shaped_blocks.hpp"
 #include "surface_blocks.hpp"
@@ -20,6 +21,7 @@ struct GameBlocks {
     ShapedBlocks shaped;               // stairs, slabs, fences, ladder, plants
     BiomeBlocks biome;                 // biome surfaces, woods and plants
     SaplingBlocks saplings;            // saplings that grow into trees
+    CropBlocks crops;                  // farm crops, a block per growth stage
 };
 
 GameBlocks registerGameBlocks(world::BlockRegistry& registry);

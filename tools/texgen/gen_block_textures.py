@@ -1847,6 +1847,242 @@ def gen_apple(rng):
     return img
 
 
+# ----------------------------------------------------------------- crops ---
+# Farm crops (game/content/crop_blocks.cpp): four stages each, on a cross, in
+# full colour (not tinted: a field should look the same in every biome).
+CROP_LEAF = tone(hexpal("173512", "214a18", "2d611f", "3b7a27", "4e9332", "68ab41"), **CUTE)
+WHEAT_GOLD = tone(hexpal("5e4212", "7f5c19", "a37a22", "c49a32", "dbb64a", "ecd06c"), **CUTE)
+CARROT = tone(hexpal("6a2108", "92330c", "b94a12", "d9661c", "ec8a34", "f6ad5c"), **CUTE)
+POTATO = tone(hexpal("4a3218", "644422", "7f5a2e", "9a733e", "b38d52", "c9a76c"), **CUTE)
+GLOW = tone(hexpal("0f4a52", "17707a", "23a0a6", "45c9c4", "82e6d8", "c4f7ea", shift=False), **CUTE)
+GLOW_BUSH = tone(hexpal("10291f", "17392b", "204b38", "2b5e46", "377156", "468567"), **CUTE)
+
+
+def _crop_stem(img, x0, height, pal, lean=0.0, y0=N - 1):
+    """A thin stem from the ground up, lit on its left; returns its top."""
+    x = float(x0)
+    for i in range(height):
+        x += lean
+        put(img, int(round(x)), y0 - i, pal[3] if i % 5 else pal[2])
+    return int(round(x)), y0 - height + 1
+
+
+def _leaf(img, x, y, ang, length, pal, width=1):
+    """A pointed leaf from (x, y) at angle `ang` (radians, 0 = right, up is +)."""
+    for i in range(length):
+        cx = x + math.cos(ang) * i
+        cy = y - math.sin(ang) * i
+        w = width if 1 <= i < length - 1 else 0
+        for j in range(-w, w + 1):
+            px = int(round(cx - math.sin(ang) * j))
+            py = int(round(cy - math.cos(ang) * j))
+            put(img, px, py, pal[4 if j < 0 else (3 if j == 0 else 2)])
+
+
+def gen_wheat_crop(rng, stage):
+    """Rows of stalks: green shoots, taller green, turning gold, ripe ears."""
+    img = [[TRANSPARENT] * N for _ in range(N)]
+    height = (7, 14, 21, 26)[stage]
+    pal = CROP_LEAF if stage < 2 else (WHEAT_GOLD if stage == 3 else None)
+    for k, x0 in enumerate((3, 8, 13, 18, 23, 28)):
+        x0 += rng.randint(-1, 1)
+        h = height + rng.randint(-2, 1)
+        lean = rng.uniform(-0.08, 0.08)
+        if stage == 2:  # green below, gold toward the tips
+            tx, ty = _crop_stem(img, x0, h, CROP_LEAF, lean)
+            for i in range(h // 2, h):
+                put(img, int(round(x0 + lean * (i + 1))), N - 1 - i, WHEAT_GOLD[3 if i % 4 else 2])
+        else:
+            tx, ty = _crop_stem(img, x0, h, pal, lean)
+        if stage >= 1:  # a blade off each stalk
+            _leaf(img, x0 + 1, N - 3 - k % 3, 0.7 if k % 2 else 2.4, 4 + stage, CROP_LEAF if stage < 3 else WHEAT_GOLD, 0)
+        if stage == 3:  # the ear: plump grains in two columns, whiskers on top
+            for i in range(7):
+                put(img, tx - 1, ty + i, WHEAT_GOLD[4 if i % 2 else 5])
+                put(img, tx, ty + i, WHEAT_GOLD[3 if i % 2 else 4])
+                put(img, tx + 1, ty + i + 1, WHEAT_GOLD[2])
+            put(img, tx, ty - 1, WHEAT_GOLD[5])
+            put(img, tx - 1, ty - 2, WHEAT_GOLD[4])
+            put(img, tx + 1, ty - 2, WHEAT_GOLD[3])
+    return img
+
+
+def _root_top(img, cx, pal, rows=3):
+    """The shoulder of a root crop peeking out of the soil (carrot, potato)."""
+    for y in range(N - rows, N):
+        w = 2 if y > N - rows else 1
+        for x in range(cx - w, cx + w + 1):
+            put(img, x, y, pal[4 if x < cx else (3 if x == cx else 2)])
+
+
+def gen_carrot_crop(rng, stage):
+    """Feathery carrot tops; ripe ones show orange shoulders at the ground."""
+    img = [[TRANSPARENT] * N for _ in range(N)]
+    size = (4, 7, 10, 12)[stage]
+    for x0 in (6, 16, 26):
+        x0 += rng.randint(-1, 1)
+        if stage == 3:
+            _root_top(img, x0, CARROT)
+        base = N - (4 if stage == 3 else 1)
+        for ang in (1.15, 1.57, 2.0, 0.8, 2.35)[: 2 + min(stage + 1, 3)]:
+            a = ang + rng.uniform(-0.1, 0.1)
+            for i in range(size):
+                x = int(round(x0 + math.cos(a) * i))
+                y = int(round(base - math.sin(a) * i))
+                put(img, x, y, CROP_LEAF[2])
+                if i > 1 and i % 2 == 0:  # little fronds
+                    put(img, x - 1, y - 1, CROP_LEAF[4])
+                    put(img, x + 1, y - 1, CROP_LEAF[3])
+    return img
+
+
+def gen_potato_crop(rng, stage):
+    """A leafy potato plant; ripe with pale flowers and potatoes at its foot."""
+    img = [[TRANSPARENT] * N for _ in range(N)]
+    size = (4, 7, 9, 10)[stage]
+    for x0 in (8, 23):
+        x0 += rng.randint(-1, 1)
+        if stage == 3:
+            _root_top(img, x0 - 3, POTATO, 2)
+            _root_top(img, x0 + 3, POTATO, 2)
+        tx, ty = _crop_stem(img, x0, size + 2, CROP_LEAF)
+        for k, ang in enumerate((0.5, 2.6, 0.9, 2.2, 1.57)[: 2 + stage]):
+            _leaf(img, x0, N - 2 - k * 2, ang + rng.uniform(-0.15, 0.15), 3 + size // 2, CROP_LEAF, 1)
+        if stage == 3:  # a few small white-and-violet flowers
+            for ox, oy in ((0, 0), (-3, 2), (3, 1)):
+                fx, fy = tx + ox, ty + oy
+                for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                    put(img, fx + dx, fy + dy, PETAL["purple"][3] if dx + dy < 0 else PETAL["purple"][2])
+                put(img, fx, fy, WHEAT_GOLD[5])
+    return img
+
+
+def gen_glowberry_crop(rng, stage):
+    """A low, dark-leaved bush; ripe with round berries that glow soft aqua."""
+    img = [[TRANSPARENT] * N for _ in range(N)]
+    r = (4, 7, 10, 11)[stage]
+    cx, cy = 15.5, N - 1 - r * 0.8
+    for y in range(N):
+        for x in range(N):
+            dx, dy = x - cx, (y - cy) * 1.2
+            if dx * dx + dy * dy > r * r or y > N - 1:
+                continue
+            if (x * 7 + y * 5 + rng.randrange(5)) % 4 == 0:
+                continue  # gaps between the leaves
+            lit = (dx + dy) / max(r, 1)
+            put(img, x, y, GLOW_BUSH[4 if lit < -0.5 else (3 if lit < 0.1 else (2 if lit < 0.6 else 1))])
+    for x in (14, 16, 17):  # stems into the ground
+        for y in range(int(cy) + 2, N):
+            if img[y][x] is TRANSPARENT:
+                put(img, x, y, GLOW_BUSH[2])
+    if stage >= 2:
+        n = 3 if stage == 2 else 7
+        for _ in range(n):
+            bx = int(cx + rng.uniform(-r * 0.7, r * 0.7))
+            by = int(cy + rng.uniform(-r * 0.5, r * 0.6))
+            if stage == 2:  # unripe: small pale green
+                put(img, bx, by, CROP_LEAF[5])
+                continue
+            for dx, dy in ((0, 0), (1, 0), (0, 1), (1, 1)):
+                put(img, bx + dx, by + dy, GLOW[4] if dx + dy == 0 else GLOW[3])
+            put(img, bx, by, GLOW[5])
+    return img
+
+
+def _icon():
+    return [[TRANSPARENT] * N for _ in range(N)]
+
+
+def gen_wheat_seeds_icon(rng):
+    """Item icon: a small heap of plump golden-green seeds."""
+    img = _icon()
+    spots = [(9, 20), (14, 18), (19, 21), (12, 23), (17, 24), (22, 17), (8, 15), (13, 13), (18, 14), (23, 24), (10, 26)]
+    for (x, y) in spots:
+        x += rng.randint(-1, 1)
+        for dx, dy in ((0, 0), (1, 0), (0, 1), (1, 1), (2, 1), (1, 2)):
+            put(img, x + dx, y + dy, WHEAT_GOLD[4 if dx + dy < 2 else 2])
+        put(img, x, y, WHEAT_GOLD[5])
+        put(img, x + 2, y + 2, CROP_LEAF[3])
+    return img
+
+
+def gen_wheat_icon(rng):
+    """Item icon: a sheaf of three ripe ears, stalks to the bottom left."""
+    img = _icon()
+    for k, off in enumerate((-4, 0, 4)):
+        for i in range(22):  # diagonal stalk
+            x, y = 6 + i + off // 2, 27 - i + off // 2
+            if i < 13:
+                put(img, x, y, WHEAT_GOLD[2 + (i % 2)])
+            else:  # the ear: two rows of grains
+                put(img, x, y, WHEAT_GOLD[5 if i % 2 else 4])
+                put(img, x + 1, y + 1, WHEAT_GOLD[3])
+                put(img, x - 1, y - 1 + (i % 2), WHEAT_GOLD[4])
+        put(img, 28 + off // 2, 4 + off // 2, WHEAT_GOLD[5])
+    for x in range(10, 14):  # a twist of straw binding the sheaf
+        put(img, x, 23 - (x - 10), CROP_LEAF[3])
+    return img
+
+
+def gen_carrot_icon(rng):
+    """Item icon: a tapering orange carrot pointing bottom left, green top."""
+    img = _icon()
+    for i in range(20):
+        w = 3.5 * (1 - i / 22) + 0.6
+        cx, cy = 22 - i * 0.85, 10 + i * 0.85
+        for j in range(-4, 5):
+            if abs(j) > w:
+                continue
+            x, y = int(round(cx + j * 0.7)), int(round(cy + j * 0.7))
+            t = 5 if j <= -w + 1 else (4 if j < 0 else (3 if j < w - 1 else 2))
+            if i % 5 == 2 and abs(j) < w - 0.5:
+                t = max(2, t - 1)  # rings across the root
+            put(img, x, y, CARROT[t])
+    for ang, ln in ((0.6, 7), (1.0, 8), (1.4, 6)):
+        _leaf(img, 23, 9, ang, ln, CROP_LEAF, 1)
+    return img
+
+
+def gen_potato_icon(rng):
+    """Item icon: a round, lumpy brown potato with a few eyes."""
+    img = _icon()
+    cx, cy, rx, ry = 15.5, 17.0, 10.5, 8.0
+    for y in range(N):
+        for x in range(N):
+            dx, dy = (x - cx) / rx, (y - cy) / ry
+            bump = 0.08 * math.sin(x * 0.9) * math.cos(y * 0.7)
+            d = dx * dx + dy * dy
+            if d > 1 + bump:
+                continue
+            lit = dx + dy
+            t = 5 if lit < -1.0 else (4 if lit < -0.3 else (3 if lit < 0.4 else (2 if lit < 1.0 else 1)))
+            put(img, x, y, POTATO[t])
+    for (x, y) in ((10, 14), (18, 12), (21, 19), (13, 21)):  # eyes
+        put(img, x, y, POTATO[1])
+        put(img, x + 1, y, POTATO[2])
+    return img
+
+
+def gen_glowberry_icon(rng):
+    """Item icon: a little cluster of glowing aqua berries on a dark sprig."""
+    img = _icon()
+    for i in range(10):  # sprig, top right to centre
+        put(img, 24 - i, 6 + i, GLOW_BUSH[2])
+    _leaf(img, 23, 7, 0.4, 7, GLOW_BUSH, 1)
+    for (cx, cy, r) in ((12, 19, 4.6), (19, 21, 4.0), (14, 26, 3.6), (8, 25, 3.0)):
+        for y in range(N):
+            for x in range(N):
+                dx, dy = x - cx, y - cy
+                d = math.hypot(dx, dy)
+                if d > r:
+                    continue
+                lit = (dx + dy) / r
+                t = 5 if lit < -0.9 else (4 if lit < -0.2 else (3 if lit < 0.5 else 2))
+                put(img, x, y, GLOW[t])
+        put(img, int(cx - r / 2), int(cy - r / 2), GLOW[5])
+    return img
+
+
 GENERATORS = {
     # Registry order (world::registerCoreBlocks, then worldgen::registerWorldgenBlocks).
     "stone": gen_stone,
@@ -1978,6 +2214,27 @@ GENERATORS = {
     "dark_oak_sapling": lambda rng: gen_sapling(rng, DARK_OAK_BARK, DARK_OAK_LEAF),
     "cherry_sapling": lambda rng: gen_sapling(rng, CHERRY_BARK, CHERRY_LEAF, blossom=PETAL["pink"]),
     "apple": gen_apple,
+    "wheat_crop": lambda rng: gen_wheat_crop(rng, 0),
+    "wheat_crop_1": lambda rng: gen_wheat_crop(rng, 1),
+    "wheat_crop_2": lambda rng: gen_wheat_crop(rng, 2),
+    "wheat_crop_3": lambda rng: gen_wheat_crop(rng, 3),
+    "carrot_crop": lambda rng: gen_carrot_crop(rng, 0),
+    "carrot_crop_1": lambda rng: gen_carrot_crop(rng, 1),
+    "carrot_crop_2": lambda rng: gen_carrot_crop(rng, 2),
+    "carrot_crop_3": lambda rng: gen_carrot_crop(rng, 3),
+    "potato_crop": lambda rng: gen_potato_crop(rng, 0),
+    "potato_crop_1": lambda rng: gen_potato_crop(rng, 1),
+    "potato_crop_2": lambda rng: gen_potato_crop(rng, 2),
+    "potato_crop_3": lambda rng: gen_potato_crop(rng, 3),
+    "glowberry_crop": lambda rng: gen_glowberry_crop(rng, 0),
+    "glowberry_crop_1": lambda rng: gen_glowberry_crop(rng, 1),
+    "glowberry_crop_2": lambda rng: gen_glowberry_crop(rng, 2),
+    "glowberry_crop_3": lambda rng: gen_glowberry_crop(rng, 3),
+    "wheat_seeds": gen_wheat_seeds_icon,
+    "wheat": gen_wheat_icon,
+    "carrot": gen_carrot_icon,
+    "potato": gen_potato_icon,
+    "glowberry": gen_glowberry_icon,
 }
 
 
@@ -1998,7 +2255,9 @@ for _stem, (_base, _detail, _w) in VARIANTS.items():
 SPECIAL = {"coal_ore", "iron_ore", "gold_ore", "garnet_ore", "hellfire_ore", "flower_red", "flower_gold",
            "glass", "iron_bars", "lantern", "soul_lantern", "torch", "bell", "ladder", "door_bottom",
            "door_top", "trapdoor", "bone", "lava", "crate", "barrel", "barrel_top", "water", "water_lagoon",
-           "pink_petals", "allium", "cornflower", "cactus_side", "cactus_top", "apple"}
+           "pink_petals", "allium", "cornflower", "cactus_side", "cactus_top", "apple",
+           "glowberry_crop_3", "glowberry", "wheat_crop_3", "wheat", "wheat_seeds", "carrot", "potato", "carrot_crop_3",
+           "potato_crop_3"}
 # Tinted layers -> tint name; the first stem named for a tint is its reference.
 TINTS = {"grass_top": "grass", "grass_side": "grass", "tall_grass": "grass", "grass_top_v1": "grass",
          "oak_leaves": "foliage", "vines": "foliage", "pine_needles": "pine",
