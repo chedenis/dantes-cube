@@ -7,6 +7,7 @@
 // movement step and every edit is checked for reach, support and overlap.
 
 #include "dc/sim/sim.hpp"
+#include "dc/world/day_cycle.hpp"
 
 #include "dc/core/file.hpp"
 #include "dc/core/hash.hpp"
@@ -1428,5 +1429,17 @@ std::vector<world::ChunkCoord> chunksInRadius(world::ChunkCoord centre, i32 radi
     });
     return out;
 }
+
+} // namespace dc::sim
+
+namespace dc::sim {
+
+// TODO(daynight): stubs until the day/night implementation lands.
+u32 Sim::dayClock() const { return 0; }
+u32 Sim::dayLengthTicks() const { return 0; }
+f32 Sim::timeOfDay() const { return world::kNoon; }
+f32 Sim::daylight() const { return 1.0f; }
+u32 Sim::dayNumber() const { return 0; }
+void Sim::setTimeOfDay(f32) {}
 
 } // namespace dc::sim
