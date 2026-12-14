@@ -106,6 +106,8 @@ struct Content {
     std::vector<f32> fuel;
     // The block whose recipes are smelting (the "furnace" station), or kInvalidBlock.
     world::BlockId furnaceBlock = world::kInvalidBlock;
+    // The "campfire" block (dc/items/campfire.hpp), or kInvalidBlock.
+    world::BlockId campfireBlock = world::kInvalidBlock;
     u64 hash = 0; // of item names and recipes, compared at connect time
 
     // Loot for an archetype name, or null.
@@ -119,6 +121,10 @@ struct Content {
     f32 fuelSmelts(ItemId item) const { return item < fuel.size() ? fuel[item] : 0.0f; }
     bool isFurnace(world::BlockId b) const {
         return furnaceBlock != world::kInvalidBlock && familyOf(b) == furnaceBlock;
+    }
+
+    bool isCampfire(world::BlockId b) const {
+        return campfireBlock != world::kInvalidBlock && familyOf(b) == campfireBlock;
     }
 
     world::BlockId familyOf(world::BlockId b) const { return b < blockFamily.size() ? blockFamily[b] : b; }
