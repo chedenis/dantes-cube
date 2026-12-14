@@ -12,12 +12,15 @@
 // and its plaza sits at max(Generator::surfaceHeight(0, 0), seaLevel + 1): dry,
 // level and open to the sky, so the spawn lands on it.
 
+#include <functional>
 #include <memory>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include "dc/core/types.hpp"
 #include "dc/world/block.hpp"
+#include "dc/world/signs.hpp"
 #include "dc/worldgen/generator.hpp"
 
 namespace dc::game {
@@ -40,6 +43,14 @@ struct TownPoi {
     PoiKind kind = PoiKind::Door;
 };
 
+// A standing sign the town puts up where a road leaves the plaza, its text
+// facing travellers coming in along that road.
+struct TownSign {
+    ivec3 pos{0};                        // the sign's voxel (on the ground)
+    world::BlockId block = world::kAir;  // the standing sign variant that faces outward
+    world::SignLines lines;
+};
+
 struct TownInfo {
     ivec2 cell{0};            // grid cell that owns the town
     ivec3 centre{0};          // plaza ground block (top solid voxel) at the town centre
@@ -50,6 +61,8 @@ struct TownInfo {
     ivec3 cellarEntrance{0};  // top step of the church cellar stairs (air above it)
     ivec3 cryptGate{0};       // centre of the sealed gate at the bottom: the way down toward hell
     std::vector<TownPoi> pois;
+    std::string name;             // deterministic, at most world::kSignLineChars letters
+    std::vector<TownSign> signs;  // welcome signs (none if the registry has no sign blocks)
 };
 
 struct TownParams {
@@ -75,6 +88,10 @@ public:
     // Towns whose centre is within `radius` metres (XZ) of `xz`, nearest first.
     std::vector<TownInfo> townsNear(const worldgen::Generator& generator, ivec2 xz, i32 radius) const;
 
+    // Text of the town signs inside `coord` (for SimConfig::generatedSigns).
+    void signsInChunk(const worldgen::Generator& generator, world::ChunkCoord coord,
+                      std::vector<world::SignText>& out) const;
+
     const TownParams& params() const { return m_params; }
 
     struct Impl;
@@ -85,5 +102,16 @@ private:
 };
 
 const char* toString(TownStyle style);
+
+// SimConfig::generatedSigns for the towns' welcome signs.
+inline std::function<void(const worldgen::Generator&, world::ChunkCoord, std::vector<world::SignText>&)>
+townSignSource(std::shared_ptr<const TownPass> towns) {
+    return [towns = std::move(towns)](const worldgen::Generator& g, world::ChunkCoord c,
+                                      std::vector<world::SignText>& out) { towns->signsInChunk(g, c, out); };
+}
+
+// The name of the town planned from `seed` (a hash of the world seed and its
+// cell); gloomy styles get gloomier names.
+std::string townName(u64 seed, TownStyle style);
 
 } // namespace dc::game

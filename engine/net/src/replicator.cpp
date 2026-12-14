@@ -6,7 +6,8 @@
 //     first, within the per-update chunk count and byte caps;
 //   * forwards this tick's block edits, but only for chunks the client already
 //     held (a chunk sent in this same update is a snapshot taken after the
-//     edits, so it already contains them);
+//     edits, so it already contains them); sign text the same way, with the
+//     text of every sign in a newly sent chunk;
 //   * unloads chunks that have not been wanted for kUnloadGraceTicks, so a
 //     player pacing along a view-radius boundary does not re-download chunks;
 //   * sends entities whose chunk is wanted, and despawns entities that died or
@@ -73,6 +74,10 @@ ServerUpdate Replicator::buildUpdate(ConnectionId client, const ReplicationInput
     for (const BlockEdit& e : in.edits)
         if (cs.held.contains(world::chunkOf(e.voxel)))
             u.edits.push_back(e);
+    // Sign text changes likewise (a chunk sent below carries its text with it).
+    for (const world::SignText& s : in.signEdits)
+        if (cs.held.contains(world::chunkOf(s.voxel)))
+            u.signs.push_back(s);
 
     // Refresh "last wanted" and unload chunks that have been unwanted too long.
     for (auto it = cs.held.begin(); it != cs.held.end();) {
@@ -106,6 +111,8 @@ ServerUpdate Replicator::buildUpdate(ConnectionId client, const ReplicationInput
             bytes += encoded.size();
             u.chunks.push_back({c, std::move(encoded)});
             cs.held.emplace(c, in.tick);
+            if (in.signs)
+                in.signs->collectChunk(c, u.signs);
         }
     }
 

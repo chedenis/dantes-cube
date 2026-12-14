@@ -16,6 +16,7 @@ add_executable(dc_benchmarks
     light_bench.cpp
     items_bench.cpp
     towns_bench.cpp
+    signs_bench.cpp
     audio_bench.cpp)
 target_include_directories(dc_benchmarks PRIVATE ${PROJECT_SOURCE_DIR}/tests ${PROJECT_SOURCE_DIR}/game/content)
 target_link_libraries(dc_benchmarks PRIVATE

@@ -11,6 +11,7 @@ dc_add_module(client
         src/block_effects.cpp
         src/combat_view.cpp
         src/item_quads.cpp
+        src/sign_quads.cpp
         src/held_item.cpp
         src/armor_view.cpp
         src/mesh_scheduler.cpp

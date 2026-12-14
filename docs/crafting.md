@@ -122,6 +122,7 @@ passes.push_back(towns); // after nature: towns clear the air above their discs
 | ladder | 7 sticks -> 3 (workbench) |
 | *_stairs, *_slab (oak, pine, blackwood, cobblestone, stone, stone_bricks) | 6 -> 4 stairs, 3 -> 6 slabs (workbench) |
 | oak/pine/blackwood fence | 4 planks + 2 sticks -> 3 (workbench) |
+| oak/pine/birch/blackwood sign | 6 planks + 1 stick -> 3 (workbench); see [signs.md](signs.md) |
 | stone_bricks | 4 stone -> 4 (workbench) |
 | mossy_stone_bricks | stone bricks + oak leaves (workbench) |
 | cracked_stone_bricks | 2 stone bricks + coal -> 2 (furnace) |

@@ -4,7 +4,7 @@
 // -> server adds one sim player per local player name and answers with
 // ServerWelcome -> client streams ClientCommands (unreliable, each packet
 // repeating recent unacknowledged commands) -> every tick the server sends:
-//   * Channel::Reliable  : ServerUpdate with chunks, unloads, edits, despawns
+//   * Channel::Reliable  : ServerUpdate with chunks, unloads, edits, sign text, despawns
 //                          (ordered, so an edit never overtakes its chunk);
 //   * Channel::Unreliable: ServerUpdate with entity states and command acks
 //                          (latest wins; ClientWorld ignores stale ones).
@@ -231,10 +231,12 @@ void Server::Impl::replicate(const TickResult& result) {
         in.edits = result.edits;
         in.acks = acks;
         in.inventories = inventories;
+        in.signs = &sim.signs();
+        in.signEdits = result.signs;
         net::ServerUpdate full = replicator.buildUpdate(connection, in);
 
         if (!full.chunks.empty() || !full.unloadChunks.empty() || !full.edits.empty() ||
-            !full.despawned.empty() || !full.inventories.empty()) {
+            !full.despawned.empty() || !full.inventories.empty() || !full.signs.empty()) {
             net::ServerUpdate ordered;
             ordered.tick = full.tick;
             ordered.edits = std::move(full.edits);
@@ -242,6 +244,7 @@ void Server::Impl::replicate(const TickResult& result) {
             ordered.unloadChunks = std::move(full.unloadChunks);
             ordered.despawned = std::move(full.despawned);
             ordered.inventories = std::move(full.inventories);
+            ordered.signs = std::move(full.signs);
             send(connection, net::Channel::Reliable, ordered);
         }
         net::ServerUpdate latest;

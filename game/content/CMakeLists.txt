@@ -12,6 +12,7 @@ add_library(dc_game_content STATIC
     biome_blocks.cpp
     ore_blocks.cpp
     sapling_blocks.cpp
+    sign_blocks.cpp
     nature_features.cpp
     item_content.cpp)
 add_library(dc::game_content ALIAS dc_game_content)

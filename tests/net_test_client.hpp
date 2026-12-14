@@ -53,7 +53,7 @@ public:
 
     // Sends one command per local player (index 0 gets `edit` and `inventory`), repeating unacknowledged ones.
     void tick(const net::EditRequest& edit = {}, const world::MoveInput& move = {},
-              const net::InventoryRequest& inventory = {}, u8 selectedSlot = 0) {
+              const net::InventoryRequest& inventory = {}, u8 selectedSlot = 0, const net::SignEditRequest& sign = {}) {
         if (!welcomed())
             return;
         ++m_sequence;
@@ -66,6 +66,7 @@ public:
                 c.edit = edit;
                 c.inventory = inventory;
                 c.selectedSlot = selectedSlot;
+                c.sign = sign;
             }
             m_unacked.push_back(c);
         }
