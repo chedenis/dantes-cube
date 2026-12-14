@@ -7,6 +7,7 @@
 //     player Dante
 //     pos 12.5 31 -4.5
 //     hotbar 2
+//     food 17 2.5 1.25           # food bar, saturation, exhaustion
 //     slot 0 oak_planks 12
 //     slot 3 iron_sword 1 7      # unique items keep their instance id
 //     end
@@ -17,6 +18,7 @@
 #include <vector>
 
 #include "dc/core/types.hpp"
+#include "dc/items/hunger.hpp"
 #include "dc/items/inventory.hpp"
 
 namespace dc::items {
@@ -26,6 +28,8 @@ struct SavedPlayer {
     bool hasPosition = false;
     vec3 position{0.0f};
     u8 selectedSlot = 0;
+    bool hasHunger = false; // false: older save, start with a full bar
+    HungerState hunger;
     Inventory inventory;
 };
 
