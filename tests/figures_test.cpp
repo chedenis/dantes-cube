@@ -56,6 +56,13 @@ TEST(Figures, OneTownsfolkPerVillagerVariantAndAChicken) {
     EXPECT_TRUE(files.contains("deer.glb"));
     EXPECT_EQ(spec("deer").archetype, "fawn");
     EXPECT_TRUE(files.contains("rabbit.glb"));
+    // Every creature that had only a box model now has Ches's Tripo figure
+    // (anglerfish and ember eel wait on Tripo credits).
+    for (std::string_view a : {"duck", "hedgehog", "frog", "crab", "minnow", "reef_fish", "pufferfish", "jellyfish",
+                               "bat", "cave_newt", "ash_imp", "gloomling", "bone_knight"})
+        EXPECT_TRUE(std::any_of(townsfolkSpecs().begin(), townsfolkSpecs().end(),
+                                [&](const FigureSpec& s) { return s.archetype == a; }))
+            << a;
 }
 
 TEST(Figures, GeneratedModelsLoadStandingOnTheirFeet) {
@@ -85,9 +92,18 @@ TEST(Figures, GeneratedModelsLoadStandingOnTheirFeet) {
             EXPECT_GE(m->boundsMin.x, -rabbit.halfWidth - 0.02f);
             EXPECT_LE(m->boundsMax.z, rabbit.halfWidth + 0.02f);
             EXPECT_GE(m->boundsMin.z, -rabbit.halfWidth - 0.02f);
-        } else {
+        } else if (s.archetype == "villager") {
             EXPECT_GT(h, 1.6f) << s.file;
             EXPECT_LT(h, 2.3f) << s.file;
+        } else {
+            // Ches's Tripo creatures are fitted to their hitbox height (the reef
+            // fish to its box model's fin tip), standing centred on their feet.
+            const auto& cat = creatures::defaultCatalog();
+            const f32 hitbox = cat.get(*cat.find(s.archetype)).height;
+            EXPECT_GT(h, hitbox * 0.95f) << s.file;
+            EXPECT_LT(h, hitbox * 1.25f) << s.file;
+            EXPECT_LT(std::abs(m->boundsMin.x + m->boundsMax.x), 0.5f * (m->boundsMax.x - m->boundsMin.x))
+                << s.file << " roughly centred";
         }
         EXPECT_LT(s.footHeight, h * 0.25f) << s.file;
     }

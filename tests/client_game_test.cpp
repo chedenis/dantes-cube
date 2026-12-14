@@ -298,8 +298,8 @@ TEST(ClientGame, DrawsCreaturesButNotLocalPlayers) {
 TEST(ClientGame, TownsfolkAndAnimalsAreDrawnAsModels) {
     Game g(1, {}, false, DC_TOWNSFOLK_DIR);
     g.run(30);
-    ASSERT_EQ(g.renderer.modelVertices.size(), 18u)
-        << "fifteen townsfolk, the chicken, the deer and the rabbit are uploaded once";
+    ASSERT_EQ(g.renderer.modelVertices.size(), 31u)
+        << "fifteen townsfolk and sixteen animals and monsters are uploaded once";
     creatures::CreatureSystem& cs = g.server->sim().creatureSystem();
     cs.clear();
     const creatures::Catalog& cat = cs.catalog();
@@ -309,13 +309,15 @@ TEST(ClientGame, TownsfolkAndAnimalsAreDrawnAsModels) {
     const net::EntityId fawn = cs.spawn(*cat.find("fawn"), vec3(-3.5f, 0.0f, -3.5f));
     const net::EntityId rabbit = cs.spawn(*cat.find("rabbit"), vec3(0.5f, 0.0f, 6.5f));
     const net::EntityId hedgehog = cs.spawn(*cat.find("hedgehog"), vec3(-0.5f, 0.0f, -6.5f));
+    const net::EntityId angler = cs.spawn(*cat.find("anglerfish"), vec3(6.5f, 0.0f, 0.5f));
     ASSERT_NE(fawn, net::kInvalidEntity);
     ASSERT_NE(rabbit, net::kInvalidEntity);
     ASSERT_NE(hedgehog, net::kInvalidEntity);
+    ASSERT_NE(angler, net::kInvalidEntity);
     g.run(10);
-    ASSERT_EQ(g.renderer.modelInstances.size(), 5u);
+    ASSERT_EQ(g.renderer.modelInstances.size(), 6u);
     std::set<render::ModelId> models;
-    for (const net::EntityId id : {smith, guard, hen, fawn, rabbit}) {
+    for (const net::EntityId id : {smith, guard, hen, fawn, rabbit, hedgehog}) {
         const vec3 pos = cs.info(id)->state.position;
         bool found = false;
         for (const render::ModelInstance& m : g.renderer.modelInstances) {
@@ -327,9 +329,9 @@ TEST(ClientGame, TownsfolkAndAnimalsAreDrawnAsModels) {
         }
         EXPECT_TRUE(found) << "entity " << id;
     }
-    EXPECT_EQ(models.size(), 5u) << "smith, guard, chicken, deer and rabbit are different models";
-    // The hedgehog has no model: it stays boxes, and only it.
-    const usize parts = cat.get(*cat.find("hedgehog")).model.parts.size();
+    EXPECT_EQ(models.size(), 6u) << "smith, guard, chicken, deer, rabbit and hedgehog are different models";
+    // The anglerfish has no model yet: it stays boxes, and only it.
+    const usize parts = cat.get(*cat.find("anglerfish")).model.parts.size();
     EXPECT_EQ(g.renderer.entityBoxes.size(), parts);
 }
 
