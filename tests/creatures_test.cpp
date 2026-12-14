@@ -111,7 +111,7 @@ TEST(CreatureCatalog, DefaultRosterIsCompleteAndStable) {
     // Wire ids: append-only order.
     const char* expected[] = {"rabbit", "fawn", "duck", "hedgehog", "frog", "crab", "minnow", "reef_fish",
                               "pufferfish", "jellyfish", "anglerfish", "bat", "cave_newt", "ember_eel", "villager",
-                              "ash_imp", "chicken"};
+                              "ash_imp", "chicken", "gloomling", "bone_knight"};
     ASSERT_EQ(c.size(), std::size(expected) + 1);
     for (usize i = 0; i < std::size(expected); ++i) {
         EXPECT_EQ(c.get(static_cast<ArchetypeId>(i + 1)).name, expected[i]);

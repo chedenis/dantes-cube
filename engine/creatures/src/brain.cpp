@@ -155,6 +155,9 @@ f32 scoreOf(const ThinkContext& c, const Motion& m, const Brain& b, const Vitals
     case Behaviour::Hunt:
         if (a.temperament == Temperament::Hostile && p && dist < a.senseRadius)
             s = 1.0f + (1.0f - dist / a.senseRadius);
+        else if (a.temperament == Temperament::Hostile && p && v.panic > 0.0f && dist < a.senseRadius * 3.0f)
+            s = 1.2f; // shot from afar: come after the shooter
+        break;
         break;
     case Behaviour::Attack:
         if (a.temperament == Temperament::Hostile && p && dist < a.attackReach)

@@ -238,13 +238,14 @@ void write(Writer& w, const PlayerCommand& c) {
     w.ivec3v(c.edit.normal);
     w.u16v(c.edit.block);
     w.u8v(c.selectedSlot);
+    w.u8v(static_cast<u8>((c.attack ? 1u : 0u) | (c.use ? 2u : 0u)));
     w.u8v(static_cast<u8>(c.inventory.op));
     w.u16v(c.inventory.recipe);
     w.u8v(c.inventory.times);
     w.u8v(c.inventory.from);
     w.u8v(c.inventory.to);
 }
-constexpr usize kPlayerCommandBytes = 4 + 4 + (8 + 4 + 1) + 4 + 1 + 12 + 12 + 2 + 1 + (1 + 2 + 1 + 1 + 1);
+constexpr usize kPlayerCommandBytes = 4 + 4 + (8 + 4 + 1) + 4 + 1 + 12 + 12 + 2 + 1 + 1 + (1 + 2 + 1 + 1 + 1);
 void read(Reader& r, PlayerCommand& c) {
     c.player = r.u32v();
     c.sequence = r.u32v();
@@ -255,6 +256,11 @@ void read(Reader& r, PlayerCommand& c) {
     c.edit.normal = r.ivec3v();
     c.edit.block = r.u16v();
     c.selectedSlot = r.u8v();
+    const u8 actions = r.u8v();
+    if (actions > 3)
+        r.fail();
+    c.attack = (actions & 1u) != 0;
+    c.use = (actions & 2u) != 0;
     c.inventory.op = r.enumv<InventoryOp>(static_cast<u8>(InventoryOp::MoveCount));
     c.inventory.recipe = r.u16v();
     c.inventory.times = r.u8v();
@@ -283,7 +289,7 @@ void write(Writer& w, const EntityState& e) {
 constexpr usize kEntityStateBytes = 4 + 1 + 4 + 12 + 12 + 4 + 4 + 1 + 2 + 1 + 1 + 2 + 2 + 1 + 2 + 2;
 void read(Reader& r, EntityState& e) {
     e.id = r.u32v();
-    e.kind = r.enumv<EntityKind>(static_cast<u8>(EntityKind::Npc));
+    e.kind = r.enumv<EntityKind>(static_cast<u8>(EntityKind::Projectile));
     e.owner = r.u32v();
     e.position = r.vec3v();
     e.velocity = r.vec3v();

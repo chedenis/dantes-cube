@@ -51,8 +51,10 @@ struct Vitals {
     f32 outOfMedium = 0.0f;  // seconds spent outside the breathable medium
     u16 deadTicks = 0;       // > 0: dying, despawn when it reaches the limit
     f32 attackCooldown = 0.0f;
-    f32 panic = 0.0f;        // seconds of fleeing left after being hurt
+    f32 panic = 0.0f;        // seconds of fleeing left after being hurt (hostiles: chasing the attacker)
     vec3 panicFrom{0.0f};
+    f32 stagger = 0.0f;      // seconds of knockback left: no steering, the body just flies and slides
+    net::PlayerId lastAttacker = net::kInvalidPlayer;
 };
 
 struct Brain {
