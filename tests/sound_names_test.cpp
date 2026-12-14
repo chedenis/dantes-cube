@@ -3,8 +3,12 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <filesystem>
 #include <array>
 
+#include "blocks.hpp"
+#include "dc/audio/sfx.hpp"
+#include "dc/core/file.hpp"
 #include "dc/creatures/catalog.hpp"
 #include "menu_ui.hpp"
 #include "sound_events.hpp"
@@ -326,4 +330,54 @@ TEST(SoundNames, ScreensOpenAndClose) {
     EXPECT_EQ(uiSoundName(UiSound::Open), "ui.open");
     EXPECT_EQ(uiSoundName(UiSound::Close), "ui.close");
     EXPECT_EQ(uiSoundName(UiSound::Hover), "ui.hover");
+}
+
+// The shipped sounds.cfg and materials.cfg: every block has a material with
+// its own sounds, every creature has its own voice, and every file exists.
+TEST(SoundNames, ShippedSoundsCoverEveryBlockAndCreature) {
+    const std::filesystem::path dir = DC_SOUNDS_DIR;
+    const auto sounds = fs::readText(dir / "sounds.cfg");
+    const auto materials = fs::readText(dir / "materials.cfg");
+    ASSERT_TRUE(sounds && materials);
+    u32 bad = 0;
+    const audio::SoundBank bank = audio::SoundBank::parse(*sounds, &bad);
+    EXPECT_EQ(bad, 0u);
+    for (const audio::SoundCue& cue : bank.cues())
+        for (const std::string& f : cue.files)
+            EXPECT_TRUE(std::filesystem::is_regular_file(dir / f)) << cue.name << ": " << f;
+
+    BlockMaterials m = BlockMaterials::parse(*materials, &bad);
+    EXPECT_EQ(bad, 0u);
+    world::BlockRegistry r;
+    game::registerGameBlocks(r);
+    m.resolve(r);
+    const std::vector<std::string> names = archetypeNames(creatures::defaultCatalog());
+    std::string buffer;
+    for (world::BlockId id = 1; id < static_cast<world::BlockId>(r.size()); ++id) {
+        EXPECT_FALSE(m.material(id).empty()) << r.info(id).name;
+        for (SoundKind k : {SoundKind::BlockBreak, SoundKind::BlockPlace, SoundKind::Footstep}) {
+            if (k == SoundKind::BlockBreak && r.fluid(id) != world::Fluid::None)
+                continue; // fluids are never broken
+            SoundEvent e;
+            e.kind = k;
+            e.block = id;
+            const std::string_view n = soundName(e, m, names, buffer);
+            const audio::SoundCue* cue = bank.resolve(n);
+            ASSERT_NE(cue, nullptr) << n;
+            EXPECT_EQ(cue->name, n) << r.info(id).name << " falls back";
+        }
+    }
+    for (u16 a = 1; a < static_cast<u16>(names.size()); ++a)
+        for (SoundKind k : {SoundKind::CreatureIdle, SoundKind::CreatureHurt, SoundKind::CreatureDeath}) {
+            SoundEvent e;
+            e.kind = k;
+            e.archetype = a;
+            const std::string_view n = soundName(e, m, names, buffer);
+            const audio::SoundCue* cue = bank.resolve(n);
+            ASSERT_NE(cue, nullptr) << n;
+            EXPECT_EQ(cue->name, n) << "own voice";
+        }
+    for (std::string_view ui : {"ui.click", "ui.hover", "ui.open", "ui.close", "ui.craft", "ui.error", "player.hurt",
+                                "combat.hit", "item.pickup", "container.open", "bow.shoot", "swim", "splash.water"})
+        EXPECT_NE(bank.resolve(ui), nullptr) << ui;
 }

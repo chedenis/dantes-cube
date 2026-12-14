@@ -82,7 +82,8 @@ target_compile_definitions(dc_tests PRIVATE DC_BLOCK_TEXTURE_DIR="${DC_BLOCK_TEX
     DC_CONTENT_FILE="${PROJECT_SOURCE_DIR}/game/assets/data/content.dcc"
     DC_AVATAR_GLB="${PROJECT_SOURCE_DIR}/game/assets/models/my_dude.glb"
     DC_TOWNSFOLK_DIR="${PROJECT_SOURCE_DIR}/game/assets/models/townsfolk"
-    DC_MUSIC_DIR="${PROJECT_SOURCE_DIR}/game/assets/music")
+    DC_MUSIC_DIR="${PROJECT_SOURCE_DIR}/game/assets/music"
+    DC_SOUNDS_DIR="${PROJECT_SOURCE_DIR}/game/assets/sounds")
 add_dependencies(dc_tests block_textures models)
 target_include_directories(dc_tests PRIVATE ${PROJECT_SOURCE_DIR}/game/content ${PROJECT_SOURCE_DIR}/game/client)
 gtest_discover_tests(dc_tests DISCOVERY_TIMEOUT 60)
