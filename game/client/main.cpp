@@ -1,11 +1,17 @@
 // Dante's Cube client. Always runs a server: in-process over loopback for
 // single player and split screen, or a remote one over the network (WS8).
 //
-//   dantes_cube [--players N] [--frames N] [--connect host:port | --host [port]]
+// With no arguments it opens on the title screen (menus.hpp): pick or create
+// a world, join or host a game, change settings (saved in saves/settings.cfg).
+// Any of the world arguments below skip the menu and start that game straight
+// away (tests, demos, the agent); --menu shows the title screen anyway.
+//
+//   dantes_cube [--menu] [--players N] [--frames N] [--connect host:port | --host [port]]
 //               [--world DIR] [--seed N] [--no-save] [--size WxH]
 //               [--autopilot] [--fixed-dt] [--overlay] [--stress-jobs] [--creative]
 //               [--avatar FILE.glb] [--third-person]
 //               [--agent SCRIPT|-] [--agent-log FILE|-] [--no-hud]
+//     --menu         start on the title screen even with other arguments
 //     --players N    local split-screen players (1-4)
 //     --connect A    join a dedicated or player-hosted server at host:port
 //     --host [port]  host an online game others can --connect to (default port 27020)
@@ -26,7 +32,7 @@
 //     --no-hud       hide the coordinate HUD (F3 cycles: compact, detailed, off)
 //
 // Controls: mouse look, WASD move, Space jump, Ctrl crouch, Shift sprint,
-// left click break, right click place, wheel picks the hotbar slot, F5 third person, Esc frees the mouse.
+// left click break, right click place, wheel picks the hotbar slot, F5 third person, Esc pauses.
 // The HUD in the top-left corner shows where you are: position (X east, Y up,
 // Z south), block and chunk, compass facing, the block underfoot; F3 cycles it.
 // Broken blocks go into your inventory; E opens crafting (wheel picks a recipe,
@@ -39,6 +45,10 @@
 #include <vector>
 #include <format>
 #include <cstdlib>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <span>
 #include <string_view>
 
 #include "agent_input.hpp"
@@ -46,9 +56,13 @@
 #include "blocks.hpp"
 #include "inventory_ui.hpp"
 #include "item_content.hpp"
+#include "menus.hpp"
 #include "nature_features.hpp"
+#include "settings.hpp"
 #include "settlements.hpp"
 #include "town_ground.hpp"
+#include "towns.hpp"
+#include "worlds.hpp"
 #include "dc/client/client.hpp"
 #include "dc/core/file.hpp"
 #include "dc/core/jobs.hpp"
@@ -89,6 +103,8 @@ struct Args {
     std::string agentScript;
     std::string agentLog;
     bool hud = true;
+    bool menu = false;     // --menu
+    bool direct = false;   // a world argument was given: skip the title screen
 };
 
 bool parseU64(std::string_view s, dc::u64& out) {
@@ -101,6 +117,10 @@ bool parseArgs(int argc, char** argv, Args& a) {
         std::string_view k = argv[i];
         auto next = [&]() -> std::string_view { return i + 1 < argc ? std::string_view(argv[++i]) : ""; };
         dc::u64 v = 0;
+        for (std::string_view w : {"--players", "--frames", "--connect", "--host", "--world", "--seed", "--no-save",
+                                   "--autopilot", "--creative", "--agent"})
+            if (k == w)
+                a.direct = true;
         if (k == "--players" && parseU64(next(), v) && v >= 1 && v <= dc::platform::kMaxLocalPlayers)
             a.players = static_cast<dc::u32>(v);
         else if (k == "--frames" && parseU64(next(), v))
@@ -151,6 +171,8 @@ bool parseArgs(int argc, char** argv, Args& a) {
             a.agentLog = argv[++i];
         else if (k == "--no-hud")
             a.hud = false;
+        else if (k == "--menu")
+            a.menu = true;
         else {
             DC_LOG_ERROR("unknown or invalid argument '{}'", k);
             return false;
@@ -169,13 +191,165 @@ bool parseArgs(int argc, char** argv, Args& a) {
 
 } // namespace
 
+
+namespace {
+
+using namespace dc;
+
+// What to start: a local world (optionally hosted) or a remote server.
+struct SessionPlan {
+    std::string connect;              // non-empty: join this server
+    bool host = false;
+    u16 hostPort = net::kDefaultPort;
+    std::filesystem::path worldDir;
+    bool save = true;
+    game::WorldOptions options;
+    bool seedFromOptions = true;      // false: the Sim's default seed (old command line without --seed)
+    std::vector<std::string> names{"Player 1"};
+    bool thirdPerson = false;
+    u32 renderDistance = 8;           // chunks
+    std::filesystem::path avatar;
+    bool showLoading = false;
+};
+
+// One running game. Members are destroyed bottom-up: the inventory screen,
+// the client (which tells the server goodbye), then the server and its network.
+struct Session {
+    std::unique_ptr<net::LoopbackNetwork> loopback;
+    std::unique_ptr<sim::Server> server;
+    std::shared_ptr<const items::Content> content;
+    std::unique_ptr<client::Client> client;
+    std::unique_ptr<game::ClientInventoryAccess> access;
+    std::unique_ptr<game::InventoryUi> inventoryUi;
+    std::vector<std::string> names;
+    bool save = false;
+    bool online = false;    // other machines share the world (hosting or joined): never paused
+    bool loading = false;   // the loading screen is up until the first chunks arrive
+    f32 loadingSeconds = 0.0f;
+    f64 sinceSave = 0.0;
+    bool inventoryWasOpen = false;
+
+    u32 players() const { return static_cast<u32>(names.size()); }
+    void saveWorld() const {
+        if (server && save)
+            server->sim().save();
+    }
+    // The authoritative state of local player i (in-process server only).
+    const sim::PlayerInfo* localPlayer(u32 i) const {
+        if (!server || i >= names.size())
+            return nullptr;
+        for (const sim::PlayerInfo& p : server->sim().players())
+            if (p.name == names[i])
+                return &p;
+        return nullptr;
+    }
+};
+
+std::unique_ptr<Session> startSession(const SessionPlan& plan, const world::BlockRegistry& blocks,
+                                      render::Renderer& renderer, JobSystem& jobs,
+                                      const std::shared_ptr<const items::Content>& gameContent, std::string& error) {
+    auto s = std::make_unique<Session>();
+    s->names = plan.names;
+    s->save = plan.save && plan.connect.empty();
+    s->online = plan.host || !plan.connect.empty();
+    s->loading = plan.showLoading;
+    const game::WorldOptions& o = plan.options;
+    // Items and recipes; without them (creative) blocks are free.
+    if (o.mode == game::GameMode::Survival)
+        s->content = gameContent;
+
+    std::unique_ptr<net::Transport> clientTransport;
+    if (plan.connect.empty()) {
+        sim::ServerConfig sc;
+        sc.sim.content = s->content;
+        if (plan.seedFromOptions)
+            sc.sim.seed.value = o.seed;
+        sc.sim.generator = o.generator;
+        sc.sim.spawnCreatures = o.creatures;
+        sc.sim.viewRadiusChunks = static_cast<i32>(plan.renderDistance);
+        // Nature first (keeping off town ground), then towns; their villagers live there.
+        std::shared_ptr<game::TownPass> towns;
+        if (o.towns)
+            towns = std::make_shared<game::TownPass>(blocks);
+        if (o.nature)
+            sc.sim.featurePasses.push_back(
+                game::makeNatureFeatures(blocks, towns ? game::townReservedGround(towns) : game::ReservedGround{}));
+        if (towns) {
+            sc.sim.featurePasses.push_back(towns);
+            if (o.creatures)
+                sc.sim.settlements = game::makeTownSettlements(towns, blocks, sc.sim.seed, sc.sim.generator);
+        }
+        if (plan.save)
+            sc.sim.saveDir = plan.worldDir;
+        if (plan.host) {
+            auto serverTransport = net::createGnsServer(plan.hostPort);
+            if (!serverTransport) {
+                error = std::format("Could not host on port {}.", plan.hostPort);
+                return nullptr;
+            }
+            s->server = std::make_unique<sim::Server>(blocks, sc, std::move(serverTransport));
+            clientTransport = net::createGnsClient(std::format("127.0.0.1:{}", plan.hostPort));
+            DC_LOG_INFO("hosting on port {}", plan.hostPort);
+        } else {
+            s->loopback = std::make_unique<net::LoopbackNetwork>();
+            s->server = std::make_unique<sim::Server>(blocks, sc, s->loopback->createServer());
+            clientTransport = s->loopback->connectClient();
+        }
+        if (!clientTransport) {
+            error = "Could not join the local server.";
+            return nullptr;
+        }
+    } else {
+        clientTransport = net::createGnsClient(plan.connect);
+        if (!clientTransport) {
+            error = std::format("Could not connect to {}.", plan.connect);
+            return nullptr;
+        }
+    }
+
+    client::ClientConfig cc;
+    cc.localPlayerNames = plan.names;
+    cc.avatarModel = plan.avatar.empty() ? fs::executableDir() / "assets" / "models" / "my_dude.glb" : plan.avatar;
+    cc.figureModels = fs::executableDir() / "assets" / "models" / "townsfolk";
+    cc.startInThirdPerson = plan.thirdPerson;
+    const f32 dist = static_cast<f32>(plan.renderDistance) * static_cast<f32>(world::kChunkSize);
+    cc.viewDistanceSingle = dist;
+    cc.viewDistanceSplitScreen = dist;
+    // A remote server decides survival or creative; assume survival if we have the content.
+    const items::Content* content = plan.connect.empty() ? s->content.get() : gameContent.get();
+    if (!plan.connect.empty())
+        s->content = gameContent;
+    s->client = std::make_unique<client::Client>(
+        client::ClientDeps{&blocks, &renderer, &jobs, std::move(clientTransport), content}, cc);
+    s->access = std::make_unique<game::ClientInventoryAccess>(*s->client);
+    if (content)
+        s->inventoryUi = std::make_unique<game::InventoryUi>(*s->access, *content, blocks, s->players());
+    return s;
+}
+
+// The field of view setting: rescale the projection the camera made at its
+// default 75 degrees (only the two focal terms depend on it).
+void applyFov(std::span<render::View> views, f32 degrees) {
+    const f32 k = std::tan(glm::radians(75.0f) * 0.5f) / std::tan(glm::radians(degrees) * 0.5f);
+    for (render::View& v : views) {
+        v.projMatrix[0][0] *= k;
+        v.projMatrix[1][1] *= k;
+    }
+}
+
+} // namespace
+
 int main(int argc, char** argv) {
     using namespace dc;
     Args args;
     if (!parseArgs(argc, argv, args))
         return EXIT_FAILURE;
 
-    DC_LOG_INFO("Dante's Cube client starting ({} local player(s))", args.players);
+    const std::filesystem::path savesDir = "saves";
+    const std::filesystem::path settingsFile = savesDir / "settings.cfg";
+    game::GameSettings settings = game::loadSettings(settingsFile);
+    if (args.thirdPerson)
+        settings.thirdPerson = true;
 
     world::BlockRegistry blocks;
     game::registerGameBlocks(blocks);
@@ -183,23 +357,33 @@ int main(int argc, char** argv) {
     platform::WindowDesc wd;
     wd.width = args.width;
     wd.height = args.height;
+    wd.fullscreen = settings.fullscreen;
     auto window = platform::Window::create(wd);
     if (!window) {
         DC_LOG_ERROR("could not create a window");
         return EXIT_FAILURE;
     }
-    auto renderer = render::Renderer::create(*window);
+    render::RendererDesc rd;
+    rd.vsync = settings.vsync;
+    auto renderer = render::Renderer::create(*window, rd);
 
-    // Items and recipes; without them (or with --creative) blocks are free.
-    std::shared_ptr<const items::Content> content;
-    if (!args.creative && !args.autopilot) {
-        content = game::loadGameContent(blocks);
-        if (!content)
-            DC_LOG_WARN("no item content; playing in creative mode");
+    // Items and recipes (loaded once; survival worlds use them).
+    std::shared_ptr<const items::Content> gameContent;
+    if (!args.autopilot) {
+        gameContent = game::loadGameContent(blocks);
+        if (!gameContent)
+            DC_LOG_WARN("no item content; every world plays in creative mode");
     }
     // Block textures, then the item icons (game::textureLayerNames).
-    renderer->loadBlockTextures(game::textureLayerNames(blocks, content.get()),
+    renderer->loadBlockTextures(game::textureLayerNames(blocks, gameContent.get()),
                                 fs::executableDir() / "assets" / "textures" / "blocks");
+    auto applySettings = [&] {
+        window->setInputSettings(settings.inputSettings());
+        window->setBindings(settings.bindings);
+        if (window->isFullscreen() != settings.fullscreen && !window->isHeadless())
+            window->setFullscreen(settings.fullscreen);
+    };
+    applySettings();
 
     JobSystem jobs;
     DC_LOG_INFO("job system: {} threads", jobs.threadCount());
@@ -213,176 +397,270 @@ int main(int argc, char** argv) {
     tools::setOverlayVisible(args.overlay);
     std::vector<f32> stressData(args.stressJobs ? 1u << 16 : 0u);
 
-    // Local server over loopback unless connecting to a remote one. A hosted
-    // game runs the same server on GameNetworkingSockets and joins it over localhost.
-    net::LoopbackNetwork loopback;
-    std::unique_ptr<sim::Server> localServer;
-    std::unique_ptr<net::Transport> clientTransport;
-    if (args.connect.empty()) {
-        sim::ServerConfig sc;
-        sc.sim.content = content;
-        if (args.seedSet)
-            sc.sim.seed.value = args.seed;
-        { // nature first (keeping off town ground), then towns; their villagers live there
-            auto towns = std::make_shared<game::TownPass>(blocks);
-            sc.sim.featurePasses.push_back(game::makeNatureFeatures(blocks, game::townReservedGround(towns)));
-            sc.sim.featurePasses.push_back(towns);
-            sc.sim.settlements = game::makeTownSettlements(towns, blocks, sc.sim.seed, sc.sim.generator);
-        }
-        if (args.save)
-            sc.sim.saveDir = args.worldDir;
-        if (args.host) {
-            auto serverTransport = net::createGnsServer(args.hostPort);
-            if (!serverTransport) {
-                DC_LOG_ERROR("could not host on port {} (is this build without GameNetworkingSockets?)",
-                             args.hostPort);
-                return EXIT_FAILURE;
-            }
-            localServer = std::make_unique<sim::Server>(blocks, sc, std::move(serverTransport));
-            clientTransport = net::createGnsClient(std::format("127.0.0.1:{}", args.hostPort));
-            DC_LOG_INFO("hosting on port {}", args.hostPort);
-        } else {
-            localServer = std::make_unique<sim::Server>(blocks, sc, loopback.createServer());
-            clientTransport = loopback.connectClient();
-        }
-        if (!clientTransport) {
-            DC_LOG_ERROR("could not join the local server");
-            return EXIT_FAILURE;
-        }
-    } else {
-        clientTransport = net::createGnsClient(args.connect);
-        if (!clientTransport) {
-            DC_LOG_ERROR("could not connect to {}", args.connect);
-            return EXIT_FAILURE;
-        }
-    }
-
-    client::ClientConfig cc;
-    cc.localPlayerNames.clear();
-    for (u32 i = 0; i < args.players; ++i)
-        cc.localPlayerNames.push_back(std::format("Player {}", i + 1));
-    cc.avatarModel = args.avatar.empty() ? fs::executableDir() / "assets" / "models" / "my_dude.glb" : args.avatar;
-    cc.figureModels = fs::executableDir() / "assets" / "models" / "townsfolk";
-    cc.startInThirdPerson = args.thirdPerson;
-    client::Client gameClient({&blocks, renderer.get(), &jobs, std::move(clientTransport), content.get()}, cc);
-    game::ClientInventoryAccess inventoryAccess(gameClient);
-    std::unique_ptr<game::InventoryUi> inventoryUi;
-    if (content)
-        inventoryUi = std::make_unique<game::InventoryUi>(inventoryAccess, *content, blocks, args.players);
-    std::vector<render::UiQuad> uiQuads;
-
     // A headless build (null window) has no way to close, so cap it.
     if (window->isHeadless() && args.frames == 0)
         args.frames = 60;
-
-    // Mouse look needs the mouse captured; Esc frees it, a click takes it back.
     const bool useAgent = !args.agentScript.empty();
     const bool interactive = !window->isHeadless() && !args.autopilot && !useAgent;
-    if (interactive)
-        window->setMouseCaptured(true);
-    bool inventoryWasOpen = false;
+    const bool startOnMenu = args.menu || (!args.direct && interactive);
+
+    game::Menus menus(blocks, settings, savesDir, settingsFile);
+    game::MenuInputReader menuInput;
+    std::unique_ptr<Session> session;
+
+    using HudMode = game::HudSetting;
+    std::vector<HudMode> hudModes;
+    auto resetHud = [&](u32 players) {
+        hudModes.assign(players, args.hud ? settings.hud : HudMode::Off);
+    };
+
+    // The old command line: start the world it names right away.
+    auto planFromArgs = [&] {
+        SessionPlan plan;
+        plan.connect = args.connect;
+        plan.host = args.host;
+        plan.hostPort = args.hostPort;
+        plan.worldDir = args.worldDir;
+        plan.save = args.save;
+        if (std::optional<game::WorldOptions> o = game::readWorldOptions(args.worldDir); o && args.save)
+            plan.options = *o;
+        plan.seedFromOptions = args.seedSet;
+        if (args.seedSet)
+            plan.options.seed = args.seed;
+        if (args.creative || args.autopilot || !gameContent)
+            plan.options.mode = game::GameMode::Creative;
+        plan.names.clear();
+        for (u32 i = 0; i < args.players; ++i)
+            plan.names.push_back(std::format("Player {}", i + 1));
+        plan.thirdPerson = settings.thirdPerson;
+        plan.renderDistance = settings.renderDistance;
+        plan.avatar = args.avatar;
+        return plan;
+    };
+    auto planFromMenu = [&](const game::MenuRequest& req) {
+        SessionPlan plan;
+        plan.host = req.host;
+        plan.connect = req.address;
+        plan.worldDir = req.worldDir;
+        plan.options = req.options;
+        if (!gameContent)
+            plan.options.mode = game::GameMode::Creative;
+        plan.names.clear();
+        for (u32 i = 0; i < settings.splitScreenPlayers; ++i)
+            plan.names.push_back(settings.localPlayerName(i));
+        plan.thirdPerson = settings.thirdPerson;
+        plan.renderDistance = settings.renderDistance;
+        plan.avatar = args.avatar;
+        plan.showLoading = true;
+        return plan;
+    };
+    auto endSession = [&] {
+        if (!session)
+            return;
+        session->saveWorld();
+        session.reset();
+        renderer->setEntityBoxes({});
+        renderer->setModelInstances({});
+        renderer->setWorldQuads({});
+    };
+    // A world from the menu starts on the frame after its loading screen first
+    // shows: building the server generates the spawn area and takes a while.
+    std::optional<SessionPlan> pendingPlan;
+    u32 pendingFrames = 0; // frames drawn since: start once the loading screen has been on screen
+    auto begin = [&](const SessionPlan& plan) {
+        if (plan.showLoading && !pendingPlan && menus.screen() != game::MenuScreen::Loading) {
+            pendingPlan = plan;
+            pendingFrames = 0;
+            menus.showLoading(plan.connect.empty() ? "Growing the world" : "Joining the server");
+            return true;
+        }
+        pendingPlan.reset();
+        std::string error;
+        session = startSession(plan, blocks, *renderer, jobs, gameContent, error);
+        if (!session) {
+            DC_LOG_ERROR("{}", error);
+            menus.showMessage("Oh no", error);
+            return false;
+        }
+        resetHud(session->players());
+        if (plan.showLoading)
+            menus.showLoading(plan.connect.empty() ? "Growing the world" : "Joining the server");
+        else
+            menus.close();
+        return true;
+    };
+
+    if (startOnMenu) {
+        menus.showTitle();
+    } else {
+        menus.close();
+        if (!begin(planFromArgs()))
+            return EXIT_FAILURE;
+    }
 
     game::Autopilot autopilot;
     std::unique_ptr<game::AgentInput> agentInput;
-    if (useAgent)
+    if (useAgent && session)
         agentInput = std::make_unique<game::AgentInput>(blocks, args.agentScript, args.agentLog);
-    // The authoritative state of local player i (in-process server only).
-    auto localPlayer = [&](u32 i) -> const sim::PlayerInfo* {
-        if (!localServer)
-            return nullptr;
-        for (const sim::PlayerInfo& p : localServer->sim().players())
-            if (p.name == cc.localPlayerNames[i])
-                return &p;
-        return nullptr;
-    };
-    enum class HudMode : u8 { Compact, Detailed, Off };
-    std::vector<HudMode> hudModes(args.players, args.hud ? HudMode::Compact : HudMode::Off);
     std::vector<render::View> hudViews;
     std::vector<platform::InputSnapshot> inputs;
+    std::vector<render::UiQuad> uiQuads, menuQuads;
     constexpr f64 kAutosaveSeconds = 60.0;
     f64 gameTime = 0.0;
-    f64 sinceSave = 0.0;
-    auto saveWorld = [&] {
-        if (localServer && args.save)
-            localServer->sim().save();
-    };
+    bool quit = false;
 
     Stopwatch frameTimer;
-    for (u64 frame = 0; args.frames == 0 || frame < args.frames; ++frame) {
+    for (u64 frame = 0; !quit && (args.frames == 0 || frame < args.frames); ++frame) {
         f64 dt = frameTimer.elapsedSeconds();
         frameTimer.reset();
         if (args.fixedDt || frame == 0)
             dt = 1.0 / 60.0;
         dt = std::min(dt, 0.25); // a debugger pause is not a quarter hour of physics
         gameTime += dt;
+        const f32 fdt = static_cast<f32>(dt);
 
         const platform::FrameEvents ev = window->pollEvents();
         if (ev.quitRequested)
             break;
         if (ev.resized)
             renderer->resize(ev.framebufferWidth, ev.framebufferHeight);
-
-        if (localServer)
-            localServer->update(dt);
-        sinceSave += dt;
-        if (sinceSave >= kAutosaveSeconds) {
-            sinceSave = 0.0;
-            saveWorld();
-        }
-
-        const std::span<const platform::InputSnapshot> raw = window->inputs();
-        inputs.assign(raw.begin(), raw.end());
-        inputs.resize(args.players);
-        u32 mousePlayer = ~0u; // the local player on keyboard and mouse, if any
-        for (u32 i = 0; i < args.players; ++i) {
-            platform::InputSnapshot& in = inputs[i];
-            if (in.wasPressed(platform::Action::ToggleDebugOverlay))
-                hudModes[i] = static_cast<HudMode>((static_cast<u8>(hudModes[i]) + 1) % 3);
-            if (agentInput && i == 0) {
-                in = agentInput->input(localServer ? &localServer->sim() : nullptr, localPlayer(0),
-                                       static_cast<f32>(dt));
-                continue;
-            }
-            if (args.autopilot) {
-                in = autopilot.input(i, gameTime, static_cast<f32>(dt));
-                continue;
-            }
-            if (in.device != platform::DeviceKind::KeyboardMouse || !interactive)
-                continue;
-            mousePlayer = i;
-            if (inventoryUi && inventoryUi->isOpen(i))
-                continue; // the inventory screen uses the free pointer and its clicks
-            if (in.wasPressed(platform::Action::Pause) && window->isMouseCaptured()) {
-                window->setMouseCaptured(false);
-            } else if (!window->isMouseCaptured()) {
-                // The free mouse is for the desktop: a click only takes it back.
-                if (in.wasPressed(platform::Action::Break) || in.wasPressed(platform::Action::Place))
-                    window->setMouseCaptured(true);
-                in.look = vec2(0.0f);
-                in.pressed.reset();
-            }
-        }
-
-        if (inventoryUi)
-            for (u32 i = 0; i < args.players; ++i)
-                inventoryUi->handleInput(i, inputs[i], static_cast<f32>(dt));
-        // The inventory screen frees the mouse pointer; closing it takes it back.
-        if (inventoryUi && interactive && mousePlayer < args.players) {
-            const bool open = inventoryUi->isOpen(mousePlayer);
-            if (open && window->isMouseCaptured())
-                window->setMouseCaptured(false);
-            else if (!open && inventoryWasOpen && !window->isMouseCaptured())
-                window->setMouseCaptured(true);
-            inventoryWasOpen = open;
-        }
-
         const uvec2 fb = window->framebufferSize();
-        const f32 aspect = fb.y > 0 ? static_cast<f32>(fb.x) / static_cast<f32>(fb.y) : 1.0f;
-        auto views = gameClient.frame(static_cast<f32>(dt), inputs, aspect);
-        if (gameClient.state() == client::ClientState::Disconnected && !localServer) {
-            DC_LOG_ERROR("lost the connection to the server");
-            break;
+        const std::span<const platform::InputSnapshot> raw = window->inputs();
+
+        // ---- menus (title, pause, settings, ...) ----
+        const bool inGame = session && !session->loading;
+        if (interactive && inGame && !menus.isOpen() && ev.focusLost && !session->online)
+            menus.showPause(false); // alt-tab pauses a single-player game
+        menuQuads.clear();
+        if (menus.isOpen()) {
+            window->setTextInput(menus.typing());
+            const game::MenuInput mi =
+                menuInput.read(raw, window->textInput(), window->lastPressedControl(), menus.typing(), fdt);
+            const game::MenuRequest req = menus.update(mi, fb, fdt, inGame, menuQuads);
+            using Kind = game::MenuRequest::Kind;
+            switch (req.kind) {
+            case Kind::None:
+                break;
+            case Kind::Quit:
+                quit = true;
+                break;
+            case Kind::Resume:
+                menus.close();
+                break;
+            case Kind::SaveAndQuit:
+                endSession();
+                menus.showTitle();
+                break;
+            case Kind::CreateWorld:
+                if (game::writeWorldOptions(req.worldDir, req.options))
+                    begin(planFromMenu(req));
+                else
+                    menus.showMessage("Oh no", "Could not create the world folder.");
+                break;
+            case Kind::PlayWorld:
+            case Kind::JoinServer:
+                begin(planFromMenu(req));
+                break;
+            }
+            if (menus.takeSettingsChanged()) {
+                applySettings();
+                if (session)
+                    resetHud(session->players());
+            }
+        } else {
+            window->setTextInput(false);
         }
+
+        if (pendingPlan && pendingFrames >= 2) {
+            const SessionPlan plan = *pendingPlan;
+            pendingPlan.reset();
+            begin(plan);
+        }
+
+        // ---- the game ----
+        std::span<const render::View> views;
+        if (session) {
+            Session& s = *session;
+            inputs.assign(raw.begin(), raw.end());
+            inputs.resize(s.players());
+            const bool menuUp = menus.isOpen();
+            u32 mousePlayer = ~0u; // the local player on keyboard and mouse, if any
+            for (u32 i = 0; i < s.players(); ++i) {
+                platform::InputSnapshot& in = inputs[i];
+                if (agentInput && i == 0) {
+                    in = agentInput->input(s.server ? &s.server->sim() : nullptr, s.localPlayer(0), fdt);
+                    continue;
+                }
+                if (args.autopilot) {
+                    in = autopilot.input(i, gameTime, fdt);
+                    continue;
+                }
+                if (menuUp) { // the menu has the input; the players stand still
+                    platform::InputSnapshot idle;
+                    idle.connected = in.connected;
+                    idle.device = in.device;
+                    in = idle;
+                    continue;
+                }
+                if (in.wasPressed(platform::Action::ToggleDebugOverlay) && i < hudModes.size())
+                    hudModes[i] = static_cast<HudMode>((static_cast<u8>(hudModes[i]) + 1) % 3);
+                if (in.device == platform::DeviceKind::KeyboardMouse && interactive)
+                    mousePlayer = i;
+                if (s.inventoryUi && s.inventoryUi->isOpen(i))
+                    continue; // the inventory screen uses its own keys (Esc closes it)
+                if (interactive && in.wasPressed(platform::Action::Pause)) {
+                    menus.showPause(s.online);
+                    in.pressed.reset();
+                }
+            }
+            if (s.inventoryUi && !menuUp)
+                for (u32 i = 0; i < s.players(); ++i)
+                    s.inventoryUi->handleInput(i, inputs[i], fdt);
+
+            // Mouse: captured for looking around, free for menus and the inventory screen.
+            if (interactive) {
+                const bool inventoryOpen =
+                    s.inventoryUi && mousePlayer < s.players() && s.inventoryUi->isOpen(mousePlayer);
+                const bool wantCaptured = !menus.isOpen() && !inventoryOpen;
+                if (window->isMouseCaptured() != wantCaptured)
+                    window->setMouseCaptured(wantCaptured);
+            }
+
+            // A single-player game waits while the pause menu or settings are up.
+            const bool paused = menus.isOpen() && !s.online && !s.loading;
+            const f64 simDt = paused ? 0.0 : dt;
+            if (s.server)
+                s.server->update(simDt);
+            s.sinceSave += simDt;
+            if (s.sinceSave >= kAutosaveSeconds) {
+                s.sinceSave = 0.0;
+                s.saveWorld();
+            }
+
+            const f32 aspect = fb.y > 0 ? static_cast<f32>(fb.x) / static_cast<f32>(fb.y) : 1.0f;
+            views = s.client->frame(static_cast<f32>(simDt), inputs, aspect);
+            if (s.client->state() == client::ClientState::Disconnected && !s.server) {
+                DC_LOG_ERROR("lost the connection to the server");
+                if (!startOnMenu)
+                    break;
+                endSession();
+                menus.showMessage("Disconnected", "Lost the connection to the server.");
+                views = {};
+            }
+            if (session && session->loading) {
+                session->loadingSeconds += fdt;
+                const bool ready = session->client->state() == client::ClientState::Connected &&
+                                   session->loadingSeconds > 0.75f &&
+                                   (renderer->stats().chunksResident >= 200 || renderer->isNull());
+                if (ready || session->loadingSeconds > 20.0f) {
+                    session->loading = false;
+                    menus.close();
+                }
+            }
+        } else if (interactive && window->isMouseCaptured()) {
+            window->setMouseCaptured(false);
+        }
+
         if (args.stressJobs) {
             DC_PROFILE_ZONE_NAMED("stress jobs");
             stressData.resize(1u << 16);
@@ -396,19 +674,32 @@ int main(int argc, char** argv) {
         // Coordinate HUD per view: the server's copy of the player when it is
         // in-process (position, water, what is underfoot), else the camera.
         hudViews.assign(views.begin(), views.end());
-        for (u32 i = 0; i < hudViews.size() && i < hudModes.size(); ++i) {
-            if (hudModes[i] == HudMode::Off)
-                continue;
-            const sim::PlayerInfo* p = localPlayer(i);
-            hudViews[i].hudText = game::hudFor(hudViews[i], localServer ? &localServer->sim() : nullptr, p, blocks,
-                                               agentInput && i == 0 ? &agentInput->agent() : nullptr,
-                                               hudModes[i] == HudMode::Detailed);
+        applyFov(hudViews, settings.fovDegrees);
+        if (session && !menus.isOpen()) {
+            for (u32 i = 0; i < hudViews.size() && i < hudModes.size(); ++i) {
+                if (hudModes[i] == HudMode::Off)
+                    continue;
+                const sim::PlayerInfo* p = session->localPlayer(i);
+                hudViews[i].hudText = game::hudFor(hudViews[i], session->server ? &session->server->sim() : nullptr, p,
+                                                   blocks, agentInput && i == 0 ? &agentInput->agent() : nullptr,
+                                                   hudModes[i] == HudMode::Detailed);
+            }
+        } else {
+            for (render::View& v : hudViews)
+                v.drawCrosshair = false;
         }
         uiQuads.clear();
-        if (inventoryUi)
-            inventoryUi->build(fb, static_cast<f32>(dt), uiQuads);
+        if (session && session->inventoryUi && !session->loading)
+            session->inventoryUi->build(fb, fdt, uiQuads);
+        uiQuads.insert(uiQuads.end(), menuQuads.begin(), menuQuads.end());
         renderer->setUiQuads(uiQuads);
+        if (!session) { // nothing of a world to draw behind the menus
+            renderer->setEntityBoxes({});
+            renderer->setModelInstances({});
+        }
         renderer->render(hudViews);
+        if (pendingPlan)
+            ++pendingFrames;
 
         tools::FrameStats stats = tools::latestFrameStats();
         stats.frameMs = static_cast<f32>(dt * 1000.0);
@@ -419,7 +710,9 @@ int main(int argc, char** argv) {
         DC_PROFILE_FRAME();
     }
     tools::unregisterPanel(jobsPanel);
-    saveWorld();
+    agentInput.reset();
+    endSession();
+    saveSettings(settings, settingsFile);
 
     DC_LOG_INFO("client exiting cleanly");
     return EXIT_SUCCESS;

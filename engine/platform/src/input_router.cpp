@@ -27,33 +27,60 @@ vec2 lookCurve(vec2 v) {
 } // namespace
 
 Bindings Bindings::defaults() {
+    return from(platform::Bindings::defaults());
+}
+
+Bindings Bindings::from(const platform::Bindings& pub) {
     Bindings b;
-
-    b.keys[hid::Space] = Action::Jump;
-    b.keys[hid::LeftShift] = Action::Crouch;
-    b.keys[hid::LeftCtrl] = Action::Sprint;
-    b.keys[hid::E] = Action::Inventory;
-    b.keys[hid::Escape] = Action::Pause;
-    b.keys[hid::F3] = Action::ToggleDebugOverlay;
-    b.keys[hid::F5] = Action::ToggleCamera;
-    b.keys[hid::Q] = Action::Drop;
-    for (u16 i = 0; i < 9; ++i)
-        b.keys[hid::Digit1 + i] = static_cast<Action>(static_cast<u8>(Action::Hotbar1) + i);
-
-    b.mouse[idx(MouseButton::Left)] = Action::Break;
-    b.mouse[idx(MouseButton::Right)] = Action::Place;
-    b.mouse[idx(MouseButton::Middle)] = Action::PickBlock;
-
-    b.pad[idx(PadButton::South)] = Action::Jump;
-    b.pad[idx(PadButton::East)] = Action::Crouch;
-    b.pad[idx(PadButton::LeftStick)] = Action::Sprint;
-    b.pad[idx(PadButton::West)] = Action::PickBlock;
-    b.pad[idx(PadButton::North)] = Action::Inventory;
-    b.pad[idx(PadButton::RightShoulder)] = Action::NextItem;
-    b.pad[idx(PadButton::LeftShoulder)] = Action::PrevItem;
-    b.pad[idx(PadButton::Start)] = Action::Pause;
-    b.pad[idx(PadButton::Back)] = Action::ToggleDebugOverlay;
-    b.pad[idx(PadButton::RightStick)] = Action::ToggleCamera;
+    // Lower action indices win when two actions share a control.
+    for (usize ai = kActionCount; ai-- > 0;) {
+        const Action a = static_cast<Action>(ai);
+        const Control k = pub.keyboardMouse[ai];
+        switch (k.kind) {
+        case ControlKind::Key:
+            if (k.code < hid::Count)
+                b.keys[k.code] = a;
+            break;
+        case ControlKind::MouseButton:
+            if (k.code < kMouseButtonCount)
+                b.mouse[k.code] = a;
+            break;
+        case ControlKind::MouseWheel:
+            (k.code == 0 ? b.wheelUp : b.wheelDown) = a;
+            break;
+        default:
+            break;
+        }
+        const Control g = pub.gamepad[ai];
+        if (g.kind == ControlKind::PadButton && g.code < kPadButtonCount)
+            b.pad[g.code] = a;
+        else if (g.kind == ControlKind::PadTrigger)
+            (g.code == 0 ? b.leftTrigger : b.rightTrigger) = a;
+    }
+    // Wheel and triggers default to bound in the table form; clear them when the
+    // public bindings leave them free.
+    const auto boundTo = [&](ControlKind kind, u16 code, bool pad) {
+        for (usize ai = 0; ai < kActionCount; ++ai)
+            if ((pad ? pub.gamepad[ai] : pub.keyboardMouse[ai]) == Control{kind, code})
+                return true;
+        return false;
+    };
+    if (!boundTo(ControlKind::MouseWheel, 0, false))
+        b.wheelUp = Action::Count;
+    if (!boundTo(ControlKind::MouseWheel, 1, false))
+        b.wheelDown = Action::Count;
+    if (!boundTo(ControlKind::PadTrigger, 0, true))
+        b.leftTrigger = Action::Count;
+    if (!boundTo(ControlKind::PadTrigger, 1, true))
+        b.rightTrigger = Action::Count;
+    const auto moveKey = [&](MoveKey m, u16 fallback) {
+        const Control c = pub.move[static_cast<usize>(m)];
+        return c.kind == ControlKind::Key ? c.code : (c.bound() ? fallback : static_cast<u16>(hid::Count));
+    };
+    b.moveForward = moveKey(MoveKey::Forward, hid::W);
+    b.moveBack = moveKey(MoveKey::Back, hid::S);
+    b.moveLeft = moveKey(MoveKey::Left, hid::A);
+    b.moveRight = moveKey(MoveKey::Right, hid::D);
     return b;
 }
 
@@ -73,6 +100,7 @@ void InputRouter::beginFrame() {
         f.upEvents.reset();
     }
     m_mouseDelta = vec2{0.0f};
+    m_lastPressed = {};
 }
 
 void InputRouter::actionEdge(LocalPlayerIndex slot, Action a, bool down, DeviceKind device) {
@@ -99,6 +127,8 @@ void InputRouter::key(u16 scancode, bool down) {
         return; // out of range, or a repeat / duplicate
     m_keys[scancode] = down;
     m_keyboardUsed = true;
+    if (down)
+        m_lastPressed = {ControlKind::Key, scancode};
     m_frames[0].lastDevice = DeviceKind::KeyboardMouse;
     kbmAction(m_bindings.keys[scancode], down);
 }
@@ -109,6 +139,8 @@ void InputRouter::mouseButton(MouseButton button, bool down) {
         return;
     m_mouseButtons[i] = down;
     m_keyboardUsed = true;
+    if (down)
+        m_lastPressed = {ControlKind::MouseButton, static_cast<u16>(i)};
     kbmAction(m_bindings.mouse[i], down);
 }
 
@@ -124,6 +156,7 @@ void InputRouter::mouseWheel(f32 dy) {
     if (std::abs(m_wheelAccum) < 1.0f)
         return;
     const Action a = m_wheelAccum > 0.0f ? m_bindings.wheelUp : m_bindings.wheelDown;
+    m_lastPressed = {ControlKind::MouseWheel, static_cast<u16>(m_wheelAccum > 0.0f ? 0 : 1)};
     m_wheelAccum = 0.0f;
     m_keyboardUsed = true;
     // A wheel step is a tap: pressed and released in the same frame, never held.
@@ -206,17 +239,21 @@ void InputRouter::gamepadButton(GamepadId id, PadButton button, bool down) {
     if (!p || i >= kPadButtonCount || p->buttons[i] == down)
         return;
     p->buttons[i] = down;
+    if (down)
+        m_lastPressed = {ControlKind::PadButton, static_cast<u16>(i)};
     if (p->slot) {
         m_frames[*p->slot].lastDevice = DeviceKind::Gamepad; // unbound buttons (d-pad) count as use too
         actionEdge(*p->slot, m_bindings.pad[i], down, DeviceKind::Gamepad);
     }
 }
 
-void InputRouter::updateTrigger(Pad& pad, bool& state, f32 value, Action a) {
+void InputRouter::updateTrigger(Pad& pad, bool& state, f32 value, Action a, u16 which) {
     const bool down = state ? value > kTriggerRelease : value >= kTriggerPress;
     if (down == state)
         return;
     state = down;
+    if (down)
+        m_lastPressed = {ControlKind::PadTrigger, which};
     if (pad.slot)
         actionEdge(*pad.slot, a, down, DeviceKind::Gamepad);
 }
@@ -228,9 +265,9 @@ void InputRouter::gamepadAxis(GamepadId id, PadAxis axis, f32 value) {
         return;
     p->axes[i] = value;
     if (axis == PadAxis::LeftTrigger)
-        updateTrigger(*p, p->leftTriggerDown, value, m_bindings.leftTrigger);
+        updateTrigger(*p, p->leftTriggerDown, value, m_bindings.leftTrigger, 0);
     else if (axis == PadAxis::RightTrigger)
-        updateTrigger(*p, p->rightTriggerDown, value, m_bindings.rightTrigger);
+        updateTrigger(*p, p->rightTriggerDown, value, m_bindings.rightTrigger, 1);
     else if (p->slot && std::abs(value) > m_settings.stickDeadZone)
         m_frames[*p->slot].lastDevice = DeviceKind::Gamepad;
 }

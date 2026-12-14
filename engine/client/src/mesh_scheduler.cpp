@@ -42,6 +42,9 @@ MeshScheduler::~MeshScheduler() {
     if (m_jobs)
         for (const JobHandle& h : m_handles)
             m_jobs->wait(h);
+    // Leaving a world (back to the title screen): its chunks go with it.
+    for (const world::ChunkCoord& c : m_resident)
+        m_renderer.remove(c);
 }
 
 void MeshScheduler::chunkRemoved(world::ChunkCoord c) {
