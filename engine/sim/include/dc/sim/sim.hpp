@@ -41,10 +41,11 @@ struct SimConfig {
     // worldgen::FeaturePass) so every server and client agrees on the world.
     std::vector<std::shared_ptr<const worldgen::FeaturePass>> featurePasses;
     // Text for signs that generation passes place (town name boards): called
-    // on the sim thread when a chunk is generated (not when it is loaded from
-    // the save), appending the signs inside that chunk. Text a player already
-    // wrote there wins; entries on voxels that are not signs are ignored.
-    std::function<void(world::ChunkCoord, std::vector<world::SignText>&)> generatedSigns;
+    // on the sim thread with the Sim's generator (its seed may come from the
+    // save) when a chunk is generated (not when it is loaded from the save),
+    // appending the signs inside that chunk. Text a player already wrote there
+    // wins; entries on voxels that are not signs are ignored.
+    std::function<void(const worldgen::Generator&, world::ChunkCoord, std::vector<world::SignText>&)> generatedSigns;
     // Items, drops and recipes. Null = no inventories: any block may be placed
     // freely (tools and tests). Set = survival rules: breaking gives the drop,
     // placing spends the selected hotbar item, crafting needs inputs and station.
