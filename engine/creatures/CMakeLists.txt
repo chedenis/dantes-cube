@@ -3,6 +3,7 @@
 # client-side interpolation. Headless: no platform, render or client deps.
 dc_add_module(creatures
     SOURCES
+        src/bodies.cpp
         src/brain.cpp
         src/catalog.cpp
         src/interpolation.cpp

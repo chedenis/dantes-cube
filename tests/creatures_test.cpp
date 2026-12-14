@@ -536,6 +536,91 @@ TEST(CreatureSystem, WaterSpawnsNeedAPond) {
     }
 }
 
+// Smallest horizontal gap between any two of the given creatures, measured as
+// distance minus the two body radii (negative = overlapping).
+static f32 worstOverlap(const Harness& h, std::span<const net::EntityId> ids) {
+    f32 worst = 1e9f;
+    for (usize i = 0; i < ids.size(); ++i)
+        for (usize j = i + 1; j < ids.size(); ++j) {
+            const auto a = h.sys->info(ids[i]);
+            const auto b = h.sys->info(ids[j]);
+            const f32 ra = h.sys->catalog().get(a->state.archetype).halfWidth;
+            const f32 rb = h.sys->catalog().get(b->state.archetype).halfWidth;
+            const f32 d = glm::distance(vec2(a->state.position.x, a->state.position.z),
+                                        vec2(b->state.position.x, b->state.position.z));
+            worst = std::min(worst, d - ra - rb);
+        }
+    return worst;
+}
+
+TEST(CreatureBodies, TwoTownsfolkOnOneSpotPushApart) {
+    Harness h(Harness::noSpawns());
+    const net::EntityId ids[] = {h.sys->spawn(h.id("villager"), vec3(5.5f, 0.0f, 5.5f)),
+                                 h.sys->spawn(h.id("villager"), vec3(5.5f, 0.0f, 5.5f))};
+    EXPECT_LT(worstOverlap(h, ids), -0.5f);
+    const Observer player{1, 1, vec3(20.5f, 0.0f, 20.5f)};
+    for (int i = 0; i < 90; ++i) {
+        h.run(1, std::span(&player, 1));
+        if (i >= 8) {
+            ASSERT_GT(worstOverlap(h, ids), -0.12f) << "tick " << i;
+        }
+    }
+    for (const net::EntityId id : ids)
+        EXPECT_NEAR(h.sys->info(id)->state.position.y, 0.0f, 0.05f) << "pushed off the ground";
+}
+
+TEST(CreatureBodies, CrowdNeverStaysPiledUp) {
+    Harness h(Harness::noSpawns());
+    std::vector<net::EntityId> ids;
+    const char* kinds[] = {"villager", "fawn", "rabbit", "chicken"};
+    for (int i = 0; i < 24; ++i)
+        ids.push_back(h.sys->spawn(h.id(kinds[i % 4]), vec3(3.0f + 0.1f * static_cast<f32>(i % 5), 0.0f,
+                                                            3.0f + 0.1f * static_cast<f32>(i / 5)),
+                                   static_cast<u8>(i)));
+    const Observer player{1, 1, vec3(30.5f, 0.0f, 30.5f)};
+    h.run(120, std::span(&player, 1));
+    EXPECT_GT(worstOverlap(h, ids), -0.15f);
+}
+
+TEST(CreatureBodies, PlayersShoveCreaturesAside) {
+    Harness h(Harness::noSpawns());
+    const Observer player{1, 1, vec3(5.5f, 0.0f, 5.5f)};
+    const net::EntityId id = h.sys->spawn(h.id("villager"), vec3(5.6f, 0.0f, 5.5f));
+    h.run(30, std::span(&player, 1));
+    const vec3 p = h.sys->info(id)->state.position;
+    EXPECT_GT(glm::distance(vec2(p.x, p.z), vec2(player.position.x, player.position.z)), 0.5f);
+}
+
+TEST(CreatureBodies, WallsStillWinOverPushes) {
+    Harness h(Harness::noSpawns());
+    // A one-wide corridor along x: walls at z = 4 and z = 6, two blocks high.
+    h.tw.fill(ivec3(0, 0, 4), ivec3(12, 1, 4), h.tw.core.stone);
+    h.tw.fill(ivec3(0, 0, 6), ivec3(12, 1, 6), h.tw.core.stone);
+    const net::EntityId ids[] = {h.sys->spawn(h.id("villager"), vec3(6.5f, 0.0f, 5.5f)),
+                                 h.sys->spawn(h.id("villager"), vec3(6.5f, 0.0f, 5.5f))};
+    const Observer player{1, 1, vec3(6.5f, 3.0f, 15.5f)};
+    h.run(10, std::span(&player, 1));
+    for (const net::EntityId id : ids) {
+        const vec3 p = h.sys->info(id)->state.position;
+        EXPECT_GT(p.z, 5.0f + 0.29f) << "pushed into the wall";
+        EXPECT_LT(p.z, 6.0f - 0.29f) << "pushed into the wall";
+    }
+    EXPECT_GT(worstOverlap(h, ids), -0.12f) << "should line up along the corridor";
+}
+
+TEST(CreatureBodies, BodiesAtDifferentHeightsDoNotPush) {
+    Harness h(Harness::noSpawns());
+    // One rabbit straight above another (like a bat over a head): no vertical overlap, no push.
+    const net::EntityId low = h.sys->spawn(h.id("rabbit"), vec3(8.5f, 0.0f, 8.5f));
+    const net::EntityId high = h.sys->spawn(h.id("rabbit"), vec3(8.5f, 3.0f, 8.5f));
+    (void)high;
+    const Observer player{1, 1, vec3(30.5f, 0.0f, 30.5f)};
+    h.run(1, std::span(&player, 1));
+    const vec3 p = h.sys->info(low)->state.position;
+    EXPECT_NEAR(p.x, 8.5f, 0.1f);
+    EXPECT_NEAR(p.z, 8.5f, 0.1f);
+}
+
 TEST(CreatureSystem, LavaHurtsButNotFireproofCreatures) {
     Harness h(Harness::noSpawns());
     h.tw.fill({-4, -3, -4}, {4, -1, 4}, h.tw.lava);
