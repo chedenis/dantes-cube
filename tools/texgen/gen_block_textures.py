@@ -659,10 +659,11 @@ def gen_leaves(rng, pal, needles=False):
                         lt = tone + (1 if ox + oy < 0 else 0) - (1 if ox + oy > 1 else 0)
                         put(img, x + ox, y + oy, pal[max(0, min(5, lt))])
             put(img, x, y, pal[max(0, tone - 1)])
-    # dark fill under the canopy so only a few real holes stay transparent
+    # dark fill under the canopy: leaves are opaque blocks (no see-through holes,
+    # Ches 2026-12-14), so every gap between leaves reads as shaded foliage
     for y in range(N):
         for x in range(N):
-            if img[y][x] is TRANSPARENT and shadow[y][x] > (0.3 if needles else 0.38):
+            if img[y][x] is TRANSPARENT:
                 img[y][x] = pal[0]
     return img
 

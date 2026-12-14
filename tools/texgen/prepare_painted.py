@@ -11,8 +11,9 @@ files as painted-src/). Output: game/assets/textures/painted/<stem>.png at
     a clean bark border taken from the bark texture.
   * grass_side is derived from the prepared grass_top and dirt layers.
   * Some tiles are rolled first (ROLL) so the wrap edge is not on a grout line.
-  * Pine needles and oak leaves get a cutout: the dark gaps between needle clusters become
-    alpha 0 (alpha is 0 or 255 only), small holes and specks are cleaned up.
+  * Leaves and needles are fully opaque (Ches, 2026-12-14: no see-through holes in trees),
+    so the painted dark gaps between clusters stay as canopy depth. CUTOUT is empty;
+    cutout() is kept for a future see-through layer.
 
 Needs Pillow. Run once when the source art changes:
     python3 tools/texgen/prepare_painted.py --src <folder with the originals>
@@ -58,7 +59,7 @@ SOURCES = {  # stem -> source file name in --src
     "hellrock": "hellrock.png",
     "brimstone": "brimstone.png",
 }
-CUTOUT = {"pine_needles", "oak_leaves"}
+CUTOUT: set = set()  # leaves and needles are opaque: no see-through holes in trees
 # derived layers, built from other painted layers (no source of their own)
 DERIVED = {"grass_side": ("grass_top", "dirt")}
 GRASS_DEPTH = 0.26  # share of the side face covered by the grass lip, on average

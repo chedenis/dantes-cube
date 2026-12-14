@@ -30,8 +30,5 @@
     "stone_bricks",
     "wood_shingles"
   ],
-  "cutout": [
-    "oak_leaves",
-    "pine_needles"
-  ]
+  "cutout": []
 }

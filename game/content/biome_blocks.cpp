@@ -55,7 +55,7 @@ BiomeBlocks registerBiomeBlocks(world::BlockRegistry& r) {
         l.faceTextures = {log, log, top, top, log, log};
         w.log = add(l);
         w.planks = add(solid(planks.c_str(), 2.0f));
-        // Opaque ("fast leaves") like oak and pine until cube cutouts are meshed.
+        // Opaque like oak and pine: no see-through holes in trees.
         BlockDesc f = solid(leaves.c_str(), 0.3f);
         f.opaque = true;
         w.leaves = add(f);

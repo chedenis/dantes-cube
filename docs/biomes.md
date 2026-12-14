@@ -89,7 +89,7 @@ cactus is placed.
 * Spawn is always a meadow; biomes start a few hundred metres out.
 * `GeneratorParams::biomes = false` reproduces the pre-biome world exactly
   (golden hash test `BiomesOffMatchesPreBiomeGoldenHash`).
-* Leaves stay opaque cubes for now (cutout leaves are a renderer follow-up).
+* Leaves are opaque cubes with no see-through holes (Ches, 2026-12-14).
 
 ## Tools
 
