@@ -206,8 +206,10 @@ void InputRouter::gamepadButton(GamepadId id, PadButton button, bool down) {
     if (!p || i >= kPadButtonCount || p->buttons[i] == down)
         return;
     p->buttons[i] = down;
-    if (p->slot)
+    if (p->slot) {
+        m_frames[*p->slot].lastDevice = DeviceKind::Gamepad; // unbound buttons (d-pad) count as use too
         actionEdge(*p->slot, m_bindings.pad[i], down, DeviceKind::Gamepad);
+    }
 }
 
 void InputRouter::updateTrigger(Pad& pad, bool& state, f32 value, Action a) {
@@ -298,6 +300,13 @@ void InputRouter::endFrame(f32 dt) {
                     {pad->axes[idx(PadAxis::LeftX)], pad->axes[idx(PadAxis::LeftY)]},
                     m_settings.stickDeadZone);
                 move = {stick.x, -stick.y}; // stick +Y is down
+            }
+            // The d-pad moves too (menus step slot by slot with it).
+            if (move == vec2{0.0f}) {
+                const auto b = [&](PadButton pb) { return pad->buttons[idx(pb)] ? 1.0f : 0.0f; };
+                move = {b(PadButton::DpadRight) - b(PadButton::DpadLeft), b(PadButton::DpadUp) - b(PadButton::DpadDown)};
+                if (glm::dot(move, move) > 1.0f)
+                    move = glm::normalize(move);
             }
             const vec2 rs = lookCurve(
                 InputMapper::applyDeadZone({pad->axes[idx(PadAxis::RightX)], pad->axes[idx(PadAxis::RightY)]},

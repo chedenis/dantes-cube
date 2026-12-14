@@ -291,3 +291,18 @@ TEST(InputRouter, FreePointerGoesToTheKeyboardPlayerAndQDrops) {
     s = frame(r, [&] { r.setCursor(std::nullopt); }); // captured again, or left the window
     EXPECT_FALSE(s[0].hasCursor);
 }
+
+TEST(InputRouter, DpadMovesLikeTheStick) {
+    InputRouter r;
+    frame(r, [&] { r.key(hid::W, true); });
+    frame(r, [&] { r.key(hid::W, false); });
+    r.gamepadAdded(1);
+    auto s = frame(r, [&] { r.gamepadButton(1, PadButton::DpadLeft, true); });
+    EXPECT_EQ(s[1].move, vec2(-1.0f, 0.0f));
+    EXPECT_EQ(s[1].device, DeviceKind::Gamepad);
+    s = frame(r, [&] {
+        r.gamepadButton(1, PadButton::DpadLeft, false);
+        r.gamepadButton(1, PadButton::DpadUp, true);
+    });
+    EXPECT_EQ(s[1].move, vec2(0.0f, 1.0f));
+}
