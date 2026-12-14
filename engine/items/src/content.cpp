@@ -453,17 +453,70 @@ private:
         auto b = block(s.name, s.line);
         if (!b)
             return;
+        const world::BlockId f = m_out.familyOf(*b);
+        if (m_out.dropRules.size() < m_blocks.size())
+            m_out.dropRules.resize(m_blocks.size());
+        BlockDropRule& rule = m_out.dropRules[f];
         for (const auto& [k, v] : s.keys) {
-            if (k != "item") {
+            if (k == "item") {
+                if (v == "none") {
+                    m_out.items.setDrop(*b, {});
+                } else if (auto st = stack(v, s.line)) {
+                    m_out.items.setDrop(*b, *st);
+                }
+            } else if (k == "chance") {
+                // chance = item [count or min-max] [chance%]
+                LootDrop d;
+                const Entry e = lootEntry(v, s.line, d);
+                if (e == Entry::Bad)
+                    return;
+                if (e == Entry::Ok)
+                    rule.chance.push_back(d);
+            } else if (k == "keep") {
+                auto t = parseTool(v);
+                if (!t || *t == ToolType::None) {
+                    error(s.line, "bad keep tool '" + v + "'");
+                    return;
+                }
+                rule.keepWith = *t;
+            } else {
                 error(s.line, "unknown drop key '" + k + "'");
                 return;
             }
-            if (v == "none") {
-                m_out.items.setDrop(*b, {});
-            } else if (auto st = stack(v, s.line)) {
-                m_out.items.setDrop(*b, *st);
+        }
+    }
+
+    enum class Entry { Ok, Skip, Bad };
+    // "item [count or min-max] [chance%]", shared by [loot] drops and [drop] chances.
+    Entry lootEntry(const std::string& v, usize line, LootDrop& d) {
+        const std::vector<std::string_view> w = words(v);
+        if (w.empty() || w.size() > 3) {
+            error(line, "bad drop entry '" + v + "'");
+            return Entry::Bad;
+        }
+        auto item = m_out.items.find(w[0]);
+        if (!item || *item == kNoItem) {
+            warn(line, "unknown item '" + std::string(w[0]) + "'");
+            return Entry::Skip;
+        }
+        d.item = *item;
+        for (usize i = 1; i < w.size(); ++i) {
+            if (w[i].back() == '%') {
+                auto pct = parseFloat(w[i].substr(0, w[i].size() - 1));
+                if (!pct || *pct < 0.0f || *pct > 100.0f) {
+                    error(line, "bad drop chance '" + std::string(w[i]) + "'");
+                    return Entry::Bad;
+                }
+                d.chance = *pct / 100.0f;
+            } else if (auto r = parseRange(w[i]); r && r->second > 0 && r->second <= 0xFFFF) {
+                d.min = static_cast<u16>(r->first);
+                d.max = static_cast<u16>(r->second);
+            } else {
+                error(line, "bad drop count '" + std::string(w[i]) + "'");
+                return Entry::Bad;
             }
         }
+        return Entry::Ok;
     }
 
     void loot(const Section& s) {
@@ -474,36 +527,12 @@ private:
                 error(s.line, "unknown loot key '" + k + "'");
                 return;
             }
-            // drop = item [count or min-max] [chance%]
-            const std::vector<std::string_view> w = words(v);
-            if (w.empty() || w.size() > 3) {
-                error(s.line, "bad loot drop '" + v + "'");
-                return;
-            }
             LootDrop d;
-            auto item = m_out.items.find(w[0]);
-            if (!item || *item == kNoItem) {
-                warn(s.line, "unknown item '" + std::string(w[0]) + "'");
-                continue;
-            }
-            d.item = *item;
-            for (usize i = 1; i < w.size(); ++i) {
-                if (w[i].back() == '%') {
-                    auto pct = parseFloat(w[i].substr(0, w[i].size() - 1));
-                    if (!pct || *pct < 0.0f || *pct > 100.0f) {
-                        error(s.line, "bad loot chance '" + std::string(w[i]) + "'");
-                        return;
-                    }
-                    d.chance = *pct / 100.0f;
-                } else if (auto r = parseRange(w[i]); r && r->second > 0 && r->second <= 0xFFFF) {
-                    d.min = static_cast<u16>(r->first);
-                    d.max = static_cast<u16>(r->second);
-                } else {
-                    error(s.line, "bad loot count '" + std::string(w[i]) + "'");
-                    return;
-                }
-            }
-            t.drops.push_back(d);
+            const Entry e = lootEntry(v, s.line, d);
+            if (e == Entry::Bad)
+                return;
+            if (e == Entry::Ok)
+                t.drops.push_back(d);
         }
         m_out.loot.push_back(std::move(t));
     }
@@ -581,6 +610,13 @@ u64 contentHash(const Content& c) {
         if (c.mining[b].tool != ToolType::None)
             h = hashCombine(h, (u64{b} << 16) | (u64{static_cast<u8>(c.mining[b].minTier)} << 8) |
                                    static_cast<u64>(c.mining[b].tool));
+    for (usize b = 0; b < c.dropRules.size(); ++b) {
+        const BlockDropRule& d = c.dropRules[b];
+        if (d.keepWith != ToolType::None)
+            h = hashCombine(h, (u64{b} << 8) | static_cast<u64>(d.keepWith));
+        for (const LootDrop& l : d.chance)
+            h = hashCombine(h, (u64{b} << 48) | (u64{l.item} << 32) | (u64{l.min} << 16) | l.max);
+    }
     for (const Recipe& r : c.recipes.all()) {
         h = fnv(h, r.name);
         h = fnv(h, r.station);
@@ -602,6 +638,7 @@ ContentLoadResult loadContent(std::string_view text, const world::BlockRegistry&
     loader.run(text);
     loader.resolveDeferred();
     out.mining.resize(blocks.size());
+    out.dropRules.resize(blocks.size());
     out.hash = contentHash(out);
     return r;
 }
@@ -634,15 +671,35 @@ std::vector<world::BlockId> unobtainableBlocks(const Content& content, const wor
         }
         return false;
     };
+    // Everything breaking `b` can give: its fixed drop and chance drops once
+    // a tool harvests it, and the block itself once its keep-whole tool is had.
+    const auto give = [&](world::BlockId b) {
+        bool changed = false;
+        const auto add = [&](ItemId it) {
+            if (it != kNoItem && it < have.size() && !have[it])
+                have[it] = changed = true;
+        };
+        if (harvestable(b)) {
+            add(content.items.dropFor(b).empty() ? kNoItem : content.items.dropFor(b).item);
+            if (const BlockDropRule* rule = content.dropRuleFor(b))
+                for (const LootDrop& l : rule->chance)
+                    if (l.chance > 0.0f && l.max > 0)
+                        add(l.item);
+        }
+        if (const BlockDropRule* rule = content.dropRuleFor(b); rule && rule->keepWith != ToolType::None)
+            for (usize i = 1; i < content.items.size(); ++i)
+                if (have[i] && content.items.info(static_cast<ItemId>(i)).tool.type == rule->keepWith) {
+                    add(content.items.itemForBlock(b));
+                    break;
+                }
+        return changed;
+    };
     // Fixed point: drops of natural blocks, recipes with every input
     // obtainable, and drops of blocks you can place.
     for (bool changed = true; changed;) {
         changed = false;
-        for (world::BlockId b : content.natural) {
-            const ItemStack d = content.items.dropFor(fam(b));
-            if (!d.empty() && !have[d.item] && harvestable(fam(b)))
-                have[d.item] = changed = true;
-        }
+        for (world::BlockId b : content.natural)
+            changed = give(fam(b)) || changed;
         for (const Recipe& r : content.recipes.all()) {
             if (have[r.output.item])
                 continue;
@@ -653,11 +710,8 @@ std::vector<world::BlockId> unobtainableBlocks(const Content& content, const wor
         }
         for (usize i = 1; i < content.items.size(); ++i) {
             const ItemDesc& d = content.items.info(static_cast<ItemId>(i));
-            if (!have[i] || d.block == world::kInvalidBlock)
-                continue;
-            const ItemStack drop = content.items.dropFor(d.block);
-            if (!drop.empty() && !have[drop.item] && harvestable(d.block))
-                have[drop.item] = changed = true;
+            if (have[i] && d.block != world::kInvalidBlock)
+                changed = give(d.block) || changed;
         }
     }
     std::unordered_set<world::BlockId> skip(content.unobtainable.begin(), content.unobtainable.end());

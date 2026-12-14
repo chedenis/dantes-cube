@@ -45,6 +45,7 @@ add_executable(dc_tests
     block_effects_test.cpp
     mining_tools_test.cpp
     progression_test.cpp
+    leaf_drops_test.cpp
     menus_test.cpp
     audio_test.cpp
     ${PROJECT_SOURCE_DIR}/game/client/inventory_ui.cpp

@@ -53,6 +53,12 @@ display = Iron ingot       # optional; default comes from the name
 [drop stone]               # what breaking a block gives (default: itself)
 item = cobblestone         # "2 coal", or "none"
 
+[drop oak_leaves]
+item = none
+keep = shears              # this tool gives the block itself, no chance rolls
+chance = stick 1 20%       # rolled on top of `item`, each line on its own (like loot)
+chance = oak_sapling 1 5%
+
 [natural]                  # blocks the world generates (checked by tests)
 blocks = stone dirt grass
 
@@ -100,7 +106,8 @@ passes.push_back(towns); // after nature: towns clear the air above their discs
 | deepstone, obsidian, hellrock, ash, brimstone, bone | deep and hell strata |
 | coal_ore, iron_ore, gold_ore, garnet_ore, hellfire_ore | ore veins |
 | lava | unobtainable (not a holdable block) |
-| oak_log, oak_leaves | oak trees on lowland grass |
+| oak_log, oak_leaves | oak trees on lowland grass (leaves only with shears) |
+| oak/birch/pine/jungle/acacia/dark_oak/cherry saplings | 5% from their tree's leaves broken without shears (also 20% a stick; oak and dark oak 1% an apple). Planted on soil they grow into that tree after 3 to 7 minutes (game::makeTreeGrowth, SimConfig::growth) |
 | pine_log, pine_needles | pine trees on hills |
 | blackwood_log | blackwood trees on the highest ridges |
 | gravel | pockets in the soil |
@@ -179,8 +186,8 @@ same: see [gameplay-plan.md](gameplay-plan.md), "Block hardness".
   block needs a better tool than the one in hand.
 * **Harvest tiers**: blocks that need a tier break without it but drop
   nothing. Stone and masonry need any pickaxe, iron ore stone, gold and garnet
-  ore iron, obsidian and hellfire ore garnet. Leaves drop by hand too (shears
-  are just faster).
+  ore iron, obsidian and hellfire ore garnet. Leaves break by hand but only
+  shears keep them whole; otherwise they roll their chance drops.
   Soil, sand and wood drop by hand.
 * **Wear**: every block that takes time to break uses one of the tool's uses
   (`ItemDesc::durability`, `ItemStack::wear`); the last use still counts, then

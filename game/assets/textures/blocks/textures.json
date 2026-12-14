@@ -1,5 +1,5 @@
 {
-  "comment": "Block texture set (32x32). 'layers' is the texture array order: world::registerCoreBlocks, game::registerSurfaceBlocks, game::registerTownBlocks, worldgen::registerWorldgenBlocks, the sea (water, seaweed, coral), then game::registerShapedBlocks (plants, then ladder); textures no block uses yet (door, trapdoor, vines), then game::registerBiomeBlocks (biome surfaces, woods, plants) then the variant layers, and last the item icons (one layer per item that is not a block, named after the item; painted, cutout). The renderer matches layers by stem name. 'blocks' gives each block's face textures in dc::world::Face order: +X, -X, +Y, -Y, +Z, -Z. See docs/textures.md for tint, tintMask, cutout, translucent, rotate and variants. tools/texgen/pack_block_textures.py checks it all and builds the array.",
+  "comment": "Block texture set (32x32). 'layers' is the texture array order: world::registerCoreBlocks, game::registerSurfaceBlocks, game::registerTownBlocks, worldgen::registerWorldgenBlocks, the sea (water, seaweed, coral), then game::registerShapedBlocks (plants, then ladder); textures no block uses yet (door, trapdoor, vines), then game::registerBiomeBlocks (biome surfaces, woods, plants), game::registerSaplingBlocks, then the variant layers, and last the item icons (one layer per item that is not a block, named after the item; painted, cutout). The renderer matches layers by stem name. 'blocks' gives each block's face textures in dc::world::Face order: +X, -X, +Y, -Y, +Z, -Z. See docs/textures.md for tint, tintMask, cutout, translucent, rotate and variants. tools/texgen/pack_block_textures.py checks it all and builds the array.",
   "size": 32,
   "layers": [
     "stone",
@@ -124,6 +124,13 @@
     "cornflower",
     "bamboo",
     "water_lagoon",
+    "oak_sapling",
+    "birch_sapling",
+    "pine_sapling",
+    "jungle_sapling",
+    "acacia_sapling",
+    "dark_oak_sapling",
+    "cherry_sapling",
     "stone_v1",
     "stone_v2",
     "dirt_v1",
@@ -134,6 +141,7 @@
     "ash_v1",
     "stick",
     "coal",
+    "apple",
     "iron_ingot",
     "gold_ingot",
     "garnet",
@@ -267,7 +275,15 @@
     "wooden_club",
     "bone_club",
     "iron_mace",
-    "hunting_bow"
+    "hunting_bow",
+    "oak_sapling",
+    "birch_sapling",
+    "pine_sapling",
+    "jungle_sapling",
+    "acacia_sapling",
+    "dark_oak_sapling",
+    "cherry_sapling",
+    "apple"
   ],
   "translucent": [
     "water",
@@ -1240,6 +1256,62 @@
       "bamboo",
       "bamboo",
       "bamboo"
+    ],
+    "oak_sapling": [
+      "oak_sapling",
+      "oak_sapling",
+      "oak_sapling",
+      "oak_sapling",
+      "oak_sapling",
+      "oak_sapling"
+    ],
+    "birch_sapling": [
+      "birch_sapling",
+      "birch_sapling",
+      "birch_sapling",
+      "birch_sapling",
+      "birch_sapling",
+      "birch_sapling"
+    ],
+    "pine_sapling": [
+      "pine_sapling",
+      "pine_sapling",
+      "pine_sapling",
+      "pine_sapling",
+      "pine_sapling",
+      "pine_sapling"
+    ],
+    "jungle_sapling": [
+      "jungle_sapling",
+      "jungle_sapling",
+      "jungle_sapling",
+      "jungle_sapling",
+      "jungle_sapling",
+      "jungle_sapling"
+    ],
+    "acacia_sapling": [
+      "acacia_sapling",
+      "acacia_sapling",
+      "acacia_sapling",
+      "acacia_sapling",
+      "acacia_sapling",
+      "acacia_sapling"
+    ],
+    "dark_oak_sapling": [
+      "dark_oak_sapling",
+      "dark_oak_sapling",
+      "dark_oak_sapling",
+      "dark_oak_sapling",
+      "dark_oak_sapling",
+      "dark_oak_sapling"
+    ],
+    "cherry_sapling": [
+      "cherry_sapling",
+      "cherry_sapling",
+      "cherry_sapling",
+      "cherry_sapling",
+      "cherry_sapling",
+      "cherry_sapling"
     ]
   },
   "painted": [
