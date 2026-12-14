@@ -124,7 +124,8 @@ The `rabbit` archetype is drawn with Ches's Tripo3D rabbit.
 `townsfolk/rabbit.glb`. Tripo built the eyes as sunken sockets (eyeballs,
 lids, a muzzle of many small pieces) that wrap round the head's corners, so
 the script renders the head's front and both sides unlit and straight on,
-repaints the eyes and cream eye patches (`paint_rabbit_eyes.py`), deletes
+keeps Tripo's eyes as they looked (Ches likes them; `paint_rabbit_eyes.py`
+only trims the render and whitens the grey left highlight), deletes
 every piece of those three sides and puts one flat textured quad on each. The
 old atlas shrinks to 3/4 of the texture and the three new faces sit along
 the bottom. It is 0.45 m to the ear tips; the rabbit's hitbox is 0.3 m tall
