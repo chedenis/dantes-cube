@@ -33,6 +33,8 @@
 #include "figures.hpp"
 #include "entity_view.hpp"
 #include "climate_tint.hpp"
+#include "dc/items/tools.hpp"
+#include "held_item.hpp"
 #include "item_quads.hpp"
 #include "mesh_scheduler.hpp"
 
@@ -154,6 +156,7 @@ struct Client::Impl {
     f64 time = 0.0;        // seconds since start, for item pickups spinning
     std::vector<render::WorldQuad> worldQuads;
     BlockEffects effects;                  // cracks, break chips, digging dust
+    SwingTracker swings;                   // held-item swings, local and remote players
     std::vector<EffectView> effectViews;
 
     explicit Impl(ClientDeps d, const ClientConfig& c) : deps(std::move(d)), config(c), world(*deps.registry) {}
@@ -278,6 +281,9 @@ struct Client::Impl {
     void reconcile();
     void rollBackUnconfirmedEdits();
     void handleClicks(LocalPlayer& p);
+    items::ItemStack heldStack(const LocalPlayer& p) const;
+    f32 breakSeconds(const LocalPlayer& p, world::BlockId block) const;
+    void appendHeldItems();
     void handleSurvivalClicks(LocalPlayer& p);
     bool placeBlocked(ivec3 at, world::BlockId block) const;
     world::BlockId heldBlock(const LocalPlayer& p) const;
@@ -426,6 +432,66 @@ void Client::Impl::rollBackUnconfirmedEdits() {
     });
 }
 
+// The item in every player's hand: our own in first person (in our view only)
+// and in the avatar's hand where others see it; remote players from their
+// replicated held item and swing counter.
+void Client::Impl::appendHeldItems() {
+    DC_PROFILE_ZONE();
+    swings.update(frameDt);
+    const world::BlockRegistry& reg = *deps.registry;
+    const f32 height = avatar.loaded() ? avatar.height() : 1.8f;
+    const u32 all = views.size() >= 32 ? ~0u : (1u << views.size()) - 1u;
+    for (usize i = 0; i < players.size() && i < views.size(); ++i) {
+        const LocalPlayer& p = players[i];
+        if (!p.hasState)
+            continue;
+        HeldThing thing;
+        if (survival)
+            thing.item = heldStack(p).item;
+        else if (p.slot < hotbar.size())
+            thing.block = hotbar[p.slot];
+        if (thing.empty())
+            continue;
+        const bool isBlock = thing.item == items::kNoItem ||
+                             (deps.content && deps.content->items.info(thing.item).block != world::kInvalidBlock);
+        const f32 swing = swings.progress(p.id);
+        const u32 own = 1u << i;
+        if (!p.thirdPerson) {
+            const f32 walk = std::clamp(glm::length(vec2(p.state.velocity.x, p.state.velocity.z)) / 4.3f, 0.0f, 1.0f);
+            const mat4 m = firstPersonHeldTransform(p.camera.position, p.camera.yaw, p.camera.pitch, swing,
+                                                    p.walkPhase, p.state.onGround ? walk : 0.0f, isBlock);
+            appendHeldItem(worldQuads, deps.content, reg, thing, m, isBlock ? 0.36f : 0.42f, own);
+        }
+        const u32 others = (p.thirdPerson ? all : all & ~own) & ~insideMask(p.feet, i);
+        if (others != 0 && avatar.loaded())
+            appendHeldItem(worldQuads, deps.content, reg, thing,
+                           thirdPersonHeldTransform(p.feet, p.camera.yaw, height, swing, isBlock), 0.62f * height / 1.8f,
+                           others);
+    }
+    if (!avatar.loaded() || !deps.content)
+        return; // box players hold nothing; creative servers send no held items
+    for (const PlayerSighting& e : entityView.players()) {
+        if (e.local)
+            continue;
+        swings.observe(e.owner, e.anim);
+        if (e.item == items::kNoItem || !deps.content->items.valid(e.item))
+            continue;
+        bool near = false;
+        for (const vec3& c : cameraPositions) {
+            const vec3 d = e.position - c;
+            near |= glm::dot(d, d) < 48.0f * 48.0f;
+        }
+        if (!near)
+            continue;
+        const bool isBlock = deps.content->items.info(e.item).block != world::kInvalidBlock;
+        HeldThing thing;
+        thing.item = e.item;
+        appendHeldItem(worldQuads, deps.content, reg, thing,
+                       thirdPersonHeldTransform(e.position, e.yaw, height, swings.progress(e.owner), isBlock),
+                       0.62f * height / 1.8f, all & ~insideMask(e.position, ~usize{0}));
+    }
+}
+
 void Client::Impl::handleClicks(LocalPlayer& p) {
     const platform::InputSnapshot& in = p.input;
     if (!in.connected || !p.hasState)
@@ -453,6 +519,7 @@ void Client::Impl::handleClicks(LocalPlayer& p) {
     const world::BlockRegistry& reg = *deps.registry;
 
     if (in.wasPressed(platform::Action::Break)) {
+        swings.start(p.id, true);
         if (hit.id == world::kAir || reg.info(hit.id).hardness < 0.0f)
             return;
         p.edits.push_back({net::EditKind::Break, hit.block, hit.normal, world::kAir});
@@ -509,6 +576,22 @@ bool Client::Impl::placeBlocked(ivec3 at, world::BlockId block) const {
     return false;
 }
 
+items::ItemStack Client::Impl::heldStack(const LocalPlayer& p) const {
+    const net::InventorySnapshot* inv = world.inventory(p.id);
+    if (!inv || p.slot >= inv->slots.size() || !deps.content)
+        return {};
+    const net::SlotState& s = inv->slots[p.slot];
+    if (s.count == 0 || !deps.content->items.valid(s.item))
+        return {};
+    return {s.item, s.count, s.instance, s.wear};
+}
+
+f32 Client::Impl::breakSeconds(const LocalPlayer& p, world::BlockId block) const {
+    if (!deps.content)
+        return deps.registry->info(block).hardness;
+    return items::breakSeconds(*deps.content, *deps.registry, block, heldStack(p));
+}
+
 world::BlockId Client::Impl::heldBlock(const LocalPlayer& p) const {
     const net::InventorySnapshot* inv = world.inventory(p.id);
     if (!inv || p.slot >= inv->slots.size() || !deps.content)
@@ -545,14 +628,17 @@ void Client::Impl::handleSurvivalClicks(LocalPlayer& p) {
         p.mining.reset();
         p.miningSeconds = 0.0f;
     }
+    if (in.isDown(platform::Action::Break))
+        swings.start(p.id); // keeps swinging while held, like the server's counter
     if (!p.target)
         return;
     const world::RayHit& hit = *p.target;
     world::World& w = world.world();
     if (in.isDown(platform::Action::Break)) {
-        // Hold to break: each block takes its hardness in seconds by hand
-        // (tools will shorten it). Looking away starts over.
-        const f32 hardness = deps.registry->info(hit.id).hardness;
+        // Hold to break: hardness in seconds by hand, shortened by the right
+        // tool, longer when the block needs a better one (items::breakSeconds,
+        // which the server checks too). Looking away starts over.
+        const f32 hardness = breakSeconds(p, hit.id);
         if (hit.id == world::kAir || hardness < 0.0f)
             return;
         if (p.mining != hit.block) {
@@ -581,6 +667,21 @@ void Client::Impl::handleSurvivalClicks(LocalPlayer& p) {
         mesher->voxelEdited(hit.block);
         effects.blockBroken(*deps.registry, hit.block, hit.id, true);
     } else if (in.wasPressed(platform::Action::Place)) {
+        // A hoe turns dirt and grass into farmland (from the top).
+        const items::ItemStack stack = heldStack(p);
+        if (const items::ToolStats* tool = deps.content ? items::toolOf(*deps.content, stack) : nullptr;
+            tool && tool->type == items::ToolType::Hoe) {
+            const world::BlockId tilled = deps.content->tilledFrom(hit.id);
+            const ivec3 above = hit.block + ivec3(0, 1, 0);
+            if (tilled == world::kInvalidBlock || hit.normal != ivec3(0, 1, 0) || w.getBlock(above) != world::kAir)
+                return;
+            p.edits.push_back({net::EditKind::Place, hit.block, hit.normal, world::kAir});
+            predicted.push_back({p.id, hit.block, hit.id, tilled, 0, 0});
+            w.setBlock(hit.block, tilled);
+            mesher->voxelEdited(hit.block);
+            swings.start(p.id, true);
+            return;
+        }
         const world::BlockId held = heldBlock(p);
         if (held == world::kInvalidBlock)
             return;
@@ -615,6 +716,7 @@ void Client::Impl::tick() {
             c.move.jump = in.isDown(platform::Action::Jump);
             c.move.crouch = in.isDown(platform::Action::Crouch);
             c.move.sprint = in.isDown(platform::Action::Sprint);
+            c.attack = in.isDown(platform::Action::Break);
         }
         if (!p.inventoryOps.empty()) {
             c.inventory = p.inventoryOps.front();
@@ -789,7 +891,7 @@ std::span<const render::View> Client::frame(f32 dt, std::span<const platform::In
             const LocalPlayer& p = s.players[i];
             if (!p.mining || !p.target)
                 continue;
-            const f32 hardness = s.deps.registry->info(p.target->id).hardness;
+            const f32 hardness = s.breakSeconds(p, p.target->id);
             if (hardness > 0.0f)
                 appendCracks(s.worldQuads, *p.mining, p.miningSeconds / hardness, 1u << i);
         }
@@ -797,6 +899,7 @@ std::span<const render::View> Client::frame(f32 dt, std::span<const platform::In
         for (u32 i = 0; i < n; ++i)
             s.effectViews.push_back(effectView(s.views[i].viewMatrix, s.views[i].position, 1u << i));
         s.effects.appendQuads(s.worldQuads, s.effectViews);
+        s.appendHeldItems();
         s.deps.renderer->setWorldQuads(s.worldQuads);
     }
 

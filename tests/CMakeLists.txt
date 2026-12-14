@@ -42,6 +42,7 @@ add_executable(dc_tests
     agent_test.cpp
     inventory_ui_test.cpp
     block_effects_test.cpp
+    mining_tools_test.cpp
     ${PROJECT_SOURCE_DIR}/game/client/inventory_ui.cpp)
 target_include_directories(dc_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(dc_tests PRIVATE

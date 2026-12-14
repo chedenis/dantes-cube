@@ -86,7 +86,7 @@ items::Inventory toInventory(const net::InventorySnapshot* snap) {
     if (!snap)
         return inv;
     for (u32 i = 0; i < items::kInventorySlots && i < snap->slots.size(); ++i)
-        inv.setSlot(i, {snap->slots[i].item, snap->slots[i].count, snap->slots[i].instance});
+        inv.setSlot(i, {snap->slots[i].item, snap->slots[i].count, snap->slots[i].instance, snap->slots[i].wear});
     return inv;
 }
 
