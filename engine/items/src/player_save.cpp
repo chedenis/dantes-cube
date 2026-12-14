@@ -37,8 +37,10 @@ std::string encodeSavedPlayers(std::span<const SavedPlayer> players, const ItemR
             if (s.empty() || !items.valid(s.item))
                 continue;
             out += std::format("slot {} {} {}", i, items.info(s.item).name, s.count);
-            if (s.instance != 0)
+            if (s.instance != 0 || s.wear != 0)
                 out += std::format(" {}", s.instance);
+            if (s.wear != 0)
+                out += std::format(" {}", s.wear);
             out += "\n";
         }
         out += "end\n";
@@ -95,13 +97,14 @@ std::vector<SavedPlayer> decodeSavedPlayers(std::string_view text, const ItemReg
             if (parse(nextWord(rest), slot) && slot < kHotbarSlots)
                 cur->selectedSlot = static_cast<u8>(slot);
         } else if (key == "slot") {
-            u32 index = 0, count = 0, instance = 0;
+            u32 index = 0, count = 0, instance = 0, wear = 0;
             const std::string_view is = nextWord(rest);
             const std::string_view name = nextWord(rest);
             const std::string_view cs = nextWord(rest);
             const std::string_view inst = nextWord(rest);
+            const std::string_view ws = nextWord(rest);
             if (!parse(is, index) || index >= kInventorySlots || !parse(cs, count) || count == 0 || count > 0xFFFF ||
-                (!inst.empty() && !parse(inst, instance))) {
+                (!inst.empty() && !parse(inst, instance)) || (!ws.empty() && (!parse(ws, wear) || wear > 0xFFFF))) {
                 warn(lineNo, "bad slot");
                 continue;
             }
@@ -111,7 +114,7 @@ std::vector<SavedPlayer> decodeSavedPlayers(std::string_view text, const ItemReg
                 continue;
             }
             const u32 max = instance != 0 ? 1u : items.maxStack(*item);
-            cur->inventory.setSlot(index, {*item, static_cast<u16>(std::min(count, max)), instance});
+            cur->inventory.setSlot(index, {*item, static_cast<u16>(std::min(count, max)), instance, static_cast<u16>(wear)});
         } else {
             warn(lineNo, "unknown key '" + std::string(key) + "'");
         }

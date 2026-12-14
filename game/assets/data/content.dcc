@@ -38,6 +38,53 @@ blocks = water water_falling water_1 water_2 water_3 water_4 water_5 water_6 wat
 item = cobblestone
 
 # ---------------------------------------------------------------------------
+# Mining: which tool is right for which block, and the tool tier a block
+# needs before it drops anything (docs/crafting.md, "Tools"). Keys are the
+# lowest tier that harvests: hand (any, even bare hands), wood, stone, iron,
+# garnet, hellfire. The right tool breaks a block `speed` times faster; a
+# block broken without the tier it needs takes 3x as long and drops nothing.
+# Blocks not listed here: no right tool, drop by hand.
+# ---------------------------------------------------------------------------
+
+[mining pickaxe]
+wood = stone cobblestone mossy_cobblestone deepstone hellrock brimstone bone coal_ore
+wood = stone_bricks mossy_stone_bricks cracked_stone_bricks flagstones cobbled_road slate_tiles clay_tiles
+wood = sandstone red_sandstone terracotta orange_terracotta white_terracotta brown_terracotta
+wood = stone_stairs stone_slab cobblestone_stairs cobblestone_slab stone_bricks_stairs stone_bricks_slab
+wood = coral_block_red coral_block_yellow coral_block_blue coral_block_pink
+wood = furnace iron_bars lantern soul_lantern bell
+hand = plaster glass glass_pane
+stone = iron_ore
+iron = gold_ore garnet_ore
+garnet = obsidian hellfire_ore
+
+[mining shovel]
+hand = dirt grass sand gravel clay dirt_path farmland snow snowy_grass podzol mud red_sand ash
+
+[mining axe]
+hand = oak_log pine_log blackwood_log birch_log jungle_log acacia_log dark_oak_log cherry_log
+hand = oak_planks pine_planks blackwood_planks birch_planks jungle_planks acacia_planks dark_oak_planks cherry_planks
+hand = oak_stairs oak_slab oak_fence pine_stairs pine_slab pine_fence blackwood_stairs blackwood_slab blackwood_fence
+hand = stained_planks wood_shingles timber_frame timber_frame_cross workbench barrel crate ladder door trapdoor
+hand = bamboo cactus
+
+[mining hoe]
+hand = hay_bale thatch
+
+[mining shears]
+# Leaves only drop with shears; cloth comes off faster.
+wood = oak_leaves pine_needles birch_leaves jungle_leaves acacia_leaves dark_oak_leaves cherry_leaves
+hand = cloth_red cloth_blue cloth_white banner
+
+# What a hoe makes of a block (used on its top face, air above).
+[till]
+dirt = farmland
+grass = farmland
+dirt_path = farmland
+snowy_grass = farmland
+podzol = farmland
+
+# ---------------------------------------------------------------------------
 # Items that are not blocks. Kinds: material, tool, weapon, armor, consumable.
 # ---------------------------------------------------------------------------
 
@@ -496,6 +543,347 @@ out = 2 cracked_stone_bricks
 station = furnace
 
 # ---------------------------------------------------------------------------
+# Tools (docs/crafting.md, "Tools"). tier: wood < stone < iron < garnet <
+# hellfire; gold is fast but only harvests like stone. speed multiplies how
+# fast the right blocks break; durability counts blocks broken.
+# ---------------------------------------------------------------------------
+
+[item wooden_pickaxe]
+kind = tool
+tool = pickaxe
+tier = wood
+speed = 1.5
+durability = 60
+tags = tool wooden
+
+[item wooden_shovel]
+kind = tool
+tool = shovel
+tier = wood
+speed = 1.5
+durability = 60
+tags = tool wooden
+
+[item wooden_axe]
+kind = tool
+tool = axe
+tier = wood
+speed = 1.5
+durability = 60
+tags = tool wooden
+
+[item wooden_hoe]
+kind = tool
+tool = hoe
+tier = wood
+speed = 1.5
+durability = 60
+tags = tool wooden
+
+
+[item stone_pickaxe]
+kind = tool
+tool = pickaxe
+tier = stone
+speed = 2.5
+durability = 132
+tags = tool stone
+
+[item stone_shovel]
+kind = tool
+tool = shovel
+tier = stone
+speed = 2.5
+durability = 132
+tags = tool stone
+
+[item stone_axe]
+kind = tool
+tool = axe
+tier = stone
+speed = 2.5
+durability = 132
+tags = tool stone
+
+[item stone_hoe]
+kind = tool
+tool = hoe
+tier = stone
+speed = 2.5
+durability = 132
+tags = tool stone
+
+
+[item iron_pickaxe]
+kind = tool
+tool = pickaxe
+tier = iron
+speed = 4
+durability = 250
+tags = tool iron
+
+[item iron_shovel]
+kind = tool
+tool = shovel
+tier = iron
+speed = 4
+durability = 250
+tags = tool iron
+
+[item iron_axe]
+kind = tool
+tool = axe
+tier = iron
+speed = 4
+durability = 250
+tags = tool iron
+
+[item iron_hoe]
+kind = tool
+tool = hoe
+tier = iron
+speed = 4
+durability = 250
+tags = tool iron
+
+
+[item golden_pickaxe]
+kind = tool
+tool = pickaxe
+tier = stone
+speed = 7
+durability = 33
+tags = tool gold
+
+[item golden_shovel]
+kind = tool
+tool = shovel
+tier = stone
+speed = 7
+durability = 33
+tags = tool gold
+
+[item golden_axe]
+kind = tool
+tool = axe
+tier = stone
+speed = 7
+durability = 33
+tags = tool gold
+
+[item golden_hoe]
+kind = tool
+tool = hoe
+tier = stone
+speed = 7
+durability = 33
+tags = tool gold
+
+
+[item garnet_pickaxe]
+kind = tool
+tool = pickaxe
+tier = garnet
+speed = 5.5
+durability = 900
+tags = tool garnet
+
+[item garnet_shovel]
+kind = tool
+tool = shovel
+tier = garnet
+speed = 5.5
+durability = 900
+tags = tool garnet
+
+[item garnet_axe]
+kind = tool
+tool = axe
+tier = garnet
+speed = 5.5
+durability = 900
+tags = tool garnet
+
+[item garnet_hoe]
+kind = tool
+tool = hoe
+tier = garnet
+speed = 5.5
+durability = 900
+tags = tool garnet
+
+
+[item hellfire_pickaxe]
+kind = tool
+tool = pickaxe
+tier = hellfire
+speed = 7
+durability = 1600
+tags = tool hellfire
+
+[item hellfire_shovel]
+kind = tool
+tool = shovel
+tier = hellfire
+speed = 7
+durability = 1600
+tags = tool hellfire
+
+[item hellfire_axe]
+kind = tool
+tool = axe
+tier = hellfire
+speed = 7
+durability = 1600
+tags = tool hellfire
+
+[item hellfire_hoe]
+kind = tool
+tool = hoe
+tier = hellfire
+speed = 7
+durability = 1600
+tags = tool hellfire
+
+[item shears]
+kind = tool
+tool = shears
+tier = iron
+speed = 5
+durability = 238
+tags = tool iron
+
+# ---------------------------------------------------------------------------
+# Tools, at a workbench. Wooden tools are made of sticks (from any wood);
+# the others take their material plus sticks for the handle.
+# ---------------------------------------------------------------------------
+
+[recipe wooden_pickaxe]
+in = 5 stick
+out = wooden_pickaxe
+station = workbench
+
+[recipe wooden_shovel]
+in = 3 stick
+out = wooden_shovel
+station = workbench
+
+[recipe wooden_axe]
+in = 5 stick
+out = wooden_axe
+station = workbench
+
+[recipe wooden_hoe]
+in = 4 stick
+out = wooden_hoe
+station = workbench
+
+[recipe stone_pickaxe]
+in = 3 cobblestone, 2 stick
+out = stone_pickaxe
+station = workbench
+
+[recipe stone_shovel]
+in = cobblestone, 2 stick
+out = stone_shovel
+station = workbench
+
+[recipe stone_axe]
+in = 3 cobblestone, 2 stick
+out = stone_axe
+station = workbench
+
+[recipe stone_hoe]
+in = 2 cobblestone, 2 stick
+out = stone_hoe
+station = workbench
+
+[recipe iron_pickaxe]
+in = 3 iron_ingot, 2 stick
+out = iron_pickaxe
+station = workbench
+
+[recipe iron_shovel]
+in = iron_ingot, 2 stick
+out = iron_shovel
+station = workbench
+
+[recipe iron_axe]
+in = 3 iron_ingot, 2 stick
+out = iron_axe
+station = workbench
+
+[recipe iron_hoe]
+in = 2 iron_ingot, 2 stick
+out = iron_hoe
+station = workbench
+
+[recipe golden_pickaxe]
+in = 3 gold_ingot, 2 stick
+out = golden_pickaxe
+station = workbench
+
+[recipe golden_shovel]
+in = gold_ingot, 2 stick
+out = golden_shovel
+station = workbench
+
+[recipe golden_axe]
+in = 3 gold_ingot, 2 stick
+out = golden_axe
+station = workbench
+
+[recipe golden_hoe]
+in = 2 gold_ingot, 2 stick
+out = golden_hoe
+station = workbench
+
+[recipe garnet_pickaxe]
+in = 3 garnet, 2 stick, iron_ingot
+out = garnet_pickaxe
+station = workbench
+
+[recipe garnet_shovel]
+in = garnet, 2 stick, iron_ingot
+out = garnet_shovel
+station = workbench
+
+[recipe garnet_axe]
+in = 3 garnet, 2 stick, iron_ingot
+out = garnet_axe
+station = workbench
+
+[recipe garnet_hoe]
+in = 2 garnet, 2 stick, iron_ingot
+out = garnet_hoe
+station = workbench
+
+[recipe hellfire_pickaxe]
+in = 3 hellfire_shard, 2 stick, obsidian
+out = hellfire_pickaxe
+station = workbench
+
+[recipe hellfire_shovel]
+in = hellfire_shard, 2 stick, obsidian
+out = hellfire_shovel
+station = workbench
+
+[recipe hellfire_axe]
+in = 3 hellfire_shard, 2 stick, obsidian
+out = hellfire_axe
+station = workbench
+
+[recipe hellfire_hoe]
+in = 2 hellfire_shard, 2 stick, obsidian
+out = hellfire_hoe
+station = workbench
+
+[recipe shears]
+in = 2 iron_ingot
+out = shears
+station = workbench
+
+# ---------------------------------------------------------------------------
 # Weapons and combat (docs/combat.md). Swords are quick and hit what is under
 # the crosshair; war axes are slow and cleave everything in their arc; clubs
 # knock monsters flying. Bows: hold right click to draw, let go to shoot.
@@ -513,6 +901,7 @@ tags = ammo
 [item wooden_sword]
 kind = weapon
 max_stack = 1
+durability = 60
 weapon = sword
 damage = 2-3
 cooldown = 0.55
@@ -522,6 +911,7 @@ knockback = 3.5
 [item stone_sword]
 kind = weapon
 max_stack = 1
+durability = 132
 weapon = sword
 damage = 3-4
 cooldown = 0.55
@@ -531,6 +921,7 @@ knockback = 3.5
 [item iron_sword]
 kind = weapon
 max_stack = 1
+durability = 250
 weapon = sword
 damage = 4-6
 cooldown = 0.55
@@ -541,6 +932,7 @@ knockback = 4
 kind = weapon
 display = Garnet blade
 max_stack = 1
+durability = 800
 weapon = sword
 damage = 6-8
 cooldown = 0.5
@@ -551,6 +943,7 @@ knockback = 4
 kind = weapon
 display = Hellfire brand
 max_stack = 1
+durability = 1600
 weapon = sword
 damage = 8-11
 cooldown = 0.5
@@ -561,6 +954,7 @@ knockback = 4.5
 kind = weapon
 display = Stone war axe
 max_stack = 1
+durability = 132
 weapon = axe
 damage = 4-6
 cooldown = 1.0
@@ -572,6 +966,7 @@ arc = 110
 kind = weapon
 display = Iron war axe
 max_stack = 1
+durability = 250
 weapon = axe
 damage = 6-8
 cooldown = 1.0
@@ -583,6 +978,7 @@ arc = 110
 kind = weapon
 display = Hellfire cleaver
 max_stack = 1
+durability = 1600
 weapon = axe
 damage = 10-13
 cooldown = 0.95
@@ -594,6 +990,7 @@ arc = 120
 kind = weapon
 display = Cudgel
 max_stack = 1
+durability = 60
 weapon = club
 damage = 2-4
 cooldown = 0.9
@@ -604,6 +1001,7 @@ knockback = 8
 kind = weapon
 display = Bone club
 max_stack = 1
+durability = 180
 weapon = club
 damage = 4-6
 cooldown = 0.9
@@ -614,6 +1012,7 @@ knockback = 9
 kind = weapon
 display = Iron mace
 max_stack = 1
+durability = 250
 weapon = club
 damage = 6-8
 cooldown = 1.0
@@ -623,8 +1022,9 @@ knockback = 10
 [item hunting_bow]
 kind = weapon
 max_stack = 1
+durability = 385
 weapon = bow
-damage = 3-6
+damage = 4-7
 cooldown = 0.9
 knockback = 3
 ammo = arrow

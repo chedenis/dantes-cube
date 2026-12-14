@@ -78,6 +78,7 @@ private:
     void stepArrow(Arrow& a, std::span<PlayerInfo> players, f32 dt, bool& remove);
     bool blockedBetween(vec3 from, vec3 to) const;
     u16 roll(u16 lo, u16 hi);
+    void wear(PlayerInfo& p); // one use of the held weapon's durability
 
     const world::World& m_world;
     const SimConfig& m_config;

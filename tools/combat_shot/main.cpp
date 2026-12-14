@@ -150,7 +150,7 @@ int main(int argc, char** argv) {
     const creatures::Catalog& catalog = server.sim().creatureSystem().catalog();
     const bool melee = args.scene != "bow";
     const bool bow = args.scene != "melee";
-    f64 bowFrom = melee ? 9.0 : 1.5; // seconds: switch to the bow
+    const f64 bowFrom = 1.5; // seconds: the bow comes out for anything further than 6 m
     f32 drawHeld = 0.0f;
 
     for (u64 frame = 0; frame < args.frames; ++frame) {
@@ -194,13 +194,15 @@ int main(int argc, char** argv) {
                     best = c;
                 }
             }
-            const bool useBow = bow && t >= bowFrom && (bestDist > 6.0f || !melee);
+            const bool useBow = bow && t >= bowFrom && bestDist > 6.0f;
             in.down.set(static_cast<usize>(platform::Action::Hotbar1) + (useBow ? 1 : 0)); // slot 1 sword, 2 bow
             if (bestDist < 1000.0f) {
                 const vec3 eye = me->move.position + vec3(0.0f, 1.62f, 0.0f);
                 vec3 d = best - eye;
-                if (useBow) // aim a little high at range: arrows drop
-                    d.y += glm::length(vec2(d.x, d.z)) * 0.012f * glm::length(vec2(d.x, d.z)) / 10.0f;
+                if (useBow) { // aim high enough for the drop of a full-draw arrow
+                    const f32 flight = glm::length(d) / 42.0f;
+                    d.y += 0.5f * sc.sim.arrowGravity * flight * flight;
+                }
                 const f32 wantYaw = std::atan2(-d.x, -d.z);
                 const f32 wantPitch = std::atan2(d.y, glm::length(vec2(d.x, d.z)));
                 const f32 dy = wrapAngle(wantYaw - camYaw), dp = wantPitch - camPitch;
@@ -219,7 +221,7 @@ int main(int argc, char** argv) {
                 } else {
                     attack = aimed && bestDist < 2.6f;
                     // Step in when the pack is a little too far, back off when crowded.
-                    in.move.y = bestDist > 2.2f ? 0.6f : bestDist < 1.2f ? -0.4f : 0.0f;
+                    in.move.y = bestDist > 8.0f ? 0.0f : bestDist > 2.2f ? 0.6f : bestDist < 1.2f ? -0.4f : 0.0f;
                 }
             }
         }

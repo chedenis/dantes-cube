@@ -10,6 +10,7 @@
 #include "dc/core/log.hpp"
 #include "dc/world/physics.hpp"
 #include "dc/world/raycast.hpp"
+#include "dc/items/tools.hpp"
 
 namespace dc::sim {
 namespace {
@@ -135,10 +136,23 @@ void Combat::command(PlayerInfo& p, std::span<PlayerInfo> everyone, f32 yaw, con
         p.drawSeconds = 0.0f; // switched away from the bow: the draw is lost
         if (c.attack && p.attackCooldown <= 0.0f && swing(p, everyone, yaw, w)) {
             p.attackCooldown = w.cooldown;
-            ++pp.swings;
+            if (desc && desc->isWeapon())
+                wear(p);
         }
     }
     pp.usePrev = c.use;
+}
+
+void Combat::wear(PlayerInfo& p) {
+    if (!m_config.content)
+        return;
+    items::ItemStack held = p.inventory.slot(p.selectedSlot);
+    if (held.empty())
+        return;
+    const bool broke = items::addWear(*m_config.content, held);
+    p.inventory.setSlot(p.selectedSlot, broke ? items::ItemStack{} : held);
+    if (m_hooks.inventoryChanged)
+        m_hooks.inventoryChanged(p.id);
 }
 
 bool Combat::swing(PlayerInfo& p, std::span<PlayerInfo> everyone, f32 yaw, const items::WeaponStats& w) {
@@ -237,6 +251,7 @@ void Combat::fire(PlayerInfo& p, f32 yaw, const items::WeaponStats& w, f32 draw)
     }
     PerPlayer& pp = per(p.id);
     ++pp.swings;
+    wear(p);
     const vec3 dir = lookDir(yaw, p.pitch);
     Arrow a;
     a.p.entity = m_hooks.allocateId();

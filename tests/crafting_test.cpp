@@ -4,6 +4,7 @@
 #include "blocks.hpp"
 #include "dc/net/transport.hpp"
 #include "dc/sim/server.hpp"
+#include "dc/items/tools.hpp"
 #include "dc/sim/sim.hpp"
 #include "item_content.hpp"
 #include "nature_features.hpp"
@@ -12,6 +13,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <functional>
 #include <optional>
@@ -32,9 +34,11 @@ struct Game {
 
 // Flat, cave-free world with the game's content (the sim fixture of sim_test.cpp).
 struct SurvivalSim {
+    bool timed = false; // SimConfig::checkBreakTime: off so scripted edits break at once
     Game g;
     sim::Sim sim{g.r, [this] {
                      sim::SimConfig c;
+                     c.checkBreakTime = timed;
                      c.viewRadiusChunks = 2;
                      c.generator.surfaceAmplitude = 0;
                      c.generator.caveDensity = 0.0f;
@@ -45,13 +49,17 @@ struct SurvivalSim {
     i32 y = sim.generator().surfaceHeight(0, 0);
     u32 seq = 0;
 
-    sim::TickResult send(net::EditRequest edit = {}, net::InventoryRequest inv = {}, u8 slot = 0) {
+    SurvivalSim() = default;
+    explicit SurvivalSim(bool timedBreaks) : timed(timedBreaks) {}
+
+    sim::TickResult send(net::EditRequest edit = {}, net::InventoryRequest inv = {}, u8 slot = 0, bool attack = false) {
         net::PlayerCommand c;
         c.player = p;
         c.sequence = ++seq;
         c.edit = edit;
         c.inventory = inv;
         c.selectedSlot = slot;
+        c.attack = attack;
         return sim.tick(std::span(&c, 1));
     }
     void settle() {
@@ -275,12 +283,13 @@ TEST(SurvivalSim, BreakingPicksUpTheDrop) {
     const world::BlockId top = s.g.b.core.grass;
     EXPECT_EQ(s.inv().slot(0).item, s.g.content->dropFor(top).item);
     EXPECT_EQ(s.inv().slot(0).count, 1);
-    // Stone drops cobblestone.
-    s.send({net::EditKind::Break, {2, s.y - 1, 0}, {0, 1, 0}, world::kAir});
-    s.send({net::EditKind::Break, {2, s.y - 2, 0}, {0, 1, 0}, world::kAir});
-    s.send({net::EditKind::Break, {2, s.y - 3, 0}, {0, 1, 0}, world::kAir});
-    s.send({net::EditKind::Break, {2, s.y - 4, 0}, {0, 1, 0}, world::kAir});
-    s.send({net::EditKind::Break, {2, s.y - 5, 0}, {0, 1, 0}, world::kAir});
+    // Stone drops cobblestone (with a pickaxe, which lands in slot 1).
+    ASSERT_EQ(s.sim.give(s.p, {s.g.item("wooden_pickaxe"), 1, 0}), 0u);
+    s.send({net::EditKind::Break, {2, s.y - 1, 0}, {0, 1, 0}, world::kAir}, {}, 1);
+    s.send({net::EditKind::Break, {2, s.y - 2, 0}, {0, 1, 0}, world::kAir}, {}, 1);
+    s.send({net::EditKind::Break, {2, s.y - 3, 0}, {0, 1, 0}, world::kAir}, {}, 1);
+    s.send({net::EditKind::Break, {2, s.y - 4, 0}, {0, 1, 0}, world::kAir}, {}, 1);
+    s.send({net::EditKind::Break, {2, s.y - 5, 0}, {0, 1, 0}, world::kAir}, {}, 1);
     EXPECT_GE(s.inv().count(s.g.item("cobblestone")), 1u);
     EXPECT_EQ(s.inv().count(s.g.item("stone")), 0u);
 }
@@ -416,6 +425,7 @@ TEST(Multiplayer, LoopbackInventoryReplicatesOnlyToOwner) {
     sc.sim.generator.surfaceAmplitude = 0;
     sc.sim.generator.caveDensity = 0.0f;
     sc.sim.content = g.content;
+    sc.sim.checkBreakTime = false; // the scripted dig is one command
     net::LoopbackNetwork network;
     sim::Server server(g.r, sc, network.createServer());
     test::NetTestClient a(g.r, network.connectClient(), {"Dante"});
@@ -631,4 +641,181 @@ TEST(NatureFeatures, NoLogHangsOverAir) {
             }
     }
     EXPECT_GT(logs, 5000u);
+}
+
+// ---- Mining tools (dc/items/tools.hpp, SimConfig::checkBreakTime) ----------
+
+TEST(GameContent, ToolsAreCraftableAtAWorkbench) {
+    Game g;
+    for (const char* tier : {"wooden", "stone", "iron", "golden", "garnet", "hellfire"})
+        for (const char* tool : {"pickaxe", "shovel", "axe", "hoe"}) {
+            const std::string name = std::string(tier) + "_" + tool;
+            const items::ItemId id = g.item(name.c_str());
+            ASSERT_NE(id, items::kNoItem) << name;
+            const items::ItemDesc& d = g.content->items.info(id);
+            EXPECT_EQ(d.kind, items::ItemKind::Tool) << name;
+            EXPECT_EQ(d.maxStack, 1) << name;
+            EXPECT_GT(d.durability, 0) << name;
+            const std::vector<items::RecipeId> rs = g.content->recipes.producing(id);
+            ASSERT_EQ(rs.size(), 1u) << name;
+            EXPECT_EQ(g.content->recipes.get(rs[0]).station, "workbench") << name;
+        }
+    EXPECT_NE(g.item("shears"), items::kNoItem);
+    // Tier order: every better material harvests at least as much.
+    const auto tierOf = [&](const char* n) { return g.content->items.info(g.item(n)).tool.tier; };
+    EXPECT_LT(tierOf("wooden_pickaxe"), tierOf("stone_pickaxe"));
+    EXPECT_LT(tierOf("stone_pickaxe"), tierOf("iron_pickaxe"));
+    EXPECT_LT(tierOf("iron_pickaxe"), tierOf("garnet_pickaxe"));
+    EXPECT_LT(tierOf("garnet_pickaxe"), tierOf("hellfire_pickaxe"));
+    EXPECT_EQ(tierOf("golden_pickaxe"), tierOf("stone_pickaxe"));
+}
+
+TEST(GameContent, OresNeedTheRightPickaxe) {
+    Game g;
+    const items::Content& c = *g.content;
+    const auto held = [&](const char* name) { return items::ItemStack{g.item(name), 1, 0}; };
+    const world::BlockId stone = g.b.core.stone, iron = *g.r.find("iron_ore"), obsidian = *g.r.find("obsidian");
+    EXPECT_FALSE(items::canHarvest(c, stone, {}));
+    EXPECT_TRUE(items::canHarvest(c, stone, held("wooden_pickaxe")));
+    EXPECT_FALSE(items::canHarvest(c, stone, held("wooden_shovel")));
+    EXPECT_FALSE(items::canHarvest(c, iron, held("wooden_pickaxe")));
+    EXPECT_TRUE(items::canHarvest(c, iron, held("stone_pickaxe")));
+    EXPECT_TRUE(items::canHarvest(c, iron, held("golden_pickaxe")));
+    EXPECT_FALSE(items::canHarvest(c, obsidian, held("iron_pickaxe")));
+    EXPECT_TRUE(items::canHarvest(c, obsidian, held("garnet_pickaxe")));
+    // Dirt and logs drop by hand; leaves only with shears.
+    EXPECT_TRUE(items::canHarvest(c, g.b.core.dirt, {}));
+    EXPECT_TRUE(items::canHarvest(c, g.b.surface.oakLog, {}));
+    EXPECT_FALSE(items::canHarvest(c, g.b.surface.oakLeaves, {}));
+    EXPECT_TRUE(items::canHarvest(c, g.b.surface.oakLeaves, held("shears")));
+    // Variants follow their family: stone stairs need a pickaxe too.
+    EXPECT_EQ(c.miningFor(*g.r.find("stone_stairs_east")).tool, items::ToolType::Pickaxe);
+}
+
+TEST(GameContent, TheRightToolIsFaster) {
+    Game g;
+    const items::Content& c = *g.content;
+    const auto secs = [&](world::BlockId b, const char* tool) {
+        return items::breakSeconds(c, g.r, b, tool ? items::ItemStack{g.item(tool), 1, 0} : items::ItemStack{});
+    };
+    const world::BlockId stone = g.b.core.stone, log = g.b.surface.oakLog, dirt = g.b.core.dirt;
+    const f32 hand = g.r.info(stone).hardness;
+    EXPECT_FLOAT_EQ(secs(stone, nullptr), hand * items::kUnharvestablePenalty);
+    EXPECT_LT(secs(stone, "wooden_pickaxe"), hand);
+    EXPECT_LT(secs(stone, "stone_pickaxe"), secs(stone, "wooden_pickaxe"));
+    EXPECT_LT(secs(stone, "iron_pickaxe"), secs(stone, "stone_pickaxe"));
+    EXPECT_LT(secs(stone, "golden_pickaxe"), secs(stone, "iron_pickaxe"));
+    EXPECT_LT(secs(log, "stone_axe"), secs(log, nullptr));
+    EXPECT_FLOAT_EQ(secs(log, "stone_pickaxe"), secs(log, nullptr)); // wrong tool: like a hand
+    EXPECT_LT(secs(dirt, "wooden_shovel"), secs(dirt, nullptr));
+    EXPECT_EQ(secs(*g.r.find("torch"), "iron_pickaxe"), 0.0f);
+}
+
+TEST(SurvivalSim, BreaksWaitForTheHoldTime) {
+    SurvivalSim s(true);
+    s.settle();
+    const ivec3 ground{2, s.y, 0};
+    // A break with no attack held before it is refused (a cheating client).
+    EXPECT_TRUE(s.send({net::EditKind::Break, ground, {0, 1, 0}, world::kAir}, {}, 0, true).edits.empty());
+    // Grass by hand takes its hardness in seconds: hold attack that long, then break.
+    const f32 need = items::breakSeconds(*s.g.content, s.g.r, s.g.b.core.grass, {});
+    const int ticks = static_cast<int>(std::ceil(need * 0.8f * 30.0f));
+    for (int i = 0; i < ticks; ++i)
+        s.send({}, {}, 0, true);
+    EXPECT_EQ(s.send({net::EditKind::Break, ground, {0, 1, 0}, world::kAir}, {}, 0, true).edits.size(), 1u);
+    // The timer starts again after each break.
+    EXPECT_TRUE(s.send({net::EditKind::Break, ground - ivec3(0, 1, 0), {0, 1, 0}, world::kAir}, {}, 0, true).edits.empty());
+    // Letting go resets it.
+    for (int i = 0; i < ticks; ++i)
+        s.send({}, {}, 0, true);
+    s.send();
+    EXPECT_TRUE(s.send({net::EditKind::Break, ground - ivec3(0, 1, 0), {0, 1, 0}, world::kAir}, {}, 0, true).edits.empty());
+}
+
+TEST(SurvivalSim, APickaxeMinesStoneFasterAndWears) {
+    SurvivalSim s(true);
+    s.settle();
+    const items::ItemId pick = s.g.item("stone_pickaxe");
+    ASSERT_EQ(s.sim.give(s.p, {pick, 1, 0}), 0u);
+    s.send();
+    // Dig out the grass and dirt first; every block broken wears the pickaxe.
+    i32 y = s.y;
+    u16 broken = 0;
+    for (; s.sim.world().getBlock({2, y, 0}) != s.g.b.core.stone; --y, ++broken) {
+        for (int i = 0; i < 120; ++i)
+            if (!s.send({net::EditKind::Break, {2, y, 0}, {0, 1, 0}, world::kAir}, {}, 0, true).edits.empty())
+                break;
+        ASSERT_GT(y, s.y - 8);
+    }
+    const f32 need = items::breakSeconds(*s.g.content, s.g.r, s.g.b.core.stone, {pick, 1, 0});
+    EXPECT_LT(need, s.g.r.info(s.g.b.core.stone).hardness);
+    int held = 0;
+    while (s.send({net::EditKind::Break, {2, y, 0}, {0, 1, 0}, world::kAir}, {}, 0, true).edits.empty())
+        ASSERT_LT(++held, 60);
+    EXPECT_LE(held, static_cast<int>(std::ceil(need * 30.0f)) + 1);
+    EXPECT_EQ(s.inv().count(s.g.item("cobblestone")), 1u);
+    EXPECT_EQ(s.inv().slot(0).item, pick);
+    EXPECT_EQ(s.inv().slot(0).wear, broken + 1);
+}
+
+TEST(SurvivalSim, StoneByHandDropsNothingAndToolsBreak) {
+    SurvivalSim s;
+    s.settle();
+    for (i32 y = s.y; y > s.y - 6; --y)
+        s.send({net::EditKind::Break, {2, y, 0}, {0, 1, 0}, world::kAir}, {}, 4);
+    EXPECT_EQ(s.inv().count(s.g.item("cobblestone")), 0u);
+    // A pickaxe with one use left breaks on the next block.
+    const items::ItemId pick = s.g.item("wooden_pickaxe");
+    const u16 durability = s.g.content->items.info(pick).durability;
+    ASSERT_EQ(s.sim.give(s.p, {pick, 1, 0, static_cast<u16>(durability - 1)}), 0u);
+    s.send();
+    u32 slot = 0;
+    while (s.inv().slot(slot).item != pick)
+        ASSERT_LT(++slot, items::kHotbarSlots);
+    i32 y = s.y;
+    while (s.sim.world().getBlock({1, y, 0}) != s.g.b.core.stone)
+        s.send({net::EditKind::Break, {1, y--, 0}, {0, 1, 0}, world::kAir}, {}, 4);
+    const sim::TickResult r = s.send({net::EditKind::Break, {1, y, 0}, {0, 1, 0}, world::kAir}, {}, static_cast<u8>(slot));
+    ASSERT_EQ(r.edits.size(), 1u);
+    EXPECT_EQ(s.inv().count(pick), 0u); // used up (its slot may now hold the drop)
+    EXPECT_GE(s.inv().count(s.g.item("cobblestone")), 1u); // the last use still counts
+}
+
+TEST(SurvivalSim, AHoeTillsDirtIntoFarmland) {
+    SurvivalSim s;
+    s.settle();
+    ASSERT_EQ(s.sim.give(s.p, {s.g.item("wooden_hoe"), 1, 0}), 0u);
+    s.send();
+    const ivec3 ground{2, s.y, 0};
+    const world::BlockId farmland = *s.g.r.find("farmland");
+    // Only from the top.
+    EXPECT_TRUE(s.send({net::EditKind::Place, ground, {1, 0, 0}, world::kAir}).edits.empty());
+    const sim::TickResult r = s.send({net::EditKind::Place, ground, {0, 1, 0}, world::kAir});
+    ASSERT_EQ(r.edits.size(), 1u);
+    EXPECT_EQ(s.sim.world().getBlock(ground), farmland);
+    EXPECT_EQ(s.inv().slot(0).wear, 1);
+    // Farmland can't be tilled again, and the hoe places nothing.
+    EXPECT_TRUE(s.send({net::EditKind::Place, ground, {0, 1, 0}, world::kAir}).edits.empty());
+}
+
+TEST(SurvivalSim, PlayersShowTheirHeldItemAndSwing) {
+    SurvivalSim s;
+    s.settle();
+    const items::ItemId axe = s.g.item("iron_axe");
+    ASSERT_EQ(s.sim.give(s.p, {axe, 1, 0}), 0u);
+    const auto me = [&](const sim::TickResult& r) {
+        for (const net::EntityState& e : r.entities)
+            if (e.kind == net::EntityKind::Player && e.owner == s.p)
+                return e;
+        return net::EntityState{};
+    };
+    const net::EntityState idle = me(s.send());
+    EXPECT_EQ(idle.item, axe);
+    const net::EntityState first = me(s.send({}, {}, 0, true));
+    EXPECT_NE(first.anim & net::kAnimSwingMask, idle.anim & net::kAnimSwingMask);
+    net::EntityState later = first;
+    for (int i = 0; i < 10; ++i)
+        later = me(s.send({}, {}, 0, true));
+    EXPECT_NE(later.anim, first.anim); // keeps swinging while held
+    EXPECT_EQ(me(s.send({}, {}, 1)).item, items::kNoItem);
 }

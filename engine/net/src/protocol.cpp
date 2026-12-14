@@ -341,6 +341,7 @@ void write(Writer& w, const InventorySnapshot& s) {
         w.u16v(slot.item);
         w.u16v(slot.count);
         w.u32v(slot.instance);
+        w.u16v(slot.wear);
     }
 }
 constexpr usize kInventorySnapshotBytes = 4 + 4;
@@ -351,6 +352,7 @@ void read(Reader& r, InventorySnapshot& s) {
         slot.item = r.u16v();
         slot.count = r.u16v();
         slot.instance = r.u32v();
+        slot.wear = r.u16v();
     }
 }
 
