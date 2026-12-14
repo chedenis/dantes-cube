@@ -804,7 +804,7 @@ void Menus::settingsAudio(Rect area, f32& y) {
     });
     const Rect note = row(area, y, 12 * u);
     if (m_ui.visible(note))
-        m_ui.textFit(note.lo + vec2(4 * u, 3 * u), "Music plays softly on the menus and in game; sound effects are on their way.", m_ui.textScale(),                      note.size().x - 8 * u, kInkDim);
+        m_ui.textFit(note.lo + vec2(4 * u, 3 * u), "Music plays softly on the menus and in game.", m_ui.textScale(),                      note.size().x - 8 * u, kInkDim);
     m_settingsChanged |= changed;
 }
 

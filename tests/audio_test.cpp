@@ -3,8 +3,12 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
+#include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <string>
+#include <vector>
 
 #include "dc/audio/audio.hpp"
 #include "dc/audio/music.hpp"
@@ -20,6 +24,44 @@ MusicTable twoTracks() {
     return MusicTable::parse("default = calm.mp3 0.5\n"
                              "menu = calm.mp3 0.5\n"
                              "caves = drip.mp3\n");
+}
+
+// A short 16-bit mono WAV (a 440 Hz beep) for the effect tests.
+void writeBeep(const std::filesystem::path& path, u32 frames) {
+    const u32 rate = 48000;
+    std::vector<char> bytes(44 + frames * 2);
+    auto put32 = [&](size_t at, u32 v) { std::memcpy(&bytes[at], &v, 4); };
+    auto put16 = [&](size_t at, u16 v) { std::memcpy(&bytes[at], &v, 2); };
+    std::memcpy(&bytes[0], "RIFF", 4);
+    put32(4, 36 + frames * 2);
+    std::memcpy(&bytes[8], "WAVEfmt ", 8);
+    put32(16, 16);
+    put16(20, 1); // PCM
+    put16(22, 1); // mono
+    put32(24, rate);
+    put32(28, rate * 2);
+    put16(32, 2);
+    put16(34, 16);
+    std::memcpy(&bytes[36], "data", 4);
+    put32(40, frames * 2);
+    for (u32 i = 0; i < frames; ++i) {
+        const f32 t = static_cast<f32>(i) / static_cast<f32>(rate);
+        put16(44 + i * 2, static_cast<u16>(static_cast<i16>(8000.0f * std::sin(t * 440.0f * 6.2831853f))));
+    }
+    std::ofstream(path, std::ios::binary).write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+}
+
+// A temp sounds folder with sounds.cfg and one short beep.
+std::filesystem::path makeSoundDir(const char* name) {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / name;
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    writeBeep(dir / "beep.wav", 2400); // 50 ms
+    EXPECT_TRUE(fs::writeTextAtomic(dir / "sounds.cfg", "ui.click = beep.wav gain=0.5\n"
+                                                        "step = beep.wav range=16\n"
+                                                        "gone = not_here.wav\n"
+                                                        "this line is bad\n"));
+    return dir;
 }
 
 const MusicVoice* voiceFor(const MusicDirector& d, std::string_view file) {
@@ -209,6 +251,78 @@ TEST(AudioEngine, MissingFileIsReportedNotFatal) {
     EXPECT_EQ(e->playingSounds(), 0u);
     EXPECT_EQ(e->music().voices().size(), 1u); // the director carries on regardless
     std::filesystem::remove_all(dir);
+}
+
+TEST(AudioEngine, EffectVolumesMultiply) {
+    SfxVoice v;
+    v.gain = 0.5f;
+    EXPECT_FLOAT_EQ(effectAmplitude(v, {0.8f, 1.0f, 0.5f}), 0.2f);
+    EXPECT_FLOAT_EQ(effectAmplitude(v, {1.0f, 1.0f, 0.0f}), 0.0f);
+    EXPECT_FLOAT_EQ(effectAmplitude(v, {2.0f, 0.0f, 2.0f}), 0.5f); // music volume does not matter
+}
+
+TEST(AudioEngine, NullDevicePlaysEffects) {
+    const std::filesystem::path dir = makeSoundDir("dc_audio_test_sfx");
+    AudioDesc desc;
+    desc.musicDir = dir; // no music.cfg: no music
+    desc.soundDir = dir;
+    desc.nullDevice = true;
+    auto e = AudioEngine::create(desc);
+    ASSERT_EQ(e->effects().bank().cues().size(), 3u); // the bad line is skipped
+    if (e->isSilent())
+        GTEST_SKIP() << "miniaudio could not start even without a device";
+    const Listener l;
+    e->setListeners({&l, 1});
+    const u32 id = e->playSound({"ui.click", std::nullopt, 1.0f, 1.0f});
+    EXPECT_NE(id, 0u);
+    EXPECT_EQ(e->playingSounds(), 1u);
+    EXPECT_EQ(e->playSound({"step.grass", vec3{0.0f, 0.0f, -40.0f}, 1.0f, 1.0f}), 0u); // out of range
+    EXPECT_EQ(e->playSound({"gone", std::nullopt, 1.0f, 1.0f}), 0u);                  // missing file
+    EXPECT_EQ(e->playSound({"nothing", std::nullopt, 1.0f, 1.0f}), 0u);
+    EXPECT_EQ(e->playingSounds(), 1u);
+    e->setVolumes({1.0f, 1.0f, 0.5f});
+    e->update(0.1f);
+    EXPECT_LE(e->playingSounds(), 1u);
+    // The null device only mixes on demand, so the beep never reaches its end
+    // here; the mixer's age limit stops it, deterministically.
+    for (int i = 0; i < 11; ++i)
+        e->update(1.0f);
+    EXPECT_EQ(e->playingSounds(), 0u);
+    EXPECT_TRUE(e->effects().voices().empty());
+    e.reset();
+    std::filesystem::remove_all(dir);
+}
+
+TEST(AudioEngine, SilentEngineStillMixesEffects) {
+    const std::filesystem::path dir = makeSoundDir("dc_audio_test_sfx_silent");
+    AudioDesc desc;
+    desc.musicDir = dir;
+    desc.soundDir = dir;
+    desc.silent = true;
+    auto e = AudioEngine::create(desc);
+    EXPECT_TRUE(e->isSilent());
+    const u32 id = e->playSound({"ui.click", std::nullopt, 1.0f, 1.0f});
+    EXPECT_NE(id, 0u);
+    ASSERT_EQ(e->effects().voices().size(), 1u);
+    EXPECT_FLOAT_EQ(e->effects().voices()[0].gain, 0.5f);
+    EXPECT_EQ(e->playingSounds(), 0u);
+    e->update(0.016f); // nothing plays, so voices finish at once
+    EXPECT_TRUE(e->effects().voices().empty());
+    for (int i = 0; i < 100; ++i) {
+        e->playSound({"ui.click", std::nullopt, 1.0f, 1.0f});
+        e->update(0.05f);
+    }
+    EXPECT_TRUE(e->effects().voices().empty());
+    std::filesystem::remove_all(dir);
+}
+
+TEST(AudioEngine, NoSoundDirNoEffects) {
+    AudioDesc desc;
+    desc.musicDir = DC_MUSIC_DIR;
+    desc.silent = true;
+    auto e = AudioEngine::create(desc);
+    EXPECT_TRUE(e->effects().bank().cues().empty());
+    EXPECT_EQ(e->playSound({"ui.click", std::nullopt, 1.0f, 1.0f}), 0u);
 }
 
 TEST(MusicZone, MenusThenOverworld) {
