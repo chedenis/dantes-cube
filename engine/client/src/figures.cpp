@@ -35,6 +35,8 @@ constexpr FigureSpec kSpecs[] = {
     {"villager", 13, "apothecary.glb", "Juniper", "apothecary", 0.2f, 1.0f, Sway, kAny},
     {"villager", 14, "mayor.glb", "Mayor Aldous", "mayor", 0.2f, 1.0f, Nod, kElder},
     {"chicken", 0, "chicken.glb", "Chicken", "chicken", 0.096f, 3.0f, Peck, FigureLooks::Fixed},
+    // Ches's Tripo deer (tools/blender/fix_deer.py): legs are the bottom 0.3 m.
+    {"fawn", 0, "deer.glb", "Deer", "deer", 0.22f, 1.6f, Graze, FigureLooks::Fixed},
 };
 
 struct Rgb {
@@ -106,6 +108,15 @@ render::ModelInstance poseFigure(render::ModelId model, const FigureSpec& spec, 
         roll += 0.03f * std::sin(t * 2.1f) * still;
         break;
     }
+    case Graze: {
+        // Now and then a slow dip, as if nosing the grass. A four-legged body
+        // tips about its feet, so it stays small.
+        const f32 cycle = std::fmod(t, 5.0f);
+        const f32 dip = cycle < 1.6f ? std::sin(cycle / 1.6f * std::numbers::pi_v<f32>) : 0.0f;
+        lean += -0.12f * dip * still;
+        roll += 0.008f * std::sin(t * 1.3f) * still;
+        break;
+    }
     }
 
     switch (p.anim) {
@@ -113,8 +124,9 @@ render::ModelInstance poseFigure(render::ModelId model, const FigureSpec& spec, 
         lean += -0.06f * std::max(0.0f, std::sin(t * 5.0f));
         roll += 0.025f * std::sin(t * 2.3f);
         break;
-    case Anim::Graze: // pecking (chicken) or bending to look at something
-        lean += -0.6f * std::abs(std::sin(t * 4.0f));
+    case Anim::Graze: // pecking (chicken), bending to look at something, or nibbling grass (deer)
+        lean += spec.idle == Graze ? -0.06f - 0.04f * std::abs(std::sin(t * 3.0f))
+                                   : -0.6f * std::abs(std::sin(t * 4.0f));
         break;
     case Anim::Hide: // crouch down (chickens hunker, people duck)
         lean += -0.15f;

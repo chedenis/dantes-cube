@@ -255,10 +255,10 @@ TEST(ClientGame, DrawsCreaturesButNotLocalPlayers) {
     EXPECT_TRUE(g.renderer.entityBoxes.empty());
 }
 
-TEST(ClientGame, TownsfolkAndChickensAreDrawnAsModels) {
+TEST(ClientGame, TownsfolkChickensAndDeerAreDrawnAsModels) {
     Game g(1, {}, false, DC_TOWNSFOLK_DIR);
     g.run(30);
-    ASSERT_EQ(g.renderer.modelVertices.size(), 16u) << "fifteen townsfolk and the chicken are uploaded once";
+    ASSERT_EQ(g.renderer.modelVertices.size(), 17u) << "fifteen townsfolk, the chicken and the deer are uploaded once";
     creatures::CreatureSystem& cs = g.server->sim().creatureSystem();
     cs.clear();
     const creatures::Catalog& cat = cs.catalog();
@@ -266,11 +266,13 @@ TEST(ClientGame, TownsfolkAndChickensAreDrawnAsModels) {
     const net::EntityId guard = cs.spawn(*cat.find("villager"), vec3(-4.5f, 0.0f, 4.5f), 3);
     const net::EntityId hen = cs.spawn(*cat.find("chicken"), vec3(3.5f, 0.0f, -3.5f), 2);
     const net::EntityId fawn = cs.spawn(*cat.find("fawn"), vec3(-3.5f, 0.0f, -3.5f));
+    const net::EntityId rabbit = cs.spawn(*cat.find("rabbit"), vec3(0.5f, 0.0f, 6.5f));
     ASSERT_NE(fawn, net::kInvalidEntity);
+    ASSERT_NE(rabbit, net::kInvalidEntity);
     g.run(10);
-    ASSERT_EQ(g.renderer.modelInstances.size(), 3u);
+    ASSERT_EQ(g.renderer.modelInstances.size(), 4u);
     std::set<render::ModelId> models;
-    for (const net::EntityId id : {smith, guard, hen}) {
+    for (const net::EntityId id : {smith, guard, hen, fawn}) {
         const vec3 pos = cs.info(id)->state.position;
         bool found = false;
         for (const render::ModelInstance& m : g.renderer.modelInstances) {
@@ -282,9 +284,9 @@ TEST(ClientGame, TownsfolkAndChickensAreDrawnAsModels) {
         }
         EXPECT_TRUE(found) << "entity " << id;
     }
-    EXPECT_EQ(models.size(), 3u) << "smith, guard and chicken are different models";
-    // The fawn has no model: it stays boxes, and only it.
-    const usize parts = cat.get(*cat.find("fawn")).model.parts.size();
+    EXPECT_EQ(models.size(), 4u) << "smith, guard, chicken and deer are different models";
+    // The rabbit has no model: it stays boxes, and only it.
+    const usize parts = cat.get(*cat.find("rabbit")).model.parts.size();
     EXPECT_EQ(g.renderer.entityBoxes.size(), parts);
 }
 
