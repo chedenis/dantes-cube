@@ -56,6 +56,27 @@ void EntityView::addItem(const creatures::SmoothedEntity& s) {
     m_posed.push_back(b);
 }
 
+void EntityView::addArrow(const creatures::SmoothedEntity& s) {
+    // An arrow: shaft, iron head and fletching, pointing along its flight
+    // (yaw/pitch); box space -Z is forward.
+    using creatures::rgba;
+    const net::EntityState& e = s.state;
+    const quat q = glm::angleAxis(e.yaw, vec3(0.0f, 1.0f, 0.0f)) * glm::angleAxis(e.pitch, vec3(1.0f, 0.0f, 0.0f));
+    const vec4 rot(q.x, q.y, q.z, q.w);
+    const auto part = [&](vec3 centre, vec3 half, u32 color) {
+        creatures::PosedBox b;
+        b.rotation = rot;
+        b.center = e.position + q * centre;
+        b.halfExtents = half;
+        b.color = color;
+        m_posed.push_back(b);
+    };
+    part(vec3(0.0f, 0.0f, 0.05f), vec3(0.018f, 0.018f, 0.33f), rgba(170, 128, 80));  // shaft
+    part(vec3(0.0f, 0.0f, -0.32f), vec3(0.035f, 0.035f, 0.05f), rgba(120, 124, 132)); // head
+    part(vec3(0.0f, 0.0f, 0.33f), vec3(0.06f, 0.008f, 0.07f), rgba(236, 232, 222));   // fletching
+    part(vec3(0.0f, 0.0f, 0.33f), vec3(0.008f, 0.06f, 0.07f), rgba(200, 60, 56));
+}
+
 void EntityView::push(const net::ServerUpdate& u) { m_interp.push(u.tick, u.entities, u.despawned); }
 
 std::span<const render::EntityBox> EntityView::build(f32 dt, f32 tickRateHz, std::span<const net::PlayerId> localPlayers,
@@ -73,7 +94,7 @@ std::span<const render::EntityBox> EntityView::build(f32 dt, f32 tickRateHz, std
         const net::EntityState& e = s.state;
         if (e.kind == net::EntityKind::Player) {
             const bool local = std::find(localPlayers.begin(), localPlayers.end(), e.owner) != localPlayers.end();
-            m_players.push_back({e.owner, e.position, e.velocity, e.yaw, s.walkPhase, s.hurt, local});
+            m_players.push_back({e.owner, e.position, e.velocity, e.yaw, s.walkPhase, s.hurt, local, e.item, e.anim});
             if (local || !m_playerBoxes)
                 continue;
         }
@@ -84,6 +105,10 @@ std::span<const render::EntityBox> EntityView::build(f32 dt, f32 tickRateHz, std
         }
         if (!visible)
             continue;
+        if (e.kind == net::EntityKind::Projectile) {
+            addArrow(s);
+            continue;
+        }
         if (e.kind == net::EntityKind::Item) {
             m_items.push_back(e);
             if (m_itemBoxes)

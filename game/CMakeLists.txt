@@ -4,6 +4,7 @@ add_subdirectory(agent)
 
 dc_add_executable(dantes_cube
     SOURCES client/main.cpp client/autopilot.cpp client/agent_input.cpp client/inventory_ui.cpp
+        client/menu_ui.cpp client/menus.cpp client/settings.cpp client/worlds.cpp client/combat_hud.cpp
     DEPS core platform world items meshing worldgen net sim render tools client game_towns game_content game_agent)
 target_include_directories(dantes_cube PRIVATE content client)
 

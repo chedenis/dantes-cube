@@ -42,12 +42,21 @@ struct SimConfig {
     // freely (tools and tests). Set = survival rules: breaking gives the drop,
     // placing spends the selected hotbar item, crafting needs inputs and station.
     std::shared_ptr<const items::Content> content;
+    // Survival: a Break is accepted only after the player held attack
+    // (PlayerCommand::attack) for most of items::breakSeconds() since the
+    // last break. Off = breaks are instant (tests that script edits).
+    bool checkBreakTime = true;
     f32 stationReach = 4.0f;            // metres from the eye to a crafting station block
     // Dropped items (a break with a full inventory, or InventoryOp::Drop) lie
     // in the world as EntityKind::Item until a player walks over them.
     f32 itemPickupRadius = 1.5f;        // metres from the player's feet-to-eye segment
     f32 itemLifetimeSeconds = 300.0f;   // then they despawn
     f32 dropPickupDelaySeconds = 1.5f;  // before anyone can pick up an item thrown on purpose
+    // Combat. Players hit monsters and animals, never villagers; pvp lets them hit each other.
+    bool pvp = false;
+    f32 arrowGravity = 12.0f;           // m/s^2
+    f32 arrowStuckSeconds = 20.0f;      // an arrow in a block stays this long
+    f32 hurtImmunitySeconds = 0.5f;     // after a creature hits a player, other creature hits are ignored
 };
 
 struct TickResult {
@@ -76,6 +85,12 @@ struct PlayerInfo {
     u16 health = 20;
     u16 maxHealth = 20;
     u32 deaths = 0;
+    u32 kills = 0;                // creatures this player finished off
+    // Combat timers (seconds): until the next melee swing, how long the bow
+    // has been drawn (0 = not drawing), and hurt immunity left.
+    f32 attackCooldown = 0.0f;
+    f32 drawSeconds = 0.0f;
+    f32 immuneSeconds = 0.0f;
     items::Inventory inventory;   // empty unless SimConfig::content is set
     u8 selectedSlot = 0;          // hotbar slot from the latest command
 };
@@ -123,6 +138,18 @@ public:
         items::ItemStack stack;
     };
     std::vector<DroppedItem> droppedItems() const;
+
+    // Arrows in flight or stuck in blocks (for tests and debug views).
+    struct Projectile {
+        net::EntityId entity = net::kInvalidEntity;
+        vec3 position{0.0f};
+        vec3 velocity{0.0f};     // zero once stuck
+        net::PlayerId owner = net::kInvalidPlayer;
+        items::ItemId item = items::kNoItem;
+        u16 damage = 0;
+        bool stuck = false;
+    };
+    std::vector<Projectile> projectiles() const;
 
     // Writes dirty chunks, metadata and players (inventory, position; keyed by
     // name, restored by addPlayer) to config.saveDir.

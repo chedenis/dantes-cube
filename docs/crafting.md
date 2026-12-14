@@ -6,7 +6,8 @@ Everything here runs on the server. Clients send requests on their
 ## Playing
 
 * Breaking a block puts its drop straight into your inventory (stone drops
-  cobblestone; everything else drops itself). If the inventory is full, the
+  cobblestone; everything else drops itself), as long as you hold a good
+  enough tool for it (see Tools below). If the inventory is full, the
   drop pops out of the block as an item lying in the world (`EntityKind::Item`,
   replicated with its item and count). Walk within 1.5 m to pick it up once you
   have room. Items fall, slide to a stop and despawn after 5 minutes.
@@ -27,6 +28,8 @@ Everything here runs on the server. Clients send requests on their
   they appear on screen once the renderer draws the ImGui overlay.
 * Some recipes need a station within 4 m: a **workbench** (from 4 planks) or a
   **furnace** (8 cobblestone at a workbench). Furnace recipes take coal as fuel.
+* Hold left click / the left trigger to break a block. It takes the block's
+  hardness in seconds by hand, less with the right tool (see Tools).
 * `--creative` (client or server) turns inventories off and lets players place
   any block, as before. `--autopilot` demo recordings imply it.
 
@@ -147,6 +150,59 @@ shard (hellfire ore + coal), plant fiber (tall grass -> 2).
 Blocks from the town and shaped-block work are listed by their planned names;
 their recipes activate as soon as those blocks are registered.
 
+## Tools
+
+Pickaxes, shovels, axes and hoes in six materials, and shears. All are made at
+a workbench: wooden tools from sticks alone (so any wood works), the rest from
+their material plus two sticks (garnet tools add an iron ingot, hellfire tools
+an obsidian block).
+
+| Tier | Material | Harvests | Speed | Uses |
+| --- | --- | --- | --- | --- |
+| wood | sticks | stone, coal, hell rock | 1.5x | 60 |
+| stone | cobblestone | + iron ore | 2.5x | 132 |
+| gold | gold ingots | like stone | 7x | 33 |
+| iron | iron ingots | + gold and garnet ore | 4x | 250 |
+| garnet | garnet + iron | + obsidian, hellfire ore | 5.5x | 900 |
+| hellfire | hellfire shards + obsidian | everything | 7x | 1600 |
+
+* **Break time** (`items::breakSeconds`, shared by client and server): the
+  block's hardness in seconds; divided by the tool's speed with the right tool
+  (pickaxe for stone and ores, shovel for soil and sand, axe for wood, hoe for
+  hay and thatch, shears for leaves and cloth); three times as long when the
+  block needs a better tool than the one in hand.
+* **Harvest tiers**: blocks that need a tier break without it but drop
+  nothing. Stone and masonry need any pickaxe, iron ore stone, gold and garnet
+  ore iron, obsidian and hellfire ore garnet. Leaves only drop with shears.
+  Soil, sand and wood drop by hand.
+* **Wear**: every block that takes time to break uses one of the tool's uses
+  (`ItemDesc::durability`, `ItemStack::wear`); the last use still counts, then
+  the tool is gone. The hotbar shows a bar going from green to red. Wear is
+  sent with the inventory and saved (`slot 3 iron_pickaxe 1 0 17`).
+* **Hoes** turn dirt, grass, dirt paths, snowy grass and podzol into farmland
+  (right click the top face, with air above). Each use wears the hoe.
+* **Server check**: the server times hold-to-break too. Every command says
+  whether attack is held (`PlayerCommand::attack`); a break is refused until
+  attack has been held for 80% of the break time (less two ticks) since the
+  previous break, so a modified client can't mine faster than the rules.
+  `SimConfig::checkBreakTime = false` turns this off for tests that script
+  edits.
+* **In the hand**: every player holds the selected item, in first person at
+  the bottom right of their own view and in the avatar's right hand for
+  everyone else (`engine/client/src/held_item.*`, shared with weapons). Tools
+  and weapons are 16x16 pixel sprites extruded one pixel thick and coloured by
+  material; blocks are small cubes; other items show their icon. Holding
+  attack swings it; other players' swings come from a counter in their
+  `EntityState::anim` (bit 7 is reserved for drawing a bow).
+* **Icons**: placeholders made from the same pixel patterns by
+  `tools/texgen/make_tool_icons.py` (diagonal, like the other item icons);
+  painted icons replace them.
+
+Content keys: `[item]` takes `tool = pickaxe|shovel|axe|hoe|shears`,
+`tier = wood|stone|iron|garnet|hellfire`, `speed` and `durability`;
+`[mining <tool>]` lists blocks under the lowest tier that harvests them
+(`hand` = no tool needed), and `[till]` maps a block to what a hoe makes of it.
+
 ## Code map
 
 * `engine/items`: `ItemRegistry`, `Inventory` (9 hotbar + 27 slots),
@@ -197,12 +253,15 @@ loader for it.
 
 `ItemKind` already has tool, weapon, armor and consumable; `ItemStack::instance`
 (nonzero = a unique item that never stacks) is carried on the wire, so rolled
-affixes and durability can live in a server-side instance table without another
-protocol change to inventories.
+affixes can live in a server-side instance table without another protocol
+change to inventories. Durability is already per stack (`ItemStack::wear`).
 
 ## Follow-ups
 
 * Drawing dropped items (the client has them as entities; nothing draws entities yet).
 * Saving items lying in the world.
 * An on-screen hotbar needs the renderer to draw the ImGui overlay (or a HUD pass).
-* Break time from hardness and tools; furnace fuel as its own slot.
+* Furnace fuel as its own slot.
+* Held items drawn from painted icons in 3D (extruding the icon's pixels) once
+  the client can read icon pixels; today tools in hand use the placeholder
+  pixel patterns.

@@ -7,6 +7,7 @@
 #include <functional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "dc/core/types.hpp"
@@ -41,6 +42,28 @@ private:
     std::vector<Recipe> m_recipes;
 };
 
+// How a block is mined, from the content file's [mining <tool>] sections.
+// `tool` is the right tool (faster); with minTier >= 0 the block only drops
+// its item when broken with that tool at that tier or higher (by hand or with
+// the wrong tool it takes kUnharvestablePenalty times longer and drops nothing).
+struct MiningRule {
+    ToolType tool = ToolType::None;
+    i8 minTier = -1; // -1: drops when broken by hand
+};
+
+// What a creature drops when a player kills it ([loot <creature>] sections:
+// "drop = feather 1-2 50%"). Each entry rolls on its own.
+struct LootDrop {
+    ItemId item = kNoItem;
+    u16 min = 1;
+    u16 max = 1;
+    f32 chance = 1.0f; // 0..1
+};
+struct LootTable {
+    std::string creature; // archetype name (dc/creatures/catalog.hpp)
+    std::vector<LootDrop> drops;
+};
+
 // Maps a block variant (an east-facing stair, a top slab) to the block players
 // hold and get back when they break it. Identity by default.
 using BlockFamilyFn = std::function<world::BlockId(world::BlockId)>;
@@ -55,11 +78,38 @@ struct Content {
     std::vector<world::BlockId> unobtainable;
     // Family block per block id (identity unless a BlockFamilyFn said otherwise).
     std::vector<world::BlockId> blockFamily;
+    // Mining rule per family block id (default: no right tool, drops by hand).
+    std::vector<MiningRule> mining;
+    // What a hoe turns a block into when used on its top face ([till]
+    // section, "dirt = farmland"), as (from, to) pairs.
+    std::vector<std::pair<world::BlockId, world::BlockId>> tilling;
+    // Creature loot, by archetype name.
+    std::vector<LootTable> loot;
     u64 hash = 0; // of item names and recipes, compared at connect time
+
+    // Loot for an archetype name, or null.
+    const LootTable* lootFor(std::string_view creature) const {
+        for (const LootTable& t : loot)
+            if (t.creature == creature)
+                return &t;
+        return nullptr;
+    }
 
     world::BlockId familyOf(world::BlockId b) const { return b < blockFamily.size() ? blockFamily[b] : b; }
     // What breaking `b` (any variant) gives.
     ItemStack dropFor(world::BlockId b) const { return items.dropFor(familyOf(b)); }
+    // How `b` (any variant) is mined.
+    MiningRule miningFor(world::BlockId b) const {
+        const world::BlockId f = familyOf(b);
+        return f < mining.size() ? mining[f] : MiningRule{};
+    }
+    // What a hoe turns `b` into, or kInvalidBlock.
+    world::BlockId tilledFrom(world::BlockId b) const {
+        for (const auto& [from, to] : tilling)
+            if (from == b)
+                return to;
+        return world::kInvalidBlock;
+    }
 };
 
 struct ContentLoadResult {
@@ -79,8 +129,9 @@ ContentLoadResult loadContentFile(const std::string& path, const world::BlockReg
                                   const BlockFamilyFn& family = {});
 
 // Blocks (by family) that cannot be obtained: not natural or not dropping
-// anything obtainable, and not the output of a recipe whose inputs are all
-// obtainable. Used by tests to keep "every block is gettable" true.
+// anything obtainable (a natural block that needs a tool tier counts only once
+// such a tool is obtainable), and not the output of a recipe whose inputs are
+// all obtainable. Used by tests to keep "every block is gettable" true.
 std::vector<world::BlockId> unobtainableBlocks(const Content& content, const world::BlockRegistry& blocks,
                                                const BlockFamilyFn& family = {});
 

@@ -3,6 +3,7 @@
 #include "mesh_scheduler.hpp"
 
 #include "dc/core/profile.hpp"
+#include "dc/core/time.hpp"
 #include "dc/meshing/mesher.hpp"
 #include "dc/world/light.hpp"
 
@@ -41,6 +42,9 @@ MeshScheduler::~MeshScheduler() {
     if (m_jobs)
         for (const JobHandle& h : m_handles)
             m_jobs->wait(h);
+    // Leaving a world (back to the title screen): its chunks go with it.
+    for (const world::ChunkCoord& c : m_resident)
+        m_renderer.remove(c);
 }
 
 void MeshScheduler::chunkRemoved(world::ChunkCoord c) {
@@ -51,9 +55,9 @@ void MeshScheduler::chunkRemoved(world::ChunkCoord c) {
         m_renderer.remove(c);
 }
 
-void MeshScheduler::voxelEdited(ivec3 voxel) {
+void MeshScheduler::addFaceChunks(ivec3 voxel, std::unordered_set<world::ChunkCoord, world::ChunkCoordHash>& into) {
     const world::ChunkCoord c = world::chunkOf(voxel);
-    m_urgent.insert(c);
+    into.insert(c);
     // A voxel on a chunk border also changes the neighbour's faces and AO.
     const ivec3 l = world::localOf(voxel);
     for (int axis = 0; axis < 3; ++axis) {
@@ -64,12 +68,32 @@ void MeshScheduler::voxelEdited(ivec3 voxel) {
             d[axis] = 1;
         else
             continue;
-        m_urgent.insert(world::ChunkCoord(c.v + d));
+        into.insert(world::ChunkCoord(c.v + d));
     }
+}
 
-    // Light: everything within reach of the voxel. If nothing opaque lies above
-    // it, the edit also opens or closes sky light for the column below, down to
-    // the next opaque block.
+void MeshScheduler::voxelEdited(ivec3 voxel) {
+    addFaceChunks(voxel, m_urgent);
+    queueSkyAndLight(voxel);
+}
+
+void MeshScheduler::voxelChanged(ivec3 voxel, world::BlockId before, bool immediate) {
+    const world::BlockRegistry& reg = m_world.registry();
+    const world::BlockId after = m_world.getBlock(voxel);
+    if (after == before)
+        return;
+    addFaceChunks(voxel, immediate ? m_urgent : m_queued);
+    // Light depends only on opacity and glow (light.cpp).
+    if (reg.isOpaque(before) != reg.isOpaque(after))
+        queueSkyAndLight(voxel);
+    else if (reg.info(before).lightEmission != reg.info(after).lightEmission)
+        queueLightAffected(voxel, voxel);
+}
+
+// Light: everything within reach of the voxel. If nothing opaque lies above
+// it, the edit also opens or closes sky light for the column below, down to
+// the next opaque block.
+void MeshScheduler::queueSkyAndLight(ivec3 voxel) {
     ivec3 lo = voxel;
     const world::BlockRegistry& reg = m_world.registry();
     bool skyOpen = true;
@@ -206,12 +230,17 @@ void MeshScheduler::update(std::span<const ivec3> playerVoxels, u32 maxJobs, u32
     std::partial_sort(order.begin(), order.begin() + static_cast<std::ptrdiff_t>(n), order.end(),
                       [](const auto& a, const auto& b) { return a.first < b.first; });
     u32 jobs = 0;
+    const Stopwatch gatherTime;
     for (const auto& [d2, c] : order) {
         if (d2 < 0) {
             meshNow(c); // empty: just drops any old mesh
             continue;
         }
         if (jobs >= maxJobs)
+            break;
+        // Chunks around a player always go; farther ones (lava pouring through
+        // a cave below) wait for a frame with gather time to spare.
+        if (jobs > 0 && d2 > kNearChunks2 && gatherTime.elapsedSeconds() >= kGatherBudgetSeconds)
             break;
         ++jobs;
         m_queued.erase(c);

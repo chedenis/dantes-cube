@@ -139,6 +139,7 @@ struct CreatureSystem::Impl {
     std::vector<std::pair<u64, entt::entity>> grid; // sorted by cell key
     std::vector<Neighbour> neighbours;
     std::vector<entt::entity> doomed;
+    std::vector<Death> deaths; // since the last drainDeaths()
     std::vector<Body> bodies;
     std::vector<entt::entity> bodyOwners; // creature per body; players come last
     std::vector<vec2> pushes;
@@ -192,16 +193,43 @@ struct CreatureSystem::Impl {
             v.deadTicks = 1;
     }
 
-    bool hurt(entt::entity e, u16 amount, vec3 from) {
+    bool hurt(entt::entity e, u16 amount, vec3 from, DamageCause cause = DamageCause::Generic,
+              net::PlayerId attacker = net::kInvalidPlayer) {
         Vitals& v = reg.get<Vitals>(e);
         if (v.deadTicks > 0)
             return true;
         v.health = amount >= v.health ? 0 : static_cast<u16>(v.health - amount);
         v.panic = 3.0f;
         v.panicFrom = from;
+        if (attacker != net::kInvalidPlayer)
+            v.lastAttacker = attacker;
         reg.get<Brain>(e).nextThink = tick; // react now
-        if (v.health == 0)
+        if (v.health == 0) {
             kill(e);
+            const Identity& ident = reg.get<Identity>(e);
+            deaths.push_back({ident.id, ident.archetype, reg.get<Motion>(e).pos, cause, attacker});
+        }
+        return true;
+    }
+
+    // Damage plus a shove away from the blow; the creature staggers briefly.
+    bool hitCreature(entt::entity e, const Hit& h) {
+        if (reg.get<Vitals>(e).deadTicks > 0)
+            return false;
+        const ArchetypeDesc& a = catalog.get(reg.get<Identity>(e).archetype);
+        Motion& m = reg.get<Motion>(e);
+        hurt(e, h.amount, h.from, h.cause, h.attacker);
+        const f32 kb = h.knockback * (1.0f - std::clamp(a.knockbackResistance, 0.0f, 1.0f));
+        if (kb > 0.0f) {
+            vec3 dir = m.pos - h.from;
+            dir.y = 0.0f;
+            const f32 len = glm::length(dir);
+            dir = len > 1e-4f ? dir / len : vec3(std::sin(m.yaw), 0.0f, std::cos(m.yaw));
+            m.vel = vec3(dir.x * kb, isSwimmerLike(a) ? 0.0f : std::min(2.0f + kb * 0.35f, 6.0f), dir.z * kb);
+            m.onGround = false;
+            Vitals& v = reg.get<Vitals>(e);
+            v.stagger = std::max(v.stagger, 0.3f);
+        }
         return true;
     }
 
@@ -514,6 +542,25 @@ struct CreatureSystem::Impl {
                     moveBox(w, m.pos, m.vel, a.halfWidth, a.height, m.vel * dt, m.onGround, m.blocked);
                 continue;
             }
+            if (v.stagger > 0.0f) {
+                // Knocked back: fly and slide with the blow, no steering.
+                v.stagger = std::max(0.0f, v.stagger - dt);
+                if (isSwimmerLike(a)) {
+                    m.vel *= std::max(0.0f, 1.0f - 4.0f * dt);
+                    const vec3 next = m.pos + m.vel * dt;
+                    if (boxFree(w, next, a.halfWidth, a.height))
+                        m.pos = next;
+                } else {
+                    m.vel.y = std::max(m.vel.y - 28.0f * dt, -20.0f);
+                    if (m.onGround) {
+                        m.vel.x *= std::max(0.0f, 1.0f - 8.0f * dt);
+                        m.vel.z *= std::max(0.0f, 1.0f - 8.0f * dt);
+                    }
+                    moveBox(w, m.pos, m.vel, a.halfWidth, a.height, m.vel * dt, m.onGround, m.blocked);
+                }
+                b.anim = Anim::Hurt;
+                continue;
+            }
             neighbours.clear();
             if (a.schools)
                 gather(e, m.pos, kSchoolRadius, ident.archetype, neighbours);
@@ -540,10 +587,10 @@ struct CreatureSystem::Impl {
             const bool breathing = a.breathes == Medium::Air || m.medium == a.breathes;
             v.outOfMedium = breathing ? 0.0f : v.outOfMedium + dt;
             if (inLava && !a.fireproof && v.hazardTimer <= 0.0f) {
-                hurt(e, 2, m.pos);
+                hurt(e, 2, m.pos, DamageCause::Lava);
                 v.hazardTimer = 0.5f;
             } else if (v.outOfMedium > 4.0f && v.hazardTimer <= 0.0f) {
-                hurt(e, 1, m.pos);
+                hurt(e, 1, m.pos, DamageCause::Suffocate);
                 v.hazardTimer = 1.0f;
             }
 
@@ -554,6 +601,13 @@ struct CreatureSystem::Impl {
                     if (o.player == b.target && glm::distance(o.position, m.pos) <= a.attackReach + 0.3f) {
                         if (env.damagePlayer)
                             env.damagePlayer(o.player, a.attackDamage, DamageCause::Creature);
+                        if (env.pushPlayer && a.attackKnockback > 0.0f) {
+                            vec3 dir = o.position - m.pos;
+                            dir.y = 0.0f;
+                            const f32 len = glm::length(dir);
+                            dir = len > 1e-4f ? dir / len : vec3(0.0f, 0.0f, 1.0f);
+                            env.pushPlayer(o.player, dir * a.attackKnockback + vec3(0.0f, 4.0f, 0.0f));
+                        }
                         v.attackCooldown = a.attackCooldown;
                     }
             }
@@ -615,11 +669,39 @@ net::EntityId CreatureSystem::spawn(ArchetypeId archetype, vec3 position, u8 var
     return m_impl->create(archetype, position, variant, cat);
 }
 
-bool CreatureSystem::damage(net::EntityId id, u16 amount, DamageCause) {
+bool CreatureSystem::damage(net::EntityId id, u16 amount, DamageCause cause) {
     auto it = m_impl->byId.find(id);
     if (it == m_impl->byId.end())
         return false;
-    return m_impl->hurt(it->second, amount, m_impl->reg.get<Motion>(it->second).pos);
+    return m_impl->hurt(it->second, amount, m_impl->reg.get<Motion>(it->second).pos, cause);
+}
+
+bool CreatureSystem::hit(net::EntityId id, const Hit& h) {
+    auto it = m_impl->byId.find(id);
+    if (it == m_impl->byId.end())
+        return false;
+    return m_impl->hitCreature(it->second, h);
+}
+
+void CreatureSystem::query(vec3 centre, f32 radius, std::vector<Target>& out) const {
+    out.clear();
+    const Impl& s = *m_impl;
+    for (auto [e, ident, m, v] : s.reg.view<const Identity, const Motion, const Vitals>().each()) {
+        if (v.deadTicks > 0)
+            continue;
+        const ArchetypeDesc& a = s.catalog.get(ident.archetype);
+        const vec3 lo = m.pos - vec3(a.halfWidth, 0.0f, a.halfWidth);
+        const vec3 hi = m.pos + vec3(a.halfWidth, a.height, a.halfWidth);
+        const vec3 closest = glm::clamp(centre, lo, hi);
+        if (glm::distance(closest, centre) > radius)
+            continue;
+        out.push_back({ident.id, a.kind, ident.archetype, lo, hi});
+    }
+}
+
+void CreatureSystem::drainDeaths(std::vector<Death>& out) {
+    out.insert(out.end(), m_impl->deaths.begin(), m_impl->deaths.end());
+    m_impl->deaths.clear();
 }
 
 void CreatureSystem::despawn(net::EntityId id) {

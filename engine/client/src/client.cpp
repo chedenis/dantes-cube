@@ -30,9 +30,12 @@
 #include "dc/world/shapes.hpp"
 #include "avatar.hpp"
 #include "block_effects.hpp"
+#include "combat_view.hpp"
 #include "figures.hpp"
 #include "entity_view.hpp"
 #include "climate_tint.hpp"
+#include "dc/items/tools.hpp"
+#include "held_item.hpp"
 #include "item_quads.hpp"
 #include "mesh_scheduler.hpp"
 
@@ -74,6 +77,7 @@ void applyMediumFog(render::View& v, const world::World& w) {
 } // namespace
 namespace {
 
+constexpr f32 kTargetDistance = 24.0f;    // the HUD names creatures this far under the crosshair
 constexpr f32 kReach = 5.0f;              // crosshair pick distance; the server allows 6 m to the block
 constexpr usize kMaxResend = 16;          // unacknowledged commands repeated per packet, per player
 constexpr u32 kMaxTicksPerFrame = 5;      // after a long hitch, drop time instead of spiralling
@@ -119,6 +123,8 @@ struct LocalPlayer {
     std::optional<ivec3> mining;
     f32 miningSeconds = 0.0f;
     f32 dustSeconds = 0.0f; // until the next puff of digging dust
+    bool drawing = false;   // right click held with a bow (PlayerCommand::use)
+    bool loosed = false;    // let go since the last command: the next one must say so
 };
 
 constexpr f32 kWalkPhasePerMetre = 7.0f; // same cadence as creatures::EntityInterpolator
@@ -154,7 +160,17 @@ struct Client::Impl {
     f64 time = 0.0;        // seconds since start, for item pickups spinning
     std::vector<render::WorldQuad> worldQuads;
     BlockEffects effects;                  // cracks, break chips, digging dust
+    CombatView combat;                     // damage numbers, hurt flash, swing/draw prediction, target
+    std::vector<vec3> cameraRights;        // scratch: billboards
+    std::vector<vec3> cameraEyes;
+    SwingTracker swings;                   // held-item swings, local and remote players
     std::vector<EffectView> effectViews;
+    struct ChangedVoxel {
+        ivec3 voxel;
+        world::BlockId before; // in our world before the server update
+        bool ours;             // edited by one of this machine's players
+    };
+    std::vector<ChangedVoxel> changedVoxels; // scratch for applyUpdate
 
     explicit Impl(ClientDeps d, const ClientConfig& c) : deps(std::move(d)), config(c), world(*deps.registry) {}
 
@@ -278,9 +294,23 @@ struct Client::Impl {
     void reconcile();
     void rollBackUnconfirmedEdits();
     void handleClicks(LocalPlayer& p);
+    items::ItemStack heldStack(const LocalPlayer& p) const;
+    f32 breakSeconds(const LocalPlayer& p, world::BlockId block) const;
+    void appendHeldItems();
     void handleSurvivalClicks(LocalPlayer& p);
     bool placeBlocked(ivec3 at, world::BlockId block) const;
     world::BlockId heldBlock(const LocalPlayer& p) const;
+    // The item in the selected hotbar slot (survival), or null.
+    const items::ItemDesc* heldItem(const LocalPlayer& p) const {
+        if (!survival || !deps.content)
+            return nullptr;
+        const net::InventorySnapshot* inv = world.inventory(p.id);
+        if (!inv || p.slot >= inv->slots.size())
+            return nullptr;
+        const u16 item = inv->slots[p.slot].item;
+        return deps.content->items.valid(item) ? &deps.content->items.info(item) : nullptr;
+    }
+
     void tick();
 };
 
@@ -318,6 +348,10 @@ void Client::Impl::receive() {
                 }
                 for (usize i = 0; i < players.size(); ++i)
                     players[i].id = w->players[i];
+                std::vector<net::PlayerId> ids;
+                for (const LocalPlayer& lp : players)
+                    ids.push_back(lp.id);
+                combat.setLocalPlayers(ids);
                 if (w->contentHash != 0 && (!deps.content || deps.content->hash != w->contentHash)) {
                     DC_LOG_ERROR("client: server item content {:#x} differs from ours {:#x}", w->contentHash,
                                  deps.content ? deps.content->hash : 0);
@@ -357,13 +391,20 @@ void Client::Impl::applyUpdate(const net::ServerUpdate& u) {
             effects.blockBroken(reg, e.voxel, before, false);
     }
     // The server's edits are the truth: they replace any prediction for that voxel.
+    changedVoxels.clear();
     for (const net::BlockEdit& e : u.edits) {
         std::erase_if(predicted, [&](const PredictedEdit& p) { return p.voxel == e.voxel; });
-        mesher->voxelEdited(e.voxel);
+        changedVoxels.push_back({e.voxel, world.world().getBlock(e.voxel), findPlayer(e.cause) != nullptr});
     }
     for (const world::ChunkCoord& c : u.unloadChunks)
         mesher->chunkRemoved(c);
+    combat.observe(u); // before apply: health drops compare against the last update
     world.apply(u);
+    // Meshes after the world has the edits. A confirmed prediction changes
+    // nothing; only our own players' edits mesh this frame, the rest (flowing
+    // water and lava above all) go to jobs so a busy tick never stalls a frame.
+    for (const ChangedVoxel& v : changedVoxels)
+        mesher->voxelChanged(v.voxel, v.before, v.ours);
     entityView.push(u);
     // Players we have not placed yet take their position from their entity.
     for (const net::EntityState& e : u.entities)
@@ -426,6 +467,69 @@ void Client::Impl::rollBackUnconfirmedEdits() {
     });
 }
 
+// The item in every player's hand: our own in first person (in our view only)
+// and in the avatar's hand where others see it; remote players from their
+// replicated held item and swing counter.
+void Client::Impl::appendHeldItems() {
+    DC_PROFILE_ZONE();
+    swings.update(frameDt);
+    const world::BlockRegistry& reg = *deps.registry;
+    const f32 height = avatar.loaded() ? avatar.height() : 1.8f;
+    const u32 all = views.size() >= 32 ? ~0u : (1u << views.size()) - 1u;
+    for (usize i = 0; i < players.size() && i < views.size(); ++i) {
+        const LocalPlayer& p = players[i];
+        if (!p.hasState)
+            continue;
+        HeldThing thing;
+        if (survival)
+            thing.item = heldStack(p).item;
+        else if (p.slot < hotbar.size())
+            thing.block = hotbar[p.slot];
+        if (thing.empty())
+            continue;
+        const bool isBlock = thing.item == items::kNoItem ||
+                             (deps.content && deps.content->items.info(thing.item).block != world::kInvalidBlock);
+        const f32 swing = swings.progress(p.id);
+        const u32 own = 1u << i;
+        if (!p.thirdPerson) {
+            const f32 walk = std::clamp(glm::length(vec2(p.state.velocity.x, p.state.velocity.z)) / 4.3f, 0.0f, 1.0f);
+            const f32 draw = combat.status(static_cast<u32>(i)).draw;
+            const mat4 m = draw > 0.0f
+                               ? firstPersonBowTransform(p.camera.position, p.camera.yaw, p.camera.pitch, draw)
+                               : firstPersonHeldTransform(p.camera.position, p.camera.yaw, p.camera.pitch, swing,
+                                                          p.walkPhase, p.state.onGround ? walk : 0.0f, isBlock);
+            appendHeldItem(worldQuads, deps.content, reg, thing, m, isBlock ? 0.34f : 0.40f, own);
+        }
+        const u32 others = (p.thirdPerson ? all : all & ~own) & ~insideMask(p.feet, i);
+        if (others != 0 && avatar.loaded())
+            appendHeldItem(worldQuads, deps.content, reg, thing,
+                           thirdPersonHeldTransform(p.feet, p.camera.yaw, height, swing, isBlock), 0.8f * height / 1.8f,
+                           others);
+    }
+    if (!avatar.loaded() || !deps.content)
+        return; // box players hold nothing; creative servers send no held items
+    for (const PlayerSighting& e : entityView.players()) {
+        if (e.local)
+            continue;
+        swings.observe(e.owner, e.anim);
+        if (e.item == items::kNoItem || !deps.content->items.valid(e.item))
+            continue;
+        bool near = false;
+        for (const vec3& c : cameraPositions) {
+            const vec3 d = e.position - c;
+            near |= glm::dot(d, d) < 48.0f * 48.0f;
+        }
+        if (!near)
+            continue;
+        const bool isBlock = deps.content->items.info(e.item).block != world::kInvalidBlock;
+        HeldThing thing;
+        thing.item = e.item;
+        appendHeldItem(worldQuads, deps.content, reg, thing,
+                       thirdPersonHeldTransform(e.position, e.yaw, height, swings.progress(e.owner), isBlock),
+                       0.8f * height / 1.8f, all & ~insideMask(e.position, ~usize{0}));
+    }
+}
+
 void Client::Impl::handleClicks(LocalPlayer& p) {
     const platform::InputSnapshot& in = p.input;
     if (!in.connected || !p.hasState)
@@ -453,6 +557,7 @@ void Client::Impl::handleClicks(LocalPlayer& p) {
     const world::BlockRegistry& reg = *deps.registry;
 
     if (in.wasPressed(platform::Action::Break)) {
+        swings.start(p.id, true);
         if (hit.id == world::kAir || reg.info(hit.id).hardness < 0.0f)
             return;
         p.edits.push_back({net::EditKind::Break, hit.block, hit.normal, world::kAir});
@@ -509,6 +614,22 @@ bool Client::Impl::placeBlocked(ivec3 at, world::BlockId block) const {
     return false;
 }
 
+items::ItemStack Client::Impl::heldStack(const LocalPlayer& p) const {
+    const net::InventorySnapshot* inv = world.inventory(p.id);
+    if (!inv || p.slot >= inv->slots.size() || !deps.content)
+        return {};
+    const net::SlotState& s = inv->slots[p.slot];
+    if (s.count == 0 || !deps.content->items.valid(s.item))
+        return {};
+    return {s.item, s.count, s.instance, s.wear};
+}
+
+f32 Client::Impl::breakSeconds(const LocalPlayer& p, world::BlockId block) const {
+    if (!deps.content)
+        return deps.registry->info(block).hardness;
+    return items::breakSeconds(*deps.content, *deps.registry, block, heldStack(p));
+}
+
 world::BlockId Client::Impl::heldBlock(const LocalPlayer& p) const {
     const net::InventorySnapshot* inv = world.inventory(p.id);
     if (!inv || p.slot >= inv->slots.size() || !deps.content)
@@ -545,14 +666,18 @@ void Client::Impl::handleSurvivalClicks(LocalPlayer& p) {
         p.mining.reset();
         p.miningSeconds = 0.0f;
     }
+    if (in.isDown(platform::Action::Break) && p.target)
+        swings.start(p.id); // mining: keeps swinging while held, like the server's counter
+                            // (attacks swing at the weapon's own pace: CombatView)
     if (!p.target)
         return;
     const world::RayHit& hit = *p.target;
     world::World& w = world.world();
     if (in.isDown(platform::Action::Break)) {
-        // Hold to break: each block takes its hardness in seconds by hand
-        // (tools will shorten it). Looking away starts over.
-        const f32 hardness = deps.registry->info(hit.id).hardness;
+        // Hold to break: hardness in seconds by hand, shortened by the right
+        // tool, longer when the block needs a better one (items::breakSeconds,
+        // which the server checks too). Looking away starts over.
+        const f32 hardness = breakSeconds(p, hit.id);
         if (hit.id == world::kAir || hardness < 0.0f)
             return;
         if (p.mining != hit.block) {
@@ -581,6 +706,21 @@ void Client::Impl::handleSurvivalClicks(LocalPlayer& p) {
         mesher->voxelEdited(hit.block);
         effects.blockBroken(*deps.registry, hit.block, hit.id, true);
     } else if (in.wasPressed(platform::Action::Place)) {
+        // A hoe turns dirt and grass into farmland (from the top).
+        const items::ItemStack stack = heldStack(p);
+        if (const items::ToolStats* tool = deps.content ? items::toolOf(*deps.content, stack) : nullptr;
+            tool && tool->type == items::ToolType::Hoe) {
+            const world::BlockId tilled = deps.content->tilledFrom(hit.id);
+            const ivec3 above = hit.block + ivec3(0, 1, 0);
+            if (tilled == world::kInvalidBlock || hit.normal != ivec3(0, 1, 0) || w.getBlock(above) != world::kAir)
+                return;
+            p.edits.push_back({net::EditKind::Place, hit.block, hit.normal, world::kAir});
+            predicted.push_back({p.id, hit.block, hit.id, tilled, 0, 0});
+            w.setBlock(hit.block, tilled);
+            mesher->voxelEdited(hit.block);
+            swings.start(p.id, true);
+            return;
+        }
         const world::BlockId held = heldBlock(p);
         if (held == world::kInvalidBlock)
             return;
@@ -615,6 +755,9 @@ void Client::Impl::tick() {
             c.move.jump = in.isDown(platform::Action::Jump);
             c.move.crouch = in.isDown(platform::Action::Crouch);
             c.move.sprint = in.isDown(platform::Action::Sprint);
+            c.attack = in.isDown(platform::Action::Break);
+            c.use = p.drawing && !p.loosed;
+            p.loosed = false;
         }
         if (!p.inventoryOps.empty()) {
             c.inventory = p.inventoryOps.front();
@@ -719,8 +862,34 @@ std::span<const render::View> Client::frame(f32 dt, std::span<const platform::In
             p.hasLastFeet = true;
         }
         p.target = p.hasState ? w.raycast(p.camera.crosshairRay(), kReach) : std::nullopt;
+        // A creature in front of the block under the crosshair: left click
+        // attacks it instead of mining (and the HUD names it).
+        std::optional<EntityPick> foe;
+        if (p.hasState) {
+            const world::Ray ray = p.camera.crosshairRay();
+            foe = pickEntity(s.entityView.smoothed(), ray.origin, glm::normalize(ray.direction), kTargetDistance);
+            if (foe && p.target && p.target->distance < foe->distance)
+                foe.reset(); // behind a wall
+            if (foe && foe->distance <= kReach && p.target)
+                p.target.reset();
+        }
+        const items::ItemDesc* held = s.heldItem(p);
+        const bool bow = held && held->weapon.type == items::WeaponClass::Bow;
+        if (bow) { // right click draws the bow instead of placing; left click still mines
+            p.input.down.reset(static_cast<usize>(platform::Action::Place));
+            p.input.pressed.reset(static_cast<usize>(platform::Action::Place));
+        }
         if (s.state == ClientState::Connected)
             s.handleClicks(p);
+        const bool attacking = p.input.connected && p.input.isDown(platform::Action::Break) && !p.target && !bow;
+        const bool drawing = p.input.connected && bow && i < inputs.size() && inputs[i].isDown(platform::Action::Place);
+        if (p.drawing && !drawing)
+            p.loosed = true; // a release shorter than a tick still fires
+        p.drawing = drawing;
+        const u32 before = s.combat.localSwings(static_cast<u32>(i));
+        s.combat.updateLocal(static_cast<u32>(i), held, attacking, drawing, foe, s.frameDt);
+        if (s.combat.localSwings(static_cast<u32>(i)) != before)
+            s.swings.start(p.id, true);
         if (p.target && w.getBlock(p.target->block) == world::kAir)
             p.target.reset(); // just broken
     }
@@ -779,6 +948,7 @@ std::span<const render::View> Client::frame(f32 dt, std::span<const platform::In
 
     // Item pickups lying in the world, cracks on blocks being mined, break chips and dust.
     s.effects.update(s.frameDt, w);
+    s.combat.update(s.frameDt);
     if (s.deps.renderer) {
         s.worldQuads.clear();
         const f32 t = static_cast<f32>(std::fmod(s.time, 3600.0));
@@ -789,7 +959,7 @@ std::span<const render::View> Client::frame(f32 dt, std::span<const platform::In
             const LocalPlayer& p = s.players[i];
             if (!p.mining || !p.target)
                 continue;
-            const f32 hardness = s.deps.registry->info(p.target->id).hardness;
+            const f32 hardness = s.breakSeconds(p, p.target->id);
             if (hardness > 0.0f)
                 appendCracks(s.worldQuads, *p.mining, p.miningSeconds / hardness, 1u << i);
         }
@@ -797,6 +967,15 @@ std::span<const render::View> Client::frame(f32 dt, std::span<const platform::In
         for (u32 i = 0; i < n; ++i)
             s.effectViews.push_back(effectView(s.views[i].viewMatrix, s.views[i].position, 1u << i));
         s.effects.appendQuads(s.worldQuads, s.effectViews);
+        s.cameraRights.clear();
+        s.cameraEyes.clear();
+        for (u32 i = 0; i < n; ++i) {
+            const mat4& vm = s.views[i].viewMatrix;
+            s.cameraRights.push_back(glm::normalize(vec3(vm[0][0], vm[1][0], vm[2][0])));
+            s.cameraEyes.push_back(s.views[i].position);
+        }
+        s.combat.appendQuads(s.worldQuads, s.cameraRights, s.cameraEyes);
+        s.appendHeldItems();
         s.deps.renderer->setWorldQuads(s.worldQuads);
     }
 
@@ -844,6 +1023,10 @@ void Client::requestMoveSlot(u32 local, u8 from, u8 to, u8 count) {
     else
         m_impl->players[local].inventoryOps.push_back({net::InventoryOp::MoveCount, 0, count, from, to});
 }
+PlayerStatus Client::status(u32 local) const {
+    return m_impl->combat.status(local);
+}
+
 u32 Client::localPlayerCount() const { return static_cast<u32>(m_impl->players.size()); }
 
 } // namespace dc::client

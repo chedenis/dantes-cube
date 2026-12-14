@@ -6,6 +6,7 @@
 //
 // Per frame:  beginFrame(); <events...>; endFrame(dt); snapshots();
 
+#include "dc/platform/bindings.hpp"
 #include "dc/platform/input.hpp"
 
 #include <array>
@@ -90,6 +91,8 @@ struct Bindings {
 
     // WASD + mouse, and an Xbox-style pad layout. See docs/input.md.
     static Bindings defaults();
+    // The router's lookup tables for the public, per-action form.
+    static Bindings from(const platform::Bindings& b);
 };
 
 class InputRouter {
@@ -107,6 +110,9 @@ public:
     bool keyboardUsed() const { return m_keyboardUsed; }
 
     void beginFrame();
+
+    // The control that went down most recently since beginFrame() (rebinding prompts).
+    Control lastPressed() const { return m_lastPressed; }
 
     void key(u16 scancode, bool down); // ignore OS key repeats before calling
     void mouseButton(MouseButton button, bool down);
@@ -156,11 +162,12 @@ private:
     std::optional<LocalPlayerIndex> freeSlotFor() const;
     void actionEdge(LocalPlayerIndex slot, Action a, bool down, DeviceKind device);
     void kbmAction(Action a, bool down);
-    void updateTrigger(Pad& pad, bool& state, f32 value, Action a);
+    void updateTrigger(Pad& pad, bool& state, f32 value, Action a, u16 which);
     ActionBits padHeld(const Pad& pad) const;
 
     InputMapper::Settings m_settings;
     Bindings m_bindings;
+    Control m_lastPressed;
 
     // Keyboard and mouse (always player 0).
     std::bitset<hid::Count> m_keys;

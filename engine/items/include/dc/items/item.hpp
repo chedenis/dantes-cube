@@ -23,6 +23,43 @@ inline constexpr ItemId kNoItem = 0;
 // the Diablo-style loot that comes later (tools, weapons, armour, potions).
 enum class ItemKind : u8 { Block, Material, Tool, Weapon, Armor, Consumable };
 
+// Mining tools (dc/items/tools.hpp has the rules). A tool is the right tool
+// for the blocks the content file's [mining <tool>] sections list: it breaks
+// them `speed` times faster and harvests them when its tier is high enough.
+enum class ToolType : u8 { None = 0, Pickaxe, Shovel, Axe, Hoe, Shears };
+
+// Material tiers, lowest first. Gold mines fast but only at stone tier.
+inline constexpr u8 kTierWood = 0;
+inline constexpr u8 kTierStone = 1;
+inline constexpr u8 kTierIron = 2;
+inline constexpr u8 kTierGarnet = 3;
+inline constexpr u8 kTierHellfire = 4;
+
+struct ToolStats {
+    ToolType type = ToolType::None;
+    u8 tier = kTierWood;
+    f32 speed = 1.0f; // break-speed multiplier on blocks this tool is right for
+};
+
+// Weapons. Swords hit the one target under the crosshair quickly; axes are
+// slower and cleave everything in an arc; clubs are slow and knock targets
+// far back. Bows shoot the `ammo` item: hold to draw, release to fire.
+enum class WeaponClass : u8 { None = 0, Sword, Axe, Club, Bow };
+
+struct WeaponStats {
+    WeaponClass type = WeaponClass::None;
+    u16 damageMin = 1;     // rolled per hit, inclusive (bows: at full draw)
+    u16 damageMax = 1;
+    f32 cooldown = 0.4f;   // seconds between swings; bows: seconds to full draw
+    f32 reach = 2.5f;      // metres from the eye
+    f32 knockback = 3.0f;  // m/s (bows: arrow knockback at full draw)
+    f32 arc = 0.0f;        // degrees: > 0 hits every target inside the arc (cleave)
+    ItemId ammo = kNoItem; // bows: what each shot uses up
+};
+
+// Bare hands (and anything that is not a weapon).
+inline constexpr WeaponStats kFistStats{WeaponClass::None, 1, 1, 0.4f, 2.5f, 3.0f, 0.0f, kNoItem};
+
 struct ItemDesc {
     std::string name;                    // unique, e.g. "oak_planks", "iron_ingot"
     std::string displayName;             // empty = derived from name ("Iron ingot")
@@ -30,17 +67,28 @@ struct ItemDesc {
     u16 maxStack = 64;                   // 1 for unique gear
     world::BlockId block = world::kInvalidBlock; // block placed by this item (Block kind)
     std::vector<std::string> tags;       // free-form, e.g. "fuel", "wood"
+    ToolStats tool;                      // type None for everything that is not a tool
+    // Uses before the item breaks (tools, weapons); 0 = never wears out.
+    // ItemStack::wear counts the uses so far.
+    u16 durability = 0;
+    // Weapon stats; type None for everything that is not a weapon. Items
+    // that are not weapons hit like bare hands (kFistStats).
+    WeaponStats weapon;
 
+    bool isWeapon() const { return weapon.type != WeaponClass::None; }
+    const WeaponStats& weaponOrFist() const { return isWeapon() ? weapon : kFistStats; }
     bool hasTag(std::string_view tag) const;
 };
 
 // A pile of one item. `instance` is 0 for plain stackable items; unique gear
-// (rolled affixes, durability) will carry a nonzero server-side instance id
-// and never stacks with anything.
+// (rolled affixes) will carry a nonzero server-side instance id and never
+// stacks with anything. `wear` is how much of ItemDesc::durability is used up
+// (items with durability have max_stack 1, so a stack is one tool).
 struct ItemStack {
     ItemId item = kNoItem;
     u16 count = 0;
     u32 instance = 0;
+    u16 wear = 0;
 
     bool empty() const { return item == kNoItem || count == 0; }
     bool operator==(const ItemStack&) const = default;

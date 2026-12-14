@@ -28,6 +28,8 @@ struct PlayerSighting {
     f32 walkPhase = 0.0f;
     f32 hurt = 0.0f;
     bool local = false;
+    u16 item = 0;  // held item (items::ItemId), 0 = empty hand
+    u8 anim = 0;   // swing counter and bow bit (net::EntityState::anim)
 };
 
 class EntityView {
@@ -57,6 +59,8 @@ public:
     // build(). Null: everything is boxes.
     void setFigures(const FigureModels* figures) { m_figures = figures; }
     std::span<const render::ModelInstance> models() const { return m_models; }
+    // Every entity as of the last build() (interpolated, not culled): picking.
+    std::span<const creatures::SmoothedEntity> smoothed() const { return m_smoothed; }
 
     // Representative colour of a block (dropped items, held blocks): from a
     // small table of known block names, else a stable colour from the name.
@@ -64,6 +68,7 @@ public:
 
 private:
     void addItem(const creatures::SmoothedEntity& s);
+    void addArrow(const creatures::SmoothedEntity& s);
 
     const world::BlockRegistry* m_registry = nullptr;
     const items::Content* m_content = nullptr; // item -> block, for dropped item colours

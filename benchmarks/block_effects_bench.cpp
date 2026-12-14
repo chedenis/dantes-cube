@@ -57,3 +57,36 @@ static void BM_AppendCracks(benchmark::State& state) {
     state.counters["quads"] = static_cast<double>(quads.size());
 }
 BENCHMARK(BM_AppendCracks)->Unit(benchmark::kMicrosecond);
+
+#include "held_item.hpp"
+
+// Held items, every frame: four split-screen players each holding a tool in
+// first person, seen in the other three views in third person (sprite
+// extrusion is the heaviest item to draw).
+static void BM_HeldItemsFrame(benchmark::State& state) {
+    world::BlockRegistry r;
+    world::registerCoreBlocks(r);
+    items::Content content;
+    items::loadContent("[item iron_pickaxe]\nkind = tool\ntool = pickaxe\ntier = iron\n", r, content);
+    client::HeldThing pick;
+    pick.item = content.items.find("iron_pickaxe").value();
+    std::vector<render::WorldQuad> quads;
+    f32 t = 0.0f;
+    for (auto _ : state) {
+        quads.clear();
+        t += 1.0f / 60.0f;
+        const f32 swing = std::fmod(t, 0.5f) / 0.5f;
+        for (u32 i = 0; i < 4; ++i) {
+            const vec3 eye(static_cast<f32>(i) * 3.0f, 65.6f, 0.0f);
+            client::appendHeldItem(quads, &content, r, pick,
+                                   client::firstPersonHeldTransform(eye, 0.3f * static_cast<f32>(i), -0.2f, swing, t, 1.0f, false),
+                                   0.4f, 1u << i);
+            client::appendHeldItem(quads, &content, r, pick,
+                                   client::thirdPersonHeldTransform(eye - vec3(0, 1.6f, 0), 0.3f, 1.8f, swing, false),
+                                   0.8f, 0xFu & ~(1u << i));
+        }
+        benchmark::DoNotOptimize(quads.data());
+    }
+    state.counters["quads"] = static_cast<f64>(quads.size());
+}
+BENCHMARK(BM_HeldItemsFrame);
