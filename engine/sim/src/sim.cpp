@@ -1409,6 +1409,22 @@ bool Sim::save() {
     return ok;
 }
 
+// TODO(Q1): difficulty, game rules, chat and commands (workstream Q1).
+world::Difficulty Sim::difficulty() const { return m_config.difficulty; }
+void Sim::setDifficulty(world::Difficulty difficulty) { m_config.difficulty = difficulty; }
+const world::GameRules& Sim::rules() const { return m_config.rules; }
+void Sim::setRules(const world::GameRules& rules) { m_config.rules = rules; }
+bool Sim::cheatsAllowed() const { return m_config.cheats; }
+void Sim::setCheatsAllowed(bool allowed) { m_config.cheats = allowed; }
+CommandResult Sim::runCommand(net::PlayerId, std::string_view) { return {}; }
+void Sim::say(net::ChatMessage) {}
+CommandRegistry& Sim::commands() {
+    static CommandRegistry stub;
+    return stub;
+}
+const PlayerInfo* Sim::findPlayer(std::string_view) const { return nullptr; }
+void Sim::teleport(net::PlayerId, vec3) {}
+
 std::vector<world::ChunkCoord> chunksInRadius(world::ChunkCoord centre, i32 radius) {
     std::vector<world::ChunkCoord> out;
     if (radius < 0)

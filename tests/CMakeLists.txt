@@ -50,6 +50,7 @@ add_executable(dc_tests
     leaf_drops_test.cpp
     menus_test.cpp
     signs_test.cpp
+    rules_test.cpp
     audio_test.cpp
     ${PROJECT_SOURCE_DIR}/game/client/inventory_ui.cpp
     ${PROJECT_SOURCE_DIR}/game/client/sign_ui.cpp
