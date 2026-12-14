@@ -523,7 +523,7 @@ TEST(Multiplayer, LoopbackInventoryReplicatesOnlyToOwner) {
                a.world().inventory(a.players()[0]);
     }));
     const net::PlayerId pa = a.players()[0];
-    EXPECT_EQ(a.world().inventory(pa)->slots.size(), items::kInventorySlots);
+    EXPECT_EQ(a.world().inventory(pa)->slots.size(), items::kTotalSlots);
     EXPECT_EQ(b.world().inventory(pa), nullptr); // never sent to other clients
 
     // Dig: the drop lies on the ground; given items show up in A's replicated inventory.
