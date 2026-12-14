@@ -189,6 +189,33 @@ TEST(CreatureModel, WalkCycleSwingsLegsAndHopLifts) {
     EXPECT_GT(air[0].center.y, ground[0].center.y + 0.2f);
 }
 
+// Ches saw small creatures "grow" as they walked up to them: hiding used to
+// scale every box model up 1.35x, so a hedgehog curling up got bigger.
+TEST(CreatureModel, HidingCurlsLeggedCreaturesSmallerAndPuffsPufferfish) {
+    const auto extent = [](const std::vector<PosedBox>& boxes) {
+        vec3 lo(1e9f), hi(-1e9f);
+        for (const PosedBox& b : boxes) {
+            const f32 r = glm::length(b.halfExtents);
+            lo = glm::min(lo, b.center - vec3(r));
+            hi = glm::max(hi, b.center + vec3(r));
+        }
+        return hi - lo;
+    };
+    const auto pose = [](const char* name, Anim anim) {
+        std::vector<PosedBox> out;
+        PoseInput p;
+        p.anim = anim;
+        poseModel(defaultCatalog().get(*defaultCatalog().find(name)).model, p, out);
+        return out;
+    };
+    const vec3 standing = extent(pose("hedgehog", Anim::Idle));
+    const vec3 curled = extent(pose("hedgehog", Anim::Hide));
+    EXPECT_LT(curled.y, standing.y);
+    EXPECT_LE(curled.x, standing.x + 1e-4f);
+    EXPECT_LE(curled.z, standing.z + 1e-4f);
+    EXPECT_GT(extent(pose("pufferfish", Anim::Hide)).y, extent(pose("pufferfish", Anim::Idle)).y * 1.2f);
+}
+
 TEST(CreatureModel, VariantsPickPaletteColours) {
     const Model& m = defaultCatalog().get(*defaultCatalog().find("reef_fish")).model;
     std::vector<PosedBox> a, b;
