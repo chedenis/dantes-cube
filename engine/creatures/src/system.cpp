@@ -100,6 +100,8 @@ Anim animFor(const ArchetypeDesc& a, const Motion& m, const Brain& b, const Vita
         return Anim::Hide;
     if (b.behaviour == Behaviour::Attack)
         return Anim::Attack;
+    if (b.behaviour == Behaviour::Sleep && !b.hasGoal && glm::length(vec2(m.vel.x, m.vel.z)) < 0.15f)
+        return Anim::Sleep;
     if (m.medium == Medium::Water || m.medium == Medium::Lava)
         return Anim::Swim;
     if (a.locomotion == Locomotion::Hopper && (!m.onGround || speed > 0.2f))
@@ -247,6 +249,24 @@ struct CreatureSystem::Impl {
         std::sort(grid.begin(), grid.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
     }
 
+    // Guardians: the nearest live monster within sense range that is inside
+    // the guardian's town (its home radius plus a margin), or nothing.
+    void findPrey(entt::entity self, const ArchetypeDesc& a, const Motion& m, const Home* home, ThinkContext& ctx) {
+        f32 best = a.senseRadius;
+        for (auto [e, ident, om, ov] : reg.view<Identity, Motion, Vitals>().each()) {
+            if (e == self || ov.deadTicks > 0 || catalog.get(ident.archetype).kind != net::EntityKind::Monster)
+                continue;
+            if (home && glm::distance(vec2(om.pos.x, om.pos.z), vec2(home->pos.x, home->pos.z)) > home->radius + 8.0f)
+                continue;
+            const f32 d = glm::distance(om.pos, m.pos);
+            if (d < best) {
+                best = d;
+                ctx.prey = ident.id;
+                ctx.preyPos = om.pos;
+            }
+        }
+    }
+
     // Creatures within radius (any archetype unless `only` is set), excluding self.
     void gather(entt::entity self, vec3 pos, f32 radius, ArchetypeId only, std::vector<Neighbour>& out) {
         out.clear();
@@ -327,6 +347,7 @@ struct CreatureSystem::Impl {
         if (!villager)
             return;
         const std::optional<ArchetypeId> chicken = catalog.find("chicken");
+        const std::optional<ArchetypeId> guardian = catalog.find("moss_guardian");
         for (const Observer& o : players) {
             const ivec2 xz(static_cast<i32>(std::floor(o.position.x)), static_cast<i32>(std::floor(o.position.z)));
             for (Settlement& s : env.settlements->settlementsNear(xz, static_cast<i32>(kSettlementQueryRadius))) {
@@ -377,6 +398,22 @@ struct CreatureSystem::Impl {
                         home.pos = pos;
                         home.settlement = rec.data.centre;
                         home.radius = 10.0f;
+                        rec.villagers.push_back(id);
+                    }
+                }
+                // One guardian keeps the town, homed on the plaza (counted with
+                // the villagers so it comes back with the town).
+                if (guardian && env.world->hasChunk(world::chunkOf(plaza))) {
+                    const i32 stones =
+                        std::max<i32>(1, static_cast<i32>(catalog.get(*guardian).model.palettes.size()));
+                    const vec3 pos = vec3(plaza) + vec3(2.5f, 0.0f, 2.5f);
+                    const net::EntityId id = create(*guardian, pos, static_cast<u8>(rng.rangeInt(0, stones - 1)),
+                                                    SpawnCategory::Settlement);
+                    if (id != net::kInvalidEntity) {
+                        Home& home = reg.emplace<Home>(byId[id]);
+                        home.pos = vec3(plaza) + vec3(0.5f, 0.0f, 0.5f);
+                        home.settlement = rec.data.centre;
+                        home.radius = static_cast<f32>(std::max(8, rec.data.radius));
                         rec.villagers.push_back(id);
                     }
                 }
@@ -495,7 +532,10 @@ struct CreatureSystem::Impl {
             }
             gather(e, m.pos, 12.0f, a.temperament == Temperament::Villager || a.schools ? ident.archetype : kNoArchetype,
                    neighbours);
-            const ThinkContext ctx{w, a, players, neighbours, settlement, home, dt};
+            ThinkContext ctx{w, a, players, neighbours, settlement, home, dt};
+            ctx.daylight = daylight;
+            if (a.temperament == Temperament::Guardian)
+                findPrey(e, a, m, home, ctx);
             if (think(ctx, m, b, v)) {
                 nav.path.clear();
                 nav.next = 0;
@@ -618,6 +658,23 @@ struct CreatureSystem::Impl {
 
             // Hostile attacks.
             v.attackCooldown = std::max(0.0f, v.attackCooldown - dt);
+            if (a.temperament == Temperament::Guardian && b.behaviour == Behaviour::Attack && b.prey != net::kInvalidEntity &&
+                v.attackCooldown <= 0.0f) {
+                auto pit = byId.find(b.prey);
+                if (pit != byId.end() && reg.get<Vitals>(pit->second).deadTicks == 0) {
+                    const ArchetypeDesc& pa = catalog.get(reg.get<Identity>(pit->second).archetype);
+                    const vec3 pp = reg.get<Motion>(pit->second).pos;
+                    if (glm::distance(vec2(pp.x, pp.z), vec2(m.pos.x, m.pos.z)) <= a.attackReach + pa.halfWidth + 0.3f) {
+                        Hit h;
+                        h.amount = a.attackDamage;
+                        h.cause = DamageCause::Creature;
+                        h.from = m.pos;
+                        h.knockback = a.attackKnockback;
+                        hitCreature(pit->second, h);
+                        v.attackCooldown = a.attackCooldown;
+                    }
+                }
+            }
             if (b.behaviour == Behaviour::Attack && b.target != net::kInvalidPlayer && v.attackCooldown <= 0.0f) {
                 for (const Observer& o : players)
                     if (o.player == b.target && glm::distance(o.position, m.pos) <= a.attackReach + 0.3f) {
@@ -773,6 +830,11 @@ std::optional<CreatureInfo> CreatureSystem::info(net::EntityId id) const {
     info.category = ident.category;
     info.goal = b.goal;
     info.hasPath = !s.reg.get<Nav>(e).path.empty();
+    if (const Home* home = s.reg.try_get<Home>(e)) {
+        info.hasHome = true;
+        info.home = home->pos;
+        info.settlement = home->settlement;
+    }
     return info;
 }
 

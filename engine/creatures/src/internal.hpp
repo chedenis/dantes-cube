@@ -67,6 +67,7 @@ struct Brain {
     vec3 lookAt{0.0f};
     bool hasLookAt = false;
     net::PlayerId target = net::kInvalidPlayer;
+    net::EntityId prey = net::kInvalidEntity; // guardians: the monster being hunted
     Anim anim = Anim::Idle;
     Rng rng;
 };
@@ -143,7 +144,13 @@ struct ThinkContext {
     const SettlementRecord* settlement;    // villagers only
     const Home* home;
     f32 dt;
+    f32 daylight = 1.0f;                   // CreatureEnv::daylight this tick
+    // Guardians: the nearest live monster inside their settlement, if any.
+    net::EntityId prey = net::kInvalidEntity;
+    vec3 preyPos{0.0f};
 };
+// Villagers go to bed when daylight drops below this and get up above it.
+inline constexpr f32 kBedtimeDaylight = 0.25f;
 // Re-scores behaviours; returns true if the goal changed (needs a new path).
 bool think(const ThinkContext& ctx, Motion& m, Brain& b, Vitals& v);
 f32 scoreOf(const ThinkContext& ctx, const Motion& m, const Brain& b, const Vitals& v, Behaviour behaviour);

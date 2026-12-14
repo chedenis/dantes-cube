@@ -102,6 +102,11 @@ Pose computePose(const PoseInput& in) {
     case Anim::Dead:
         p.roll = 1.5707964f;
         break;
+    case Anim::Sleep: // curled on its side, breathing slowly
+        p.roll = 1.5707964f;
+        p.bodyScale = vec3(1.0f, 1.0f + std::sin(t * 1.3f) * 0.02f, 1.0f);
+        set(Bone::Head, axisAngle(X, -0.3f));
+        break;
     case Anim::Idle:
         p.bodyOffset.y = std::sin(t * 1.7f) * 0.01f;
         break;
