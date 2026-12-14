@@ -5,6 +5,7 @@
 #include "biome_blocks.hpp"
 #include "crafting_blocks.hpp"
 #include "crop_blocks.hpp"
+#include "enchanting_blocks.hpp"
 #include "ore_blocks.hpp"
 #include "sapling_blocks.hpp"
 #include "shaped_blocks.hpp"
@@ -26,6 +27,7 @@ struct GameBlocks {
     SaplingBlocks saplings;            // saplings that grow into trees
     SignBlocks signs;                  // oak/pine/birch/blackwood signs (after everything: ids stay put)
     CropBlocks crops;                  // farm crops, a block per growth stage
+    EnchantingBlocks enchanting;       // enchanting table, bookshelf, anvil, grindstone, smithing table
 };
 
 GameBlocks registerGameBlocks(world::BlockRegistry& registry);

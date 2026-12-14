@@ -38,6 +38,7 @@ add_executable(dc_tests
     items_test.cpp
     crafting_test.cpp
     furnace_test.cpp
+    enchanting_test.cpp
     combat_test.cpp
     armour_test.cpp
     shore_test.cpp

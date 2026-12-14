@@ -151,6 +151,15 @@
     "glowberry_crop_1",
     "glowberry_crop_2",
     "glowberry_crop_3",
+    "enchanting_table_top",
+    "enchanting_table_side",
+    "bookshelf",
+    "anvil_top",
+    "anvil_side",
+    "grindstone_top",
+    "grindstone_side",
+    "smithing_table_top",
+    "smithing_table_side",
     "stone_v1",
     "stone_v2",
     "dirt_v1",
@@ -234,7 +243,10 @@
     "wheat",
     "carrot",
     "potato",
-    "glowberry"
+    "glowberry",
+    "paper",
+    "book",
+    "enchanted_book"
   ],
   "tint": {
     "grass_top": "grass",
@@ -378,7 +390,10 @@
     "wheat",
     "carrot",
     "potato",
-    "glowberry"
+    "glowberry",
+    "paper",
+    "book",
+    "enchanted_book"
   ],
   "translucent": [
     "water",
@@ -1567,6 +1582,46 @@
       "glowberry_crop_3",
       "glowberry_crop_3",
       "glowberry_crop_3"
+    ],
+    "enchanting_table": [
+      "enchanting_table_side",
+      "enchanting_table_side",
+      "enchanting_table_top",
+      "obsidian",
+      "enchanting_table_side",
+      "enchanting_table_side"
+    ],
+    "bookshelf": [
+      "bookshelf",
+      "bookshelf",
+      "oak_planks",
+      "oak_planks",
+      "bookshelf",
+      "bookshelf"
+    ],
+    "anvil": [
+      "anvil_side",
+      "anvil_side",
+      "anvil_top",
+      "anvil_side",
+      "anvil_side",
+      "anvil_side"
+    ],
+    "grindstone": [
+      "grindstone_side",
+      "grindstone_side",
+      "grindstone_top",
+      "oak_planks",
+      "grindstone_side",
+      "grindstone_side"
+    ],
+    "smithing_table": [
+      "smithing_table_side",
+      "smithing_table_side",
+      "smithing_table_top",
+      "oak_planks",
+      "smithing_table_side",
+      "smithing_table_side"
     ]
   },
   "painted": [

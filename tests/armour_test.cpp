@@ -152,6 +152,14 @@ TEST(ArmourContent, RecipesCostFiveEightSevenFour) {
             const auto made = g.content->recipes.producing(g.item(kSets[s][k]));
             ASSERT_EQ(made.size(), 1u) << kSets[s][k];
             const items::Recipe& r = g.content->recipes.get(made[0]);
+            if (s == 3) {
+                // Hellfire: a smithing upgrade of the garnet piece (docs/enchanting.md).
+                EXPECT_TRUE(r.smithing) << kSets[s][k];
+                ASSERT_EQ(r.inputs.size(), 2u);
+                EXPECT_EQ(r.inputs[0].item, g.item(kSets[2][k]));
+                EXPECT_EQ(r.inputs[1].item, g.item(kMaterials[s]));
+                continue;
+            }
             ASSERT_EQ(r.inputs.size(), 1u);
             EXPECT_EQ(r.inputs[0].item, g.item(kMaterials[s])) << kSets[s][k];
             EXPECT_EQ(r.inputs[0].count, costs[k]) << kSets[s][k];

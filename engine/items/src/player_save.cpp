@@ -1,5 +1,7 @@
 #include "dc/items/player_save.hpp"
 
+#include "dc/items/enchant.hpp"
+
 #include <algorithm>
 #include <charconv>
 #include <format>
@@ -33,16 +35,19 @@ std::string encodeSavedPlayers(std::span<const SavedPlayer> players, const ItemR
         if (p.hasPosition)
             out += std::format("pos {} {} {}\n", p.position.x, p.position.y, p.position.z);
         out += std::format("hotbar {}\n", p.selectedSlot);
+        if (p.xp != 0 || p.enchantSeed != 0)
+            out += std::format("xp {} {}\n", p.xp, p.enchantSeed);
         for (u32 i = 0; i < kTotalSlots; ++i) { // storage, then worn armour
             const ItemStack& s = p.inventory.slot(i);
             if (s.empty() || !items.valid(s.item))
                 continue;
             out += std::format("slot {} {} {}", i, items.info(s.item).name, s.count);
-            if (s.instance != 0 || s.wear != 0)
+            const std::string extras = encodeStackExtras(s);
+            if (s.instance != 0 || s.wear != 0 || !extras.empty())
                 out += std::format(" {}", s.instance);
-            if (s.wear != 0)
+            if (s.wear != 0 || !extras.empty())
                 out += std::format(" {}", s.wear);
-            out += "\n";
+            out += extras + "\n";
         }
         out += "end\n";
     }
@@ -97,6 +102,14 @@ std::vector<SavedPlayer> decodeSavedPlayers(std::string_view text, const ItemReg
             u32 slot = 0;
             if (parse(nextWord(rest), slot) && slot < kHotbarSlots)
                 cur->selectedSlot = static_cast<u8>(slot);
+        } else if (key == "xp") {
+            u32 xp = 0, seed = 0;
+            if (parse(nextWord(rest), xp) && parse(nextWord(rest), seed)) {
+                cur->xp = xp;
+                cur->enchantSeed = seed;
+            } else {
+                warn(lineNo, "bad xp");
+            }
         } else if (key == "slot") {
             u32 index = 0, count = 0, instance = 0, wear = 0;
             const std::string_view is = nextWord(rest);
@@ -119,7 +132,10 @@ std::vector<SavedPlayer> decodeSavedPlayers(std::string_view text, const ItemReg
                 continue;
             }
             const u32 max = instance != 0 ? 1u : items.maxStack(*item);
-            cur->inventory.setSlot(index, {*item, static_cast<u16>(std::min(count, max)), instance, static_cast<u16>(wear)});
+            ItemStack st{*item, static_cast<u16>(std::min(count, max)), instance, static_cast<u16>(wear)};
+            if (!decodeStackExtras(rest, st))
+                warn(lineNo, "bad enchantments");
+            cur->inventory.setSlot(index, st);
         } else {
             warn(lineNo, "unknown key '" + std::string(key) + "'");
         }
