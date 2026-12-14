@@ -33,7 +33,7 @@ the built-in font draws). The server sanitizes everything it is sent.
   (`world::encodeSigns`, versioned). A `PlayerCommand::sign` writes text if the
   voxel is a sign within reach; any edit that turns the voxel into something
   else (breaking, fluids) removes it.
-* **Network** (protocol 6): a command carries sign text only when it has some.
+* **Network** (protocol 7): a command carries sign text only when it has some.
   `ServerUpdate::signs` sends the text of every sign in each newly sent chunk,
   then changes in chunks the client already holds; empty lines mean "gone".
   `ClientWorld::signs()` drops text with its chunk and when an edit replaces the sign.
