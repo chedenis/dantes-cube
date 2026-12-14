@@ -249,7 +249,6 @@ InventoryUi::Cursor InventoryUi::cursor(u32 local) const {
     c.inRecipes = p.inRecipes;
     c.slot = slotUnderCursor(p);
     c.recipe = static_cast<items::RecipeId>(p.recipeRow);
-    c.picked = p.picked;
     c.heldSlot = p.heldSlot;
     c.heldCount = p.heldCount;
     return c;
@@ -292,28 +291,38 @@ void InventoryUi::navigate(PlayerUi& p, ivec2 d) {
     p.row = static_cast<u32>((static_cast<i32>(p.row) + d.y + static_cast<i32>(kRows)) % static_cast<i32>(kRows));
 }
 
-void InventoryUi::activate(u32 local, PlayerUi& p, bool secondary) {
+// Controller scheme, on the slot or recipe under the selection frame.
+void InventoryUi::padInput(u32 local, PlayerUi& p, const platform::InputSnapshot& in) {
+    const net::InventorySnapshot* inv = m_access.inventory(local);
+    const bool keyboard = in.device == platform::DeviceKind::KeyboardMouse;
+    // Bumpers switch between the inventory grid and the recipe list.
+    if (in.wasPressed(Action::NextItem) && m_content.recipes.size() > 0)
+        p.inRecipes = true;
+    if (in.wasPressed(Action::PrevItem))
+        p.inRecipes = false;
+    const bool a = in.wasPressed(Action::Jump), x = in.wasPressed(Action::PickBlock);
+    const bool y = !keyboard && in.wasPressed(Action::Inventory);
     if (p.inRecipes) {
-        if (p.recipeRow < m_content.recipes.size())
-            m_access.requestCraft(local, static_cast<items::RecipeId>(p.recipeRow), secondary ? 8 : 1);
+        if (p.recipeRow < m_content.recipes.size() && (a || x || y))
+            m_access.requestCraft(local, static_cast<items::RecipeId>(p.recipeRow), y ? 64 : 1);
         return;
     }
     const u32 slot = slotUnderCursor(p);
-    const net::InventorySnapshot* inv = m_access.inventory(local);
-    const bool empty = !inv || slot >= inv->slots.size() || inv->slots[slot].count == 0;
-    if (secondary) {
-        if (!empty)
-            m_access.requestDrop(local, static_cast<u8>(slot), 1);
-        return;
+    if (a || x)
+        clickSlot(local, p, slot, a, false);
+    else if (y && p.heldSlot < 0)
+        quickMove(local, slot);
+    // Triggers throw: left one, right the whole stack (held, or under the frame).
+    const bool one = in.wasPressed(Action::Break), all = in.wasPressed(Action::Place);
+    if (one || all) {
+        if (p.heldSlot >= 0) {
+            const u32 n = all ? p.heldCount : 1u;
+            m_access.requestDrop(local, static_cast<u8>(p.heldSlot), static_cast<u8>(n));
+            takeHeld(p, n);
+        } else if (inv && slot < inv->slots.size() && inv->slots[slot].count > 0) {
+            m_access.requestDrop(local, static_cast<u8>(slot), static_cast<u8>(all ? inv->slots[slot].count : 1u));
+        }
     }
-    if (p.picked < 0) {
-        if (!empty)
-            p.picked = static_cast<i32>(slot);
-        return;
-    }
-    if (static_cast<u32>(p.picked) != slot)
-        m_access.requestMoveSlot(local, static_cast<u8>(p.picked), static_cast<u8>(slot));
-    p.picked = -1;
 }
 
 void InventoryUi::takeHeld(PlayerUi& p, u32 n) {
@@ -395,6 +404,25 @@ void InventoryUi::clickSlot(u32 local, PlayerUi& p, u32 slot, bool left, bool sh
     }
 }
 
+// The stack in hand must still be in its slot (once the server has caught
+// up with our last request).
+void InventoryUi::validateHeld(u32 local, PlayerUi& p, f32 dt) {
+    const net::InventorySnapshot* inv = m_access.inventory(local);
+    if (p.heldSlot < 0 || !inv)
+        return;
+    p.heldGrace = std::max(0.0f, p.heldGrace - dt);
+    const auto i = static_cast<u32>(p.heldSlot);
+    const net::SlotState s = i < inv->slots.size() ? inv->slots[i] : net::SlotState{};
+    if (p.heldGrace > 0.0f)
+        return;
+    if (s.count == 0 || s.item != p.heldItem) {
+        p.heldSlot = -1;
+        p.heldCount = 0;
+    } else {
+        p.heldCount = std::min<u32>(p.heldCount, s.count);
+    }
+}
+
 void InventoryUi::handleMouse(u32 local, PlayerUi& p, const platform::InputSnapshot& in, f32 dt) {
     const net::InventorySnapshot* inv = m_access.inventory(local);
     const std::vector<render::Viewport> vps = render::splitScreenLayout(static_cast<u32>(m_players.size()));
@@ -402,21 +430,8 @@ void InventoryUi::handleMouse(u32 local, PlayerUi& p, const platform::InputSnaps
         return;
     const Layout L = layoutFor(m_framebuffer, vps[local]);
     const auto recipes = static_cast<u32>(m_content.recipes.size());
-    p.pointer = in.cursor;
 
-    // The stack on the pointer must still be in its slot (once the server
-    // has caught up with our last request).
-    if (p.heldSlot >= 0) {
-        p.heldGrace = std::max(0.0f, p.heldGrace - dt);
-        const net::SlotState s =
-            static_cast<u32>(p.heldSlot) < inv->slots.size() ? inv->slots[static_cast<u32>(p.heldSlot)] : net::SlotState{};
-        if (p.heldGrace <= 0.0f) {
-            if (s.count == 0 || s.item != p.heldItem)
-                p.heldSlot = -1, p.heldCount = 0;
-            else
-                p.heldCount = std::min<u32>(p.heldCount, s.count);
-        }
-    }
+    validateHeld(local, p, dt);
 
     // What is under the pointer.
     p.hover = inside(p.pointer, L.panelLo, vec2(L.panelW, L.panelH)) ? Hover::Panel : Hover::Outside;
@@ -485,7 +500,8 @@ void InventoryUi::handleInput(u32 local, platform::InputSnapshot& in, f32 dt) {
     if (!p.open) {
         if (in.wasPressed(Action::Inventory) && m_access.inventory(local)) {
             p.open = true;
-            p.picked = -1;
+            p.mouse = in.hasCursor && in.device == platform::DeviceKind::KeyboardMouse;
+            p.pointer = in.cursor;
             p.heldSlot = -1;
             p.heldCount = 0;
             p.heldDir = ivec2(0);
@@ -502,18 +518,29 @@ void InventoryUi::handleInput(u32 local, platform::InputSnapshot& in, f32 dt) {
         return;
     }
 
-    p.mouse = in.hasCursor;
-    if (in.wasPressed(Action::Inventory) || in.wasPressed(Action::Pause)) {
+    // Mouse or controller scheme: whichever was used last.
+    const bool padUsed = in.device == platform::DeviceKind::Gamepad && (in.pressed.any() || in.move != vec2(0.0f));
+    const bool pointerMoved = in.hasCursor && glm::distance(in.cursor, p.pointer) > 2.0f;
+    if (!in.hasCursor || padUsed)
+        p.mouse = false;
+    else if (pointerMoved || (in.device == platform::DeviceKind::KeyboardMouse && in.pressed.any()))
+        p.mouse = true;
+    if (in.hasCursor)
+        p.pointer = in.cursor;
+
+    const bool keyboard = in.device == platform::DeviceKind::KeyboardMouse;
+    const bool cancel = !p.mouse && in.wasPressed(Action::Crouch) && !keyboard; // B
+    if (cancel && p.heldSlot >= 0) {
+        p.heldSlot = -1; // B with a stack in hand puts it back
+        p.heldCount = 0;
+    } else if (in.wasPressed(Action::Pause) || cancel || (keyboard && in.wasPressed(Action::Inventory))) {
         p.open = false;
-        p.picked = -1;
         p.heldSlot = -1; // the held stack never left its slot
         p.heldCount = 0;
     } else if (p.mouse) {
         handleMouse(local, p, in, dt);
     } else {
-        p.heldSlot = -1;
-        p.heldCount = 0;
-        // Navigation with auto-repeat while held.
+        // Navigation with auto-repeat while held (stick, d-pad or WASD).
         const ivec2 dir = stickDir(in.move);
         if (dir != p.heldDir) {
             p.heldDir = dir;
@@ -527,10 +554,8 @@ void InventoryUi::handleInput(u32 local, platform::InputSnapshot& in, f32 dt) {
                 navigate(p, dir);
             }
         }
-        if (in.wasPressed(Action::Jump) || in.wasPressed(Action::Place))
-            activate(local, p, false);
-        if (in.wasPressed(Action::Crouch) || in.wasPressed(Action::Break))
-            activate(local, p, true);
+        validateHeld(local, p, dt);
+        padInput(local, p, in);
     }
     // The screen has the player's attention: nothing reaches the world.
     in.move = vec2(0.0f);
@@ -625,8 +650,6 @@ void InventoryUi::build(uvec2 fb, f32 dt, std::vector<UiQuad>& out) {
                 const u32 i = gridSlot(r, c);
                 const vec2 lo = L.gridSlotLo(r, c);
                 drawSlot(lo, i, r == 3 ? kSlotBgHotbar : kSlotBg, 1.0f);
-                if (static_cast<i32>(i) == p.picked)
-                    frame(out, lo, lo + vec2(slot), 2.0f * u, kPicked);
                 if (hoverSlot && !p.inRecipes && r == p.row && c == p.col) {
                     if (mouse)
                         out.push_back(rect(lo, lo + vec2(slot), rgba(255, 244, 214, 32)));
@@ -695,11 +718,23 @@ void InventoryUi::build(uvec2 fb, f32 dt, std::vector<UiQuad>& out) {
         appendText(out, panelLo + vec2(pad, panelH - pad - 8.0f * hintScale),
                    mouse ? "Click: take/put/craft   Right click: half/one   Shift+click: move/craft all   "
                            "Q: drop   E: close"
-                         : "Move: choose   Jump: take/put/craft   Crouch: drop one/craft 8   E: close",
+                         : "A: take/put/craft   X: half/one   Y: move/craft all   LB/RB: inventory/crafting   "
+                           "LT/RT: throw one/all   B: back",
                    hintScale, kTextDim);
 
-        if (!mouse)
+        if (!mouse) {
+            // Controller: the stack in hand floats over the selection frame.
+            if (p.heldSlot >= 0 && p.heldCount > 0) {
+                const vec2 at = p.inRecipes ? L.listLo + vec2(L.listW - slot * 0.5f, -slot * 0.25f)
+                                            : L.gridSlotLo(p.row, p.col) + vec2(slot * 0.8f, slot * 0.2f);
+                appendItemIcon(out, m_content, m_registry, p.heldItem, at, slot - 4.0f * u);
+                if (p.heldCount > 1) {
+                    const std::string c = std::to_string(p.heldCount);
+                    appendText(out, at + vec2(slot * 0.5f - textWidth(c, u), slot * 0.5f - 8.0f * u), c, u, kText);
+                }
+            }
             continue;
+        }
         // The stack on the pointer, or a name tag for what is under it.
         if (p.heldSlot >= 0 && p.heldCount > 0) {
             appendItemIcon(out, m_content, m_registry, p.heldItem, p.pointer, slot - 4.0f * u);

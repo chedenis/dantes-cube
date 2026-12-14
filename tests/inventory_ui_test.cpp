@@ -71,6 +71,11 @@ struct Fixture {
         in.down[static_cast<usize>(a)] = true;
         return in;
     }
+    platform::InputSnapshot pad(Action a) {
+        platform::InputSnapshot in = press(a);
+        in.device = platform::DeviceKind::Gamepad;
+        return in;
+    }
     platform::InputSnapshot step(vec2 move) {
         platform::InputSnapshot in;
         in.connected = true;
@@ -155,39 +160,79 @@ TEST(InventoryUi, NavigatesSlotsAndRecipesWithRepeat) {
     EXPECT_EQ(f.ui.cursor(0).slot, 35u);
 }
 
-TEST(InventoryUi, TakesPutsDropsAndCrafts) {
+TEST(InventoryUi, ControllerTakesSplitsMovesAndThrows) {
     Fixture f;
-    f.put(0, "oak_log", 3);
+    f.access.apply = &f.content->items;
+    f.put(0, "oak_log", 10);
+    f.send(f.pad(Action::Inventory)); // Y opens
+    ASSERT_TRUE(f.ui.isOpen(0));
+    // A takes the whole stack, A on an empty slot puts it all there.
+    f.send(f.pad(Action::Jump));
+    EXPECT_EQ(f.ui.cursor(0).heldSlot, 0);
+    EXPECT_EQ(f.ui.cursor(0).heldCount, 10u);
+    f.tap({1.0f, 0.0f});
+    f.send(f.pad(Action::Jump));
+    EXPECT_EQ(f.access.inv.slots[1].count, 10);
+    EXPECT_EQ(f.ui.cursor(0).heldSlot, -1);
+    // X takes half; X puts down one at a time; B puts the rest back.
+    f.send(f.pad(Action::PickBlock));
+    EXPECT_EQ(f.ui.cursor(0).heldCount, 5u);
+    f.tap({1.0f, 0.0f});
+    f.send(f.pad(Action::PickBlock));
+    f.send(f.pad(Action::PickBlock));
+    EXPECT_EQ(f.access.inv.slots[2].count, 2);
+    f.send(f.pad(Action::Crouch));
+    EXPECT_EQ(f.ui.cursor(0).heldSlot, -1);
+    EXPECT_TRUE(f.ui.isOpen(0)) << "B with a stack in hand only puts it back";
+    // Y on a hotbar slot sends it to the backpack.
+    f.send(f.pad(Action::Inventory));
+    EXPECT_EQ(f.access.inv.slots[2].count, 0);
+    EXPECT_EQ(f.access.inv.slots[9].count, 2);
+    // Triggers throw from the slot under the frame: LT one, RT the stack.
+    f.tap({-1.0f, 0.0f}); // slot 1: 8 logs
+    f.send(f.pad(Action::Break));
+    EXPECT_EQ(f.access.inv.slots[1].count, 7);
+    f.send(f.pad(Action::Place));
+    EXPECT_EQ(f.access.inv.slots[1].count, 0);
+    // RB jumps to the crafting list: A crafts one, Y as many as possible; LB back.
+    f.send(f.pad(Action::NextItem));
+    EXPECT_TRUE(f.ui.cursor(0).inRecipes);
+    f.send(f.pad(Action::Jump));
+    EXPECT_EQ(f.last().op, 'c');
+    EXPECT_EQ(f.last().b, 1u);
+    f.send(f.pad(Action::Inventory));
+    EXPECT_EQ(f.last().b, 64u);
+    f.send(f.pad(Action::PrevItem));
+    EXPECT_FALSE(f.ui.cursor(0).inRecipes);
+    // B with empty hands closes.
+    f.send(f.pad(Action::Crouch));
+    EXPECT_FALSE(f.ui.isOpen(0));
+}
+
+TEST(InventoryUi, SchemeFollowsTheLastDeviceUsed) {
+    Fixture f;
+    f.access.apply = &f.content->items;
+    f.put(0, "oak_log", 4);
+    f.put(4, "stick", 2);
     f.send(f.press(Action::Inventory));
-    // Take slot 0, move to slot 2, put it down: one move request.
-    f.send(f.press(Action::Jump));
-    EXPECT_EQ(f.ui.cursor(0).picked, 0);
-    f.tap({1.0f, 0.0f});
-    f.tap({1.0f, 0.0f});
-    f.send(f.press(Action::Place));
-    ASSERT_EQ(f.access.calls.size(), 1u);
-    EXPECT_EQ(f.access.calls[0].op, 'm');
-    EXPECT_EQ(f.access.calls[0].a, 0u);
-    EXPECT_EQ(f.access.calls[0].b, 2u);
-    EXPECT_EQ(f.ui.cursor(0).picked, -1);
-    // Taking an empty slot does nothing; Crouch drops one from a full slot.
-    f.send(f.press(Action::Jump));
-    EXPECT_EQ(f.ui.cursor(0).picked, -1);
-    f.put(2, "oak_log", 3);
-    f.send(f.press(Action::Crouch));
-    ASSERT_EQ(f.access.calls.size(), 2u);
-    EXPECT_EQ(f.access.calls[1].op, 'd');
-    EXPECT_EQ(f.access.calls[1].a, 2u);
-    // Into the recipes: Jump crafts one, Crouch crafts 8.
-    for (int i = 0; i < 7; ++i)
-        f.tap({1.0f, 0.0f});
-    ASSERT_TRUE(f.ui.cursor(0).inRecipes);
-    f.send(f.press(Action::Jump));
-    f.send(f.press(Action::Crouch));
-    ASSERT_EQ(f.access.calls.size(), 4u);
-    EXPECT_EQ(f.access.calls[2].op, 'c');
-    EXPECT_EQ(f.access.calls[2].b, 1u);
-    EXPECT_EQ(f.access.calls[3].b, 8u);
+    f.frame();
+    f.send(f.pointer(f.ui.slotCentre(0, 5)));
+    EXPECT_EQ(f.ui.cursor(0).slot, 5u) << "the mouse points";
+    // A pad button switches to the controller: A acts on the frame, not the pointer.
+    platform::InputSnapshot a = f.pad(Action::Jump);
+    a.hasCursor = true;
+    a.cursor = f.ui.slotCentre(0, 5);
+    f.tap({-1.0f, 0.0f});
+    f.send(a);
+    EXPECT_EQ(f.ui.cursor(0).heldSlot, 4) << "slot 4 is under the frame; the pointer had not moved";
+    f.send(f.pad(Action::Crouch)); // put back
+    // Moving the mouse takes over again.
+    f.send(f.pointer(f.ui.slotCentre(0, 0)));
+    f.send(f.pointer(f.ui.slotCentre(0, 0), Action::Break));
+    EXPECT_EQ(f.ui.cursor(0).heldSlot, 0);
+    // E closes from the keyboard; on a pad Y is quick-move, not close.
+    f.send(f.pointer(f.ui.slotCentre(0, 0), Action::Inventory));
+    EXPECT_FALSE(f.ui.isOpen(0));
 }
 
 TEST(InventoryUi, MouseTakesSplitsAndPutsStacks) {
@@ -389,5 +434,11 @@ TEST(InventoryUi, RendersOnTheGpu) {
     f.send(f.pointer(f.ui.slotCentre(0, 0), Action::Break)); // put them back
     f.send(f.pointer(f.ui.slotCentre(0, 1) + vec2(6.0f, 4.0f)));
     shot("inventory_tooltip.png");
+    // Controller: the frame on a slot, half the cobblestone in hand, moved one right.
+    f.tap({1.0f, 0.0f});
+    f.send(f.pad(Action::PickBlock));
+    f.tap({1.0f, 0.0f});
+    f.tap({0.0f, 1.0f});
+    shot("inventory_controller.png");
     EXPECT_EQ(r->validationMessageCount(), 0u);
 }

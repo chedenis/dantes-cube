@@ -14,12 +14,18 @@
 //       click outside         drop the stack on the pointer (right click: one)
 //       Q                     drop one (from the pointer, or the slot under it)
 //       wheel                 scroll the recipe list
-//     With a gamepad (or keys, when there is no pointer):
-//       move (WASD / stick)   choose a slot or recipe
-//       Jump or Place         take a slot / put it down (move or swap) / craft one
-//       Crouch or Break       drop one from the slot / craft as many as 8
-//     Inventory or Pause closes. While it is open the player's input does
-//     nothing else. Closed, Q drops one of the selected hotbar item.
+//     With a gamepad (a selection frame that snaps from slot to slot):
+//       stick / d-pad         move between slots or recipes
+//       A                     take / put down / swap a stack; craft one
+//       X                     take half; put down one
+//       Y                     move a stack between hotbar and backpack; craft all
+//       LB / RB               inventory / crafting
+//       LT / RT               throw one / the whole stack
+//       B                     put the stack in hand back, else close
+//     The scheme follows the last device used (moving the mouse or clicking
+//     switches to mouse; any pad input to the pad). E, Esc or Start closes.
+//     While it is open the player's input does nothing else. Closed, Q drops
+//     one of the selected hotbar item.
 //
 // Everything goes through InventoryAccess, so tests drive it without a client.
 #include <string>
@@ -85,7 +91,6 @@ public:
         bool inRecipes = false;
         u32 slot = 0;            // inventory slot under the cursor (0..8 hotbar, 9..35 backpack)
         items::RecipeId recipe = 0;
-        i32 picked = -1;         // slot taken by the last activate, waiting to be put down
         i32 heldSlot = -1;       // mouse: slot the stack on the pointer comes from
         u32 heldCount = 0;       // mouse: how many of it are on the pointer
     };
@@ -116,14 +121,14 @@ private:
         bool inRecipes = false;
         u32 recipeRow = 0;        // index into the recipe list
         u32 recipeScroll = 0;
-        i32 picked = -1;
         ivec2 heldDir{0};         // navigation auto-repeat
         f32 repeatIn = 0.0f;
         u32 lastSelected = ~0u;   // for the item-name popup
         f32 nameSeconds = 0.0f;
     };
     void navigate(PlayerUi& p, ivec2 dir);
-    void activate(u32 local, PlayerUi& p, bool secondary);
+    void padInput(u32 local, PlayerUi& p, const platform::InputSnapshot& in);
+    void validateHeld(u32 local, PlayerUi& p, f32 dt);
     void handleMouse(u32 local, PlayerUi& p, const platform::InputSnapshot& in, f32 dt);
     void clickSlot(u32 local, PlayerUi& p, u32 slot, bool left, bool shift);
     void quickMove(u32 local, u32 slot);
