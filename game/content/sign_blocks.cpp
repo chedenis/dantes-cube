@@ -12,7 +12,7 @@ SignBlocks registerSignBlocks(world::BlockRegistry& r) {
             return world::kInvalidBlock;
         world::BlockDesc d = world::BlockDesc::uniform(name, std::string(r.textureNames()[r.texture(*base, world::Face::PosX)]));
         d.shape = world::BlockShape::Sign;
-        d.hardness = 1.0f;
+        d.hardness = 1.5f; // Minecraft 1.0 x 1.5 (docs/gameplay-plan.md)
         const world::BlockId id = world::addShapedFamily(r, d);
         if (id != world::kInvalidBlock)
             s.all.push_back(id);
