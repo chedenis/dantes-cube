@@ -20,11 +20,11 @@
 
 namespace dc::net {
 
-inline constexpr u32 kProtocolVersion = 9; // 2: items in EntityState, 3: creature fields and health,
+inline constexpr u32 kProtocolVersion = 10; // 2: items in EntityState, 3: creature fields and health,
                                            // 4: tool wear, held item and swing, attack held,
                                            // 5: use held (bows), projectiles, 6: worn armour,
-                                           // 7: sign text, 8: containers (furnaces),
-                                           // 9: chests
+                                           // 7: sign text, 8: containers (furnaces), 9: food bar,
+                                           // 10: chests
 inline constexpr u16 kDefaultPort = 27020;
 
 using PlayerId = u32;       // stable for a session; 0 = invalid
@@ -101,6 +101,8 @@ struct PlayerCommand {
     bool attack = false;
     // Secondary action held this tick (Action::Place) while holding a bow:
     // the server draws the bow while it is held and shoots when it is let go.
+    // Holding food: the server eats it once held for its FoodStats::eatSeconds
+    // (letting go early cancels).
     bool use = false;
     InventoryRequest inventory;
     SignEditRequest sign;
@@ -156,6 +158,7 @@ struct EntityState {
     u16 health = 0;     // whole points; players have 20
     u16 maxHealth = 0;
     u8 breath = 255;    // air left underwater, 255 = full (players)
+    u8 food = 0;        // players: food bar 0..20 (20 when hunger is off); others 0
     // EntityKind::Item: what is lying there (items::ItemId) and how many.
     // EntityKind::Player: the item in the selected hotbar slot (count unused).
     // EntityKind::Projectile: the ammunition item (arrow).
