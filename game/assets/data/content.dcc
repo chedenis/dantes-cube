@@ -24,6 +24,8 @@ blocks = snow snowy_grass podzol mud red_sand terracotta orange_terracotta white
 blocks = birch_log birch_leaves jungle_log jungle_leaves acacia_log acacia_leaves
 blocks = dark_oak_log dark_oak_leaves cherry_log cherry_leaves
 blocks = cactus dead_bush dry_grass fern pink_petals allium cornflower bamboo
+# Later ores (game/content/ore_blocks.cpp): copper shallow, azurite deep, jade in mountains.
+blocks = copper_ore azurite_ore jade_ore
 
 [unobtainable]
 # Fluids are not items (buckets may come later); every level and the falling form.
@@ -101,10 +103,10 @@ wood = stone_bricks mossy_stone_bricks cracked_stone_bricks flagstones cobbled_r
 wood = sandstone red_sandstone terracotta orange_terracotta white_terracotta brown_terracotta
 wood = stone_stairs stone_slab cobblestone_stairs cobblestone_slab stone_bricks_stairs stone_bricks_slab
 wood = coral_block_red coral_block_yellow coral_block_blue coral_block_pink
-wood = furnace iron_bars lantern soul_lantern bell
+wood = furnace iron_bars lantern soul_lantern bell copper_lantern
 hand = plaster glass glass_pane
-stone = iron_ore
-iron = gold_ore garnet_ore
+stone = iron_ore copper_ore azurite_ore
+iron = gold_ore garnet_ore jade_ore
 garnet = obsidian hellfire_ore
 
 [mining shovel]
@@ -116,6 +118,7 @@ hand = oak_planks pine_planks blackwood_planks birch_planks jungle_planks acacia
 hand = oak_stairs oak_slab oak_fence pine_stairs pine_slab pine_fence blackwood_stairs blackwood_slab blackwood_fence
 hand = stained_planks wood_shingles timber_frame timber_frame_cross workbench barrel crate ladder door trapdoor
 hand = bamboo cactus
+hand = oak_sign pine_sign birch_sign blackwood_sign
 
 [mining hoe]
 hand = hay_bale thatch
@@ -144,6 +147,10 @@ kind = material
 tags = fuel wood
 
 [item coal]
+kind = material
+tags = fuel
+
+[item charcoal]
 kind = material
 tags = fuel
 
@@ -281,6 +288,10 @@ out = 2 plant_fiber
 in = coal, stick
 out = 4 torch
 
+[recipe torch_from_charcoal]
+in = charcoal, stick
+out = 4 torch
+
 [recipe plant_fiber]
 in = tall_grass
 out = 2 plant_fiber
@@ -331,6 +342,26 @@ station = workbench
 [recipe oak_fence]
 in = 4 oak_planks, 2 stick
 out = 3 oak_fence
+station = workbench
+
+[recipe oak_sign]
+in = 6 oak_planks, stick
+out = 3 oak_sign
+station = workbench
+
+[recipe pine_sign]
+in = 6 pine_planks, stick
+out = 3 pine_sign
+station = workbench
+
+[recipe birch_sign]
+in = 6 birch_planks, stick
+out = 3 birch_sign
+station = workbench
+
+[recipe blackwood_sign]
+in = 6 blackwood_planks, stick
+out = 3 blackwood_sign
 station = workbench
 
 [recipe pine_stairs]
@@ -550,8 +581,61 @@ out = garnet
 station = workbench
 
 # ---------------------------------------------------------------------------
-# Furnace: smelting (coal is the fuel, consumed per batch)
+# Furnace: smelting. Put the input in the furnace's top slot and fuel in the
+# bottom one; each smelt takes 10 s and burns fuel ([fuel] below). Smelting
+# recipes take exactly one input item.
 # ---------------------------------------------------------------------------
+
+# Smelts per fuel item (Minecraft's values): coal and charcoal 8, logs and
+# planks 1.5, wooden blocks 1.5, sticks and bamboo 0.5.
+[fuel]
+coal charcoal = 8
+oak_log pine_log blackwood_log birch_log jungle_log acacia_log dark_oak_log cherry_log = 1.5
+oak_planks pine_planks blackwood_planks birch_planks jungle_planks acacia_planks dark_oak_planks cherry_planks = 1.5
+workbench barrel crate = 1.5
+ladder = 1.5
+stick bamboo = 0.5
+
+# Charcoal: any log in the furnace. Fuel before the first coal is found.
+[recipe charcoal_from_oak_log]
+in = oak_log
+out = charcoal
+station = furnace
+
+[recipe charcoal_from_pine_log]
+in = pine_log
+out = charcoal
+station = furnace
+
+[recipe charcoal_from_blackwood_log]
+in = blackwood_log
+out = charcoal
+station = furnace
+
+[recipe charcoal_from_birch_log]
+in = birch_log
+out = charcoal
+station = furnace
+
+[recipe charcoal_from_jungle_log]
+in = jungle_log
+out = charcoal
+station = furnace
+
+[recipe charcoal_from_acacia_log]
+in = acacia_log
+out = charcoal
+station = furnace
+
+[recipe charcoal_from_dark_oak_log]
+in = dark_oak_log
+out = charcoal
+station = furnace
+
+[recipe charcoal_from_cherry_log]
+in = cherry_log
+out = charcoal
+station = furnace
 
 [recipe coal]
 in = coal_ore
@@ -559,38 +643,38 @@ out = 2 coal
 station = furnace
 
 [recipe stone]
-in = 4 cobblestone, coal
-out = 4 stone
+in = cobblestone
+out = stone
 station = furnace
 
 [recipe iron_ingot]
-in = iron_ore, coal
+in = iron_ore
 out = iron_ingot
 station = furnace
 
 [recipe gold_ingot]
-in = gold_ore, coal
+in = gold_ore
 out = gold_ingot
 station = furnace
 
 [recipe hellfire_shard]
-in = hellfire_ore, coal
+in = hellfire_ore
 out = hellfire_shard
 station = furnace
 
 [recipe glass]
-in = 2 sand, coal
-out = 2 glass
+in = sand
+out = glass
 station = furnace
 
 [recipe clay_tiles]
-in = 2 clay, coal
-out = 2 clay_tiles
+in = clay
+out = clay_tiles
 station = furnace
 
 [recipe cracked_stone_bricks]
-in = 2 stone_bricks, coal
-out = 2 cracked_stone_bricks
+in = stone_bricks
+out = cracked_stone_bricks
 station = furnace
 
 # ---------------------------------------------------------------------------
@@ -1149,6 +1233,247 @@ in = stick, cobblestone, 2 plant_fiber
 out = 2 arrow
 station = workbench
 
+# ---------------------------------------------------------------------------
+# Armour (docs/armour.md). Four worn slots: head, chest, legs, feet. Keys:
+# armor (slot), defense (armour points; a full garnet or hellfire set is 20),
+# toughness (big hits cut through less), fire_protection (0..1 off lava and
+# fire, per piece, capped at 0.8), durability (hits it takes; each hit wears
+# every worn piece by max(1, damage / 4)). Costs: helmet 5, chestplate 8,
+# leggings 7, boots 4 of the material, at a workbench.
+# ---------------------------------------------------------------------------
+
+[item leather]
+kind = material
+tags = hide
+
+[item rabbit_hide]
+kind = material
+tags = hide
+
+[recipe leather_from_rabbit_hide]
+in = 4 rabbit_hide
+out = leather
+
+[item leather_cap]
+kind = armor
+max_stack = 1
+durability = 55
+armor = head
+defense = 1
+tags = armor leather
+
+[item leather_tunic]
+kind = armor
+max_stack = 1
+durability = 80
+armor = chest
+defense = 3
+tags = armor leather
+
+[item leather_trousers]
+kind = armor
+max_stack = 1
+durability = 75
+armor = legs
+defense = 2
+tags = armor leather
+
+[item leather_boots]
+kind = armor
+max_stack = 1
+durability = 65
+armor = feet
+defense = 1
+tags = armor leather
+
+[item iron_helmet]
+kind = armor
+max_stack = 1
+durability = 165
+armor = head
+defense = 2
+tags = armor iron
+
+[item iron_chestplate]
+kind = armor
+max_stack = 1
+durability = 240
+armor = chest
+defense = 6
+tags = armor iron
+
+[item iron_leggings]
+kind = armor
+max_stack = 1
+durability = 225
+armor = legs
+defense = 5
+tags = armor iron
+
+[item iron_boots]
+kind = armor
+max_stack = 1
+durability = 195
+armor = feet
+defense = 2
+tags = armor iron
+
+[item garnet_helmet]
+kind = armor
+max_stack = 1
+durability = 363
+armor = head
+defense = 3
+toughness = 2
+tags = armor garnet
+
+[item garnet_chestplate]
+kind = armor
+max_stack = 1
+durability = 528
+armor = chest
+defense = 8
+toughness = 2
+tags = armor garnet
+
+[item garnet_leggings]
+kind = armor
+max_stack = 1
+durability = 495
+armor = legs
+defense = 6
+toughness = 2
+tags = armor garnet
+
+[item garnet_boots]
+kind = armor
+max_stack = 1
+durability = 429
+armor = feet
+defense = 3
+toughness = 2
+tags = armor garnet
+
+[item hellfire_helmet]
+kind = armor
+max_stack = 1
+durability = 407
+armor = head
+defense = 3
+toughness = 3
+fire_protection = 0.2
+tags = armor hellfire
+
+[item hellfire_chestplate]
+kind = armor
+max_stack = 1
+durability = 592
+armor = chest
+defense = 8
+toughness = 3
+fire_protection = 0.2
+tags = armor hellfire
+
+[item hellfire_leggings]
+kind = armor
+max_stack = 1
+durability = 555
+armor = legs
+defense = 6
+toughness = 3
+fire_protection = 0.2
+tags = armor hellfire
+
+[item hellfire_boots]
+kind = armor
+max_stack = 1
+durability = 481
+armor = feet
+defense = 3
+toughness = 3
+fire_protection = 0.2
+tags = armor hellfire
+
+[recipe leather_cap]
+in = 5 leather
+out = leather_cap
+station = workbench
+
+[recipe leather_tunic]
+in = 8 leather
+out = leather_tunic
+station = workbench
+
+[recipe leather_trousers]
+in = 7 leather
+out = leather_trousers
+station = workbench
+
+[recipe leather_boots]
+in = 4 leather
+out = leather_boots
+station = workbench
+
+[recipe iron_helmet]
+in = 5 iron_ingot
+out = iron_helmet
+station = workbench
+
+[recipe iron_chestplate]
+in = 8 iron_ingot
+out = iron_chestplate
+station = workbench
+
+[recipe iron_leggings]
+in = 7 iron_ingot
+out = iron_leggings
+station = workbench
+
+[recipe iron_boots]
+in = 4 iron_ingot
+out = iron_boots
+station = workbench
+
+[recipe garnet_helmet]
+in = 5 garnet
+out = garnet_helmet
+station = workbench
+
+[recipe garnet_chestplate]
+in = 8 garnet
+out = garnet_chestplate
+station = workbench
+
+[recipe garnet_leggings]
+in = 7 garnet
+out = garnet_leggings
+station = workbench
+
+[recipe garnet_boots]
+in = 4 garnet
+out = garnet_boots
+station = workbench
+
+[recipe hellfire_helmet]
+in = 5 hellfire_shard
+out = hellfire_helmet
+station = workbench
+
+[recipe hellfire_chestplate]
+in = 8 hellfire_shard
+out = hellfire_chestplate
+station = workbench
+
+[recipe hellfire_leggings]
+in = 7 hellfire_shard
+out = hellfire_leggings
+station = workbench
+
+[recipe hellfire_boots]
+in = 4 hellfire_shard
+out = hellfire_boots
+station = workbench
+
 # Loot: what a creature drops when a player kills it. "drop = item [n or
 # min-max] [chance%]"; each line rolls on its own.
 
@@ -1171,6 +1496,75 @@ drop = garnet 1 10%
 [loot ash_imp]
 drop = ash 1-2
 drop = hellfire_shard 1 20%
+
+[loot fawn]
+drop = leather 0-2
+
+[loot rabbit]
+drop = rabbit_hide 0-1
+
+# ---------------------------------------------------------------------------
+# Later ores: copper, azurite, jade (docs/gameplay-plan.md, workstream B).
+# Items go last so the ids of older items never move.
+# ---------------------------------------------------------------------------
+
+[item copper_ingot]
+kind = material
+tags = metal
+
+[item azurite]
+kind = material
+tags = gem
+
+[item jade]
+kind = material
+tags = gem trade
+
+[item blue_dye]
+kind = material
+display = Blue dye
+tags = dye
+
+# Empty for now: picking up water and lava comes with the bucket workstream (E).
+[item copper_bucket]
+kind = material
+display = Copper bucket
+max_stack = 16
+tags = bucket
+
+[recipe copper_ingot]
+in = copper_ore
+out = copper_ingot
+station = furnace
+
+[recipe azurite]
+in = azurite_ore
+out = 4 azurite
+station = workbench
+
+[recipe jade]
+in = jade_ore
+out = jade
+station = workbench
+
+[recipe blue_dye]
+in = azurite
+out = 2 blue_dye
+
+[recipe cloth_blue_from_dye]
+in = cloth_white, blue_dye
+out = cloth_blue
+station = workbench
+
+[recipe copper_lantern]
+in = copper_ingot, torch
+out = copper_lantern
+station = workbench
+
+[recipe copper_bucket]
+in = 3 copper_ingot
+out = copper_bucket
+station = workbench
 
 # ---------------------------------------------------------------------------
 # Tree and leaf drops (workstream F). New items go at the end so older item

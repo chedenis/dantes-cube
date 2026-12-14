@@ -1,5 +1,6 @@
 #include "inventory_ui.hpp"
 
+#include "dc/items/furnace.hpp"
 #include "dc/items/tools.hpp"
 
 #include <algorithm>
@@ -8,6 +9,7 @@
 #include <span>
 
 #include "dc/client/client.hpp"
+#include "dc/items/armor.hpp"
 #include "dc/items/inventory.hpp"
 
 namespace dc::game {
@@ -58,6 +60,53 @@ void frame(std::vector<UiQuad>& out, vec2 lo, vec2 hi, f32 t, u32 color) {
     out.push_back(rect({hi.x - t, lo.y + t}, {hi.x, hi.y - t}, color));
 }
 
+// A small 8x8 shield (the armour points), top-left at `at`, `u` px per art pixel.
+void appendShield(std::vector<UiQuad>& out, vec2 at, f32 u, u32 color) {
+    static constexpr const char* kArt[8] = {"########", "#oooooo#", "#oooooo#", "#oooooo#",
+                                            ".#oooo#.", ".#oooo#.", "..#oo#..", "...##..."};
+    for (u32 y = 0; y < 8; ++y)
+        for (u32 x = 0; x < 8; ++x) {
+            const char c = kArt[y][x];
+            if (c == '.')
+                continue;
+            const vec2 lo = at + vec2(static_cast<f32>(x), static_cast<f32>(y)) * u;
+            out.push_back(rect(lo, lo + vec2(u), c == '#' ? shade(color, 0.6f) : color));
+        }
+}
+
+// A faint outline of the piece an empty armour slot takes.
+void appendArmorHint(std::vector<UiQuad>& out, items::ArmorSlot slot, vec2 c, f32 size) {
+    const u32 col = rgba(255, 244, 214, 22);
+    const f32 s = size / 12.0f;
+    auto box = [&](f32 x0, f32 y0, f32 x1, f32 y1) {
+        out.push_back(rect(c + vec2(x0, y0) * s, c + vec2(x1, y1) * s, col));
+    };
+    switch (slot) {
+    case items::ArmorSlot::Head:
+        box(-4, -4, 4, -1);
+        box(-5, -1, -3, 3);
+        box(3, -1, 5, 3);
+        break;
+    case items::ArmorSlot::Chest:
+        box(-5, -5, -1, -2);
+        box(1, -5, 5, -2);
+        box(-3, -2, 3, 5);
+        break;
+    case items::ArmorSlot::Legs:
+        box(-3, -5, 3, -2);
+        box(-3, -2, -1, 5);
+        box(1, -2, 3, 5);
+        break;
+    case items::ArmorSlot::Feet:
+        box(-5, -1, -2, 3);
+        box(2, -1, 5, 3);
+        box(-5, 3, -1, 4);
+        box(2, 3, 6, 4);
+        break;
+    case items::ArmorSlot::None: break;
+    }
+}
+
 // Foliage, grass tops and water are greyscale in the texture set and tinted
 // by biome in the world; icons use a fixed tint.
 u32 iconTint(const world::BlockRegistry& registry, u32 layer) {
@@ -80,7 +129,7 @@ items::Inventory toInventory(const net::InventorySnapshot* snap) {
     items::Inventory inv;
     if (!snap)
         return inv;
-    for (u32 i = 0; i < items::kInventorySlots && i < snap->slots.size(); ++i)
+    for (u32 i = 0; i < items::kTotalSlots && i < snap->slots.size(); ++i)
         inv.setSlot(i, {snap->slots[i].item, snap->slots[i].count, snap->slots[i].instance, snap->slots[i].wear});
     return inv;
 }
@@ -100,11 +149,24 @@ struct Layout {
     f32 u, slot, gap, barW;
     vec2 barLo;
     f32 gridW, gridH, listW, rowH, pad, titleH, hintScale, panelW, panelH;
-    vec2 panelLo, gridLo, listLo;
+    vec2 panelLo, gridLo, listLo, armorLo;
     u32 visible;
+
+    vec2 armorSlotLo(u32 r) const { return armorLo + vec2(0.0f, static_cast<f32>(r) * (slot + gap) + (r == 3 ? 4.0f * u : 0.0f)); }
 
     vec2 gridSlotLo(u32 r, u32 c) const {
         return gridLo + vec2(static_cast<f32>(c) * (slot + gap), static_cast<f32>(r) * (slot + gap) + (r == 3 ? 4.0f * u : 0.0f));
+    }
+    // Furnace pane (in place of the recipe list): input over flame over fuel
+    // on the left, the arrow, then the output.
+    vec2 furnaceSlotLo(u32 i) const {
+        const f32 x = listLo.x + std::floor(listW * 0.22f), top = listLo.y + 8.0f * u;
+        const f32 fuelY = top + slot + 16.0f * u;
+        if (i == items::kFurnaceInput)
+            return {x, top};
+        if (i == items::kFurnaceFuel)
+            return {x, fuelY};
+        return {listLo.x + std::floor(listW * 0.68f), std::floor((top + fuelY) * 0.5f)};
     }
 };
 
@@ -125,11 +187,12 @@ Layout layoutFor(uvec2 fb, const render::Viewport& v) {
     L.pad = 6.0f * u;
     L.titleH = 12.0f * u;
     L.hintScale = std::max(1.0f, std::floor(u * 0.5f));
-    L.panelW = L.pad + L.gridW + L.pad + L.listW + L.pad;
+    L.panelW = L.pad + L.slot + L.pad + L.gridW + L.pad + L.listW + L.pad;
     L.panelH = L.pad + L.titleH + L.gridH + L.pad + 2.0f * L.rowH + 10.0f * L.hintScale + L.pad;
     L.panelLo = L.vpLo + glm::floor((L.vpSize - vec2(L.panelW, L.panelH)) * 0.5f);
-    L.gridLo = L.panelLo + vec2(L.pad, L.pad + L.titleH);
-    L.listLo = L.panelLo + vec2(L.pad + L.gridW + L.pad, L.pad + L.titleH);
+    L.armorLo = L.panelLo + vec2(L.pad, L.pad + L.titleH);
+    L.gridLo = L.armorLo + vec2(L.slot + L.pad, 0.0f);
+    L.listLo = L.gridLo + vec2(L.gridW + L.pad, 0.0f);
     L.visible = std::max(1u, static_cast<u32>(L.gridH / L.rowH));
     return L;
 }
@@ -153,6 +216,8 @@ void ClientInventoryAccess::requestMoveSlot(u32 local, u8 from, u8 to, u8 count)
     m_client.requestMoveSlot(local, from, to, count);
 }
 void ClientInventoryAccess::requestDrop(u32 local, u8 slot, u8 count) { m_client.requestDrop(local, slot, count); }
+const net::ContainerSnapshot* ClientInventoryAccess::container(u32 local) const { return m_client.container(local); }
+void ClientInventoryAccess::requestCloseContainer(u32 local) { m_client.requestCloseContainer(local); }
 
 // ---- Drawing helpers ----------------------------------------------------------
 
@@ -301,11 +366,27 @@ InventoryUi::Cursor InventoryUi::cursor(u32 local) const {
     return c;
 }
 
+net::SlotState InventoryUi::stackAt(u32 local, u32 slot) const {
+    if (slot >= net::kContainerSlotBase) {
+        const net::ContainerSnapshot* c = m_access.container(local);
+        const u32 i = slot - net::kContainerSlotBase;
+        return c && i < c->slots.size() ? c->slots[i] : net::SlotState{};
+    }
+    const net::InventorySnapshot* inv = m_access.inventory(local);
+    return inv && slot < inv->slots.size() ? inv->slots[slot] : net::SlotState{};
+}
+
 vec2 InventoryUi::slotCentre(u32 local, u32 slot) const {
     const std::vector<render::Viewport> vps = render::splitScreenLayout(static_cast<u32>(m_players.size()));
-    if (local >= vps.size() || slot >= items::kInventorySlots)
+    if (local >= vps.size())
         return vec2(-1.0f);
     const Layout L = layoutFor(m_framebuffer, vps[local]);
+    if (slot >= net::kContainerSlotBase && slot < net::kContainerSlotBase + items::kFurnaceSlots)
+        return L.furnaceSlotLo(slot - net::kContainerSlotBase) + vec2(L.slot * 0.5f);
+    if (slot >= items::kTotalSlots)
+        return vec2(-1.0f);
+    if (items::isArmorSlot(slot))
+        return L.armorSlotLo(slot - items::kFirstArmorSlot) + vec2(L.slot * 0.5f);
     const u32 r = slot < kHotbar ? 3 : (slot - kHotbar) / kHotbar, c = slot % kHotbar;
     return L.gridSlotLo(r, c) + vec2(L.slot * 0.5f);
 }
@@ -320,6 +401,26 @@ vec2 InventoryUi::recipeRowCentre(u32 local, u32 visibleRow) const {
 
 void InventoryUi::navigate(PlayerUi& p, ivec2 d) {
     const auto recipes = static_cast<u32>(m_content.recipes.size());
+    if (p.furnace) {
+        if (!p.inRecipes) {
+            if (d.x > 0 && p.col == kHotbar - 1 && !p.inArmor) {
+                p.inRecipes = true;
+                p.furnaceSlot = items::kFurnaceInput;
+                return;
+            }
+        } else {
+            if (d.x < 0 && p.furnaceSlot == items::kFurnaceOutput)
+                p.furnaceSlot = items::kFurnaceInput;
+            else if (d.x < 0) {
+                p.inRecipes = false;
+                p.col = kHotbar - 1;
+            } else if (d.x > 0)
+                p.furnaceSlot = items::kFurnaceOutput;
+            else if (d.y != 0)
+                p.furnaceSlot = p.furnaceSlot == items::kFurnaceInput ? items::kFurnaceFuel : items::kFurnaceInput;
+            return;
+        }
+    }
     if (p.inRecipes) {
         if (d.x < 0) {
             p.inRecipes = false;
@@ -328,6 +429,18 @@ void InventoryUi::navigate(PlayerUi& p, ivec2 d) {
             p.recipeRow = static_cast<u32>((static_cast<i32>(p.recipeRow) + d.y + static_cast<i32>(recipes)) %
                                            static_cast<i32>(recipes));
         }
+        return;
+    }
+    if (p.inArmor) {
+        if (d.x > 0) {
+            p.inArmor = false;
+            p.col = 0;
+        }
+        p.row = static_cast<u32>((static_cast<i32>(p.row) + d.y + static_cast<i32>(kRows)) % static_cast<i32>(kRows));
+        return;
+    }
+    if (d.x < 0 && p.col == 0) {
+        p.inArmor = true;
         return;
     }
     if (d.x > 0 && p.col == kHotbar - 1 && recipes > 0) {
@@ -343,13 +456,13 @@ void InventoryUi::padInput(u32 local, PlayerUi& p, const platform::InputSnapshot
     const net::InventorySnapshot* inv = m_access.inventory(local);
     const bool keyboard = in.device == platform::DeviceKind::KeyboardMouse;
     // Bumpers switch between the inventory grid and the recipe list.
-    if (in.wasPressed(Action::NextItem) && m_content.recipes.size() > 0)
+    if (in.wasPressed(Action::NextItem) && (p.furnace || m_content.recipes.size() > 0))
         p.inRecipes = true;
     if (in.wasPressed(Action::PrevItem))
         p.inRecipes = false;
     const bool a = in.wasPressed(Action::Jump), x = in.wasPressed(Action::PickBlock);
     const bool y = !keyboard && in.wasPressed(Action::Inventory);
-    if (p.inRecipes) {
+    if (p.inRecipes && !p.furnace) {
         if (p.recipeRow < m_content.recipes.size() && (a || x || y))
             m_access.requestCraft(local, static_cast<items::RecipeId>(p.recipeRow), y ? 64 : 1);
         return;
@@ -366,8 +479,8 @@ void InventoryUi::padInput(u32 local, PlayerUi& p, const platform::InputSnapshot
             const u32 n = all ? p.heldCount : 1u;
             m_access.requestDrop(local, static_cast<u8>(p.heldSlot), static_cast<u8>(n));
             takeHeld(p, n);
-        } else if (inv && slot < inv->slots.size() && inv->slots[slot].count > 0) {
-            m_access.requestDrop(local, static_cast<u8>(slot), static_cast<u8>(all ? inv->slots[slot].count : 1u));
+        } else if (const net::SlotState s = stackAt(local, slot); inv && s.count > 0) {
+            m_access.requestDrop(local, static_cast<u8>(slot), static_cast<u8>(all ? s.count : 1u));
         }
     }
 }
@@ -379,14 +492,54 @@ void InventoryUi::takeHeld(PlayerUi& p, u32 n) {
         p.heldSlot = -1;
 }
 
-// Shift-click: hotbar <-> backpack, topping up matching stacks first.
+// Shift-click: hotbar <-> backpack, topping up matching stacks first. With a
+// furnace open: inventory -> furnace input (if it smelts) or fuel slot, and
+// furnace -> inventory.
 void InventoryUi::quickMove(u32 local, u32 slot) {
     const net::InventorySnapshot* inv = m_access.inventory(local);
-    if (!inv || slot >= inv->slots.size() || inv->slots[slot].count == 0)
+    const net::SlotState s = stackAt(local, slot);
+    if (!inv || s.count == 0)
         return;
-    const net::SlotState s = inv->slots[slot];
-    const u32 lo = slot < kHotbar ? kHotbar : 0;
-    const u32 hi = slot < kHotbar ? items::kInventorySlots : kHotbar;
+    const bool furnace = m_players[local].furnace && m_access.container(local);
+    if (furnace && slot < net::kContainerSlotBase) {
+        const items::ItemStack st{s.item, s.count, s.instance, s.wear};
+        u32 target = ~0u;
+        if (items::smeltingRecipeFor(m_content, {s.item, 0xFFFF, 0, 0}) != items::kNoRecipe)
+            target = items::kFurnaceInput;
+        else if (items::furnaceAccepts(m_content, items::kFurnaceFuel, st))
+            target = items::kFurnaceFuel;
+        if (target == ~0u)
+            return;
+        const net::SlotState t = stackAt(local, net::kContainerSlotBase + target);
+        const u32 max = m_content.items.maxStack(s.item);
+        const auto to = static_cast<u8>(net::kContainerSlotBase + target);
+        if (t.count == 0)
+            m_access.requestMoveSlot(local, static_cast<u8>(slot), to, 0);
+        else if (t.item == s.item && s.instance == 0 && t.count < max)
+            m_access.requestMoveSlot(local, static_cast<u8>(slot), to, static_cast<u8>(std::min<u32>(s.count, max - t.count)));
+        return;
+    }
+    // Armour: off into the backpack (else the hotbar), or on when its slot is free.
+    if (items::isArmorSlot(slot)) {
+        for (u32 pass = 0; pass < 2; ++pass)
+            for (u32 i = pass == 0 ? kHotbar : 0; i < (pass == 0 ? items::kInventorySlots : kHotbar); ++i)
+                if (i < inv->slots.size() && inv->slots[i].count == 0) {
+                    m_access.requestMoveSlot(local, static_cast<u8>(slot), static_cast<u8>(i), 0);
+                    return;
+                }
+        return;
+    }
+    if (m_content.items.valid(s.item)) {
+        const u32 wear = items::armorSlot(m_content.items.info(s.item).armor.slot);
+        if (wear < inv->slots.size() && inv->slots[wear].count == 0) {
+            m_access.requestMoveSlot(local, static_cast<u8>(slot), static_cast<u8>(wear), 0);
+            return;
+        }
+    }
+    const u32 lo = slot >= net::kContainerSlotBase ? 0 : slot < kHotbar ? kHotbar : 0;
+    const u32 hi = slot >= net::kContainerSlotBase ? items::kInventorySlots
+                   : slot < kHotbar                ? items::kInventorySlots
+                                                   : kHotbar;
     const u32 max = m_content.items.maxStack(s.item);
     u32 left = s.count;
     if (s.instance == 0)
@@ -408,8 +561,7 @@ void InventoryUi::quickMove(u32 local, u32 slot) {
 }
 
 void InventoryUi::clickSlot(u32 local, PlayerUi& p, u32 slot, bool left, bool shift) {
-    const net::InventorySnapshot* inv = m_access.inventory(local);
-    auto stackAt = [&](u32 i) { return inv && i < inv->slots.size() ? inv->slots[i] : net::SlotState{}; };
+    const auto stackAt = [&](u32 i) { return this->stackAt(local, i); };
     const net::SlotState s = stackAt(slot);
     if (p.heldSlot < 0) {
         if (s.count == 0)
@@ -430,6 +582,15 @@ void InventoryUi::clickSlot(u32 local, PlayerUi& p, u32 slot, bool left, bool sh
         p.heldGrace = 0.0f;
         return;
     }
+    // Furnace slots take only what they accept (nothing goes into the output);
+    // armour slots take their own piece only, and a swap must suit both slots.
+    const auto accepts = [&](u32 i, items::ItemId item) {
+        return i < net::kContainerSlotBase || item == items::kNoItem ||
+               items::furnaceAccepts(m_content, i - net::kContainerSlotBase, {item, 1, 0, 0});
+    };
+    if (!accepts(slot, p.heldItem) || !fitsSlot(slot, p.heldItem) ||
+        (s.count > 0 && s.item != p.heldItem && !fitsSlot(from, s.item)))
+        return;
     const u32 max = m_content.items.maxStack(p.heldItem);
     const bool fits = s.count == 0 || (s.item == p.heldItem && s.instance == 0 && stackAt(from).instance == 0);
     if (fits) {
@@ -443,12 +604,18 @@ void InventoryUi::clickSlot(u32 local, PlayerUi& p, u32 slot, bool left, bool sh
     }
     // A different item: swap when the whole stack is on the pointer; the
     // pointer then carries what was there (now sitting in `from`).
-    if (left && p.heldCount >= stackAt(from).count) {
+    if (left && p.heldCount >= stackAt(from).count && accepts(from, s.item)) {
         m_access.requestMoveSlot(local, static_cast<u8>(from), static_cast<u8>(slot), 0);
         p.heldItem = s.item;
         p.heldCount = s.count;
         p.heldGrace = 0.5f;
     }
+}
+
+bool InventoryUi::fitsSlot(u32 slot, u16 item) const {
+    if (!items::isArmorSlot(slot) || item == items::kNoItem)
+        return true;
+    return m_content.items.valid(item) && items::armorSlot(m_content.items.info(item).armor.slot) == slot;
 }
 
 // The stack in hand must still be in its slot (once the server has caught
@@ -458,8 +625,7 @@ void InventoryUi::validateHeld(u32 local, PlayerUi& p, f32 dt) {
     if (p.heldSlot < 0 || !inv)
         return;
     p.heldGrace = std::max(0.0f, p.heldGrace - dt);
-    const auto i = static_cast<u32>(p.heldSlot);
-    const net::SlotState s = i < inv->slots.size() ? inv->slots[i] : net::SlotState{};
+    const net::SlotState s = stackAt(local, static_cast<u32>(p.heldSlot));
     if (p.heldGrace > 0.0f)
         return;
     if (s.count == 0 || s.item != p.heldItem) {
@@ -491,9 +657,27 @@ void InventoryUi::handleMouse(u32 local, PlayerUi& p, const platform::InputSnaps
                 p.row = r;
                 p.col = c;
                 hoverSlot = gridSlot(r, c);
+                p.inArmor = false;
+            }
+    for (u32 r = 0; r < items::kArmorSlots; ++r)
+        if (inside(p.pointer, L.armorSlotLo(r), vec2(L.slot))) {
+            p.hover = Hover::Slot;
+            p.inRecipes = false;
+            p.inArmor = true;
+            p.row = r;
+            hoverSlot = items::kFirstArmorSlot + r;
+        }
+    if (p.furnace)
+        for (u32 i = 0; i < items::kFurnaceSlots; ++i)
+            if (inside(p.pointer, L.furnaceSlotLo(i), vec2(L.slot))) {
+                p.hover = Hover::Slot;
+                p.inRecipes = true;
+                p.inArmor = false;
+                p.furnaceSlot = i;
+                hoverSlot = net::kContainerSlotBase + i;
             }
     const bool overList = inside(p.pointer, L.listLo, vec2(L.listW + L.u, static_cast<f32>(L.visible) * L.rowH));
-    if (overList && recipes > 0) {
+    if (overList && recipes > 0 && !p.furnace) {
         const i32 wheel = (in.wasPressed(Action::PrevItem) ? 1 : 0) - (in.wasPressed(Action::NextItem) ? 1 : 0);
         if (wheel != 0 && recipes > L.visible)
             p.recipeScroll = static_cast<u32>(
@@ -511,10 +695,9 @@ void InventoryUi::handleMouse(u32 local, PlayerUi& p, const platform::InputSnaps
         if (p.heldSlot >= 0) {
             m_access.requestDrop(local, static_cast<u8>(p.heldSlot), 1);
             takeHeld(p, 1);
-        } else if (p.hover == Hover::Slot && hoverSlot < inv->slots.size() && inv->slots[hoverSlot].count > 0) {
+        } else if (const net::SlotState s = stackAt(local, hoverSlot); p.hover == Hover::Slot && s.count > 0) {
             const bool all = in.isDown(Action::Sprint); // Ctrl+Q: the whole stack
-            m_access.requestDrop(local, static_cast<u8>(hoverSlot),
-                                 static_cast<u8>(all ? inv->slots[hoverSlot].count : 1u));
+            m_access.requestDrop(local, static_cast<u8>(hoverSlot), static_cast<u8>(all ? s.count : 1u));
         }
     }
     const bool left = in.wasPressed(Action::Break), right = in.wasPressed(Action::Place);
@@ -544,9 +727,25 @@ void InventoryUi::handleInput(u32 local, platform::InputSnapshot& in, f32 dt) {
     if (local >= m_players.size() || !in.connected)
         return;
     PlayerUi& p = m_players[local];
+    // The furnace the server says is open (after a close, its old copy is
+    // ignored until the server has caught up).
+    p.ignoreContainer = std::max(0.0f, p.ignoreContainer - dt);
+    const net::ContainerSnapshot* container = m_access.container(local);
+    if (!container)
+        p.ignoreContainer = 0.0f;
+    const bool furnaceUp = container && container->kind == net::ContainerKind::Furnace && p.ignoreContainer <= 0.0f;
+    if (p.open && p.furnace && !furnaceUp && p.ignoreContainer <= 0.0f) {
+        p.open = false; // broken, or walked away: the server closed it
+        p.furnace = false;
+        p.heldSlot = -1;
+        p.heldCount = 0;
+    }
     if (!p.open) {
-        if (in.wasPressed(Action::Inventory) && m_access.inventory(local)) {
+        const bool openFurnace = furnaceUp && m_access.inventory(local);
+        if ((in.wasPressed(Action::Inventory) || openFurnace) && m_access.inventory(local)) {
             p.open = true;
+            p.furnace = openFurnace;
+            p.furnaceSlot = items::kFurnaceInput;
             p.mouse = in.hasCursor && in.device == platform::DeviceKind::KeyboardMouse;
             p.pointer = in.cursor;
             p.heldSlot = -1;
@@ -555,6 +754,7 @@ void InventoryUi::handleInput(u32 local, platform::InputSnapshot& in, f32 dt) {
             p.row = kRows - 1; // start on the selected hotbar slot
             p.col = std::min(m_access.selectedSlot(local), kHotbar - 1);
             p.inRecipes = false;
+            p.inArmor = false;
             in.pressed[static_cast<usize>(Action::Inventory)] = false;
         } else if (in.wasPressed(Action::Drop)) {
             const net::InventorySnapshot* inv = m_access.inventory(local);
@@ -581,9 +781,7 @@ void InventoryUi::handleInput(u32 local, platform::InputSnapshot& in, f32 dt) {
         p.heldSlot = -1; // B with a stack in hand puts it back
         p.heldCount = 0;
     } else if (in.wasPressed(Action::Pause) || cancel || (keyboard && in.wasPressed(Action::Inventory))) {
-        p.open = false;
-        p.heldSlot = -1; // the held stack never left its slot
-        p.heldCount = 0;
+        closeScreen(local, p);
     } else if (p.mouse) {
         handleMouse(local, p, in, dt);
     } else {
@@ -612,6 +810,17 @@ void InventoryUi::handleInput(u32 local, platform::InputSnapshot& in, f32 dt) {
     in.released.reset();
 }
 
+void InventoryUi::closeScreen(u32 local, PlayerUi& p) {
+    p.open = false;
+    p.heldSlot = -1; // the held stack never left its slot
+    p.heldCount = 0;
+    if (p.furnace) {
+        m_access.requestCloseContainer(local);
+        p.ignoreContainer = 1.0f;
+        p.furnace = false;
+    }
+}
+
 void InventoryUi::build(uvec2 fb, f32 dt, std::vector<UiQuad>& out) {
     m_framebuffer = fb;
     const auto n = static_cast<u32>(m_players.size());
@@ -626,9 +835,7 @@ void InventoryUi::build(uvec2 fb, f32 dt, std::vector<UiQuad>& out) {
         const f32 u = L.u, slot = L.slot, gap = L.gap;
         const u32 selected = std::min(m_access.selectedSlot(local), kHotbar - 1);
         const bool mouse = p.open && p.mouse;
-        auto stackAt = [&](u32 i) -> net::SlotState {
-            return i < inv->slots.size() ? inv->slots[i] : net::SlotState{};
-        };
+        auto stackAt = [&](u32 i) -> net::SlotState { return this->stackAt(local, i); };
         // What a slot shows: less what is on the pointer.
         auto shownAt = [&](u32 i) -> net::SlotState {
             net::SlotState s = stackAt(i);
@@ -690,15 +897,15 @@ void InventoryUi::build(uvec2 fb, f32 dt, std::vector<UiQuad>& out) {
         // ---- Inventory screen.
         out.push_back(rect(vpLo, vpLo + vpSize, kDim));
         const items::Inventory items = toInventory(inv);
-        const f32 gridW = L.gridW, gridH = L.gridH, listW = L.listW, rowH = L.rowH, pad = L.pad, titleH = L.titleH;
+        const f32 gridH = L.gridH, listW = L.listW, rowH = L.rowH, pad = L.pad, titleH = L.titleH;
         const f32 hintScale = L.hintScale, panelW = L.panelW, panelH = L.panelH;
         const vec2 panelLo = L.panelLo;
         const bool hoverSlot = !mouse || p.hover == Hover::Slot;
         const bool hoverRecipe = !mouse || p.hover == Hover::Recipe;
         out.push_back(rect(panelLo, panelLo + vec2(panelW, panelH), kPanelBg));
         frame(out, panelLo, panelLo + vec2(panelW, panelH), u, rgba(90, 70, 110));
-        appendText(out, panelLo + vec2(pad, pad), "Inventory", u, kTitle);
-        appendText(out, panelLo + vec2(pad + gridW + pad, pad), "Crafting", u, kTitle);
+        appendText(out, L.gridLo + vec2(0.0f, -titleH), "Inventory", u, kTitle);
+        appendText(out, L.listLo + vec2(0.0f, -titleH), p.furnace ? "Furnace" : "Crafting", u, kTitle);
 
         // Grid: three backpack rows, then the hotbar a little apart.
         for (u32 r = 0; r < kRows; ++r)
@@ -706,15 +913,80 @@ void InventoryUi::build(uvec2 fb, f32 dt, std::vector<UiQuad>& out) {
                 const u32 i = gridSlot(r, c);
                 const vec2 lo = L.gridSlotLo(r, c);
                 drawSlot(lo, i, r == 3 ? kSlotBgHotbar : kSlotBg, 1.0f);
-                if (hoverSlot && !p.inRecipes && r == p.row && c == p.col) {
+                if (hoverSlot && !p.inRecipes && !p.inArmor && r == p.row && c == p.col) {
                     if (mouse)
                         out.push_back(rect(lo, lo + vec2(slot), rgba(255, 244, 214, 32)));
                     frame(out, lo - vec2(u), lo + vec2(slot + u), u, kFrame);
                 }
             }
 
+        // Furnace pane: input, flame, fuel, arrow, output.
+        const net::ContainerSnapshot* furnace = p.furnace ? m_access.container(local) : nullptr;
+        if (furnace) {
+            const bool inPane = hoverSlot && p.inRecipes;
+            for (u32 i = 0; i < items::kFurnaceSlots; ++i) {
+                const vec2 lo = L.furnaceSlotLo(i);
+                const f32 big = i == items::kFurnaceOutput ? 3.0f * u : 0.0f; // the output slot is framed larger
+                if (big > 0.0f)
+                    out.push_back(rect(lo - vec2(big), lo + vec2(slot + big), rgba(60, 46, 34, 200)));
+                drawSlot(lo, net::kContainerSlotBase + i, kSlotBg, 1.0f);
+                if (inPane && p.furnaceSlot == i) {
+                    if (mouse)
+                        out.push_back(rect(lo, lo + vec2(slot), rgba(255, 244, 214, 32)));
+                    frame(out, lo - vec2(u), lo + vec2(slot + u), u, kFrame);
+                }
+            }
+            // Flame between input and fuel: fills from the bottom with the fuel left.
+            const vec2 in = L.furnaceSlotLo(items::kFurnaceInput);
+            const vec2 flameLo = in + vec2(slot * 0.5f - 4.0f * u, slot + 3.0f * u);
+            const vec2 flameHi = flameLo + vec2(8.0f * u, 10.0f * u);
+            out.push_back(rect(flameLo, flameHi, rgba(50, 40, 44, 220)));
+            const f32 burn = static_cast<f32>(furnace->burn) / 255.0f;
+            if (burn > 0.0f) {
+                const f32 top = flameHi.y - (flameHi.y - flameLo.y) * burn;
+                out.push_back(rect({flameLo.x, top}, flameHi, rgba(255, 150, 40)));
+                out.push_back(rect({flameLo.x + 2.0f * u, std::max(top, flameHi.y - 5.0f * u)},
+                                   {flameHi.x - 2.0f * u, flameHi.y}, rgba(255, 228, 120)));
+            }
+            // Arrow from the input/fuel column to the output: fills with the smelt.
+            const vec2 outLo = L.furnaceSlotLo(items::kFurnaceOutput);
+            const f32 ay = outLo.y + slot * 0.5f;
+            const f32 ax0 = in.x + slot + 6.0f * u, ax1 = outLo.x - 10.0f * u;
+            out.push_back(rect({ax0, ay - 2.0f * u}, {ax1, ay + 2.0f * u}, rgba(50, 40, 44, 220)));
+            for (u32 k = 0; k < 4; ++k) { // the head, a little stepped triangle
+                const f32 dx = static_cast<f32>(k) * u, h = static_cast<f32>(4 - k) * u;
+                out.push_back(rect({ax1 + dx, ay - h}, {ax1 + dx + u, ay + h}, rgba(50, 40, 44, 220)));
+            }
+            const f32 cook = static_cast<f32>(furnace->cook) / 255.0f;
+            if (cook > 0.0f)
+                out.push_back(rect({ax0, ay - 2.0f * u}, {ax0 + (ax1 + 4.0f * u - ax0) * cook, ay + 2.0f * u},
+                                   rgba(255, 244, 214)));
+        }
+
+        // Armour column: head, chest, legs, feet, an outline of the piece in
+        // empty slots, and the armour total over it.
+        for (u32 r = 0; r < items::kArmorSlots; ++r) {
+            const vec2 lo = L.armorSlotLo(r);
+            const u32 i = items::kFirstArmorSlot + r;
+            drawSlot(lo, i, kSlotBg, 1.0f);
+            if (shownAt(i).count == 0)
+                appendArmorHint(out, static_cast<items::ArmorSlot>(r + 1), lo + vec2(slot * 0.5f), slot - 8.0f * u);
+            if (hoverSlot && !p.inRecipes && p.inArmor && r == p.row) {
+                if (mouse)
+                    out.push_back(rect(lo, lo + vec2(slot), rgba(255, 244, 214, 32)));
+                frame(out, lo - vec2(u), lo + vec2(slot + u), u, kFrame);
+            }
+        }
+        {
+            const u32 points = items::wornArmor(m_content.items, items).defense;
+            const std::string a = std::to_string(points);
+            const vec2 at = L.armorLo + vec2(std::floor((slot - textWidth(a, u) - 9.0f * u) * 0.5f), -L.titleH);
+            appendShield(out, at, u, rgba(200, 206, 220));
+            appendText(out, at + vec2(9.0f * u, 0.0f), a, u, points > 0 ? kText : kTextDim);
+        }
+
         // Recipe list: output icon and name; dim when the inputs are missing.
-        const auto recipes = static_cast<u32>(m_content.recipes.size());
+        const auto recipes = p.furnace ? 0u : static_cast<u32>(m_content.recipes.size());
         const vec2 listLo = L.listLo;
         const u32 visible = L.visible;
         p.recipeRow = recipes > 0 ? std::min(p.recipeRow, recipes - 1) : 0;
@@ -729,7 +1001,7 @@ void InventoryUi::build(uvec2 fb, f32 dt, std::vector<UiQuad>& out) {
         for (u32 k = 0; k < visible && p.recipeScroll + k < recipes; ++k) {
             const u32 r = p.recipeScroll + k;
             const items::Recipe& rec = m_content.recipes.get(static_cast<items::RecipeId>(r));
-            const bool can = items.canCraft(m_content.items, rec);
+            const bool can = !rec.smelting && items.canCraft(m_content.items, rec);
             const vec2 lo = listLo + vec2(0.0f, static_cast<f32>(k) * rowH);
             if (hoverRecipe && p.inRecipes && r == p.recipeRow)
                 out.push_back(rect(lo, lo + vec2(listW, rowH), rgba(255, 244, 214, 60)));
@@ -762,26 +1034,53 @@ void InventoryUi::build(uvec2 fb, f32 dt, std::vector<UiQuad>& out) {
                 appendText(out, at + vec2(rowH + u, 2.0f * u), c, u, have ? kText : kPicked);
                 at.x += rowH + u + textWidth(c, u);
             }
-            if (!rec.station.empty())
+            if (rec.smelting)
+                appendText(out, detailLo + vec2(0.0f, rowH + 2.0f * u), "smelt in a furnace, with fuel", u, kTextDim);
+            else if (!rec.station.empty())
                 appendText(out, detailLo + vec2(0.0f, rowH + 2.0f * u),
                            std::format("at a {}", items::ItemRegistry::defaultDisplayName(rec.station)), u, kTextDim);
-        } else if (hoverSlot && !p.inRecipes) {
+        } else if (hoverSlot && (!p.inRecipes || p.furnace)) {
             const net::SlotState s = stackAt(slotUnderCursor(p));
-            if (s.count > 0)
-                appendText(out, detailLo + vec2(0.0f, 2.0f * u),
-                           std::format("{} x{}", displayName(m_content, s.item), s.count), u, kText);
+            if (s.count > 0) {
+                const items::ItemDesc& d = m_content.items.info(s.item);
+                std::string line = s.count > 1 ? std::format("{} x{}", d.displayName, s.count) : d.displayName;
+                if (d.isArmor()) {
+                    line += std::format("   Armour +{}", d.armor.defense);
+                    if (d.armor.toughness > 0)
+                        line += std::format("  Toughness +{}", d.armor.toughness);
+                    if (d.armor.fireProtection > 0.0f)
+                        line += std::format("  Fire -{}%", static_cast<u32>(d.armor.fireProtection * 100.0f + 0.5f));
+                }
+                appendText(out, detailLo + vec2(0.0f, 2.0f * u), line, u, kText);
+                // What a furnace does with it.
+                std::string use;
+                const items::RecipeId smelt = items::smeltingRecipeFor(m_content, {s.item, 0xFFFF, 0, 0});
+                if (smelt != items::kNoRecipe)
+                    use = "smelts into " + displayName(m_content, m_content.recipes.get(smelt).output.item);
+                if (const f32 fuel = m_content.fuelSmelts(s.item); fuel > 0.0f)
+                    use += std::format("{}burns for {:g} smelt{}", use.empty() ? "" : ", ", fuel, fuel == 1.0f ? "" : "s");
+                if (!use.empty())
+                    appendText(out, detailLo + vec2(0.0f, rowH + 2.0f * u), use, u, kTextDim);
+            }
+        } else if (furnace) {
+            appendText(out, detailLo + vec2(0.0f, 2.0f * u), "Ore or logs on top, fuel below", u, kTextDim);
         }
         appendText(out, panelLo + vec2(pad, panelH - pad - 8.0f * hintScale),
-                   mouse ? "Click: take/put/craft   Right click: half/one   Shift+click: move/craft all   "
-                           "Q: drop   E: close"
-                         : "A: take/put/craft   X: half/one   Y: move/craft all   LB/RB: inventory/crafting   "
-                           "LT/RT: throw one/all   B: back",
+                   p.furnace ? (mouse ? "Click: take/put   Right click: half/one   Shift+click: to/from furnace   "
+                                        "Q: drop   E: close"
+                                      : "A: take/put   X: half/one   Y: to/from furnace   LB/RB: inventory/furnace   "
+                                        "LT/RT: throw one/all   B: back")
+                   : mouse ? "Click: take/put/craft   Right click: half/one   Shift+click: move/craft all   "
+                             "Q: drop   E: close"
+                           : "A: take/put/craft   X: half/one   Y: move/craft all   LB/RB: inventory/crafting   "
+                             "LT/RT: throw one/all   B: back",
                    hintScale, kTextDim);
 
         if (!mouse) {
             // Controller: the stack in hand floats over the selection frame.
             if (p.heldSlot >= 0 && p.heldCount > 0) {
-                const vec2 at = p.inRecipes ? L.listLo + vec2(L.listW - slot * 0.5f, -slot * 0.25f)
+                const vec2 at = p.inRecipes && p.furnace ? L.furnaceSlotLo(p.furnaceSlot) + vec2(slot * 0.8f, slot * 0.2f)
+                                : p.inRecipes ? L.listLo + vec2(L.listW - slot * 0.5f, -slot * 0.25f)
                                             : L.gridSlotLo(p.row, p.col) + vec2(slot * 0.8f, slot * 0.2f);
                 appendItemIcon(out, m_content, m_registry, p.heldItem, at, slot - 4.0f * u);
                 if (p.heldCount > 1) {

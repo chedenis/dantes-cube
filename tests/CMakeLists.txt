@@ -37,7 +37,9 @@ add_executable(dc_tests
     creatures_test.cpp
     items_test.cpp
     crafting_test.cpp
+    furnace_test.cpp
     combat_test.cpp
+    armour_test.cpp
     shore_test.cpp
     towns_test.cpp
     agent_test.cpp
@@ -48,8 +50,10 @@ add_executable(dc_tests
     leaf_drops_test.cpp
     farming_test.cpp
     menus_test.cpp
+    signs_test.cpp
     audio_test.cpp
     ${PROJECT_SOURCE_DIR}/game/client/inventory_ui.cpp
+    ${PROJECT_SOURCE_DIR}/game/client/sign_ui.cpp
     ${PROJECT_SOURCE_DIR}/game/client/menu_ui.cpp
     ${PROJECT_SOURCE_DIR}/game/client/menus.cpp
     ${PROJECT_SOURCE_DIR}/game/client/settings.cpp

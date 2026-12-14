@@ -58,6 +58,7 @@
 #include "blocks.hpp"
 #include "combat_hud.hpp"
 #include "inventory_ui.hpp"
+#include "sign_ui.hpp"
 #include "item_content.hpp"
 #include "menus.hpp"
 #include "music_zone.hpp"
@@ -229,6 +230,8 @@ struct Session {
     std::unique_ptr<client::Client> client;
     std::unique_ptr<game::ClientInventoryAccess> access;
     std::unique_ptr<game::InventoryUi> inventoryUi;
+    std::unique_ptr<game::ClientSignAccess> signAccess;
+    std::unique_ptr<game::SignUi> signUi; // sign text editor (survival and creative)
     std::vector<std::string> names;
     bool save = false;
     bool online = false;    // other machines share the world (hosting or joined): never paused
@@ -285,6 +288,7 @@ std::unique_ptr<Session> startSession(const SessionPlan& plan, const world::Bloc
                 game::makeNatureFeatures(blocks, towns ? game::townReservedGround(towns) : game::ReservedGround{}));
         if (towns) {
             sc.sim.featurePasses.push_back(towns);
+            sc.sim.generatedSigns = game::townSignSource(towns);
             if (o.creatures)
                 sc.sim.settlements = game::makeTownSettlements(towns, blocks, sc.sim.seed, sc.sim.generator);
         }
@@ -333,6 +337,9 @@ std::unique_ptr<Session> startSession(const SessionPlan& plan, const world::Bloc
     s->access = std::make_unique<game::ClientInventoryAccess>(*s->client);
     if (content)
         s->inventoryUi = std::make_unique<game::InventoryUi>(*s->access, *content, blocks, s->players());
+    s->signAccess = std::make_unique<game::ClientSignAccess>(*s->client);
+    s->signUi = std::make_unique<game::SignUi>(*s->signAccess, s->players());
+    s->signUi->setTextures(blocks);
     return s;
 }
 
@@ -428,6 +435,7 @@ int main(int argc, char** argv) {
     game::MenuInputReader menuInput;
     std::unique_ptr<Session> session;
     game::CombatHud combatHud;
+    std::vector<u32> armorPoints; // per local player, for the HUD
     std::vector<client::PlayerStatus> statuses;
     std::array<bool, platform::kMaxLocalPlayers> hiddenFlags{};
 
@@ -592,7 +600,8 @@ int main(int argc, char** argv) {
                     resetHud(session->players());
             }
         } else {
-            window->setTextInput(false);
+            // Writing on a sign takes typed text too.
+            window->setTextInput(session && session->signUi && session->signUi->keyboardTyping());
         }
 
         if (pendingPlan && pendingFrames >= 2) {
@@ -638,6 +647,13 @@ int main(int argc, char** argv) {
                     hudModes[i] = static_cast<HudMode>((static_cast<u8>(hudModes[i]) + 1) % 3);
                 if (in.device == platform::DeviceKind::KeyboardMouse && interactive)
                     mousePlayer = i;
+                if (s.signUi) { // the sign editor takes everything while it is open (Esc closes it)
+                    const bool keys = in.device == platform::DeviceKind::KeyboardMouse;
+                    s.signUi->handleInput(i, in, keys ? window->textInput() : std::string_view{},
+                                          keys ? window->lastPressedControl() : platform::Control{}, fdt);
+                    if (s.signUi->isOpen(i))
+                        continue;
+                }
                 if (s.inventoryUi && s.inventoryUi->isOpen(i))
                     continue; // the inventory screen uses its own keys (Esc closes it)
                 if (interactive && in.wasPressed(platform::Action::Pause)) {
@@ -647,13 +663,15 @@ int main(int argc, char** argv) {
             }
             if (s.inventoryUi && !menuUp)
                 for (u32 i = 0; i < s.players(); ++i)
-                    s.inventoryUi->handleInput(i, inputs[i], fdt);
+                    if (!(s.signUi && s.signUi->isOpen(i)))
+                        s.inventoryUi->handleInput(i, inputs[i], fdt);
 
             // Mouse: captured for looking around, free for menus and the inventory screen.
             if (interactive) {
                 const bool inventoryOpen =
                     s.inventoryUi && mousePlayer < s.players() && s.inventoryUi->isOpen(mousePlayer);
-                const bool wantCaptured = !menus.isOpen() && !inventoryOpen;
+                const bool signOpen = s.signUi && mousePlayer < s.players() && s.signUi->isOpen(mousePlayer);
+                const bool wantCaptured = !menus.isOpen() && !inventoryOpen && !signOpen;
                 if (window->isMouseCaptured() != wantCaptured)
                     window->setMouseCaptured(wantCaptured);
             }
@@ -723,15 +741,21 @@ int main(int argc, char** argv) {
         uiQuads.clear();
         if (session && session->inventoryUi && !session->loading) {
             statuses.clear();
+            armorPoints.clear();
             for (u32 i = 0; i < session->players(); ++i) {
                 statuses.push_back(session->client->status(i));
-                hiddenFlags[i] = session->inventoryUi->isOpen(i);
+                hiddenFlags[i] = session->inventoryUi->isOpen(i) || (session->signUi && session->signUi->isOpen(i));
+                armorPoints.push_back(session->content ? game::wornArmorPoints(*session->content,
+                                                                               session->client->inventory(i))
+                                                       : 0u);
             }
             combatHud.build(fb, fdt, statuses,
                             std::span<const bool>(hiddenFlags.data(), session->players()),
-                            uiQuads);
+                            uiQuads, armorPoints);
             session->inventoryUi->build(fb, fdt, uiQuads);
         }
+        if (session && session->signUi && !session->loading && !menus.isOpen())
+            session->signUi->build(fb, fdt, uiQuads);
         uiQuads.insert(uiQuads.end(), menuQuads.begin(), menuQuads.end());
         renderer->setUiQuads(uiQuads);
         if (!session) { // nothing of a world to draw behind the menus

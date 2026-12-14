@@ -104,6 +104,13 @@ ShapeBoxes shapeBoxes(const BlockInfo& info, u8 links, bool collision) {
     }
     case BlockShape::Cross:
         break;
+    case BlockShape::Sign: // board on a post, text on the -Z side for North (keep in step with signFace)
+        push(out, rotate({3, 0, 3, 5, 4, 5}, info.facing));
+        push(out, rotate({0, 4, 3, 8, 8, 4}, info.facing));
+        break;
+    case BlockShape::WallSign: // board against the wall behind (+Z for North), like a ladder
+        push(out, rotate({0, 2, 7, 8, 6, 8}, info.facing));
+        break;
     }
     return out;
 }
@@ -124,12 +131,18 @@ BlockId addShapedFamily(BlockRegistry& registry, const BlockDesc& base) {
         d.cutout = true;
     if (d.shape == BlockShape::Ladder)
         d.climbable = true;
+    const bool sign = d.shape == BlockShape::Sign;
+    if (sign || d.shape == BlockShape::WallSign) {
+        d.shape = BlockShape::Sign;
+        d.solid = false;
+        d.opaque = false;
+    }
     const BlockId family = registry.add(d);
     if (family == kInvalidBlock)
         return kInvalidBlock;
 
-    const bool facings = d.shape == BlockShape::Stairs || d.shape == BlockShape::Ladder;
-    const bool halves = d.shape == BlockShape::Stairs || d.shape == BlockShape::Slab;
+    const bool facings = d.shape == BlockShape::Stairs || d.shape == BlockShape::Ladder || sign;
+    const bool halves = d.shape == BlockShape::Stairs || d.shape == BlockShape::Slab || sign;
     // Order matters: shapedVariant() computes ids as family + facing + 4 * top.
     for (u32 top = 0; top < (halves ? 2u : 1u); ++top)
         for (u32 f = 0; f < (facings ? kFacingCount : 1u); ++f) {
@@ -137,6 +150,13 @@ BlockId addShapedFamily(BlockRegistry& registry, const BlockDesc& base) {
                 continue;
             BlockDesc v = d;
             v.facing = static_cast<Facing>(f);
+            if (sign) { // the second "half" of a sign family is the wall-mounted board
+                v.shape = top != 0 ? BlockShape::WallSign : BlockShape::Sign;
+                v.name = base.name + facingSuffix(v.facing) + (top != 0 ? "_wall" : "");
+                v.family = base.name;
+                registry.add(v);
+                continue;
+            }
             v.top = top != 0;
             v.name = base.name + facingSuffix(v.facing) + (v.top ? "_top" : "");
             v.family = base.name;
@@ -150,6 +170,14 @@ BlockId shapedVariant(const BlockRegistry& registry, BlockId family, Facing faci
         return kInvalidBlock;
     const BlockInfo& fi = registry.info(family);
     u32 offset = 0;
+    if (fi.shape == BlockShape::Sign && fi.family == family) {
+        const u32 id = family + static_cast<u32>(facing) + (top ? kFacingCount : 0u);
+        if (id >= registry.size())
+            return kInvalidBlock;
+        const BlockInfo& v = registry.info(static_cast<BlockId>(id));
+        const BlockShape want = top ? BlockShape::WallSign : BlockShape::Sign;
+        return v.family == family && v.facing == facing && v.shape == want ? static_cast<BlockId>(id) : kInvalidBlock;
+    }
     switch (fi.shape) {
     case BlockShape::Stairs: offset = static_cast<u32>(facing) + (top ? kFacingCount : 0u); break;
     case BlockShape::Slab: offset = top ? 1u : 0u; break;
@@ -192,6 +220,19 @@ BlockId placementVariant(const BlockRegistry& registry, BlockId block, f32 yaw, 
             else if (hitNormal.z < 0) f = Facing::North;
         }
         return shapedVariant(registry, family, f);
+    }
+    case BlockShape::Sign:
+    case BlockShape::WallSign: {
+        // Out of a clicked side face it hangs on that wall; on top (or under)
+        // a block it stands, turned to face the player.
+        if (hitNormal.y == 0 && hitNormal != ivec3(0)) {
+            Facing f = Facing::North;
+            if (hitNormal.x > 0) f = Facing::East;
+            else if (hitNormal.x < 0) f = Facing::West;
+            else if (hitNormal.z > 0) f = Facing::South;
+            return shapedVariant(registry, family, f, true);
+        }
+        return shapedVariant(registry, family, opposite(facingFromYaw(yaw)), false);
     }
     default: return block;
     }

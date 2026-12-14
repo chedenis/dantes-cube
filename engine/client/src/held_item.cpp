@@ -301,8 +301,102 @@ u32 scaleRgb(u32 c, f32 k) {
 
 bool has(std::string_view s, std::string_view part) { return s.find(part) != std::string_view::npos; }
 
+// Armour pieces, front view.
+constexpr SpritePattern kHelmet = {
+    "................",
+    "................",
+    "................",
+    ".....dddddd.....",
+    "...ddmmllmmdd...",
+    "..dmmmllmmmmmd..",
+    "..dmmlmmmmmmmd..",
+    ".dmmlmmmmmmmmmd.",
+    ".dmmmmmmmmmmmmd.",
+    ".dmmmddddddmmmd.",
+    ".dmmd......dmmd.",
+    ".dmmd......dmmd.",
+    ".dddd......dddd.",
+    "................",
+    "................",
+    "................",
+};
+constexpr SpritePattern kChestplate = {
+    "................",
+    "..dddd....dddd..",
+    ".dmmmmd..dmmmmd.",
+    ".dmlmmmddmmmmmd.",
+    ".dmlmmmmmmmmmmd.",
+    "..ddmlmmmmmmdd..",
+    "....dmlmmmmd....",
+    "....dmlmmmmd....",
+    "....dmmmmmmd....",
+    "....dmlmmmmd....",
+    "....dmmmmmmd....",
+    "....dmmmmmmd....",
+    "....dddddddd....",
+    "................",
+    "................",
+    "................",
+};
+constexpr SpritePattern kLeggings = {
+    "................",
+    "....dddddddd....",
+    "....dmlmmmmd....",
+    "....dmmmmmmd....",
+    "....dmld.dmd....",
+    "....dmld.dmd....",
+    "....dmld.dmd....",
+    "....dmmd.dmd....",
+    "....dmld.dmd....",
+    "....dmmd.dmd....",
+    "....dmmd.dmd....",
+    "....dddd.ddd....",
+    "................",
+    "................",
+    "................",
+    "................",
+};
+constexpr SpritePattern kBoots = {
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "...ddd....ddd...",
+    "...dld....dld...",
+    "...dmd....dmd...",
+    "...dmd....dmd...",
+    "...dmmdd..dmmdd.",
+    "...dlmmmd.dlmmmd",
+    "...ddddddddddddd",
+    "................",
+    "................",
+    "................",
+    "................",
+};
+constexpr SpritePattern kHide = {
+    "................",
+    "................",
+    "................",
+    "....dd....dd....",
+    "...dmmddddmmd...",
+    "...dmllmmmmmd...",
+    "....dlmmmmmd....",
+    "....dmmmmmmd....",
+    "....dmmmmmmd....",
+    "...dmmmmmmmmd...",
+    "...dmmddddmmd...",
+    "....dd....dd....",
+    "................",
+    "................",
+    "................",
+    "................",
+};
+
 u32 materialColor(std::string_view name) {
     if (has(name, "hellfire")) return rgb(255, 122, 31);
+    if (has(name, "rabbit_hide")) return rgb(201, 178, 150);
+    if (has(name, "leather")) return rgb(150, 96, 56);
     if (has(name, "garnet")) return rgb(181, 42, 69);
     if (has(name, "gold")) return rgb(245, 197, 66);
     if (has(name, "iron")) return rgb(217, 217, 222);
@@ -512,7 +606,18 @@ HeldSprite heldItemSprite(const items::ItemDesc& d) {
     case items::WeaponClass::Bow: s.pattern = &kBow; return s;
     case items::WeaponClass::None: break;
     }
+    switch (d.armor.slot) {
+    case items::ArmorSlot::Head: s.pattern = &kHelmet; return s;
+    case items::ArmorSlot::Chest: s.pattern = &kChestplate; return s;
+    case items::ArmorSlot::Legs: s.pattern = &kLeggings; return s;
+    case items::ArmorSlot::Feet: s.pattern = &kBoots; return s;
+    case items::ArmorSlot::None: break;
+    }
     const std::string_view n = d.name;
+    if (d.hasTag("hide")) {
+        s.pattern = &kHide;
+        return s;
+    }
     if (n == "feather") {
         s.pattern = &kFeather;
         s.material = rgb(226, 228, 232);

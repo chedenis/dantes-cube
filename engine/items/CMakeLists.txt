@@ -5,6 +5,9 @@ dc_add_module(items
         src/item.cpp
         src/inventory.cpp
         src/content.cpp
+        src/furnace.cpp
+        src/campfire.cpp
+        src/hunger.cpp
         src/player_save.cpp
         src/tools.cpp
         src/armor.cpp

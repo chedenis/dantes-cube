@@ -34,11 +34,28 @@ constexpr FigureSpec kSpecs[] = {
     {"villager", 12, "hunter.glb", "Ayo", "hunter", 0.2f, 1.0f, Still, kAny},
     {"villager", 13, "apothecary.glb", "Juniper", "apothecary", 0.2f, 1.0f, Sway, kAny},
     {"villager", 14, "mayor.glb", "Mayor Aldous", "mayor", 0.2f, 1.0f, Nod, kElder},
-    {"chicken", 0, "chicken.glb", "Chicken", "chicken", 0.096f, 3.0f, Peck, FigureLooks::Fixed},
+    // Ches's Tripo chicken (tools/blender/fit_creatures.sh, like the rest below).
+    {"chicken", 0, "chicken.glb", "Chicken", "chicken", 0.11f, 3.0f, Peck, FigureLooks::Fixed},
     // Ches's Tripo deer (tools/blender/fix_deer.py): legs are the bottom 0.3 m.
     {"fawn", 0, "deer.glb", "Deer", "deer", 0.22f, 1.6f, Graze, FigureLooks::Fixed},
     // Ches's Tripo rabbit (tools/blender/fix_rabbit.py): 0.45 m to the ear tips.
     {"rabbit", 0, "rabbit.glb", "Rabbit", "rabbit", 0.06f, 2.6f, Graze, FigureLooks::Fixed},
+    // Ches's Tripo creatures, fitted by tools/blender/fit_creatures.sh to the
+    // hitbox heights in roster.cpp. One model per archetype, so it is drawn
+    // for every palette variant. Swimmers and fliers have no stepping feet.
+    {"duck", 0, "duck.glb", "Duck", "duck", 0.11f, 3.0f, Peck, FigureLooks::Fixed},
+    {"hedgehog", 0, "hedgehog.glb", "Hedgehog", "hedgehog", 0.05f, 3.2f, Graze, FigureLooks::Fixed},
+    {"frog", 0, "frog.glb", "Frog", "frog", 0.05f, 2.0f, Still, FigureLooks::Fixed},
+    {"crab", 0, "crab.glb", "Crab", "crab", 0.07f, 3.4f, Still, FigureLooks::Fixed},
+    {"minnow", 0, "minnow.glb", "Minnow", "minnow", 0.0f, 1.0f, Still, FigureLooks::Fixed},
+    {"reef_fish", 0, "reef_fish.glb", "Reef fish", "reef fish", 0.0f, 1.0f, Still, FigureLooks::Fixed},
+    {"pufferfish", 0, "pufferfish.glb", "Pufferfish", "pufferfish", 0.0f, 1.0f, Still, FigureLooks::Fixed},
+    {"jellyfish", 0, "jellyfish.glb", "Jellyfish", "jellyfish", 0.0f, 1.0f, Sway, FigureLooks::Fixed},
+    {"bat", 0, "bat.glb", "Bat", "bat", 0.0f, 1.0f, Still, FigureLooks::Fixed},
+    {"cave_newt", 0, "cave_newt.glb", "Cave newt", "cave newt", 0.04f, 3.0f, Still, FigureLooks::Fixed},
+    {"ash_imp", 0, "ash_imp.glb", "Ash imp", "ash imp", 0.16f, 1.2f, Rock, FigureLooks::Fixed},
+    {"gloomling", 0, "gloomling.glb", "Gloomling", "gloomling", 0.12f, 1.3f, Sway, FigureLooks::Fixed},
+    {"bone_knight", 0, "bone_knight.glb", "Bone knight", "bone knight", 0.22f, 1.0f, Still, FigureLooks::Fixed},
 };
 
 struct Rgb {

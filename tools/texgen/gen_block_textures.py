@@ -206,6 +206,13 @@ IRON = tone(hexpal("4e2a1a", "7a432a", "a5623f", "c98a63", "e3b394"), **STONY)
 GOLD = hexpal("5a3d07", "8c630c", "c29416", "eec633", "fff07a", "fffbe0")
 GARNET = hexpal("2a0410", "52091e", "800f2c", "b01c3c", "dd4a5e", "ff9aa2")
 HELLFIRE = hexpal("5c0a00", "a81e00", "ec5a00", "ffa21a", "ffe066", "fffbe6")
+# Later ores (workstream B). Copper: bright orange metal with verdigris flecks,
+# round lumps (iron is the duller pink-tan). Azurite: deep blue lumps in
+# deepstone. Jade: green crystal shards, few and single, in mountain stone.
+COPPER = hexpal("4a1c0c", "86391a", "c2602c", "e88a48", "ffc08a")
+VERDIGRIS = hexpal("2f6b5e", "4f9c86", "86cdb2")
+AZURITE = hexpal("0a1240", "142a7a", "2346b4", "3f6fe0", "86acff", "d6e4ff")
+JADE = hexpal("0d3b26", "17633d", "2a8f57", "4cbb78", "9ae5b0", "e2fbe9")
 
 
 def gen_stone(rng, pal=STONE):
@@ -521,6 +528,29 @@ def gen_gold_ore(rng):
 def gen_garnet_ore(rng):
     img = gen_deepstone(rng_for("deepstone"))
     place_nodules(img, rng, GARNET, 4, (1, 2), glint=(255, 214, 220), shape="diamond")
+    return img
+
+
+def gen_copper_ore(rng):
+    img = gen_stone(rng_for("stone"))
+    mask = place_nodules(img, rng, COPPER, 5, (2, 3), glint=COPPER[4])
+    # a few verdigris flecks on the lumps' lower-right edges
+    for y in range(N):
+        for x in range(N):
+            if mask[y][x] and not mask[(y + 1) % N][x] and rng.random() < 0.35:
+                img[y][x] = VERDIGRIS[rng.randrange(1, 3)]
+    return img
+
+
+def gen_azurite_ore(rng):
+    img = gen_deepstone(rng_for("deepstone"))
+    place_nodules(img, rng, AZURITE, 5, (1, 3), glint=AZURITE[5])
+    return img
+
+
+def gen_jade_ore(rng):
+    img = gen_stone(rng_for("stone"))
+    place_nodules(img, rng, JADE, 3, (1, 2), glint=JADE[5], shape="shard")
     return img
 
 
@@ -1089,7 +1119,8 @@ def gen_iron_bars(rng):
     return img
 
 
-def gen_lantern(rng, fire):
+def gen_lantern(rng, fire, metal=None):
+    METAL = metal or globals()["METAL"]
     img = [[TRANSPARENT] * N for _ in range(N)]
     for y in range(2, 8):  # hanging loop
         img[y][15] = METAL[3]
@@ -2206,6 +2237,11 @@ GENERATORS = {
     "allium": lambda rng: gen_globe_flower(rng, PETAL["purple"]),
     "cornflower": lambda rng: gen_flower(rng, PETAL["blue"], (250, 240, 200)),
     "bamboo": gen_bamboo,
+    # Later ores and copper (game content: registerOreBlocks, registered last).
+    "copper_ore": gen_copper_ore,
+    "azurite_ore": gen_azurite_ore,
+    "jade_ore": gen_jade_ore,
+    "copper_lantern": lambda rng: gen_lantern(rng, FLAME, COPPER),
     "oak_sapling": lambda rng: gen_sapling(rng, OAK_BARK, OAK_LEAF),
     "birch_sapling": lambda rng: gen_sapling(rng, BIRCH_BARK, BIRCH_LEAF),
     "pine_sapling": lambda rng: gen_sapling(rng, PINE_BARK, PINE_LEAF, conifer=True),
@@ -2252,7 +2288,8 @@ for _stem, (_base, _detail, _w) in VARIANTS.items():
 #     the painted colours.
 
 # Ores, flowers and functional blocks keep their deliberate sparkle.
-SPECIAL = {"coal_ore", "iron_ore", "gold_ore", "garnet_ore", "hellfire_ore", "flower_red", "flower_gold",
+SPECIAL = {"coal_ore", "iron_ore", "gold_ore", "garnet_ore", "hellfire_ore", "copper_ore", "azurite_ore",
+           "jade_ore", "copper_lantern", "flower_red", "flower_gold",
            "glass", "iron_bars", "lantern", "soul_lantern", "torch", "bell", "ladder", "door_bottom",
            "door_top", "trapdoor", "bone", "lava", "crate", "barrel", "barrel_top", "water", "water_lagoon",
            "pink_petals", "allium", "cornflower", "cactus_side", "cactus_top", "apple",

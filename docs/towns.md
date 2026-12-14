@@ -46,6 +46,11 @@ crypt, where a sealed gate of obsidian round hellrock waits: the way down
 toward hell for later quests. `TownInfo::cellarEntrance` and `cryptGate`
 give both positions.
 
+## Names and signs
+
+Each town has a name (`TownInfo::name`) and a "Welcome to <name>" sign where
+each road leaves the plaza; see [signs.md](signs.md#towns).
+
 ## Blocks
 
 Templates are made of roles (wall, roof, light, ...). Each style maps roles to

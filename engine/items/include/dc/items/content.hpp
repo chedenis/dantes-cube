@@ -26,6 +26,10 @@ struct Recipe {
     // Block that must be within reach to craft ("" = by hand), e.g. "workbench", "furnace".
     std::string station;
     world::BlockId stationBlock = world::kInvalidBlock;
+    // station = furnace: cooked in a furnace's input slot with fuel
+    // (dc/items/furnace.hpp), never crafted straight from the inventory.
+    // The input is a single item.
+    bool smelting = false;
 };
 
 class RecipeBook {
@@ -97,6 +101,13 @@ struct Content {
     // Chance drops and keep-whole tools per family block id (see BlockDropRule;
     // blocks past the end, or with an empty rule, drop only their fixed item).
     std::vector<BlockDropRule> dropRules;
+    // Fuel per item id: how many smelts one item burns for ([fuel] section,
+    // "coal charcoal = 8", "tag:wood = 0.5" for every item with a tag); 0 = not fuel.
+    std::vector<f32> fuel;
+    // The block whose recipes are smelting (the "furnace" station), or kInvalidBlock.
+    world::BlockId furnaceBlock = world::kInvalidBlock;
+    // The "campfire" block (dc/items/campfire.hpp), or kInvalidBlock.
+    world::BlockId campfireBlock = world::kInvalidBlock;
     u64 hash = 0; // of item names and recipes, compared at connect time
 
     // Loot for an archetype name, or null.
@@ -105,6 +116,15 @@ struct Content {
             if (t.creature == creature)
                 return &t;
         return nullptr;
+    }
+
+    f32 fuelSmelts(ItemId item) const { return item < fuel.size() ? fuel[item] : 0.0f; }
+    bool isFurnace(world::BlockId b) const {
+        return furnaceBlock != world::kInvalidBlock && familyOf(b) == furnaceBlock;
+    }
+
+    bool isCampfire(world::BlockId b) const {
+        return campfireBlock != world::kInvalidBlock && familyOf(b) == campfireBlock;
     }
 
     world::BlockId familyOf(world::BlockId b) const { return b < blockFamily.size() ? blockFamily[b] : b; }
@@ -137,7 +157,7 @@ struct ContentLoadResult {
 
 // Registers one Block item per registered block whose family is itself (air
 // and variants are skipped), then applies the text: [item], [drop],
-// [natural], [unobtainable] and [recipe] sections.
+// [natural], [unobtainable], [recipe] and [fuel] sections.
 ContentLoadResult loadContent(std::string_view text, const world::BlockRegistry& blocks, Content& out,
                               const BlockFamilyFn& family = {});
 

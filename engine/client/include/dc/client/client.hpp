@@ -5,6 +5,7 @@
 // finished meshes and returns one View per local player.
 
 #include <filesystem>
+#include <optional>
 #include <memory>
 #include <span>
 #include <string>
@@ -18,6 +19,7 @@
 #include "dc/platform/input.hpp"
 #include "dc/render/renderer.hpp"
 #include "dc/world/block.hpp"
+#include "dc/world/signs.hpp"
 
 namespace dc::client {
 
@@ -55,6 +57,8 @@ struct PlayerStatus {
     u16 health = 0;         // whole points from the server (0 before the first update)
     u16 maxHealth = 0;
     u8 breath = 255;        // 255 = full
+    u8 food = 0;            // food bar 0..20 from the server (0 before the first update)
+    f32 eating = 0.0f;      // 0..1 progress eating the held food (predicted locally; 0 = not eating)
     f32 hurt = 0.0f;        // 1 right after losing health, fading to 0 (screen flash, heart shake)
     f32 attackReady = 1.0f; // 0 just after a swing .. 1 ready (predicted locally)
     f32 draw = 0.0f;        // bow draw 0..1 (0 = not drawing)
@@ -64,6 +68,54 @@ struct PlayerStatus {
     net::EntityKind targetKind = net::EntityKind::Creature;
     u16 targetHealth = 0;
     u16 targetMaxHealth = 0;
+};
+
+// A sign a local player should write on: they just placed it, or used
+// (Action::Place, not crouching) one that was already there.
+struct SignEdit {
+    ivec3 voxel{0};
+    world::SignLines lines; // the text it has now
+};
+
+// Something a player should hear, raised by the client from its own
+// prediction and from changes in the server's updates (no protocol change).
+// The game turns it into a sound name (game/client/sound_events.hpp); the
+// client itself has no audio dependency.
+enum class SoundKind : u8 {
+    BlockBreak,     // block: what broke
+    BlockPlace,     // block: what was placed
+    BlockHit,       // block: being dug, once per dig tick
+    Footstep,       // block: what the walker stands on (entity: who walked)
+    Land,           // block: landed on, after a fall
+    Splash,         // block: the fluid entered
+    Swim,           // stroke while swimming (block: the fluid)
+    Swing,          // a melee swing or mining swing that hit nothing
+    MeleeHit,       // a hit landed on an entity
+    BowDraw,        // started drawing a bow
+    BowShoot,       // arrow loosed
+    ArrowHit,       // an arrow stopped (block: what it hit, air = an entity)
+    PlayerHurt,     // a player lost health (local: which local player, or none)
+    PlayerDeath,
+    CreatureIdle,   // archetype: an ambient call now and then
+    CreatureHurt,   // archetype
+    CreatureDeath,  // archetype
+    ItemPickup,     // an item entity was collected by a local player
+    ItemDrop,       // a local player threw an item
+    Eat,            // a local player ate
+    ContainerOpen,  // block: the container (furnace, chest)
+    ContainerClose, // block
+    ToolBreak,      // a local player's tool wore out
+};
+
+inline constexpr u32 kNoLocalPlayer = ~0u;
+
+struct SoundEvent {
+    SoundKind kind = SoundKind::BlockBreak;
+    vec3 position{0.0f};            // world position of the source
+    u32 local = kNoLocalPlayer;     // the local player who made it, if one did
+    world::BlockId block = world::kAir;
+    u16 archetype = 0;              // creature archetype (net::EntityState::archetype)
+    net::EntityKind entity = net::EntityKind::Player;
 };
 
 enum class ClientState : u8 { Connecting, Connected, Disconnected };
@@ -93,8 +145,32 @@ public:
     // Throws `count` items from `slot` in front of the player.
     void requestDrop(u32 local, u8 slot, u8 count = 1);
 
+    // Containers (furnaces). Using (Action::Place) a furnace opens it; slot
+    // numbers from net::kContainerSlotBase up in requestMoveSlot and
+    // requestDrop name its slots. container() is the server's latest copy,
+    // null while none is open.
+    const net::ContainerSnapshot* container(u32 local) const;
+    void requestOpenContainer(u32 local, ivec3 voxel);
+    void requestCloseContainer(u32 local);
+
+    // Signs. The client draws the text of nearby signs on their boards. When a
+    // local player places or uses a sign, takeSignEdit() returns it once so the
+    // game can open its text editor; requestSignText() sends the result with
+    // that player's next command (the server checks reach and the block).
+    std::optional<SignEdit> takeSignEdit(u32 local);
+    void requestSignText(u32 local, ivec3 voxel, const world::SignLines& lines);
+
     // Health, breath and combat timers for local player `local`.
     PlayerStatus status(u32 local) const;
+
+    // Sounds raised by the last frame(); valid until the next frame().
+    std::span<const SoundEvent> soundEvents() const;
+    // Where each local player hears from (their camera), after the last frame().
+    struct Ear {
+        vec3 position{0.0f};
+        vec3 forward{0.0f, 0.0f, -1.0f};
+    };
+    std::span<const Ear> ears() const;
 
 private:
     struct Impl;

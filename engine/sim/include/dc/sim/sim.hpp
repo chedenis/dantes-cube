@@ -4,6 +4,7 @@
 // graphics or window code, so it runs headless as a dedicated server.
 
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -13,10 +14,14 @@
 #include "dc/core/types.hpp"
 #include "dc/creatures/settlement.hpp"
 #include "dc/creatures/system.hpp"
+#include "dc/items/campfire.hpp"
 #include "dc/items/content.hpp"
+#include "dc/items/furnace.hpp"
+#include "dc/items/hunger.hpp"
 #include "dc/items/inventory.hpp"
 #include "dc/net/protocol.hpp"
 #include "dc/sim/growth.hpp"
+#include "dc/world/signs.hpp"
 #include "dc/world/world.hpp"
 #include "dc/worldgen/generator.hpp"
 
@@ -39,6 +44,12 @@ struct SimConfig {
     // Generator in this order right after it is built. Each must be pure (see
     // worldgen::FeaturePass) so every server and client agrees on the world.
     std::vector<std::shared_ptr<const worldgen::FeaturePass>> featurePasses;
+    // Text for signs that generation passes place (town name boards): called
+    // on the sim thread with the Sim's generator (its seed may come from the
+    // save) when a chunk is generated (not when it is loaded from the save),
+    // appending the signs inside that chunk. Text a player already wrote there
+    // wins; entries on voxels that are not signs are ignored.
+    std::function<void(const worldgen::Generator&, world::ChunkCoord, std::vector<world::SignText>&)> generatedSigns;
     // Items, drops and recipes. Null = no inventories: any block may be placed
     // freely (tools and tests). Set = survival rules: breaking gives the drop,
     // placing spends the selected hotbar item, crafting needs inputs and station.
@@ -51,6 +62,15 @@ struct SimConfig {
     // last break. Off = breaks are instant (tests that script edits).
     bool checkBreakTime = true;
     f32 stationReach = 4.0f;            // metres from the eye to a crafting station block
+    // Furnaces: seconds per smelt (fuel values count smelts). A furnace keeps
+    // burning while its chunk is unloaded; players open one within maxReach.
+    f32 smeltSeconds = 10.0f;
+    // Campfires cook one raw food per spot in this many seconds, with no fuel.
+    f32 campfireCookSeconds = 30.0f;
+    // Hunger (dc/items/hunger.hpp): survival only (needs content). Off = the
+    // food bar stays full and players never heal from food.
+    bool hunger = true;
+    items::HungerRules hungerRules;
     // Dropped items (a break with a full inventory, or InventoryOp::Drop) lie
     // in the world as EntityKind::Item until a player walks over them.
     f32 itemPickupRadius = 1.5f;        // metres from the player's feet-to-eye segment
@@ -72,6 +92,8 @@ struct TickResult {
     u32 fluidUpdates = 0;                     // flow-sim cells stepped this tick (edits are in `edits`)
     u32 fluidPending = 0;                     // cells still scheduled
     std::vector<net::InventorySnapshot> inventories; // players whose inventory changed (or joined)
+    std::vector<net::ContainerSnapshot> containers;  // players whose open container changed (kind None: closed)
+    std::vector<world::SignText> signs;       // sign text changed this tick (empty lines = removed)
 };
 
 inline constexpr u16 kMaxBreathTicks = 300; // 10 s at 30 Hz
@@ -95,8 +117,15 @@ struct PlayerInfo {
     f32 attackCooldown = 0.0f;
     f32 drawSeconds = 0.0f;
     f32 immuneSeconds = 0.0f;
+    // Food bar, saturation and exhaustion; eatSeconds is how long the held
+    // food has been eaten (0 = not eating).
+    items::HungerState hunger;
+    f32 eatSeconds = 0.0f;
     items::Inventory inventory;   // empty unless SimConfig::content is set
     u8 selectedSlot = 0;          // hotbar slot from the latest command
+    // The container (furnace) this player has open, if any.
+    bool containerOpen = false;
+    ivec3 container{0};
 };
 
 class Sim : NonCopyable {
@@ -116,6 +145,14 @@ public:
     // Puts items into a player's inventory (starting kits, quest rewards, admin
     // commands). Returns how many did not fit. Needs SimConfig::content.
     u32 give(net::PlayerId player, items::ItemStack stack);
+
+    // The furnace at `voxel`, or null (no furnace block there, or never used).
+    const items::FurnaceState* furnace(ivec3 voxel) const;
+    // The campfire at `voxel`, or null (no campfire there, or nothing ever cooked on it).
+    const items::CampfireState* campfire(ivec3 voxel) const;
+    // Text of every sign in the world (loaded with the save, kept while the
+    // chunk is unloaded). Breaking a sign removes its text.
+    const world::SignStore& signs() const;
 
     // Chunks a player should have loaded, nearest first.
     std::vector<world::ChunkCoord> chunksNear(net::PlayerId player) const;
@@ -155,8 +192,8 @@ public:
     };
     std::vector<Projectile> projectiles() const;
 
-    // Writes dirty chunks, metadata and players (inventory, position; keyed by
-    // name, restored by addPlayer) to config.saveDir.
+    // Writes dirty chunks, metadata, sign text, furnaces, campfires and players
+    // (inventory, position, hunger; keyed by name, restored by addPlayer) to config.saveDir.
     bool save();
 
 private:

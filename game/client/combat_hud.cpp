@@ -1,10 +1,12 @@
 #include "combat_hud.hpp"
 
+
 #include <algorithm>
 #include <cmath>
 #include <string>
 
 #include "dc/creatures/catalog.hpp"
+#include "dc/items/armor.hpp"
 #include "dc/items/inventory.hpp"
 #include "dc/items/item.hpp"
 #include "dc/render/view.hpp"
@@ -72,6 +74,22 @@ void heart(std::vector<UiQuad>& out, vec2 lo, f32 u, u32 fill) {
         }
 }
 
+// 9x9 shield: 0 empty, 1 left half, 2 full.
+void shield(std::vector<UiQuad>& out, vec2 lo, f32 u, u32 fill) {
+    static constexpr const char* kArt[9] = {".#######.", "#ooooooo#", "#ooooooo#", "#ooooooo#", "#ooooooo#",
+                                            ".#ooooo#.", "..#ooo#..", "...#o#...", "....#...."};
+    for (i32 y = 0; y < 9; ++y)
+        for (i32 x = 0; x < 9; ++x) {
+            const char c = kArt[y][x];
+            if (c == '.')
+                continue;
+            const bool lit = fill == 2 || (fill == 1 && x <= 4);
+            const u32 col = c == '#' ? kOutline : lit ? (x <= 2 && y <= 3 ? rgba(236, 240, 248) : rgba(186, 194, 210))
+                                                     : rgba(60, 58, 70, 200);
+            out.push_back(rect(lo + vec2(x, y) * u, lo + vec2(x + 1, y + 1) * u, col));
+        }
+}
+
 void bar(std::vector<UiQuad>& out, vec2 lo, vec2 size, f32 u, f32 frac, u32 fill, u32 back) {
     out.push_back(rect(lo - vec2(u), lo + size + vec2(u), kOutline));
     out.push_back(rect(lo, lo + size, back));
@@ -87,8 +105,19 @@ std::string CombatHud::creatureName(u16 archetype) {
     return items::ItemRegistry::defaultDisplayName(c.get(archetype).name);
 }
 
+u32 wornArmorPoints(const items::Content& content, const net::InventorySnapshot* inventory) {
+    if (!inventory)
+        return 0;
+    items::Inventory inv;
+    for (u32 i = items::kFirstArmorSlot; i < items::kTotalSlots && i < inventory->slots.size(); ++i) {
+        const net::SlotState& s = inventory->slots[i];
+        inv.setSlot(i, {s.item, s.count, s.instance, s.wear});
+    }
+    return items::wornArmor(content.items, inv).defense;
+}
+
 void CombatHud::build(uvec2 fb, f32 dt, std::span<const client::PlayerStatus> statuses, std::span<const bool> hidden,
-                      std::vector<UiQuad>& out) {
+                      std::vector<UiQuad>& out, std::span<const u32> armorPoints) {
     m_time = std::fmod(m_time + dt, 1000.0f);
     const auto n = static_cast<u32>(statuses.size());
     const std::vector<render::Viewport> layout = render::splitScreenLayout(n);
@@ -134,6 +163,15 @@ void CombatHud::build(uvec2 fb, f32 dt, std::span<const client::PlayerStatus> st
             else if (low) // pulse when low
                 lo.y -= (std::fmod(m_time * 3.0f + static_cast<f32>(h) * 0.15f, 1.0f) < 0.2f ? 1.0f : 0.0f) * u;
             heart(out, lo, u, fill);
+        }
+
+        // Armour: a row of shields over the hearts.
+        if (i < armorPoints.size() && armorPoints[i] > 0) {
+            const u32 points = std::min<u32>(armorPoints[i], static_cast<u32>(items::kMaxArmorPoints));
+            for (u32 a = 0; a < 10; ++a) {
+                const u32 fill = points >= a * 2u + 2u ? 2u : points == a * 2u + 1u ? 1u : 0u;
+                shield(out, barLo + vec2(static_cast<f32>(a) * 10.0f * u, -21.0f * u), u, fill);
+            }
         }
 
         // Under the crosshair: swing cooldown or bow draw.

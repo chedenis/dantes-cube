@@ -373,5 +373,22 @@ TEST(Protocol, PlayerEntitiesCarryWornArmour) {
     ServerUpdate onlyPlayer, onlyCreature;
     onlyPlayer.entities = {p};
     onlyCreature.entities = {c};
-    EXPECT_EQ(encodeMessage(Message{onlyPlayer}).size(), encodeMessage(Message{onlyCreature}).size() + 8u);
+    EXPECT_EQ(encodeMessage(Message{onlyPlayer}).size(), encodeMessage(Message{onlyCreature}).size() + 9u); // armour + food
+}
+
+TEST(Protocol, PlayerEntitiesCarryTheFoodBar) {
+    ServerUpdate u;
+    EntityState p;
+    p.id = 3;
+    p.kind = EntityKind::Player;
+    p.food = 13;
+    EntityState c;
+    c.id = 4;
+    c.kind = EntityKind::Creature;
+    c.food = 9; // not sent for creatures
+    u.entities = {p, c};
+    const auto decoded = roundTrip(u);
+    ASSERT_EQ(decoded.entities.size(), 2u);
+    EXPECT_EQ(decoded.entities[0].food, 13);
+    EXPECT_EQ(decoded.entities[1].food, 0);
 }

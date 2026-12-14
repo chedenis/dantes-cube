@@ -5,6 +5,7 @@
 // rollback of an edit the server rejects.
 
 #include <set>
+#include "dc/world/shapes.hpp"
 #include <gtest/gtest.h>
 
 #include <unordered_map>
@@ -64,8 +65,15 @@ struct Game {
     std::unique_ptr<client::Client> client;
     std::vector<platform::InputSnapshot> inputs;
 
+    world::BlockId sign = world::kInvalidBlock;
+
     explicit Game(u32 players, std::filesystem::path avatar = {}, bool thirdPerson = false,
-                  std::filesystem::path figures = {}) {
+                  std::filesystem::path figures = {}, bool withSign = false) {
+        if (withSign) { // last in the registry, so the last hotbar entry
+            world::BlockDesc d = world::BlockDesc::uniform("test_sign", "stone");
+            d.shape = world::BlockShape::Sign;
+            sign = world::addShapedFamily(registry, d);
+        }
         sim::ServerConfig sc;
         sc.sim.viewRadiusChunks = 2;
         sc.sim.generator.seaLevel = -1; // flat, cave-free: top block at y = -1, spawn at y = 0
@@ -175,6 +183,38 @@ TEST(ClientGame, BreakAndPlaceShowTheSameFrameAndReachTheServer) {
     EXPECT_EQ(views[0].highlightVoxel, target);
 }
 
+TEST(ClientGame, PlacingOrUsingASignOpensItsEditor) {
+    Game g(1, {}, false, {}, true);
+    g.run(60);
+    EXPECT_FALSE(g.client->takeSignEdit(0));
+    g.press(0, platform::Action::PrevItem); // wraps to the last hotbar entry: the sign
+    g.inputs[0].look = {0.0f, -1.2f};
+    g.run(2);
+    auto views = g.frame();
+    ASSERT_TRUE(views[0].hasHighlight);
+    const ivec3 at = views[0].highlightVoxel + ivec3(0, 1, 0);
+    g.press(0, platform::Action::Place);
+    g.frame();
+    const auto edit = g.client->takeSignEdit(0);
+    ASSERT_TRUE(edit);
+    EXPECT_EQ(edit->voxel, at);
+    EXPECT_FALSE(g.client->takeSignEdit(0)); // once
+    g.client->requestSignText(0, at, {"Hello", "", "", ""});
+    g.run(10);
+    ASSERT_NE(g.server->sim().signs().find(at), nullptr);
+    EXPECT_EQ((*g.server->sim().signs().find(at))[0], "Hello");
+
+    // Using it again (aiming at the sign) reopens it with its text instead of placing.
+    views = g.frame();
+    ASSERT_EQ(views[0].highlightVoxel, at);
+    g.press(0, platform::Action::Place);
+    g.frame();
+    const auto again = g.client->takeSignEdit(0);
+    ASSERT_TRUE(again);
+    EXPECT_EQ(again->lines[0], "Hello");
+    EXPECT_EQ(g.server->sim().world().getBlock(at + ivec3(0, 1, 0)), world::kAir);
+}
+
 TEST(ClientGame, SplitScreenGivesEachPlayerAViewAndAServerPlayer) {
     Game g(4);
     const auto views = g.run(90);
@@ -258,8 +298,8 @@ TEST(ClientGame, DrawsCreaturesButNotLocalPlayers) {
 TEST(ClientGame, TownsfolkAndAnimalsAreDrawnAsModels) {
     Game g(1, {}, false, DC_TOWNSFOLK_DIR);
     g.run(30);
-    ASSERT_EQ(g.renderer.modelVertices.size(), 18u)
-        << "fifteen townsfolk, the chicken, the deer and the rabbit are uploaded once";
+    ASSERT_EQ(g.renderer.modelVertices.size(), 31u)
+        << "fifteen townsfolk and sixteen animals and monsters are uploaded once";
     creatures::CreatureSystem& cs = g.server->sim().creatureSystem();
     cs.clear();
     const creatures::Catalog& cat = cs.catalog();
@@ -269,13 +309,15 @@ TEST(ClientGame, TownsfolkAndAnimalsAreDrawnAsModels) {
     const net::EntityId fawn = cs.spawn(*cat.find("fawn"), vec3(-3.5f, 0.0f, -3.5f));
     const net::EntityId rabbit = cs.spawn(*cat.find("rabbit"), vec3(0.5f, 0.0f, 6.5f));
     const net::EntityId hedgehog = cs.spawn(*cat.find("hedgehog"), vec3(-0.5f, 0.0f, -6.5f));
+    const net::EntityId angler = cs.spawn(*cat.find("anglerfish"), vec3(6.5f, 0.0f, 0.5f));
     ASSERT_NE(fawn, net::kInvalidEntity);
     ASSERT_NE(rabbit, net::kInvalidEntity);
     ASSERT_NE(hedgehog, net::kInvalidEntity);
+    ASSERT_NE(angler, net::kInvalidEntity);
     g.run(10);
-    ASSERT_EQ(g.renderer.modelInstances.size(), 5u);
+    ASSERT_EQ(g.renderer.modelInstances.size(), 6u);
     std::set<render::ModelId> models;
-    for (const net::EntityId id : {smith, guard, hen, fawn, rabbit}) {
+    for (const net::EntityId id : {smith, guard, hen, fawn, rabbit, hedgehog}) {
         const vec3 pos = cs.info(id)->state.position;
         bool found = false;
         for (const render::ModelInstance& m : g.renderer.modelInstances) {
@@ -287,9 +329,9 @@ TEST(ClientGame, TownsfolkAndAnimalsAreDrawnAsModels) {
         }
         EXPECT_TRUE(found) << "entity " << id;
     }
-    EXPECT_EQ(models.size(), 5u) << "smith, guard, chicken, deer and rabbit are different models";
-    // The hedgehog has no model: it stays boxes, and only it.
-    const usize parts = cat.get(*cat.find("hedgehog")).model.parts.size();
+    EXPECT_EQ(models.size(), 6u) << "smith, guard, chicken, deer, rabbit and hedgehog are different models";
+    // The anglerfish has no model yet: it stays boxes, and only it.
+    const usize parts = cat.get(*cat.find("anglerfish")).model.parts.size();
     EXPECT_EQ(g.renderer.entityBoxes.size(), parts);
 }
 
