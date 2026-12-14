@@ -25,6 +25,12 @@ enum class UiTexture : u32 {
     Solid = 0, // color only
     Block = 1, // `layer` of the block texture array; uv 0..1 spans one block face
     Font = 2,  // the built-in font atlas; uv from fontGlyphUv()
+    // World quads only (UI quads draw it as Solid): darkens what is already
+    // drawn instead of covering it, out = behind * mix(1, color.rgb, color.a * cover).
+    // `cover` is 1 along the middle of the quad and falls to 0 at its uv.y = 0
+    // and uv.y = 1 sides, anti-aliased, so thin quads draw soft lines (cracks,
+    // shadows). Drawn after the opaque world quads; does not write depth.
+    Multiply = 3,
 };
 
 struct UiQuad {
