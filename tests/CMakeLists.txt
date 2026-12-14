@@ -37,6 +37,7 @@ add_executable(dc_tests
     creatures_test.cpp
     items_test.cpp
     crafting_test.cpp
+    furnace_test.cpp
     combat_test.cpp
     shore_test.cpp
     towns_test.cpp

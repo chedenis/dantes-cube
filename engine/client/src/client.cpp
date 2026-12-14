@@ -706,6 +706,14 @@ void Client::Impl::handleSurvivalClicks(LocalPlayer& p) {
         mesher->voxelEdited(hit.block);
         effects.blockBroken(*deps.registry, hit.block, hit.id, true);
     } else if (in.wasPressed(platform::Action::Place)) {
+        // Using a furnace opens it (crouch to place a block against it instead).
+        if (deps.content && deps.content->isFurnace(hit.id) && !in.isDown(platform::Action::Crouch)) {
+            net::InventoryRequest open;
+            open.op = net::InventoryOp::OpenContainer;
+            open.container = hit.block;
+            p.inventoryOps.push_back(open);
+            return;
+        }
         // A hoe turns dirt and grass into farmland (from the top).
         const items::ItemStack stack = heldStack(p);
         if (const items::ToolStats* tool = deps.content ? items::toolOf(*deps.content, stack) : nullptr;
@@ -1023,10 +1031,29 @@ void Client::requestMoveSlot(u32 local, u8 from, u8 to, u8 count) {
     else
         m_impl->players[local].inventoryOps.push_back({net::InventoryOp::MoveCount, 0, count, from, to});
 }
-// TODO(Furnace): containers.
-const net::ContainerSnapshot* Client::container(u32) const { return nullptr; }
-void Client::requestOpenContainer(u32, ivec3) {}
-void Client::requestCloseContainer(u32) {}
+const net::ContainerSnapshot* Client::container(u32 local) const {
+    const Impl& s = *m_impl;
+    if (local >= s.players.size() || !s.survival)
+        return nullptr;
+    return s.world.container(s.players[local].id);
+}
+
+void Client::requestOpenContainer(u32 local, ivec3 voxel) {
+    if (local >= m_impl->players.size())
+        return;
+    net::InventoryRequest open;
+    open.op = net::InventoryOp::OpenContainer;
+    open.container = voxel;
+    m_impl->players[local].inventoryOps.push_back(open);
+}
+
+void Client::requestCloseContainer(u32 local) {
+    if (local >= m_impl->players.size())
+        return;
+    net::InventoryRequest close;
+    close.op = net::InventoryOp::CloseContainer;
+    m_impl->players[local].inventoryOps.push_back(close);
+}
 
 PlayerStatus Client::status(u32 local) const {
     return m_impl->combat.status(local);

@@ -193,6 +193,7 @@ void Server::Impl::replicate(const TickResult& result) {
     std::unordered_set<world::ChunkCoord, world::ChunkCoordHash> seen;
     std::vector<net::CommandAck> acks;
     std::vector<net::InventorySnapshot> inventories;
+    std::vector<net::ContainerSnapshot> containers;
     for (auto& [connection, conn] : clients) {
         if (!conn.welcomed)
             continue;
@@ -222,6 +223,10 @@ void Server::Impl::replicate(const TickResult& result) {
         for (const net::InventorySnapshot& inv : result.inventories)
             if (std::find(conn.players.begin(), conn.players.end(), inv.player) != conn.players.end())
                 inventories.push_back(inv);
+        containers.clear();
+        for (const net::ContainerSnapshot& c : result.containers)
+            if (std::find(conn.players.begin(), conn.players.end(), c.player) != conn.players.end())
+                containers.push_back(c);
 
         net::ReplicationInput in;
         in.tick = result.tick;
@@ -231,10 +236,11 @@ void Server::Impl::replicate(const TickResult& result) {
         in.edits = result.edits;
         in.acks = acks;
         in.inventories = inventories;
+        in.containers = containers;
         net::ServerUpdate full = replicator.buildUpdate(connection, in);
 
         if (!full.chunks.empty() || !full.unloadChunks.empty() || !full.edits.empty() ||
-            !full.despawned.empty() || !full.inventories.empty()) {
+            !full.despawned.empty() || !full.inventories.empty() || !full.containers.empty()) {
             net::ServerUpdate ordered;
             ordered.tick = full.tick;
             ordered.edits = std::move(full.edits);
@@ -242,6 +248,7 @@ void Server::Impl::replicate(const TickResult& result) {
             ordered.unloadChunks = std::move(full.unloadChunks);
             ordered.despawned = std::move(full.despawned);
             ordered.inventories = std::move(full.inventories);
+            ordered.containers = std::move(full.containers);
             send(connection, net::Channel::Reliable, ordered);
         }
         net::ServerUpdate latest;

@@ -134,6 +134,7 @@
     "ash_v1",
     "stick",
     "coal",
+    "charcoal",
     "iron_ingot",
     "gold_ingot",
     "garnet",
@@ -224,6 +225,7 @@
     "bamboo",
     "stick",
     "coal",
+    "charcoal",
     "iron_ingot",
     "gold_ingot",
     "garnet",
@@ -1245,6 +1247,7 @@
   "painted": [
     "stick",
     "coal",
+    "charcoal",
     "iron_ingot",
     "gold_ingot",
     "garnet",

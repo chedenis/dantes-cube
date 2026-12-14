@@ -96,6 +96,10 @@ tags = fuel wood
 kind = material
 tags = fuel
 
+[item charcoal]
+kind = material
+tags = fuel
+
 [item iron_ingot]
 kind = material
 tags = metal
@@ -228,6 +232,10 @@ out = 2 plant_fiber
 
 [recipe torch]
 in = coal, stick
+out = 4 torch
+
+[recipe torch_from_charcoal]
+in = charcoal, stick
 out = 4 torch
 
 [recipe plant_fiber]
@@ -499,8 +507,61 @@ out = garnet
 station = workbench
 
 # ---------------------------------------------------------------------------
-# Furnace: smelting (coal is the fuel, consumed per batch)
+# Furnace: smelting. Put the input in the furnace's top slot and fuel in the
+# bottom one; each smelt takes 10 s and burns fuel ([fuel] below). Smelting
+# recipes take exactly one input item.
 # ---------------------------------------------------------------------------
+
+# Smelts per fuel item (Minecraft's values): coal and charcoal 8, logs and
+# planks 1.5, wooden blocks 1.5, sticks and bamboo 0.5.
+[fuel]
+coal charcoal = 8
+oak_log pine_log blackwood_log birch_log jungle_log acacia_log dark_oak_log cherry_log = 1.5
+oak_planks pine_planks blackwood_planks birch_planks jungle_planks acacia_planks dark_oak_planks cherry_planks = 1.5
+workbench barrel crate = 1.5
+ladder = 1.5
+stick bamboo = 0.5
+
+# Charcoal: any log in the furnace. Fuel before the first coal is found.
+[recipe charcoal_from_oak_log]
+in = oak_log
+out = charcoal
+station = furnace
+
+[recipe charcoal_from_pine_log]
+in = pine_log
+out = charcoal
+station = furnace
+
+[recipe charcoal_from_blackwood_log]
+in = blackwood_log
+out = charcoal
+station = furnace
+
+[recipe charcoal_from_birch_log]
+in = birch_log
+out = charcoal
+station = furnace
+
+[recipe charcoal_from_jungle_log]
+in = jungle_log
+out = charcoal
+station = furnace
+
+[recipe charcoal_from_acacia_log]
+in = acacia_log
+out = charcoal
+station = furnace
+
+[recipe charcoal_from_dark_oak_log]
+in = dark_oak_log
+out = charcoal
+station = furnace
+
+[recipe charcoal_from_cherry_log]
+in = cherry_log
+out = charcoal
+station = furnace
 
 [recipe coal]
 in = coal_ore
@@ -508,38 +569,38 @@ out = 2 coal
 station = furnace
 
 [recipe stone]
-in = 4 cobblestone, coal
-out = 4 stone
+in = cobblestone
+out = stone
 station = furnace
 
 [recipe iron_ingot]
-in = iron_ore, coal
+in = iron_ore
 out = iron_ingot
 station = furnace
 
 [recipe gold_ingot]
-in = gold_ore, coal
+in = gold_ore
 out = gold_ingot
 station = furnace
 
 [recipe hellfire_shard]
-in = hellfire_ore, coal
+in = hellfire_ore
 out = hellfire_shard
 station = furnace
 
 [recipe glass]
-in = 2 sand, coal
-out = 2 glass
+in = sand
+out = glass
 station = furnace
 
 [recipe clay_tiles]
-in = 2 clay, coal
-out = 2 clay_tiles
+in = clay
+out = clay_tiles
 station = furnace
 
 [recipe cracked_stone_bricks]
-in = 2 stone_bricks, coal
-out = 2 cracked_stone_bricks
+in = stone_bricks
+out = cracked_stone_bricks
 station = furnace
 
 # ---------------------------------------------------------------------------

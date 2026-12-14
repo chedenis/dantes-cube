@@ -29,7 +29,8 @@ Everything here runs on the server. Clients send requests on their
   a *Crafting* panel (click a recipe; click two slots to move or swap them);
   they appear on screen once the renderer draws the ImGui overlay.
 * Some recipes need a station within 4 m: a **workbench** (from 4 planks) or a
-  **furnace** (8 cobblestone at a workbench). Furnace recipes take coal as fuel.
+  **furnace** (8 cobblestone at a workbench). Furnaces smelt in their own
+  slots, see Furnaces below.
 * Hold left click / the left trigger to break a block. It takes the block's
   hardness in seconds by hand, less with the right tool (see Tools).
 * `--creative` (client or server) turns inventories off and lets players place
@@ -60,9 +61,14 @@ blocks = stone dirt grass
 blocks = lava
 
 [recipe iron_ingot]        # unique name
-in = iron_ore, coal        # shapeless inputs, "N name" for counts
+in = iron_ore              # shapeless inputs, "N name" for counts
 out = iron_ingot           # "N name"
-station = furnace          # optional block that must be within reach
+station = furnace          # optional block that must be within reach;
+                           # "furnace" makes it a smelting recipe (one input)
+
+[fuel]                     # smelts per fuel item
+coal charcoal = 8          # several items per line
+tag:wood = 0.5             # every item with a tag
 ```
 
 Names are block and item names, never numeric ids. An entry that names a block
@@ -96,7 +102,7 @@ passes.push_back(towns); // after nature: towns clear the air above their discs
 
 | Block | Source |
 | --- | --- |
-| stone, dirt, grass, sand | terrain (stone drops cobblestone; smelt 4 cobblestone + coal for 4 stone) |
+| stone, dirt, grass, sand | terrain (stone drops cobblestone; smelt cobblestone for stone) |
 | deepstone, obsidian, hellrock, ash, brimstone, bone | deep and hell strata |
 | coal_ore, iron_ore, gold_ore, garnet_ore, hellfire_ore | ore veins |
 | lava | unobtainable (not a holdable block) |
@@ -116,7 +122,7 @@ passes.push_back(towns); // after nature: towns clear the air above their discs
 | oak/pine/blackwood fence | 4 planks + 2 sticks -> 3 (workbench) |
 | stone_bricks | 4 stone -> 4 (workbench) |
 | mossy_stone_bricks | stone bricks + oak leaves (workbench) |
-| cracked_stone_bricks | 2 stone bricks + coal -> 2 (furnace) |
+| cracked_stone_bricks | smelt stone bricks |
 | sandstone | 4 sand (workbench) |
 | flagstones | 2 stone + 2 sandstone -> 4 (workbench) |
 | cobbled_road | 2 cobblestone + 2 gravel -> 4 (workbench) |
@@ -127,14 +133,14 @@ passes.push_back(towns); // after nature: towns clear the air above their discs
 | timber_frame_cross | timber frame + stick (workbench) |
 | hay_bale | 9 tall grass (workbench) |
 | thatch | hay bale -> 4 (workbench) |
-| clay_tiles | 2 clay + coal -> 2 (furnace) |
+| clay_tiles | smelt clay |
 | wood_shingles | 3 oak or pine planks -> 4 (workbench) |
 | slate_tiles | 4 deepstone -> 4 (workbench) |
 | stained_planks | 4 oak planks + coal -> 4 (workbench) |
-| glass | 2 sand + coal -> 2 (furnace) |
+| glass | smelt sand |
 | glass_pane | 6 glass -> 16 (workbench) |
 | iron_bars | 6 iron ingots -> 16 (workbench) |
-| torch | coal + stick -> 4 (hand) |
+| torch | coal or charcoal + stick -> 4 (hand) |
 | lantern | iron ingot + torch (workbench) |
 | soul_lantern | iron ingot + brimstone (workbench) |
 | barrel | 7 oak planks (workbench) |
@@ -146,8 +152,39 @@ passes.push_back(towns); // after nature: towns clear the air above their discs
 | bell | 4 gold ingots (workbench) |
 
 Items that are not blocks: stick (2 planks -> 4), coal (smelt coal ore -> 2),
-iron and gold ingots (ore + coal), garnet (garnet ore, workbench), hellfire
-shard (hellfire ore + coal), plant fiber (tall grass -> 2).
+charcoal (smelt any log), iron and gold ingots (smelt the ore), garnet (garnet
+ore, workbench), hellfire shard (smelt hellfire ore), plant fiber (tall grass -> 2).
+
+## Furnaces
+
+A furnace is a block with three slots: **input** (top), **fuel** (bottom) and
+**output** (right). Right click it (left trigger on a pad; crouch to place a
+block against it instead) to open the furnace screen: the inventory on the
+left, the furnace where the recipe list usually is, with a flame (fuel left)
+and an arrow (smelt progress). Stacks move with the usual clicks and buttons;
+shift-click or Y sends an item to the input if it smelts, else to the fuel
+slot, and from the furnace back to the inventory. Hovering an item says what
+it smelts into and how long it burns.
+
+* Every smelt takes 10 s (`SimConfig::smeltSeconds`) and turns one input
+  item into the recipe's output (one ore -> one ingot, one sand -> one glass,
+  one coal ore -> two coal).
+* Fuel counts smelts, like Minecraft: coal and charcoal 8, logs, planks and
+  wooden blocks 1.5, sticks and bamboo 0.5. A fuel item is lit only when there
+  is something to cook and room in the output; a burn that has started runs
+  out even if the input is taken away. Without fuel a half-done smelt cools
+  down.
+* Charcoal comes from smelting any log, so the first furnace can run on logs
+  and planks before any coal is found.
+* The server ticks furnaces (`dc/items/furnace.hpp`) whether or not anyone is
+  near or the chunk is loaded, and saves them with the world in
+  `<world>/furnaces.dcf` (items by name). Breaking a furnace spills its slots
+  on the ground. Smelting recipes cannot be crafted from the inventory; the
+  recipe list shows them dimmed with "smelt in a furnace".
+* Protocol: `InventoryOp::OpenContainer` / `CloseContainer`; while one is open,
+  slot numbers from `net::kContainerSlotBase` (64) name its slots in the usual
+  `MoveSlot`, `MoveCount` and `Drop` ops. The server sends
+  `ServerUpdate::containers` to the owner when the open furnace changes.
 
 Blocks from the town and shaped-block work are listed by their planned names;
 their recipes activate as soon as those blocks are registered.

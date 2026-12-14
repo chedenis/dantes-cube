@@ -14,6 +14,7 @@
 //     [item stone_pickaxe]    kind = tool, tool = pickaxe, tier = stone, speed = 4, durability = 131
 //     [mining pickaxe]        hand = ..., wood = stone ..., iron = gold_ore ...  (blocks per min tier)
 //     [till]                  dirt = farmland     (what a hoe makes of a block)
+//     [fuel]                  coal charcoal = 8, tag:wood = 0.5  (smelts per item, or per tagged item)
 //
 // A name that is not registered (a block another branch adds later) skips
 // that entry with a warning, so content and blocks can land in any order.
@@ -169,7 +170,7 @@ std::optional<i32> parseTier(std::string_view s) {
 }
 
 struct Section {
-    enum class Kind { None, Item, Drop, Natural, Unobtainable, Recipe, Loot, Mining, Till } kind = Kind::None;
+    enum class Kind { None, Item, Drop, Natural, Unobtainable, Recipe, Loot, Mining, Till, Fuel } kind = Kind::None;
     std::string name;
     usize line = 0;
     std::vector<std::pair<std::string, std::string>> keys;
@@ -240,6 +241,7 @@ public:
                     : kind == "unobtainable" ? K::Unobtainable
                     : kind == "mining" ? K::Mining
                     : kind == "till" ? K::Till
+                    : kind == "fuel" ? K::Fuel
                     : K::None;
                 if (cur.kind == K::None)
                     error(lineNo, "unknown section '" + std::string(kind) + "'");
@@ -268,6 +270,8 @@ public:
                 drop(s);
             else if (s.kind == Section::Kind::Loot)
                 loot(s);
+            else if (s.kind == Section::Kind::Fuel)
+                fuel(s);
             else
                 recipe(s);
         }
@@ -305,7 +309,8 @@ private:
         case K::Item: item(s); break;
         case K::Drop:
         case K::Loot:
-        case K::Recipe: m_deferred.push_back(s); break;
+        case K::Recipe:
+        case K::Fuel: m_deferred.push_back(s); break;
         case K::Mining: mining(s); break;
         case K::Till:
             for (const auto& [k, v] : s.keys) {
@@ -508,6 +513,39 @@ private:
         m_out.loot.push_back(std::move(t));
     }
 
+    // [fuel]  coal charcoal = 8   tag:wood = 0.5: smelts per item (or per
+    // item with a tag); a later line overrides an earlier one.
+    void fuel(const Section& s) {
+        m_out.fuel.resize(m_out.items.size(), 0.0f);
+        for (const auto& [k, v] : s.keys) {
+            auto smelts = parseFloat(v);
+            if (!smelts || !(*smelts > 0.0f)) {
+                error(s.line, "bad fuel value '" + v + "'");
+                continue;
+            }
+            for (std::string_view name : words(k)) {
+                if (name.starts_with("tag:")) {
+                    const std::string_view tag = name.substr(4);
+                    bool any = false;
+                    for (usize i = 1; i < m_out.items.size(); ++i)
+                        if (m_out.items.info(static_cast<ItemId>(i)).hasTag(tag)) {
+                            m_out.fuel[i] = *smelts;
+                            any = true;
+                        }
+                    if (!any)
+                        warn(s.line, "no item has tag '" + std::string(tag) + "'");
+                    continue;
+                }
+                auto item = m_out.items.find(name);
+                if (!item || *item == kNoItem) {
+                    warn(s.line, "unknown item '" + std::string(name) + "'");
+                    continue;
+                }
+                m_out.fuel[*item] = *smelts;
+            }
+        }
+    }
+
     void recipe(const Section& s) {
         Recipe r;
         r.name = s.name;
@@ -545,6 +583,15 @@ private:
         if (!hasIn || r.inputs.empty() || r.output.empty()) {
             error(s.line, "recipe '" + s.name + "' needs 'in' and 'out'");
             return;
+        }
+        if (r.station == "furnace") {
+            // Smelting: one input item, cooked with fuel from the furnace's fuel slot.
+            if (r.inputs.size() != 1) {
+                error(s.line, "smelting recipe '" + s.name + "' takes one input (fuel goes in the fuel slot)");
+                return;
+            }
+            r.smelting = true;
+            m_out.furnaceBlock = m_out.familyOf(r.stationBlock);
         }
         if (m_out.recipes.add(std::move(r)) == kNoRecipe)
             error(s.line, "duplicate recipe '" + s.name + "'");
@@ -588,6 +635,9 @@ u64 contentHash(const Content& c) {
             h = hashCombine(h, (u64{s.item} << 16) | s.count);
         h = hashCombine(h, (u64{r.output.item} << 16) | r.output.count);
     }
+    for (usize i = 0; i < c.fuel.size(); ++i)
+        if (c.fuel[i] > 0.0f)
+            h = hashCombine(h, (u64{i} << 32) | static_cast<u64>(c.fuel[i] * 1000.0f));
     return h;
 }
 
@@ -602,6 +652,7 @@ ContentLoadResult loadContent(std::string_view text, const world::BlockRegistry&
     loader.run(text);
     loader.resolveDeferred();
     out.mining.resize(blocks.size());
+    out.fuel.resize(out.items.size(), 0.0f);
     out.hash = contentHash(out);
     return r;
 }
@@ -643,8 +694,11 @@ std::vector<world::BlockId> unobtainableBlocks(const Content& content, const wor
             if (!d.empty() && !have[d.item] && harvestable(fam(b)))
                 have[d.item] = changed = true;
         }
+        bool fuel = false; // smelting also needs something to burn
+        for (usize i = 1; i < content.items.size() && !fuel; ++i)
+            fuel = have[i] && content.fuelSmelts(static_cast<ItemId>(i)) > 0.0f;
         for (const Recipe& r : content.recipes.all()) {
-            if (have[r.output.item])
+            if (have[r.output.item] || (r.smelting && !fuel))
                 continue;
             const bool ok = std::all_of(r.inputs.begin(), r.inputs.end(), [&](const ItemStack& s) { return have[s.item]; })
                 && (r.stationBlock == world::kInvalidBlock || have[content.items.itemForBlock(fam(r.stationBlock))]);
