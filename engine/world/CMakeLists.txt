@@ -10,6 +10,7 @@ dc_add_module(world
         src/shapes.cpp
         src/region.cpp
         src/light.cpp
+        src/signs.cpp
     DEPS
         core
     PRIVATE_LIBS

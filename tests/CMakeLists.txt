@@ -45,7 +45,9 @@ add_executable(dc_tests
     block_effects_test.cpp
     mining_tools_test.cpp
     menus_test.cpp
+    signs_test.cpp
     ${PROJECT_SOURCE_DIR}/game/client/inventory_ui.cpp
+    ${PROJECT_SOURCE_DIR}/game/client/sign_ui.cpp
     ${PROJECT_SOURCE_DIR}/game/client/menu_ui.cpp
     ${PROJECT_SOURCE_DIR}/game/client/menus.cpp
     ${PROJECT_SOURCE_DIR}/game/client/settings.cpp

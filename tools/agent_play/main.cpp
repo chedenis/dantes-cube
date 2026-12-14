@@ -151,6 +151,7 @@ sim::SimConfig makeConfig(const world::BlockRegistry& blocks, const Args& args, 
     sc.featurePasses.push_back(game::makeNatureFeatures(blocks));
     auto towns = std::make_shared<game::TownPass>(blocks);
     sc.featurePasses.push_back(towns);
+    sc.generatedSigns = game::townSignSource(towns);
     sc.settlements = game::makeTownSettlements(towns, blocks, sc.seed, sc.generator);
     return sc;
 }

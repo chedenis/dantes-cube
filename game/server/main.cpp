@@ -57,6 +57,7 @@ int main(int argc, char** argv) {
         auto towns = std::make_shared<game::TownPass>(blocks);
         config.sim.featurePasses.push_back(game::makeNatureFeatures(blocks, game::townReservedGround(towns)));
         config.sim.featurePasses.push_back(towns);
+        config.sim.generatedSigns = game::townSignSource(towns);
         config.sim.settlements = game::makeTownSettlements(towns, blocks, config.sim.seed, config.sim.generator);
     }
     if (!creative) {

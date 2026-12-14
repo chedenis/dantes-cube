@@ -9,6 +9,7 @@ add_library(dc_game_content STATIC
     crafting_blocks.cpp
     shaped_blocks.cpp
     biome_blocks.cpp
+    sign_blocks.cpp
     nature_features.cpp
     item_content.cpp)
 add_library(dc::game_content ALIAS dc_game_content)

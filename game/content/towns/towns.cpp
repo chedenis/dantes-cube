@@ -14,6 +14,7 @@
 #include <unordered_map>
 
 #include "dc/core/hash.hpp"
+#include "dc/world/shapes.hpp"
 #include "palette.hpp"
 #include "templates.hpp"
 
@@ -27,6 +28,7 @@ namespace {
 
 constexpr u64 kSaltSite = 0x70776E5F73697465ull;   // "twn_site"
 constexpr u64 kSaltLayout = 0x70776E5F6C61796Full; // "twn_layo"
+constexpr u64 kSaltName = 0x70776E5F6E616D65ull;   // "twn_name"
 constexpr i16 kNoTarget = INT16_MIN;
 
 enum class Ground : u8 { None, Road, Plaza, Wall, GatePillar };
@@ -80,6 +82,8 @@ struct Town {
 
 struct TownPass::Impl {
     std::array<TownPalette, kTownStyleCount> palettes;
+    // Standing sign per style and facing (kInvalidBlock: no sign blocks registered).
+    std::array<std::array<BlockId, world::kFacingCount>, kTownStyleCount> signs{};
     mutable std::mutex mutex;
     mutable std::unordered_map<u64, std::shared_ptr<const Town>> cache; // null = no town in the cell
 
@@ -464,6 +468,40 @@ std::shared_ptr<const Town> TownPass::Impl::plan(const TownPass& pass, const wor
             t->templates.pop_back();
     }
 
+    // Welcome signs where each road leaves the plaza, on a free verge spot.
+    // Planned after everything else and taking no layout randomness, so the
+    // rest of the town is laid out exactly as before signs existed.
+    info.name = townName(hashCombine(h, kSaltName), style);
+    if (signs[static_cast<usize>(style)][0] != kInvalidBlock) {
+        for (const ivec2 D : arms) {
+            const ivec2 Pp = rotateXZ(D, 1);
+            bool placed = false;
+            for (i32 s = S.plaza + 1; s <= S.plaza + 3 && !placed; ++s)
+                for (i32 side : {1, -1}) {
+                    const ivec2 l = D * s + Pp * (side * 2);
+                    if (!t->inGrid(l.x, l.y) || t->target[t->col(l.x, l.y)] != C.y)
+                        continue;
+                    const ivec3 pos = C + ivec3(l.x, 1, l.y);
+                    Placement pl;
+                    pl.pos = pl.lo = pl.hi = pos;
+                    if (!occ.freeFor(pl, S.radius, false))
+                        continue;
+                    occ.mark(pos, pos);
+                    const world::Facing facing = D == ivec2(0, -1) ? world::Facing::North
+                                                 : D == ivec2(1, 0) ? world::Facing::East
+                                                 : D == ivec2(0, 1) ? world::Facing::South
+                                                                    : world::Facing::West;
+                    TownSign sign;
+                    sign.pos = pos;
+                    sign.block = signs[static_cast<usize>(style)][static_cast<usize>(facing)];
+                    sign.lines = {"", "Welcome to", info.name, ""};
+                    info.signs.push_back(sign);
+                    placed = true;
+                    break;
+                }
+        }
+    }
+
     // Placements point into t->templates, which no longer changes.
     i32 minY = base, maxY = maxTerrain;
     for (const Pending& p : pending) {
@@ -487,6 +525,19 @@ TownPass::TownPass(const world::BlockRegistry& registry, const TownParams& param
     : m_params(params), m_impl(std::make_unique<Impl>()) {
     for (usize s = 0; s < m_impl->palettes.size(); ++s)
         m_impl->palettes[s] = makeTownPalette(registry, static_cast<TownStyle>(s));
+    // Signs in the town's own wood: oak, pine in the mountains, blackwood in the gloom.
+    for (usize s = 0; s < kTownStyleCount; ++s) {
+        const auto style = static_cast<TownStyle>(s);
+        const char* wood = style == TownStyle::Alpine ? "pine_sign" : style == TownStyle::Blackwood ? "blackwood_sign" : "oak_sign";
+        auto family = registry.find(wood);
+        if (!family)
+            family = registry.find("oak_sign");
+        for (u32 f = 0; f < world::kFacingCount; ++f)
+            m_impl->signs[s][f] = family ? world::shapedVariant(registry, *family, static_cast<world::Facing>(f), false)
+                                         : kInvalidBlock;
+        if (std::find(m_impl->signs[s].begin(), m_impl->signs[s].end(), kInvalidBlock) != m_impl->signs[s].end())
+            m_impl->signs[s].fill(kInvalidBlock);
+    }
 }
 
 TownPass::~TownPass() = default;
@@ -613,6 +664,13 @@ void stampTown(const Town& t, world::ChunkCoord coord, Dense chunk) {
                     setIf(ivec3(x, y, z) - o, pal.get(turned));
                 }
     }
+
+    // ---- Welcome signs (their text comes from TownPass::signsInChunk).
+    for (const TownSign& s : t.info.signs) {
+        const ivec3 l = s.pos - o;
+        if (world::isLocalInBounds(l))
+            chunk.set(l, s.block);
+    }
 }
 
 } // namespace
@@ -644,6 +702,44 @@ void TownPass::apply(const worldgen::Generator& g, world::ChunkCoord coord, worl
         }
     if (copied)
         chunk.copyFrom(dense);
+}
+
+void TownPass::signsInChunk(const worldgen::Generator& g, world::ChunkCoord coord,
+                            std::vector<world::SignText>& out) const {
+    const ivec3 o = coord.origin();
+    const worldgen::GeneratorParams& GP = g.params();
+    if (o.y > GP.seaLevel + GP.surfaceAmplitude + 48 || o.y + world::kChunkSize < GP.seaLevel - GP.surfaceAmplitude - 32)
+        return;
+    const i32 S = m_params.cellSize;
+    const i32 c0x = floorDiv(o.x + S / 2, S), c1x = floorDiv(o.x + 31 + S / 2, S);
+    const i32 c0z = floorDiv(o.z + S / 2, S), c1z = floorDiv(o.z + 31 + S / 2, S);
+    for (i32 cz = c0z; cz <= c1z; ++cz)
+        for (i32 cx = c0x; cx <= c1x; ++cx) {
+            const auto t = m_impl->town(*this, g, {cx, cz});
+            if (!t)
+                continue;
+            for (const TownSign& s : t->info.signs)
+                if (world::chunkOf(s.pos) == coord)
+                    out.push_back({s.pos, s.lines});
+        }
+}
+
+std::string townName(u64 seed, TownStyle style) {
+    static constexpr const char* kFirst[] = {"Brook", "Honey", "Willow", "Clover", "Amber", "Thistle", "Bramble",
+                                             "Maple", "Fern", "Moss", "Pebble", "Briar", "Hazel", "Mill", "Elder",
+                                             "Apple", "Rose", "Sunny", "Oak", "Lark", "Button", "Plum", "Bell"};
+    static constexpr const char* kLast[] = {"ford", "dale", "wick", "by", "stead", "ton", "field", "mere",
+                                            "hollow", "brook", "vale", "combe", "haven", "worth", "bury", "well"};
+    static constexpr const char* kGloomFirst[] = {"Grim", "Raven", "Gloam", "Mourn", "Ash", "Crow", "Dusk", "Hollow",
+                                                  "Bleak", "Wither", "Shade", "Thorn"};
+    static constexpr const char* kGloomLast[] = {"moor", "fell", "marsh", "gate", "barrow", "mire", "holt", "wold"};
+    const bool gloomy = style == TownStyle::Blackwood;
+    const u64 a = hashCombine(seed, 1), b = hashCombine(seed, 2);
+    std::string name = gloomy ? kGloomFirst[a % std::size(kGloomFirst)] : kFirst[a % std::size(kFirst)];
+    name += gloomy ? kGloomLast[b % std::size(kGloomLast)] : kLast[b % std::size(kLast)];
+    if (name.size() > world::kSignLineChars)
+        name.resize(world::kSignLineChars);
+    return name;
 }
 
 const char* toString(TownStyle s) {

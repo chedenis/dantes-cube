@@ -5,6 +5,7 @@
 #include "biome_blocks.hpp"
 #include "crafting_blocks.hpp"
 #include "shaped_blocks.hpp"
+#include "sign_blocks.hpp"
 #include "surface_blocks.hpp"
 #include "town_blocks.hpp"
 
@@ -18,6 +19,7 @@ struct GameBlocks {
     CraftingBlocks crafting;           // workbench, furnace
     ShapedBlocks shaped;               // stairs, slabs, fences, ladder, plants
     BiomeBlocks biome;                 // biome surfaces, woods and plants
+    SignBlocks signs;                  // oak/pine/birch/blackwood signs (after everything: ids stay put)
 };
 
 GameBlocks registerGameBlocks(world::BlockRegistry& registry);

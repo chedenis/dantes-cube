@@ -148,6 +148,7 @@ int main(int argc, char** argv) {
         sc.sim.featurePasses.push_back(game::makeNatureFeatures(blocks));
         auto towns = std::make_shared<game::TownPass>(blocks);
         sc.sim.featurePasses.push_back(towns);
+        sc.sim.generatedSigns = game::townSignSource(towns);
         sc.sim.settlements = game::makeTownSettlements(towns, blocks, sc.sim.seed, sc.sim.generator);
     }
     std::shared_ptr<const items::Content> content;
