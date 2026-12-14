@@ -51,6 +51,10 @@ struct HeldSprite {
 // golden_, garnet_, hellfire_). No pattern for plain materials.
 HeldSprite heldItemSprite(const items::ItemDesc& item);
 
+// RGBA8 of one sprite character for the given material; 0 (clear) for '.'.
+// tools/item_icons paints the inventory icons from the same sprites.
+u32 heldSpritePixel(char c, u32 material);
+
 // What to draw: a block (creative hotbar) or an item (survival).
 struct HeldThing {
     items::ItemId item = items::kNoItem;

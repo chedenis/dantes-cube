@@ -246,6 +246,26 @@ constexpr SpritePattern kStick = {
     "................",
 };
 
+// A feather: grey-white vane on a pale quill, tip at the top right.
+constexpr SpritePattern kFeather = {
+    "................",
+    "............dll.",
+    "..........dlmld.",
+    ".........dlmmd..",
+    "........dlmmd...",
+    ".......dlmmd....",
+    "......dlmmd.....",
+    ".....dlmmd......",
+    "....dlmmd.......",
+    "...dlmmd........",
+    "...dmmd.........",
+    "..s.dd..........",
+    ".s..............",
+    "s...............",
+    "................",
+    "................",
+};
+
 // A lump: ingots, gems, coal and other materials without a shape of their own.
 constexpr SpritePattern kLump = {
     "................",
@@ -446,6 +466,8 @@ mat4 rotZ(f32 a) { return glm::rotate(mat4(1.0f), a, vec3(0.0f, 0.0f, 1.0f)); }
 
 } // namespace
 
+u32 heldSpritePixel(char c, u32 material) { return pixelColor(c, material); }
+
 HeldSprite heldItemSprite(const items::ItemDesc& d) {
     HeldSprite s;
     s.material = materialColor(d.name);
@@ -469,6 +491,11 @@ HeldSprite heldItemSprite(const items::ItemDesc& d) {
     case items::WeaponClass::None: break;
     }
     const std::string_view n = d.name;
+    if (n == "feather") {
+        s.pattern = &kFeather;
+        s.material = rgb(226, 228, 232);
+        return s;
+    }
     if (n == "arrow") {
         s.pattern = &kArrowSprite;
         return s;
@@ -493,7 +520,11 @@ void appendHeldItem(std::vector<render::WorldQuad>& out, const items::Content* c
         const items::ItemDesc& d = content->items.info(thing.item);
         block = d.block;
         if (block == world::kInvalidBlock) {
-            if (const i32 layer = itemTextureLayer(registry, d.name); layer >= 0) {
+            // Tools, weapons and arrows keep their held sprite shape; other
+            // items show their painted icon as a card.
+            const bool shaped = d.tool.type != items::ToolType::None || d.isWeapon() || d.name == "arrow" ||
+                                 d.name == "feather";
+            if (const i32 layer = shaped ? -1 : itemTextureLayer(registry, *content, thing.item); layer >= 0) {
                 appendCard(out, static_cast<u32>(layer), itemToWorld, size, viewMask);
                 return;
             }

@@ -114,3 +114,9 @@ dc_add_executable(dc_combat_shot
 target_include_directories(dc_combat_shot PRIVATE
     ${PROJECT_SOURCE_DIR}/engine/render/src ${PROJECT_SOURCE_DIR}/game/client ${PROJECT_SOURCE_DIR}/game/content)
 add_dependencies(dc_combat_shot block_textures models game_data)
+
+dc_add_executable(dc_item_icons
+    SOURCES item_icons/main.cpp
+    DEPS core world items render client game_content)
+target_include_directories(dc_item_icons PRIVATE
+    ${PROJECT_SOURCE_DIR}/engine/render/src ${PROJECT_SOURCE_DIR}/engine/client/src ${PROJECT_SOURCE_DIR}/game/content)
