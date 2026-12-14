@@ -170,10 +170,12 @@ their recipes activate as soon as those blocks are registered.
 All client side and purely visual, drawn as renderer world quads, so split
 screen and every texture set work without new art:
 
-* **Cracks** while a block is mined: ten stages of dark crack lines that grow
-  from the middle of each face outward. The pattern is fixed per voxel and
-  face, so it grows steadily instead of flickering, and stays sharp at any
-  texture resolution.
+* **Cracks** while a block is mined: soft hairline cracks that creep out from
+  near the middle of each face over ten stages and deepen as they spread. They
+  darken the block's own colours (`render::UiTexture::Multiply`, a warm brown
+  multiply with anti-aliased edges) instead of painting black on top, so they
+  suit any texture set and any lighting, caves included. The pattern is fixed
+  per voxel and face, so it grows steadily instead of flickering.
 * **Chips** when a block breaks: 36 small pieces (12 for plants), each cut from
   a random face texture of the broken block, so they match whatever texture
   set is loaded (repo 32px, painted, or a local pack). They hop out, fall,

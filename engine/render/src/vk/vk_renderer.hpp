@@ -95,6 +95,7 @@ private:
         Buffer worldQuads; // WorldQuad[kMaxWorldQuads]
         u32 uiCount = 0;
         u32 worldQuadCount = 0;
+        u32 worldQuadMultiplyCount = 0; // of them UiTexture::Multiply (second, darkening draw)
         VkDeviceSize stagingUsed = 0;
         bool submitted = false;
         bool waited = true;
@@ -232,6 +233,7 @@ private:
     VkPipeline m_modelPipe = VK_NULL_HANDLE;
     VkPipeline m_uiPipe = VK_NULL_HANDLE;
     VkPipeline m_worldQuadPipe = VK_NULL_HANDLE;
+    VkPipeline m_worldQuadMultiplyPipe = VK_NULL_HANDLE;
 
     // Frames
     std::vector<Frame> m_frames;
