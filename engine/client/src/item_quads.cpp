@@ -107,11 +107,17 @@ void appendItemPickup(std::vector<render::WorldQuad>& out, const items::Content&
     const u32 copies = count >= 16 ? 3u : count >= 2 ? 2u : 1u; // a stack looks like a small pile
     for (u32 k = 0; k < copies; ++k) {
         const vec3 at = base + vec3(0.08f * static_cast<f32>(k), 0.06f * static_cast<f32>(k), -0.05f * static_cast<f32>(k));
-        if (d.block != world::kInvalidBlock && d.block < registry.size()) {
+        const bool isBlock = d.block != world::kInvalidBlock && d.block < registry.size();
+        // Flowers, grass and ladders drop as a flat picture of themselves, like
+        // the plant in the world; other blocks as a little spinning cube.
+        const bool flat = isBlock && (registry.shape(d.block) == world::BlockShape::Cross ||
+                                      registry.shape(d.block) == world::BlockShape::Ladder);
+        if (isBlock && !flat) {
             appendBlockCube(out, registry, d.block, at, 0.25f, yaw, ~0u);
             continue;
         }
-        const i32 layer = itemTextureLayer(registry, content, item);
+        const i32 layer = flat ? static_cast<i32>(registry.texture(d.block, Face::PosZ))
+                               : itemTextureLayer(registry, content, item);
         for (u32 cross = 0; cross < 2; ++cross) {
             const f32 a = yaw + static_cast<f32>(cross) * 1.5707963f;
             const vec3 r(std::cos(a) * 0.15f, 0.0f, std::sin(a) * 0.15f), up(0.0f, 0.15f, 0.0f);

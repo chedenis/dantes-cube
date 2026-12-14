@@ -5,12 +5,14 @@ Everything here runs on the server. Clients send requests on their
 
 ## Playing
 
-* Breaking a block puts its drop straight into your inventory (stone drops
-  cobblestone; everything else drops itself), as long as you hold a good
-  enough tool for it (see Tools below). If the inventory is full, the
-  drop pops out of the block as an item lying in the world (`EntityKind::Item`,
-  replicated with its item and count). Walk within 1.5 m to pick it up once you
-  have room. Items fall, slide to a stop and despawn after 5 minutes.
+* Breaking a block pops its drop out of the block as a small item lying on the
+  ground (stone drops cobblestone; everything else drops itself), as long as
+  you hold a good enough tool for it (see Tools below). Blocks show as a little
+  spinning, bobbing cube; flowers, grass and ladders as a flat picture of
+  themselves. It is an `EntityKind::Item` (replicated with its item and count)
+  and can't be picked up for 0.6 s, so you always see it land. Walk within
+  1.5 m to pick it up (once you have room). Items fall, slide to a stop and
+  despawn after 5 minutes. Creative (no content) breaks drop nothing.
 * In crafting mode, middle click / pad West throws one of the selected hotbar
   item; in the ImGui *Crafting* panel, right click a slot to throw the stack.
   Thrown items can't be picked up for 1.5 s, so they don't bounce straight back.
