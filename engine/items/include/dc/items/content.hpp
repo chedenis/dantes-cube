@@ -64,6 +64,15 @@ struct LootTable {
     std::vector<LootDrop> drops;
 };
 
+// Extra rules for what a block gives when broken, from its [drop <block>]
+// section: "chance = stick 1 20%" rolls on top of the fixed `item` drop (each
+// entry on its own, like loot), and "keep = shears" makes that tool give the
+// block itself instead, with no chance rolls (shears keep leaves whole).
+struct BlockDropRule {
+    std::vector<LootDrop> chance;
+    ToolType keepWith = ToolType::None;
+};
+
 // Maps a block variant (an east-facing stair, a top slab) to the block players
 // hold and get back when they break it. Identity by default.
 using BlockFamilyFn = std::function<world::BlockId(world::BlockId)>;
@@ -85,6 +94,9 @@ struct Content {
     std::vector<std::pair<world::BlockId, world::BlockId>> tilling;
     // Creature loot, by archetype name.
     std::vector<LootTable> loot;
+    // Chance drops and keep-whole tools per family block id (see BlockDropRule;
+    // blocks past the end, or with an empty rule, drop only their fixed item).
+    std::vector<BlockDropRule> dropRules;
     u64 hash = 0; // of item names and recipes, compared at connect time
 
     // Loot for an archetype name, or null.
@@ -98,6 +110,11 @@ struct Content {
     world::BlockId familyOf(world::BlockId b) const { return b < blockFamily.size() ? blockFamily[b] : b; }
     // What breaking `b` (any variant) gives.
     ItemStack dropFor(world::BlockId b) const { return items.dropFor(familyOf(b)); }
+    // Chance drops and keep tool of `b` (any variant), or null.
+    const BlockDropRule* dropRuleFor(world::BlockId b) const {
+        const world::BlockId f = familyOf(b);
+        return f < dropRules.size() ? &dropRules[f] : nullptr;
+    }
     // How `b` (any variant) is mined.
     MiningRule miningFor(world::BlockId b) const {
         const world::BlockId f = familyOf(b);
