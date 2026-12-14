@@ -5,6 +5,7 @@
 #include "biome_blocks.hpp"
 #include "crafting_blocks.hpp"
 #include "ore_blocks.hpp"
+#include "sapling_blocks.hpp"
 #include "shaped_blocks.hpp"
 #include "sign_blocks.hpp"
 #include "surface_blocks.hpp"
@@ -21,6 +22,7 @@ struct GameBlocks {
     ShapedBlocks shaped;               // stairs, slabs, fences, ladder, plants
     BiomeBlocks biome;                 // biome surfaces, woods and plants
     OreBlocks ores;                    // copper, azurite, jade, copper lantern
+    SaplingBlocks saplings;            // saplings that grow into trees
     SignBlocks signs;                  // oak/pine/birch/blackwood signs (after everything: ids stay put)
 };
 

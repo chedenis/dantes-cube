@@ -15,6 +15,7 @@ GameBlocks registerGameBlocks(world::BlockRegistry& registry) {
     b.worldgen.copperOre = b.ores.copperOre;
     b.worldgen.azuriteOre = b.ores.azuriteOre;
     b.worldgen.jadeOre = b.ores.jadeOre;
+    b.saplings = registerSaplingBlocks(registry); // newest blocks go at the end
     b.signs = registerSignBlocks(registry);      // no new layers; last so saved ids keep their meaning
     return b;
 }

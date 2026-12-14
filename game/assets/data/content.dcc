@@ -39,6 +39,55 @@ blocks = water water_falling water_1 water_2 water_3 water_4 water_5 water_6 wat
 [drop stone]
 item = cobblestone
 
+# Leaves (tree and leaf drops, docs/gameplay-plan.md section 6 F): broken by
+# hand or with any tool but shears they drop no leaves, only a chance of a
+# stick, a sapling of their tree and (oak, dark oak) an apple, each rolled on
+# its own. Shears keep the leaves whole (and roll nothing).
+
+[drop oak_leaves]
+item = none
+keep = shears
+chance = stick 1 20%
+chance = oak_sapling 1 5%
+chance = apple 1 1%
+
+[drop birch_leaves]
+item = none
+keep = shears
+chance = stick 1 20%
+chance = birch_sapling 1 5%
+
+[drop pine_needles]
+item = none
+keep = shears
+chance = stick 1 20%
+chance = pine_sapling 1 5%
+
+[drop jungle_leaves]
+item = none
+keep = shears
+chance = stick 1 20%
+chance = jungle_sapling 1 5%
+
+[drop acacia_leaves]
+item = none
+keep = shears
+chance = stick 1 20%
+chance = acacia_sapling 1 5%
+
+[drop dark_oak_leaves]
+item = none
+keep = shears
+chance = stick 1 20%
+chance = dark_oak_sapling 1 5%
+chance = apple 1 1%
+
+[drop cherry_leaves]
+item = none
+keep = shears
+chance = stick 1 20%
+chance = cherry_sapling 1 5%
+
 # ---------------------------------------------------------------------------
 # Mining: which tool is right for which block, and the tool tier a block
 # needs before it drops anything (docs/crafting.md, "Tools"). Keys are the
@@ -75,8 +124,9 @@ hand = oak_sign pine_sign birch_sign blackwood_sign
 hand = hay_bale thatch
 
 [mining shears]
-# Leaves break in a moment by hand and drop themselves (Ches: leaves break
-# faster than dirt by hand); shears are just quicker. Cloth comes off faster.
+# Leaves break in a moment by hand (Ches: leaves break faster than dirt by
+# hand) and roll their chance drops (see [drop oak_leaves]); shears are
+# quicker and keep the leaves whole. Cloth comes off faster.
 hand = oak_leaves pine_needles birch_leaves jungle_leaves acacia_leaves dark_oak_leaves cherry_leaves
 hand = cloth_red cloth_blue cloth_white banner
 
@@ -1454,3 +1504,13 @@ station = workbench
 in = 3 copper_ingot
 out = copper_bucket
 station = workbench
+
+# ---------------------------------------------------------------------------
+# Tree and leaf drops (workstream F). New items go at the end so older item
+# ids never move.
+# ---------------------------------------------------------------------------
+
+# From oak and dark oak leaves (1%). Food: eating comes with workstream D.
+[item apple]
+kind = consumable
+tags = food fruit

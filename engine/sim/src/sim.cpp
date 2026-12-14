@@ -9,6 +9,7 @@
 #include "dc/sim/sim.hpp"
 
 #include "dc/core/file.hpp"
+#include "dc/core/hash.hpp"
 #include "dc/core/log.hpp"
 #include "dc/items/armor.hpp"
 #include "dc/items/player_save.hpp"
@@ -40,14 +41,16 @@ constexpr f32 kBreakPickupDelaySeconds = 0.6f; // a broken block's drop lies vis
 
 // A small hop out of the broken block, sideways by a direction hashed from
 // the voxel so every server agrees and neighbouring drops spread apart.
-vec3 breakPopVelocity(ivec3 v) {
+vec3 breakPopVelocity(ivec3 v, u32 index = 0) {
     u32 h = static_cast<u32>(v.x) * 73856093u ^ static_cast<u32>(v.y) * 19349663u ^ static_cast<u32>(v.z) * 83492791u;
     h ^= h >> 13;
     h *= 0x5bd1e995u;
     h ^= h >> 15;
-    const f32 angle = static_cast<f32>(h & 0xFFFFu) * (6.2831853f / 65536.0f);
+    // Later drops of the same break fan out at golden-angle steps.
+    const f32 angle = static_cast<f32>(h & 0xFFFFu) * (6.2831853f / 65536.0f) + static_cast<f32>(index) * 2.3999632f;
     return {std::cos(angle) * 1.2f, 3.5f, std::sin(angle) * 1.2f};
 }
+constexpr u32 kGrowScansPerTick = 4;     // saved chunks searched for saplings per tick
 constexpr u32 kFluidScansPerTick = 8;    // newly loaded chunks checked for exposed fluid per tick
 constexpr u32 kDrownIntervalTicks = 30;  // one drowning hit per second at zero breath
 constexpr u16 kDrownDamage = 1;
@@ -103,6 +106,18 @@ struct Sim::Impl {
     FluidSim fluids;
     world::FluidBlocks fluidIds = world::findFluidBlocks(registry);
     std::vector<world::ChunkCoord> fluidScan; // loaded chunks waiting for FluidSim::onChunkLoaded
+    // Growing blocks (saplings; SimConfig::growth): a timer per block, found
+    // when placed or when a saved chunk loads (growScan), never saved.
+    struct Growing {
+        ivec3 voxel;
+        world::BlockId block = world::kInvalidBlock;
+        net::Tick due = 0;
+    };
+    std::vector<Growing> growing;
+    std::vector<world::ChunkCoord> growScan;  // saved chunks waiting to be searched for growing blocks
+    std::vector<bool> growable;               // per block id, from GrowthRules::grows
+    u64 growRng = 0;
+    std::vector<std::pair<ivec3, world::BlockId>> grown; // scratch
     std::vector<PlayerInfo> players;
     std::unordered_map<net::PlayerId, f32> yaw;
     std::unordered_map<net::PlayerId, f32> damageCarry; // armour: damage fraction not yet taken
@@ -299,7 +314,79 @@ struct Sim::Impl {
 
     void streamChunks(i32 radius);
     void unloadFarChunks(i32 radius);
+
+    // Growth (saplings into trees).
+    f32 nextGrowRoll() {
+        growRng = mix64(growRng + 0x9E3779B97F4A7C15ull);
+        return static_cast<f32>(growRng >> 40) * (1.0f / 16777216.0f);
+    }
+    void startGrowing(ivec3 v, world::BlockId b) {
+        if (b >= growable.size() || !growable[b])
+            return;
+        std::erase_if(growing, [&](const Growing& g) { return g.voxel == v; });
+        growing.push_back({v, b, tick + std::max(1u, ticksFor(config->growth->growSeconds(b, nextGrowRoll())))});
+    }
+    void scanForGrowing(world::ChunkCoord c);
+    void stepGrowth(std::vector<net::BlockEdit>& edits);
 };
+
+void Sim::Impl::scanForGrowing(world::ChunkCoord c) {
+    const world::ChunkData* chunk = world.findChunk(c);
+    if (!chunk)
+        return;
+    if (chunk->isUniform()) {
+        if (chunk->get(0u) >= growable.size() || !growable[chunk->get(0u)])
+            return;
+    }
+    static thread_local std::vector<world::BlockId> dense(world::kChunkVolume);
+    chunk->copyTo(dense);
+    const ivec3 o = c.origin();
+    for (u32 i = 0; i < world::kChunkVolume; ++i) {
+        const world::BlockId b = dense[i];
+        if (b < growable.size() && growable[b])
+            startGrowing(o + ivec3(static_cast<i32>(i % world::kChunkSize),
+                                   static_cast<i32>(i / (world::kChunkSize * world::kChunkSize)),
+                                   static_cast<i32>((i / world::kChunkSize) % world::kChunkSize)),
+                         b);
+    }
+}
+
+// Due growing blocks turn into what GrowthRules::grow says (a tree), as
+// ordinary edits; one that cannot grow yet (no room) waits another period.
+void Sim::Impl::stepGrowth(std::vector<net::BlockEdit>& edits) {
+    const auto at = [this](ivec3 v) {
+        return world.hasChunk(world::chunkOf(v)) ? world.getBlock(v) : world::kInvalidBlock;
+    };
+    for (usize i = 0; i < growing.size();) {
+        Growing& g = growing[i];
+        if (g.due > tick) {
+            ++i;
+            continue;
+        }
+        if (at(g.voxel) != g.block) { // broken or replaced meanwhile
+            growing[i] = growing.back();
+            growing.pop_back();
+            continue;
+        }
+        grown.clear();
+        config->growth->grow(at, g.voxel, g.block, mix64(config->seed.value ^ mix64(growRng ^ tick)), grown);
+        if (grown.empty()) {
+            g.due = tick + std::max(1u, ticksFor(config->growth->growSeconds(g.block, nextGrowRoll())));
+            ++i;
+            continue;
+        }
+        for (const auto& [v, b] : grown) {
+            if (b >= registry.size() || !world.hasChunk(world::chunkOf(v)) || world.getBlock(v) == b)
+                continue;
+            world.setBlock(v, b);
+            edits.push_back({v, b, net::kInvalidPlayer});
+            editedChunks.insert(world::chunkOf(v));
+            fluids.onBlockChanged(world, v, tick);
+        }
+        growing[i] = growing.back();
+        growing.pop_back();
+    }
+}
 
 static vec3 eyeOf(const PlayerInfo& p) {
     const world::PlayerShape shape;
@@ -486,21 +573,26 @@ bool Sim::Impl::applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEd
         world.setBlock(e.target, remains);
         out = {e.target, remains, p.id};
         if (content) {
-            // Blocks that need a better tool break but drop nothing.
-            const items::ItemStack drop =
-                items::canHarvest(*content, targetBlock, held) ? content->dropFor(targetBlock) : items::ItemStack{};
+            // Blocks that need a better tool break but drop nothing; leaves
+            // roll their chance drops (sticks, saplings, apples).
+            const u64 dropSeed = config->seed.value ^
+                                 (static_cast<u64>(tick) * 0x9E3779B97F4A7C15ull) ^
+                                 (static_cast<u64>(static_cast<u32>(e.target.x)) * 73856093u) ^
+                                 (static_cast<u64>(static_cast<u32>(e.target.y)) * 19349663u << 20) ^
+                                 (static_cast<u64>(static_cast<u32>(e.target.z)) * 83492791u << 40);
+            const std::vector<items::ItemStack> drops = items::harvestDrops(*content, targetBlock, held, dropSeed);
             // Tools wear one use per block that takes any time to break.
             if (items::toolOf(*content, held) && registry.info(targetBlock).hardness > 0.0f) {
                 const bool broke = items::addWear(*content, held, 1);
                 p.inventory.setSlot(p.selectedSlot, broke ? items::ItemStack{} : held);
                 markInventory(p.id);
             }
-            // The drop pops out of the block as a small item on the ground and
-            // goes into an inventory only when a player walks up to it. It
-            // can't be picked up for a moment, so it is always seen first.
-            if (!drop.empty())
-                spawnDropped(vec3(e.target) + vec3(0.5f, 0.3f, 0.5f), breakPopVelocity(e.target), drop,
-                             kBreakPickupDelaySeconds);
+            // The drops pop out of the block as small items on the ground and
+            // go into an inventory only when a player walks up to them. They
+            // can't be picked up for a moment, so they are always seen first.
+            for (usize i = 0; i < drops.size(); ++i)
+                spawnDropped(vec3(e.target) + vec3(0.5f, 0.3f, 0.5f), breakPopVelocity(e.target, static_cast<u32>(i)),
+                             drops[i], kBreakPickupDelaySeconds);
         }
     } else if (e.kind == net::EditKind::Place) {
         if (!isAxisNormal(e.normal) || targetBlock == world::kAir)
@@ -535,6 +627,7 @@ bool Sim::Impl::applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEd
             p.inventory.takeOne(p.selectedSlot);
             markInventory(p.id);
         }
+        startGrowing(at, placed);
     } else {
         return false;
     }
@@ -706,10 +799,13 @@ void Sim::Impl::streamChunks(i32 radius) {
             if (at < list.size()) {
                 // Saved chunks (edited in an earlier session) win over generation.
                 std::optional<world::ChunkData> saved = store ? store->loadChunk(list[at]) : std::nullopt;
+                const bool wasSaved = saved.has_value();
                 world.insertChunk(list[at], saved ? std::move(*saved) : generator.generate(list[at]));
                 if (!saved)
                     addGeneratedSigns(list[at]);
                 fluidScan.push_back(list[at]);
+                if (wasSaved && !growable.empty()) // only players plant saplings, so only saved chunks hold them
+                    growScan.push_back(list[at]);
                 --budget;
                 ++at;
                 progress = true;
@@ -736,6 +832,8 @@ void Sim::Impl::unloadFarChunks(i32 radius) {
         std::optional<world::ChunkData> data = world.removeChunk(c);
         fluids.onChunkUnloaded(c);
         std::erase(fluidScan, c);
+        std::erase(growScan, c);
+        std::erase_if(growing, [&](const Growing& g) { return world::chunkOf(g.voxel) == c; });
         if (store && data && editedChunks.erase(c) > 0)
             store->saveChunk(c, *data);
     }
@@ -760,6 +858,12 @@ Sim::Sim(const world::BlockRegistry& registry, const SimConfig& config) : m_conf
     }
     m_impl = std::make_unique<Impl>(registry, m_config);
     m_impl->config = &m_config;
+    if (m_config.growth) {
+        m_impl->growable.assign(registry.size(), false);
+        for (usize b = 1; b < registry.size(); ++b)
+            m_impl->growable[b] = m_config.growth->grows(static_cast<world::BlockId>(b));
+        m_impl->growRng = mix64(m_config.seed.value ^ 0x6A0F7Bull);
+    }
     for (const auto& pass : m_config.featurePasses)
         m_impl->generator.addFeaturePass(pass);
     m_impl->store = std::move(store);
@@ -936,6 +1040,13 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
     for (usize i = 0; i < scans; ++i)
         s.fluids.onChunkLoaded(s.world, s.fluidScan[i], s.tick);
     s.fluidScan.erase(s.fluidScan.begin(), s.fluidScan.begin() + static_cast<std::ptrdiff_t>(scans));
+    if (m_config.growth) {
+        const usize growScans = std::min<usize>(s.growScan.size(), kGrowScansPerTick);
+        for (usize i = 0; i < growScans; ++i)
+            s.scanForGrowing(s.growScan[i]);
+        s.growScan.erase(s.growScan.begin(), s.growScan.begin() + static_cast<std::ptrdiff_t>(growScans));
+        s.stepGrowth(r.edits);
+    }
     const usize firstFluidEdit = r.edits.size();
     r.fluidUpdates = s.fluids.step(s.world, s.tick, m_config.fluidUpdatesPerTick, r.edits);
     r.fluidPending = static_cast<u32>(s.fluids.pending());
