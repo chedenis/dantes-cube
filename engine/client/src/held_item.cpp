@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <numbers>
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -342,8 +343,8 @@ u32 pixelColor(char c, u32 material) {
 
 // Extrudes the sprite one pixel thick: a front and back quad per run of equal
 // pixels in a row, and side quads wherever a neighbour is empty.
-void appendSprite(std::vector<render::WorldQuad>& out, const SpritePattern& pat, u32 material, const mat4& m,
-                  f32 size, u32 mask) {
+void buildSprite(std::vector<render::WorldQuad>& out, const SpritePattern& pat, u32 material, const mat4& m,
+                 f32 size, u32 mask) {
     const f32 px = size / static_cast<f32>(kSpriteSize);
     // Grip: the middle of the handle in kGripRow, or of the whole row if no handle there.
     f32 gx = 0.0f;
@@ -405,6 +406,27 @@ void appendSprite(std::vector<render::WorldQuad>& out, const SpritePattern& pat,
             }
             c = e;
         }
+    }
+}
+
+// The extrusion in item space for a 1 m item, built once per pattern and
+// colour, then only transformed each frame.
+void appendSprite(std::vector<render::WorldQuad>& out, const SpritePattern& pat, u32 material, const mat4& m,
+                  f32 size, u32 mask) {
+    thread_local std::unordered_map<u64, std::vector<render::WorldQuad>> cache;
+    const u64 key = (static_cast<u64>(reinterpret_cast<uintptr_t>(&pat)) << 24) ^ material;
+    auto it = cache.find(key);
+    if (it == cache.end()) {
+        std::vector<render::WorldQuad> local;
+        buildSprite(local, pat, material, mat4(1.0f), 1.0f, ~0u);
+        it = cache.emplace(key, std::move(local)).first;
+    }
+    const mat4 ms = m * glm::scale(mat4(1.0f), vec3(size));
+    for (render::WorldQuad q : it->second) {
+        for (vec3& p : q.pos)
+            p = xf(ms, p);
+        q.viewMask = mask;
+        out.push_back(q);
     }
 }
 
@@ -520,15 +542,14 @@ void appendHeldItem(std::vector<render::WorldQuad>& out, const items::Content* c
         const items::ItemDesc& d = content->items.info(thing.item);
         block = d.block;
         if (block == world::kInvalidBlock) {
-            // Tools, weapons and arrows keep their held sprite shape; other
-            // items show their painted icon as a card.
-            const bool shaped = d.tool.type != items::ToolType::None || d.isWeapon() || d.name == "arrow" ||
-                                 d.name == "feather";
-            if (const i32 layer = shaped ? -1 : itemTextureLayer(registry, *content, thing.item); layer >= 0) {
+            // Tools and weapons have a solid 3D shape; other items show their
+            // painted icon as a card when there is one.
+            const HeldSprite s = heldItemSprite(d);
+            const bool shaped = s.pattern && s.pattern != &kLump && s.pattern != &kStick;
+            if (const i32 layer = itemTextureLayer(registry, *content, thing.item); layer >= 0 && !shaped) {
                 appendCard(out, static_cast<u32>(layer), itemToWorld, size, viewMask);
                 return;
             }
-            const HeldSprite s = heldItemSprite(d);
             appendSprite(out, s.pattern ? *s.pattern : kLump, s.material, itemToWorld, size, viewMask);
             return;
         }
@@ -559,7 +580,7 @@ mat4 firstPersonHeldTransform(vec3 eye, f32 yaw, f32 pitch, f32 swing, f32 walkP
     const f32 bobX = 0.012f * walkAmount * std::sin(walkPhase * 0.5f);
     const f32 bobY = 0.010f * walkAmount * std::abs(std::cos(walkPhase * 0.5f));
     // Hand at the bottom right; during a swing it dips forward and in.
-    const vec3 hand(0.30f + bobX - 0.08f * a, -0.30f + bobY - 0.06f * a, -0.46f - 0.08f * a);
+    const vec3 hand(0.34f + bobX - 0.08f * a, -0.32f + bobY - 0.06f * a, -0.48f - 0.08f * a);
     if (isBlock)
         return cam * glm::translate(mat4(1.0f), hand + vec3(0.0f, -0.04f, 0.0f)) * rotX(-0.9f * a) * rotY(0.75f);
     // Head up and away, leaning left; the swing chops it forward and down.
@@ -588,12 +609,14 @@ mat4 thirdPersonHeldTransform(vec3 feet, f32 yaw, f32 height, f32 swing, bool is
     const f32 a = swingCurve(swing);
     // The avatar faces -Z with its right hand at +X, half way up.
     const mat4 body = glm::translate(mat4(1.0f), feet) * rotY(yaw);
-    const vec3 hand = vec3(0.50f, 0.50f, -0.06f) * k;
+    const vec3 hand = vec3(0.54f, 0.52f, -0.10f) * k;
     if (isBlock)
         return body * glm::translate(mat4(1.0f), hand + vec3(0.0f, 0.0f, -0.08f * k)) * rotX(-0.9f * a);
-    // Sprite plane turned to face outwards (sprite +X -> forward), head tipped
-    // forward; the swing raises it a little and chops forward.
-    return body * glm::translate(mat4(1.0f), hand) * rotX(-0.45f - 1.35f * a) * rotY(0.5f * std::numbers::pi_v<f32>);
+    // Sprite +X roughly forward, its face turned out and back so the third-
+    // person camera behind the player sees it; head tipped forward. The swing
+    // chops it forward and down.
+    return body * glm::translate(mat4(1.0f), hand) * rotX(-0.45f - 1.35f * a) *
+           rotY(0.5f * std::numbers::pi_v<f32> - 0.75f);
 }
 
 void SwingTracker::observe(u32 owner, u8 anim) {

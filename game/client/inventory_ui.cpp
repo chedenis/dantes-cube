@@ -1,5 +1,7 @@
 #include "inventory_ui.hpp"
 
+#include "dc/items/tools.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <format>
@@ -630,6 +632,15 @@ void InventoryUi::build(uvec2 fb, f32 dt, std::vector<UiQuad>& out) {
             if (s.count > 1) {
                 const std::string c = std::to_string(s.count);
                 appendText(out, lo + vec2(slot - textWidth(c, u) - u, slot - 9.0f * u), c, u, withAlpha(kText, alpha));
+            }
+            // Worn tools: a bar along the bottom, green to red as it wears.
+            if (s.wear > 0) {
+                const f32 left = items::durabilityLeft(m_content, {s.item, s.count, s.instance, s.wear});
+                const vec2 a = lo + vec2(3.0f * u, slot - 4.0f * u), b = lo + vec2(slot - 3.0f * u, slot - 2.0f * u);
+                out.push_back(rect(a, b, withAlpha(0xFF101010u, alpha)));
+                const auto ch = [](f32 v) { return static_cast<u32>(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f); };
+                const u32 color = 0xFF000000u | (ch(std::min(1.0f, 2.0f * left)) << 8) | ch(std::min(1.0f, 2.0f - 2.0f * left));
+                out.push_back(rect(a, vec2(a.x + (b.x - a.x) * left, b.y - u), withAlpha(color, alpha)));
             }
         };
 

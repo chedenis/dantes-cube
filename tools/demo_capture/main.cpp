@@ -14,6 +14,8 @@
 //     --agent F   player 1 plays the agent script F (game/agent) instead of the
 //                 autopilot, in the full game world (trees, towns); the capture
 //                 ends a second after the script finishes (or at --frames)
+//     --give ITEM survival rules (inventories, tool tiers, hold-to-break) and
+//                 every player starts holding ITEM (repeatable: hotbar order)
 
 #include <charconv>
 #include <cstdlib>
@@ -21,10 +23,12 @@
 #include <format>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "agent_input.hpp"
 #include "autopilot.hpp"
 #include "blocks.hpp"
+#include "item_content.hpp"
 #include "nature_features.hpp"
 #include "settlements.hpp"
 #include "dc/client/client.hpp"
@@ -55,6 +59,7 @@ struct Args {
     bool hud = false;
     std::string agent;
     bool towns = false;
+    std::vector<std::string> give;
 };
 
 bool parseU64(std::string_view s, u64& out) {
@@ -88,6 +93,8 @@ bool parse(int argc, char** argv, Args& a) {
             a.thirdPerson = true;
         } else if (k == "--towns") {
             a.towns = true;
+        } else if (k == "--give") {
+            a.give.emplace_back(next());
         } else if (k == "--heading") {
             a.heading = std::stof(std::string(next()));
         } else if (k == "--size") {
@@ -143,6 +150,13 @@ int main(int argc, char** argv) {
         sc.sim.featurePasses.push_back(towns);
         sc.sim.settlements = game::makeTownSettlements(towns, blocks, sc.sim.seed, sc.sim.generator);
     }
+    std::shared_ptr<const items::Content> content;
+    if (!args.give.empty()) {
+        content = game::loadGameContent(blocks);
+        if (!content)
+            return EXIT_FAILURE;
+        sc.sim.content = content;
+    }
     sim::Server server(blocks, sc, loopback.createServer());
 
     client::ClientConfig cc;
@@ -152,7 +166,7 @@ int main(int argc, char** argv) {
     cc.avatarModel = fs::executableDir() / "assets" / "models" / "my_dude.glb";
     cc.figureModels = fs::executableDir() / "assets" / "models" / "townsfolk";
     cc.startInThirdPerson = args.thirdPerson;
-    client::Client gameClient({&blocks, renderer.get(), &jobs, loopback.connectClient()}, cc);
+    client::Client gameClient({&blocks, renderer.get(), &jobs, loopback.connectClient(), content.get()}, cc);
 
     game::Autopilot autopilot(args.heading);
     std::unique_ptr<game::AgentInput> agent;
@@ -172,9 +186,19 @@ int main(int argc, char** argv) {
     std::vector<u8> rgba;
     uvec2 size{};
     u64 written = 0;
+    std::vector<bool> given(args.players, false);
     for (u64 frame = 0; frame < args.frames; ++frame) {
         const f64 t = static_cast<f64>(frame) * dt;
         server.update(dt);
+        for (u32 i = 0; i < args.players && content; ++i)
+            if (const sim::PlayerInfo* p = playerOf(i); p && !given[i]) {
+                given[i] = true;
+                for (const std::string& name : args.give)
+                    if (auto item = content->items.find(name))
+                        server.sim().give(p->id, {*item, 1, 0});
+                    else
+                        DC_LOG_WARN("--give: no item '{}'", name);
+            }
         for (u32 i = 0; i < args.players; ++i)
             inputs[i] = agent && i == 0 ? agent->input(&server.sim(), playerOf(0), dt) : autopilot.input(i, t, dt);
         const auto views = gameClient.frame(dt, inputs, aspect);

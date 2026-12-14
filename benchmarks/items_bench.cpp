@@ -7,6 +7,7 @@
 #include "blocks.hpp"
 #include "dc/items/content.hpp"
 #include "dc/items/inventory.hpp"
+#include "dc/items/tools.hpp"
 #include "nature_features.hpp"
 
 using namespace dc;
@@ -22,6 +23,15 @@ out = 4 oak_planks
 [recipe sticks]
 in = 2 oak_planks
 out = 4 stick
+[item stone_pickaxe]
+kind = tool
+tool = pickaxe
+tier = stone
+speed = 2.5
+durability = 132
+[mining pickaxe]
+wood = stone cobblestone
+stone = iron_ore
 )";
 
 struct Fixture {
@@ -68,6 +78,23 @@ void BM_CraftRecipe(benchmark::State& state) {
     }
 }
 BENCHMARK(BM_CraftRecipe);
+
+// Mining: the client asks for the break time every frame while a block is
+// held, and the server checks it, picks the drop and wears the tool per break.
+void BM_ToolBreakTime(benchmark::State& state) {
+    Fixture& f = fixture();
+    const items::ItemStack pick{f.c.items.find("stone_pickaxe").value(), 1, 0};
+    const world::BlockId blocks[] = {f.b.core.stone, f.b.core.dirt, f.b.worldgen.ironOre, f.b.surface.oakLog};
+    u32 i = 0;
+    for (auto _ : state) {
+        const world::BlockId b = blocks[i++ & 3u];
+        benchmark::DoNotOptimize(items::breakSeconds(f.c, f.r, b, pick));
+        benchmark::DoNotOptimize(items::canHarvest(f.c, b, pick));
+        items::ItemStack worn = pick;
+        benchmark::DoNotOptimize(items::addWear(f.c, worn));
+    }
+}
+BENCHMARK(BM_ToolBreakTime);
 
 // Surface chunk with trees, plants and pockets; compare BM_GenerateChunk.
 void BM_GenerateChunkWithNature(benchmark::State& state) {
