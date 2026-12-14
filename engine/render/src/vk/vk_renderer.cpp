@@ -1243,11 +1243,16 @@ void VulkanRenderer::recordFluids(VkCommandBuffer cmd, Frame& f, u32 view, const
     VkDescriptorBufferInfo chunks = bufferInfo(m_chunks);
     VkDescriptorBufferInfo arena = bufferInfo(m_arena);
     VkDescriptorImageInfo tex{m_textureSampler, m_textures.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    // chunk_fluid.frag reads the texture meta (water tint) like chunk.frag does.
+    VkDescriptorBufferInfo texMeta = bufferInfo(m_textureMeta);
+    VkDescriptorBufferInfo variants = bufferInfo(m_textureVariants);
     const VkWriteDescriptorSet writes[] = {
         writeBuffer(0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, &viewsInfo),
         writeBuffer(1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &chunks),
         writeBuffer(2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &arena),
         writeImage(3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &tex),
+        writeBuffer(4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &texMeta),
+        writeBuffer(5, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &variants),
     };
     vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_chunkPipeLayout, 0,
                               static_cast<u32>(std::size(writes)), writes);
