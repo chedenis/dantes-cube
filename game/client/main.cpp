@@ -44,6 +44,7 @@
 #include "agent_input.hpp"
 #include "autopilot.hpp"
 #include "blocks.hpp"
+#include "combat_hud.hpp"
 #include "inventory_ui.hpp"
 #include "item_content.hpp"
 #include "nature_features.hpp"
@@ -268,6 +269,9 @@ int main(int argc, char** argv) {
     if (content)
         inventoryUi = std::make_unique<game::InventoryUi>(inventoryAccess, *content, blocks, args.players);
     std::vector<render::UiQuad> uiQuads;
+    game::CombatHud combatHud;
+    std::vector<client::PlayerStatus> statuses;
+    std::unique_ptr<bool[]> hiddenFlags = std::make_unique<bool[]>(args.players);
 
     // A headless build (null window) has no way to close, so cap it.
     if (window->isHeadless() && args.frames == 0)
@@ -403,6 +407,15 @@ int main(int argc, char** argv) {
                                                hudModes[i] == HudMode::Detailed);
         }
         uiQuads.clear();
+        if (content) {
+            statuses.clear();
+            for (u32 i = 0; i < args.players; ++i) {
+                statuses.push_back(gameClient.status(i));
+                hiddenFlags[i] = inventoryUi && inventoryUi->isOpen(i);
+            }
+            combatHud.build(fb, static_cast<f32>(dt), statuses, std::span<const bool>(hiddenFlags.get(), args.players),
+                            uiQuads);
+        }
         if (inventoryUi)
             inventoryUi->build(fb, static_cast<f32>(dt), uiQuads);
         renderer->setUiQuads(uiQuads);

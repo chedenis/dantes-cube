@@ -30,6 +30,7 @@
 #include "dc/world/shapes.hpp"
 #include "avatar.hpp"
 #include "block_effects.hpp"
+#include "combat_view.hpp"
 #include "figures.hpp"
 #include "entity_view.hpp"
 #include "climate_tint.hpp"
@@ -74,6 +75,7 @@ void applyMediumFog(render::View& v, const world::World& w) {
 } // namespace
 namespace {
 
+constexpr f32 kTargetDistance = 24.0f;    // the HUD names creatures this far under the crosshair
 constexpr f32 kReach = 5.0f;              // crosshair pick distance; the server allows 6 m to the block
 constexpr usize kMaxResend = 16;          // unacknowledged commands repeated per packet, per player
 constexpr u32 kMaxTicksPerFrame = 5;      // after a long hitch, drop time instead of spiralling
@@ -119,6 +121,7 @@ struct LocalPlayer {
     std::optional<ivec3> mining;
     f32 miningSeconds = 0.0f;
     f32 dustSeconds = 0.0f; // until the next puff of digging dust
+    bool drawing = false;   // right click held with a bow (PlayerCommand::use)
 };
 
 constexpr f32 kWalkPhasePerMetre = 7.0f; // same cadence as creatures::EntityInterpolator
@@ -154,6 +157,9 @@ struct Client::Impl {
     f64 time = 0.0;        // seconds since start, for item pickups spinning
     std::vector<render::WorldQuad> worldQuads;
     BlockEffects effects;                  // cracks, break chips, digging dust
+    CombatView combat;                     // damage numbers, hurt flash, swing/draw prediction, target
+    std::vector<vec3> cameraRights;        // scratch: billboards
+    std::vector<vec3> cameraEyes;
     std::vector<EffectView> effectViews;
 
     explicit Impl(ClientDeps d, const ClientConfig& c) : deps(std::move(d)), config(c), world(*deps.registry) {}
@@ -281,6 +287,17 @@ struct Client::Impl {
     void handleSurvivalClicks(LocalPlayer& p);
     bool placeBlocked(ivec3 at, world::BlockId block) const;
     world::BlockId heldBlock(const LocalPlayer& p) const;
+    // The item in the selected hotbar slot (survival), or null.
+    const items::ItemDesc* heldItem(const LocalPlayer& p) const {
+        if (!survival || !deps.content)
+            return nullptr;
+        const net::InventorySnapshot* inv = world.inventory(p.id);
+        if (!inv || p.slot >= inv->slots.size())
+            return nullptr;
+        const u16 item = inv->slots[p.slot].item;
+        return deps.content->items.valid(item) ? &deps.content->items.info(item) : nullptr;
+    }
+
     void tick();
 };
 
@@ -318,6 +335,10 @@ void Client::Impl::receive() {
                 }
                 for (usize i = 0; i < players.size(); ++i)
                     players[i].id = w->players[i];
+                std::vector<net::PlayerId> ids;
+                for (const LocalPlayer& lp : players)
+                    ids.push_back(lp.id);
+                combat.setLocalPlayers(ids);
                 if (w->contentHash != 0 && (!deps.content || deps.content->hash != w->contentHash)) {
                     DC_LOG_ERROR("client: server item content {:#x} differs from ours {:#x}", w->contentHash,
                                  deps.content ? deps.content->hash : 0);
@@ -363,6 +384,7 @@ void Client::Impl::applyUpdate(const net::ServerUpdate& u) {
     }
     for (const world::ChunkCoord& c : u.unloadChunks)
         mesher->chunkRemoved(c);
+    combat.observe(u); // before apply: health drops compare against the last update
     world.apply(u);
     entityView.push(u);
     // Players we have not placed yet take their position from their entity.
@@ -615,6 +637,8 @@ void Client::Impl::tick() {
             c.move.jump = in.isDown(platform::Action::Jump);
             c.move.crouch = in.isDown(platform::Action::Crouch);
             c.move.sprint = in.isDown(platform::Action::Sprint);
+            c.attack = in.isDown(platform::Action::Break);
+            c.use = p.drawing;
         }
         if (!p.inventoryOps.empty()) {
             c.inventory = p.inventoryOps.front();
@@ -719,8 +743,29 @@ std::span<const render::View> Client::frame(f32 dt, std::span<const platform::In
             p.hasLastFeet = true;
         }
         p.target = p.hasState ? w.raycast(p.camera.crosshairRay(), kReach) : std::nullopt;
+        // A creature in front of the block under the crosshair: left click
+        // attacks it instead of mining (and the HUD names it).
+        std::optional<EntityPick> foe;
+        if (p.hasState) {
+            const world::Ray ray = p.camera.crosshairRay();
+            foe = pickEntity(s.entityView.smoothed(), ray.origin, glm::normalize(ray.direction), kTargetDistance);
+            if (foe && p.target && p.target->distance < foe->distance)
+                foe.reset(); // behind a wall
+            if (foe && foe->distance <= kReach && p.target)
+                p.target.reset();
+        }
+        const items::ItemDesc* held = s.heldItem(p);
+        const bool bow = held && held->weapon.type == items::WeaponClass::Bow;
+        if (bow) { // right click draws the bow instead of placing; left click still mines
+            p.input.down.reset(static_cast<usize>(platform::Action::Place));
+            p.input.pressed.reset(static_cast<usize>(platform::Action::Place));
+        }
         if (s.state == ClientState::Connected)
             s.handleClicks(p);
+        const bool attacking = p.input.connected && p.input.isDown(platform::Action::Break) && !p.target && !bow;
+        const bool drawing = p.input.connected && bow && i < inputs.size() && inputs[i].isDown(platform::Action::Place);
+        p.drawing = drawing;
+        s.combat.updateLocal(static_cast<u32>(i), held, attacking, drawing, foe, s.frameDt);
         if (p.target && w.getBlock(p.target->block) == world::kAir)
             p.target.reset(); // just broken
     }
@@ -779,6 +824,7 @@ std::span<const render::View> Client::frame(f32 dt, std::span<const platform::In
 
     // Item pickups lying in the world, cracks on blocks being mined, break chips and dust.
     s.effects.update(s.frameDt, w);
+    s.combat.update(s.frameDt);
     if (s.deps.renderer) {
         s.worldQuads.clear();
         const f32 t = static_cast<f32>(std::fmod(s.time, 3600.0));
@@ -797,6 +843,14 @@ std::span<const render::View> Client::frame(f32 dt, std::span<const platform::In
         for (u32 i = 0; i < n; ++i)
             s.effectViews.push_back(effectView(s.views[i].viewMatrix, s.views[i].position, 1u << i));
         s.effects.appendQuads(s.worldQuads, s.effectViews);
+        s.cameraRights.clear();
+        s.cameraEyes.clear();
+        for (u32 i = 0; i < n; ++i) {
+            const mat4& vm = s.views[i].viewMatrix;
+            s.cameraRights.push_back(glm::normalize(vec3(vm[0][0], vm[1][0], vm[2][0])));
+            s.cameraEyes.push_back(s.views[i].position);
+        }
+        s.combat.appendQuads(s.worldQuads, s.cameraRights, s.cameraEyes);
         s.deps.renderer->setWorldQuads(s.worldQuads);
     }
 
@@ -845,8 +899,7 @@ void Client::requestMoveSlot(u32 local, u8 from, u8 to, u8 count) {
         m_impl->players[local].inventoryOps.push_back({net::InventoryOp::MoveCount, 0, count, from, to});
 }
 PlayerStatus Client::status(u32 local) const {
-    (void)local;
-    return {}; // TODO(combat)
+    return m_impl->combat.status(local);
 }
 
 u32 Client::localPlayerCount() const { return static_cast<u32>(m_impl->players.size()); }
