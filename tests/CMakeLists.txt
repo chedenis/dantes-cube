@@ -51,6 +51,7 @@ add_executable(dc_tests
     menus_test.cpp
     signs_test.cpp
     rules_test.cpp
+    commands_test.cpp
     audio_test.cpp
     ${PROJECT_SOURCE_DIR}/game/client/inventory_ui.cpp
     ${PROJECT_SOURCE_DIR}/game/client/sign_ui.cpp
