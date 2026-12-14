@@ -10,6 +10,10 @@
 //     --towns     generate trees and towns (with villagers), as the game does
 //     --every K   write every K-th frame (default 6, i.e. 10 images per game second)
 //     --world DIR save folder; deleted first so the run starts from a new world
+//     --hud       draw the coordinate HUD (position, facing, what is underfoot)
+//     --agent F   player 1 plays the agent script F (game/agent) instead of the
+//                 autopilot, in the full game world (trees, towns); the capture
+//                 ends a second after the script finishes (or at --frames)
 
 #include <charconv>
 #include <cstdlib>
@@ -18,6 +22,7 @@
 #include <string>
 #include <string_view>
 
+#include "agent_input.hpp"
 #include "autopilot.hpp"
 #include "blocks.hpp"
 #include "nature_features.hpp"
@@ -28,6 +33,8 @@
 #include "dc/core/log.hpp"
 #include "dc/net/transport.hpp"
 #include "dc/sim/server.hpp"
+#include "nature_features.hpp"
+#include "settlements.hpp"
 #include "render_internal.hpp"
 
 using namespace dc;
@@ -45,6 +52,8 @@ struct Args {
     u64 seed = 0;
     f32 heading = 1.57f;
     bool thirdPerson = false;
+    bool hud = false;
+    std::string agent;
     bool towns = false;
 };
 
@@ -71,6 +80,10 @@ bool parse(int argc, char** argv, Args& a) {
         else if (k == "--seed" && parseU64(next(), v)) {
             a.seed = v;
             a.seedSet = true;
+        } else if (k == "--hud") {
+            a.hud = true;
+        } else if (k == "--agent") {
+            a.agent = std::string(next());
         } else if (k == "--third-person") {
             a.thirdPerson = true;
         } else if (k == "--towns") {
@@ -124,7 +137,7 @@ int main(int argc, char** argv) {
     sc.sim.saveDir = args.world;
     if (args.seedSet)
         sc.sim.seed.value = args.seed;
-    if (args.towns) { // as game/client/main.cpp: nature first, towns after
+    if (args.towns || !args.agent.empty()) { // as game/client/main.cpp: nature first, towns after
         sc.sim.featurePasses.push_back(game::makeNatureFeatures(blocks));
         auto towns = std::make_shared<game::TownPass>(blocks);
         sc.sim.featurePasses.push_back(towns);
@@ -142,6 +155,17 @@ int main(int argc, char** argv) {
     client::Client gameClient({&blocks, renderer.get(), &jobs, loopback.connectClient()}, cc);
 
     game::Autopilot autopilot(args.heading);
+    std::unique_ptr<game::AgentInput> agent;
+    if (!args.agent.empty())
+        agent = std::make_unique<game::AgentInput>(blocks, args.agent, "-");
+    auto playerOf = [&](u32 i) -> const sim::PlayerInfo* {
+        for (const sim::PlayerInfo& p : server.sim().players())
+            if (p.name == cc.localPlayerNames[i])
+                return &p;
+        return nullptr;
+    };
+    std::vector<render::View> hudViews;
+    u64 idleFrames = 0;
     std::vector<platform::InputSnapshot> inputs(args.players);
     const f32 dt = 1.0f / 60.0f;
     const f32 aspect = static_cast<f32>(args.width) / static_cast<f32>(args.height);
@@ -152,9 +176,16 @@ int main(int argc, char** argv) {
         const f64 t = static_cast<f64>(frame) * dt;
         server.update(dt);
         for (u32 i = 0; i < args.players; ++i)
-            inputs[i] = autopilot.input(i, t, dt);
+            inputs[i] = agent && i == 0 ? agent->input(&server.sim(), playerOf(0), dt) : autopilot.input(i, t, dt);
         const auto views = gameClient.frame(dt, inputs, aspect);
-        renderer->render(views);
+        hudViews.assign(views.begin(), views.end());
+        if (args.hud)
+            for (u32 i = 0; i < hudViews.size(); ++i)
+                hudViews[i].hudText = game::hudFor(hudViews[i], &server.sim(), playerOf(i), blocks,
+                                                   agent && i == 0 ? &agent->agent() : nullptr, false);
+        renderer->render(hudViews);
+        if (agent && agent->agent().idle() && agent->agent().time() > 1.0 && ++idleFrames > 60)
+            break;
         if ((frame + 1) % args.every == 0) {
             if (!renderer->readback(rgba, size)) {
                 DC_LOG_ERROR("readback failed");

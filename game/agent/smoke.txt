@@ -1,0 +1,4 @@
+# Smoke script for dantes_cube --agent (CI): walk a few steps east and look around.
+goto ~3 ~ ~0
+look 180 -20
+map 4

@@ -39,6 +39,7 @@ add_executable(dc_tests
     crafting_test.cpp
     shore_test.cpp
     towns_test.cpp
+    agent_test.cpp
     inventory_ui_test.cpp
     block_effects_test.cpp
     ${PROJECT_SOURCE_DIR}/game/client/inventory_ui.cpp)
@@ -46,6 +47,7 @@ target_include_directories(dc_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(dc_tests PRIVATE
     dc::build_options
     dc::core dc::platform dc::world dc::items dc::meshing dc::worldgen dc::net dc::creatures dc::sim dc::assets dc::render dc::tools dc::client
+    dc::game_agent
     dc_camera_sandbox_lib
     dc::game_towns dc::game_content
     GTest::gtest)
