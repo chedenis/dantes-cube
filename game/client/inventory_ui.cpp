@@ -17,7 +17,7 @@ constexpr u32 rgba(u32 r, u32 g, u32 b, u32 a = 255) { return r | (g << 8) | (b 
 
 constexpr u32 kSlotBg = rgba(20, 16, 28, 170);
 constexpr u32 kSlotBgHotbar = rgba(36, 28, 44, 190);
-constexpr u32 kPanelBg = rgba(28, 22, 36, 235);
+constexpr u32 kPanelBg = rgba(28, 22, 36, 250); // blending is linear: below ~250 bright scenes show through
 constexpr u32 kDim = rgba(0, 0, 0, 110);
 constexpr u32 kFrame = rgba(255, 244, 214);
 constexpr u32 kPicked = rgba(255, 196, 64);
