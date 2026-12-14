@@ -52,6 +52,8 @@ void ClientWorld::apply(const ServerUpdate& u) {
 
     const bool stale = u.tick < m_lastTick;
     if (!stale) {
+        m_dayClock = u.dayClock;
+        m_dayLength = u.dayLength;
         for (const EntityState& e : u.entities) {
             auto it = std::find_if(m_entities.begin(), m_entities.end(),
                                    [&](const EntityState& x) { return x.id == e.id; });

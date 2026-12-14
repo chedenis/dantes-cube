@@ -30,6 +30,11 @@ struct View {
     // Night vision (status effect), 0..1: lifts the dark so caves and night
     // read as if lit (fades in and out at the effect's ends).
     f32 nightVision = 0.0f;
+    // Day and night (dc/world/day_cycle.hpp): 0 sunrise, 0.25 noon, 0.5
+    // sunset, 0.75 midnight. Negative = no cycle (the fixed afternoon). Sets
+    // the surface sky colour and how much daylight lights the blocks; deep
+    // underground the depth bands win, so caves look the same day and night.
+    f32 timeOfDay = -1.0f;
     bool drawCrosshair = true;
     // Optional highlighted voxel (crosshair target).
     bool hasHighlight = false;

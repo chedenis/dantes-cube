@@ -7,6 +7,7 @@
 //     player Dante
 //     pos 12.5 31 -4.5
 //     hotbar 2
+//     bed 10 30 -6
 //     food 17 2.5 1.25           # food bar, saturation, exhaustion
 //     effect speed 0 143.5       # status effect, amplifier, seconds left
 //     slot 0 oak_planks 12
@@ -30,6 +31,8 @@ struct SavedPlayer {
     bool hasPosition = false;
     vec3 position{0.0f};
     u8 selectedSlot = 0;
+    bool hasBed = false;  // spawn point: the bed last slept in
+    ivec3 bed{0};
     bool hasHunger = false; // false: older save, start with a full bar
     HungerState hunger;
     EffectState effects;
