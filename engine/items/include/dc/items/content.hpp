@@ -106,6 +106,18 @@ struct Content {
     std::vector<f32> fuel;
     // The block whose recipes are smelting (the "furnace" station), or kInvalidBlock.
     world::BlockId furnaceBlock = world::kInvalidBlock;
+    // Plain storage blocks ([storage] section, family blocks): "chests = chest"
+    // (27 slots; two side by side open as one 54-slot double chest) and
+    // "barrels = barrel" (27 slots, never doubled).
+    std::vector<world::BlockId> chests;
+    std::vector<world::BlockId> barrels;
+    // Beds ([beds] section, "blocks = bed_red ..."): using one sets the spawn point.
+    std::vector<world::BlockId> beds;
+    // Buckets ([buckets] section): "empty = copper_bucket", "water = water_bucket",
+    // "lava = lava_bucket". kNoItem = not in this content.
+    ItemId emptyBucket = kNoItem;
+    ItemId waterBucket = kNoItem;
+    ItemId lavaBucket = kNoItem;
     // The "campfire" block (dc/items/campfire.hpp), or kInvalidBlock.
     world::BlockId campfireBlock = world::kInvalidBlock;
     u64 hash = 0; // of item names and recipes, compared at connect time
@@ -123,6 +135,9 @@ struct Content {
         return furnaceBlock != world::kInvalidBlock && familyOf(b) == furnaceBlock;
     }
 
+    bool isChest(world::BlockId b) const { return contains(chests, familyOf(b)); }
+    bool isStorage(world::BlockId b) const { return isChest(b) || contains(barrels, familyOf(b)); }
+    bool isBed(world::BlockId b) const { return contains(beds, familyOf(b)); }
     bool isCampfire(world::BlockId b) const {
         return campfireBlock != world::kInvalidBlock && familyOf(b) == campfireBlock;
     }
@@ -147,6 +162,14 @@ struct Content {
                 return to;
         return world::kInvalidBlock;
     }
+
+private:
+    static bool contains(const std::vector<world::BlockId>& v, world::BlockId b) {
+        for (world::BlockId x : v)
+            if (x == b)
+                return true;
+        return false;
+    }
 };
 
 struct ContentLoadResult {
@@ -157,7 +180,8 @@ struct ContentLoadResult {
 
 // Registers one Block item per registered block whose family is itself (air
 // and variants are skipped), then applies the text: [item], [drop],
-// [natural], [unobtainable], [recipe] and [fuel] sections.
+// [natural], [unobtainable], [recipe], [fuel], [storage], [beds] and
+// [buckets] sections.
 ContentLoadResult loadContent(std::string_view text, const world::BlockRegistry& blocks, Content& out,
                               const BlockFamilyFn& family = {});
 

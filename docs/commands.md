@@ -59,7 +59,7 @@ Modules add their own commands with `sim.commands().add({...}, handler)`
 | Starvation stops at | - | 10 health | 1 health | can kill |
 | Health | refills 1 per 2 s | from food | from food | from food |
 
-Helpers in `dc/world/rules.hpp` (`monsterDamage`, `monstersAllowed`,
+The sim applies them to hunger: Peaceful adds no exhaustion and refills the food bar, starvation stops at `starvationFloor`, and naturalRegeneration off stops food healing. Helpers in `dc/world/rules.hpp`
 `hungerDrainScale`, `starvationFloor`) are what hunger (workstream D) and
 night monsters (G) read.
 

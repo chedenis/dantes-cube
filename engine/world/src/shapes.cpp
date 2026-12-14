@@ -111,6 +111,9 @@ ShapeBoxes shapeBoxes(const BlockInfo& info, u8 links, bool collision) {
     case BlockShape::WallSign: // board against the wall behind (+Z for North), like a ladder
         push(out, rotate({0, 2, 7, 8, 6, 8}, info.facing));
         break;
+    case BlockShape::Carpet:
+        push(out, {0, 0, 0, 8, 1, 8});
+        break;
     }
     return out;
 }
