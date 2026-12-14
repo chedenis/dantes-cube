@@ -138,3 +138,36 @@ TEST(Progression, EachPickaxeTierNeedsThePreviousOne) {
         }
     }
 }
+
+// The later ores (workstream B): copper and azurite need a stone pickaxe, jade
+// an iron one, like Minecraft's copper, lapis and emerald. What they make comes
+// with them: copper ingots, lanterns and buckets; azurite and blue dye; jade.
+TEST(Progression, LaterOresNeedTheirPickaxes) {
+    Game g;
+    ASSERT_NE(g.content, nullptr);
+    auto id = [&](const char* n) {
+        const auto i = g.content->items.find(n);
+        EXPECT_TRUE(i.has_value()) << n;
+        return i.value_or(items::kNoItem);
+    };
+    const char* copperAge[] = {"copper_ore", "copper_ingot", "copper_lantern", "copper_bucket",
+                               "azurite_ore", "azurite", "blue_dye"};
+    const std::vector<bool> wood = reachable(g, 0);
+    const std::vector<bool> stone = reachable(g, 1);
+    const std::vector<bool> iron = reachable(g, 2);
+    for (const char* n : copperAge) {
+        EXPECT_FALSE(wood[id(n)]) << n << " with only a wooden pickaxe";
+        EXPECT_TRUE(stone[id(n)]) << n << " with a stone pickaxe";
+    }
+    for (const char* n : {"jade_ore", "jade"}) {
+        EXPECT_FALSE(stone[id(n)]) << n << " with a stone pickaxe";
+        EXPECT_TRUE(iron[id(n)]) << n << " with an iron pickaxe";
+    }
+    // Ore hardness is Minecraft's x1.5, like iron ore; the right pickaxe is much faster than a fist.
+    for (const char* ore : {"copper_ore", "azurite_ore", "jade_ore"}) {
+        EXPECT_FLOAT_EQ(g.r.info(g.block(ore)).hardness, g.r.info(g.block("iron_ore")).hardness) << ore;
+        EXPECT_LT(g.with("iron_pickaxe", ore), g.hand(ore) / 3.0f) << ore;
+    }
+    // The copper lantern lights like the iron one.
+    EXPECT_EQ(g.r.info(g.block("copper_lantern")).lightEmission, g.r.info(g.block("lantern")).lightEmission);
+}

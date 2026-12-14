@@ -130,6 +130,22 @@ the project files, `textures/painted-src/`): wrap-around resizing so the tiles
 still meet at their edges and the log-end crop. Leaves and needles are opaque
 (Ches, 2026-12-14: trees have no see-through holes), so no painted layer is a cutout.
 
+### Later ores (copper, azurite, jade)
+
+`copper_ore`, `azurite_ore`, `jade_ore` and `copper_lantern` are pixel art
+from `gen_block_textures.py` like the other ores (copper: bright orange lumps
+with verdigris flecks, round like iron's but brighter; azurite: blue lumps in
+deepstone; jade: few green shards). Their layers come after the biome blocks
+(they are registered last). Their painted-set versions and the icons of
+`copper_ingot`, `azurite`, `jade`, `blue_dye` and `copper_bucket` come from
+`tools/texgen/make_ore_art.py`: the painted stone or deepstone with the
+pixel-art lumps laid over it smoothly (so the rock matches the wall), and
+Ches's painted iron ingot, garnet and coal recoloured (jade is smoothed into
+an oval cabochon so it never reads as a green garnet). A real painting
+replaces any of them through `prepare_icons.py` / `prepare_painted.py`.
+`gen_block_textures.py` rewrites `palette.json` from what it generates; for
+new stems, add only their new ramps to the committed palette.
+
 ### Item icons
 
 Items that are not blocks (`stick`, `coal`, `iron_ingot`, `gold_ingot`, `garnet`,

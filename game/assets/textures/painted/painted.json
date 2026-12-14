@@ -3,11 +3,17 @@
   "size": 128,
   "layers": [
     "ash",
+    "azurite",
+    "azurite_ore",
+    "blue_dye",
     "brimstone",
     "clay",
     "clay_tiles",
     "coal",
     "cobblestone",
+    "copper_bucket",
+    "copper_ingot",
+    "copper_ore",
     "deepstone",
     "dirt",
     "garnet",
@@ -18,6 +24,8 @@
     "hellfire_shard",
     "hellrock",
     "iron_ingot",
+    "jade",
+    "jade_ore",
     "mossy_cobblestone",
     "oak_leaves",
     "oak_log",
@@ -38,11 +46,16 @@
     "wood_shingles"
   ],
   "cutout": [
+    "azurite",
+    "blue_dye",
     "coal",
+    "copper_bucket",
+    "copper_ingot",
     "garnet",
     "gold_ingot",
     "hellfire_shard",
     "iron_ingot",
+    "jade",
     "plant_fiber",
     "stick"
   ]
