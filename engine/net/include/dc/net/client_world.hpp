@@ -28,6 +28,8 @@ public:
     std::optional<CommandAck> latestAck(PlayerId player) const;
     // Latest inventory the server sent for a local player, or null.
     const InventorySnapshot* inventory(PlayerId player) const;
+    // The container a local player has open (latest server copy), or null.
+    const ContainerSnapshot* container(PlayerId player) const;
     Tick lastServerTick() const { return m_lastTick; }
 
 private:
@@ -35,6 +37,7 @@ private:
     std::vector<EntityState> m_entities;
     std::vector<CommandAck> m_acks;
     std::vector<InventorySnapshot> m_inventories;
+    std::vector<ContainerSnapshot> m_containers;
     Tick m_lastTick = 0;
 };
 

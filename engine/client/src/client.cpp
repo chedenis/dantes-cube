@@ -1023,6 +1023,11 @@ void Client::requestMoveSlot(u32 local, u8 from, u8 to, u8 count) {
     else
         m_impl->players[local].inventoryOps.push_back({net::InventoryOp::MoveCount, 0, count, from, to});
 }
+// TODO(Furnace): containers.
+const net::ContainerSnapshot* Client::container(u32) const { return nullptr; }
+void Client::requestOpenContainer(u32, ivec3) {}
+void Client::requestCloseContainer(u32) {}
+
 PlayerStatus Client::status(u32 local) const {
     return m_impl->combat.status(local);
 }

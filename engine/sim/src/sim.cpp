@@ -279,6 +279,8 @@ bool Sim::Impl::applyInventory(PlayerInfo& p, const net::InventoryRequest& req) 
     const items::Content& content = *config->content;
     switch (req.op) {
     case net::InventoryOp::None:
+    case net::InventoryOp::OpenContainer: // TODO(Furnace)
+    case net::InventoryOp::CloseContainer:
         return false;
     case net::InventoryOp::MoveSlot:
         return p.inventory.move(content.items, req.from, req.to);
@@ -755,6 +757,10 @@ u32 Sim::give(net::PlayerId id, items::ItemStack stack) {
     if (left != stack.count)
         m_impl->markInventory(id);
     return left;
+}
+
+const items::FurnaceState* Sim::furnace(ivec3) const {
+    return nullptr; // TODO(Furnace)
 }
 
 std::vector<Sim::Projectile> Sim::projectiles() const {

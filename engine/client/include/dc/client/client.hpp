@@ -93,6 +93,14 @@ public:
     // Throws `count` items from `slot` in front of the player.
     void requestDrop(u32 local, u8 slot, u8 count = 1);
 
+    // Containers (furnaces). Using (Action::Place) a furnace opens it; slot
+    // numbers from net::kContainerSlotBase up in requestMoveSlot and
+    // requestDrop name its slots. container() is the server's latest copy,
+    // null while none is open.
+    const net::ContainerSnapshot* container(u32 local) const;
+    void requestOpenContainer(u32 local, ivec3 voxel);
+    void requestCloseContainer(u32 local);
+
     // Health, breath and combat timers for local player `local`.
     PlayerStatus status(u32 local) const;
 

@@ -18,9 +18,9 @@
 
 namespace dc::net {
 
-inline constexpr u32 kProtocolVersion = 5; // 2: items in EntityState, 3: creature fields and health,
+inline constexpr u32 kProtocolVersion = 6; // 2: items in EntityState, 3: creature fields and health,
                                            // 4: tool wear, held item and swing, attack held,
-                                           // 5: use held (bows), projectiles
+                                           // 5: use held (bows), projectiles, 6: containers (furnaces)
 inline constexpr u16 kDefaultPort = 27020;
 
 using PlayerId = u32;       // stable for a session; 0 = invalid
@@ -51,7 +51,16 @@ struct EditRequest {
 // file (dc::items::Content); ServerWelcome::contentHash guards against a mismatch.
 // MoveCount moves `times` items from `from` onto `to` when `to` is empty or
 // holds the same stackable item (splitting stacks, placing one at a time).
-enum class InventoryOp : u8 { None = 0, Craft, MoveSlot, Drop, MoveCount };
+//
+// Containers (furnaces; later chests): OpenContainer opens the block at
+// `container` for this player (within reach); from then on slot numbers from
+// kContainerSlotBase up name the open container's slots in MoveSlot,
+// MoveCount and Drop, so stacks move between the inventory and the container
+// with the same ops. The server closes it when the player walks out of reach
+// or the block is broken; CloseContainer closes it from the client.
+enum class InventoryOp : u8 { None = 0, Craft, MoveSlot, Drop, MoveCount, OpenContainer, CloseContainer };
+
+inline constexpr u8 kContainerSlotBase = 64;
 
 struct InventoryRequest {
     InventoryOp op = InventoryOp::None;
@@ -59,6 +68,7 @@ struct InventoryRequest {
     u8 times = 1;     // Craft: repeat count (stops early when inputs run out); Drop, MoveCount: how many
     u8 from = 0;      // MoveSlot, Drop: source slot
     u8 to = 0;        // MoveSlot: destination slot (merge or swap); MoveCount: destination
+    ivec3 container{0}; // OpenContainer: the container block
 };
 
 struct PlayerCommand {
@@ -158,6 +168,21 @@ struct InventorySnapshot {
     std::vector<SlotState> slots;
 };
 
+enum class ContainerKind : u8 { None = 0, Furnace };
+
+// The container a player has open, sent reliably to its owner when it opens,
+// changes or closes (kind None = closed). Furnaces: slots are input, fuel,
+// output; burn and cook are the flame and arrow gauges, 0..255.
+struct ContainerSnapshot {
+    PlayerId player = kInvalidPlayer;
+    ContainerKind kind = ContainerKind::None;
+    ivec3 voxel{0};
+    std::vector<SlotState> slots;
+    u8 burn = 0;
+    u8 cook = 0;
+    bool operator==(const ContainerSnapshot&) const = default;
+};
+
 // Lets the client reconcile its prediction: replay commands after lastSequence on top of state.
 struct CommandAck {
     PlayerId player = kInvalidPlayer;
@@ -179,6 +204,7 @@ struct ServerUpdate {
     std::vector<ChunkSnapshot> chunks;    // newly in range
     std::vector<world::ChunkCoord> unloadChunks;
     std::vector<InventorySnapshot> inventories; // owner's players only, when changed
+    std::vector<ContainerSnapshot> containers;  // owner's players only, when changed
 };
 
 struct Disconnect {
