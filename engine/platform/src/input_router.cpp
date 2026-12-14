@@ -36,6 +36,7 @@ Bindings Bindings::defaults() {
     b.keys[hid::Escape] = Action::Pause;
     b.keys[hid::F3] = Action::ToggleDebugOverlay;
     b.keys[hid::F5] = Action::ToggleCamera;
+    b.keys[hid::Q] = Action::Drop;
     for (u16 i = 0; i < 9; ++i)
         b.keys[hid::Digit1 + i] = static_cast<Action>(static_cast<u8>(Action::Hotbar1) + i);
 
@@ -304,6 +305,8 @@ void InputRouter::endFrame(f32 dt) {
             look += vec2{-rs.x, ySign * rs.y} * (m_settings.stickSensitivity * dt);
         }
 
+        snap.hasCursor = hasKeyboard && m_cursor.has_value();
+        snap.cursor = snap.hasCursor ? *m_cursor : vec2(0.0f);
         snap.connected = hasKeyboard || pad != nullptr;
         snap.move = move;
         snap.look = look;

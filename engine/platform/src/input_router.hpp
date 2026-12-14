@@ -112,6 +112,9 @@ public:
     void mouseButton(MouseButton button, bool down);
     void mouseMotion(f32 dx, f32 dy); // counts; call only while the mouse is captured
     void mouseWheel(f32 dy);          // positive = scrolled away from the user
+    // Free pointer position in framebuffer pixels, or nullopt while captured /
+    // outside the window. Goes to the keyboard+mouse player's snapshot.
+    void setCursor(std::optional<vec2> cursor) { m_cursor = cursor; }
 
     // Returns the slot the pad joined, or nullopt if all four slots have a pad
     // (it then waits and joins the first slot that frees up).
@@ -165,6 +168,7 @@ private:
     std::array<u8, kActionCount> m_kbmHeldCount{};
     vec2 m_mouseDelta{0.0f};
     f32 m_wheelAccum = 0.0f;
+    std::optional<vec2> m_cursor;
     bool m_keyboardPresent = true;
     bool m_keyboardUsed = false;
 

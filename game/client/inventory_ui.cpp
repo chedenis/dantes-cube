@@ -17,7 +17,7 @@ constexpr u32 rgba(u32 r, u32 g, u32 b, u32 a = 255) { return r | (g << 8) | (b 
 
 constexpr u32 kSlotBg = rgba(20, 16, 28, 170);
 constexpr u32 kSlotBgHotbar = rgba(36, 28, 44, 190);
-constexpr u32 kPanelBg = rgba(28, 22, 36, 235);
+constexpr u32 kPanelBg = rgba(28, 22, 36, 250); // blending is linear: below ~250 bright scenes show through
 constexpr u32 kDim = rgba(0, 0, 0, 110);
 constexpr u32 kFrame = rgba(255, 244, 214);
 constexpr u32 kPicked = rgba(255, 196, 64);
@@ -99,6 +99,52 @@ ivec2 stickDir(vec2 move) {
     return ivec2(0, move.y > 0.0f ? -1 : 1); // screen rows grow downward
 }
 
+// Where everything sits in one player's viewport, in framebuffer pixels.
+struct Layout {
+    vec2 vpLo, vpSize;
+    f32 u, slot, gap, barW;
+    vec2 barLo;
+    f32 gridW, gridH, listW, rowH, pad, titleH, hintScale, panelW, panelH;
+    vec2 panelLo, gridLo, listLo;
+    u32 visible;
+
+    vec2 gridSlotLo(u32 r, u32 c) const {
+        return gridLo + vec2(static_cast<f32>(c) * (slot + gap), static_cast<f32>(r) * (slot + gap) + (r == 3 ? 4.0f * u : 0.0f));
+    }
+};
+
+Layout layoutFor(uvec2 fb, const render::Viewport& v) {
+    Layout L{};
+    L.vpLo = vec2(std::floor(v.x * static_cast<f32>(fb.x)), std::floor(v.y * static_cast<f32>(fb.y)));
+    L.vpSize = vec2(std::floor(v.width * static_cast<f32>(fb.x)), std::floor(v.height * static_cast<f32>(fb.y)));
+    L.u = static_cast<f32>(InventoryUi::scaleFor(uvec2(L.vpSize)));
+    const f32 u = L.u;
+    L.slot = 20.0f * u;
+    L.gap = 2.0f * u;
+    L.barW = static_cast<f32>(kHotbar) * L.slot + static_cast<f32>(kHotbar - 1) * L.gap;
+    L.barLo = vec2(L.vpLo.x + std::floor((L.vpSize.x - L.barW) * 0.5f), L.vpLo.y + L.vpSize.y - L.slot - 4.0f * u);
+    L.gridW = L.barW;
+    L.gridH = static_cast<f32>(kRows) * L.slot + static_cast<f32>(kRows - 1) * L.gap + 4.0f * u;
+    L.listW = 150.0f * u;
+    L.rowH = 12.0f * u;
+    L.pad = 6.0f * u;
+    L.titleH = 12.0f * u;
+    L.hintScale = std::max(1.0f, std::floor(u * 0.5f));
+    L.panelW = L.pad + L.gridW + L.pad + L.listW + L.pad;
+    L.panelH = L.pad + L.titleH + L.gridH + L.pad + 2.0f * L.rowH + 10.0f * L.hintScale + L.pad;
+    L.panelLo = L.vpLo + glm::floor((L.vpSize - vec2(L.panelW, L.panelH)) * 0.5f);
+    L.gridLo = L.panelLo + vec2(L.pad, L.pad + L.titleH);
+    L.listLo = L.panelLo + vec2(L.pad + L.gridW + L.pad, L.pad + L.titleH);
+    L.visible = std::max(1u, static_cast<u32>(L.gridH / L.rowH));
+    return L;
+}
+
+bool inside(vec2 p, vec2 lo, vec2 size) {
+    return p.x >= lo.x && p.y >= lo.y && p.x < lo.x + size.x && p.y < lo.y + size.y;
+}
+
+u32 gridSlot(u32 r, u32 c) { return r < 3 ? 9 + r * 9 + c : c; }
+
 } // namespace
 
 // ---- InventoryAccess over the client ----------------------------------------
@@ -108,7 +154,9 @@ u32 ClientInventoryAccess::selectedSlot(u32 local) const { return m_client.selec
 void ClientInventoryAccess::requestCraft(u32 local, items::RecipeId recipe, u8 times) {
     m_client.requestCraft(local, recipe, times);
 }
-void ClientInventoryAccess::requestMoveSlot(u32 local, u8 from, u8 to) { m_client.requestMoveSlot(local, from, to); }
+void ClientInventoryAccess::requestMoveSlot(u32 local, u8 from, u8 to, u8 count) {
+    m_client.requestMoveSlot(local, from, to, count);
+}
 void ClientInventoryAccess::requestDrop(u32 local, u8 slot, u8 count) { m_client.requestDrop(local, slot, count); }
 
 // ---- Drawing helpers ----------------------------------------------------------
@@ -202,7 +250,26 @@ InventoryUi::Cursor InventoryUi::cursor(u32 local) const {
     c.slot = slotUnderCursor(p);
     c.recipe = static_cast<items::RecipeId>(p.recipeRow);
     c.picked = p.picked;
+    c.heldSlot = p.heldSlot;
+    c.heldCount = p.heldCount;
     return c;
+}
+
+vec2 InventoryUi::slotCentre(u32 local, u32 slot) const {
+    const std::vector<render::Viewport> vps = render::splitScreenLayout(static_cast<u32>(m_players.size()));
+    if (local >= vps.size() || slot >= items::kInventorySlots)
+        return vec2(-1.0f);
+    const Layout L = layoutFor(m_framebuffer, vps[local]);
+    const u32 r = slot < kHotbar ? 3 : (slot - kHotbar) / kHotbar, c = slot % kHotbar;
+    return L.gridSlotLo(r, c) + vec2(L.slot * 0.5f);
+}
+
+vec2 InventoryUi::recipeRowCentre(u32 local, u32 visibleRow) const {
+    const std::vector<render::Viewport> vps = render::splitScreenLayout(static_cast<u32>(m_players.size()));
+    if (local >= vps.size())
+        return vec2(-1.0f);
+    const Layout L = layoutFor(m_framebuffer, vps[local]);
+    return L.listLo + vec2(L.listW * 0.5f, (static_cast<f32>(visibleRow) + 0.5f) * L.rowH);
 }
 
 void InventoryUi::navigate(PlayerUi& p, ivec2 d) {
@@ -249,6 +316,168 @@ void InventoryUi::activate(u32 local, PlayerUi& p, bool secondary) {
     p.picked = -1;
 }
 
+void InventoryUi::takeHeld(PlayerUi& p, u32 n) {
+    p.heldCount -= std::min(n, p.heldCount);
+    p.heldGrace = 0.5f;
+    if (p.heldCount == 0)
+        p.heldSlot = -1;
+}
+
+// Shift-click: hotbar <-> backpack, topping up matching stacks first.
+void InventoryUi::quickMove(u32 local, u32 slot) {
+    const net::InventorySnapshot* inv = m_access.inventory(local);
+    if (!inv || slot >= inv->slots.size() || inv->slots[slot].count == 0)
+        return;
+    const net::SlotState s = inv->slots[slot];
+    const u32 lo = slot < kHotbar ? kHotbar : 0;
+    const u32 hi = slot < kHotbar ? items::kInventorySlots : kHotbar;
+    const u32 max = m_content.items.maxStack(s.item);
+    u32 left = s.count;
+    if (s.instance == 0)
+        for (u32 i = lo; i < hi && i < inv->slots.size() && left > 0; ++i) {
+            const net::SlotState& t = inv->slots[i];
+            if (t.count > 0 && t.item == s.item && t.instance == 0 && t.count < max) {
+                const u32 n = std::min(left, max - t.count);
+                m_access.requestMoveSlot(local, static_cast<u8>(slot), static_cast<u8>(i), static_cast<u8>(n));
+                left -= n;
+            }
+        }
+    if (left == 0)
+        return;
+    for (u32 i = lo; i < hi && i < inv->slots.size(); ++i)
+        if (inv->slots[i].count == 0) {
+            m_access.requestMoveSlot(local, static_cast<u8>(slot), static_cast<u8>(i), 0);
+            return;
+        }
+}
+
+void InventoryUi::clickSlot(u32 local, PlayerUi& p, u32 slot, bool left, bool shift) {
+    const net::InventorySnapshot* inv = m_access.inventory(local);
+    auto stackAt = [&](u32 i) { return inv && i < inv->slots.size() ? inv->slots[i] : net::SlotState{}; };
+    const net::SlotState s = stackAt(slot);
+    if (p.heldSlot < 0) {
+        if (s.count == 0)
+            return;
+        if (left && shift) {
+            quickMove(local, slot);
+            return;
+        }
+        p.heldSlot = static_cast<i32>(slot);
+        p.heldItem = s.item;
+        p.heldCount = left ? s.count : (s.count + 1u) / 2u;
+        p.heldGrace = 0.0f;
+        return;
+    }
+    const auto from = static_cast<u32>(p.heldSlot);
+    if (slot == from) { // back where it came from: all of it, or one
+        takeHeld(p, left ? p.heldCount : 1u);
+        p.heldGrace = 0.0f;
+        return;
+    }
+    const u32 max = m_content.items.maxStack(p.heldItem);
+    const bool fits = s.count == 0 || (s.item == p.heldItem && s.instance == 0 && stackAt(from).instance == 0);
+    if (fits) {
+        const u32 room = max - std::min<u32>(s.count, max);
+        const u32 n = std::min(left ? p.heldCount : 1u, room);
+        if (n == 0)
+            return;
+        m_access.requestMoveSlot(local, static_cast<u8>(from), static_cast<u8>(slot), static_cast<u8>(n));
+        takeHeld(p, n);
+        return;
+    }
+    // A different item: swap when the whole stack is on the pointer; the
+    // pointer then carries what was there (now sitting in `from`).
+    if (left && p.heldCount >= stackAt(from).count) {
+        m_access.requestMoveSlot(local, static_cast<u8>(from), static_cast<u8>(slot), 0);
+        p.heldItem = s.item;
+        p.heldCount = s.count;
+        p.heldGrace = 0.5f;
+    }
+}
+
+void InventoryUi::handleMouse(u32 local, PlayerUi& p, const platform::InputSnapshot& in, f32 dt) {
+    const net::InventorySnapshot* inv = m_access.inventory(local);
+    const std::vector<render::Viewport> vps = render::splitScreenLayout(static_cast<u32>(m_players.size()));
+    if (!inv || m_framebuffer.x == 0 || local >= vps.size())
+        return;
+    const Layout L = layoutFor(m_framebuffer, vps[local]);
+    const auto recipes = static_cast<u32>(m_content.recipes.size());
+    p.pointer = in.cursor;
+
+    // The stack on the pointer must still be in its slot (once the server
+    // has caught up with our last request).
+    if (p.heldSlot >= 0) {
+        p.heldGrace = std::max(0.0f, p.heldGrace - dt);
+        const net::SlotState s =
+            static_cast<u32>(p.heldSlot) < inv->slots.size() ? inv->slots[static_cast<u32>(p.heldSlot)] : net::SlotState{};
+        if (p.heldGrace <= 0.0f) {
+            if (s.count == 0 || s.item != p.heldItem)
+                p.heldSlot = -1, p.heldCount = 0;
+            else
+                p.heldCount = std::min<u32>(p.heldCount, s.count);
+        }
+    }
+
+    // What is under the pointer.
+    p.hover = inside(p.pointer, L.panelLo, vec2(L.panelW, L.panelH)) ? Hover::Panel : Hover::Outside;
+    u32 hoverSlot = 0;
+    for (u32 r = 0; r < kRows; ++r)
+        for (u32 c = 0; c < kHotbar; ++c)
+            if (inside(p.pointer, L.gridSlotLo(r, c), vec2(L.slot))) {
+                p.hover = Hover::Slot;
+                p.inRecipes = false;
+                p.row = r;
+                p.col = c;
+                hoverSlot = gridSlot(r, c);
+            }
+    const bool overList = inside(p.pointer, L.listLo, vec2(L.listW + L.u, static_cast<f32>(L.visible) * L.rowH));
+    if (overList && recipes > 0) {
+        const i32 wheel = (in.wasPressed(Action::PrevItem) ? 1 : 0) - (in.wasPressed(Action::NextItem) ? 1 : 0);
+        if (wheel != 0 && recipes > L.visible)
+            p.recipeScroll = static_cast<u32>(
+                std::clamp(static_cast<i32>(p.recipeScroll) + wheel * 3, 0, static_cast<i32>(recipes - L.visible)));
+        const u32 r = p.recipeScroll + static_cast<u32>((p.pointer.y - L.listLo.y) / L.rowH);
+        if (r < recipes && r < p.recipeScroll + L.visible) {
+            p.hover = Hover::Recipe;
+            p.inRecipes = true;
+            p.recipeRow = r;
+        }
+    }
+
+    const bool shift = in.isDown(Action::Crouch);
+    if (in.wasPressed(Action::Drop)) {
+        if (p.heldSlot >= 0) {
+            m_access.requestDrop(local, static_cast<u8>(p.heldSlot), 1);
+            takeHeld(p, 1);
+        } else if (p.hover == Hover::Slot && hoverSlot < inv->slots.size() && inv->slots[hoverSlot].count > 0) {
+            const bool all = in.isDown(Action::Sprint); // Ctrl+Q: the whole stack
+            m_access.requestDrop(local, static_cast<u8>(hoverSlot),
+                                 static_cast<u8>(all ? inv->slots[hoverSlot].count : 1u));
+        }
+    }
+    const bool left = in.wasPressed(Action::Break), right = in.wasPressed(Action::Place);
+    if (!left && !right)
+        return;
+    switch (p.hover) {
+    case Hover::Outside:
+        if (p.heldSlot >= 0) {
+            const u32 n = left ? p.heldCount : 1u;
+            m_access.requestDrop(local, static_cast<u8>(p.heldSlot), static_cast<u8>(n));
+            takeHeld(p, n);
+        }
+        break;
+    case Hover::Panel:
+        break;
+    case Hover::Recipe:
+        if (p.heldSlot < 0)
+            m_access.requestCraft(local, static_cast<items::RecipeId>(p.recipeRow), left && shift ? 64 : 1);
+        break;
+    case Hover::Slot:
+        clickSlot(local, p, hoverSlot, left, shift);
+        break;
+    }
+}
+
 void InventoryUi::handleInput(u32 local, platform::InputSnapshot& in, f32 dt) {
     if (local >= m_players.size() || !in.connected)
         return;
@@ -257,19 +486,33 @@ void InventoryUi::handleInput(u32 local, platform::InputSnapshot& in, f32 dt) {
         if (in.wasPressed(Action::Inventory) && m_access.inventory(local)) {
             p.open = true;
             p.picked = -1;
+            p.heldSlot = -1;
+            p.heldCount = 0;
             p.heldDir = ivec2(0);
             p.row = kRows - 1; // start on the selected hotbar slot
             p.col = std::min(m_access.selectedSlot(local), kHotbar - 1);
             p.inRecipes = false;
             in.pressed[static_cast<usize>(Action::Inventory)] = false;
+        } else if (in.wasPressed(Action::Drop)) {
+            const net::InventorySnapshot* inv = m_access.inventory(local);
+            const u32 sel = m_access.selectedSlot(local);
+            if (inv && sel < inv->slots.size() && inv->slots[sel].count > 0)
+                m_access.requestDrop(local, static_cast<u8>(sel), 1);
         }
         return;
     }
 
+    p.mouse = in.hasCursor;
     if (in.wasPressed(Action::Inventory) || in.wasPressed(Action::Pause)) {
         p.open = false;
         p.picked = -1;
+        p.heldSlot = -1; // the held stack never left its slot
+        p.heldCount = 0;
+    } else if (p.mouse) {
+        handleMouse(local, p, in, dt);
     } else {
+        p.heldSlot = -1;
+        p.heldCount = 0;
         // Navigation with auto-repeat while held.
         const ivec2 dir = stickDir(in.move);
         if (dir != p.heldDir) {
@@ -298,6 +541,7 @@ void InventoryUi::handleInput(u32 local, platform::InputSnapshot& in, f32 dt) {
 }
 
 void InventoryUi::build(uvec2 fb, f32 dt, std::vector<UiQuad>& out) {
+    m_framebuffer = fb;
     const auto n = static_cast<u32>(m_players.size());
     const std::vector<render::Viewport> layout = render::splitScreenLayout(n);
     for (u32 local = 0; local < n && local < layout.size(); ++local) {
@@ -305,18 +549,27 @@ void InventoryUi::build(uvec2 fb, f32 dt, std::vector<UiQuad>& out) {
         const net::InventorySnapshot* inv = m_access.inventory(local);
         if (!inv)
             continue;
-        const render::Viewport& v = layout[local];
-        const vec2 vpLo(std::floor(v.x * static_cast<f32>(fb.x)), std::floor(v.y * static_cast<f32>(fb.y)));
-        const vec2 vpSize(std::floor(v.width * static_cast<f32>(fb.x)), std::floor(v.height * static_cast<f32>(fb.y)));
-        const f32 u = static_cast<f32>(scaleFor(uvec2(vpSize)));
-        const f32 slot = 20.0f * u, gap = 2.0f * u;
+        const Layout L = layoutFor(fb, layout[local]);
+        const vec2 vpLo = L.vpLo, vpSize = L.vpSize;
+        const f32 u = L.u, slot = L.slot, gap = L.gap;
         const u32 selected = std::min(m_access.selectedSlot(local), kHotbar - 1);
+        const bool mouse = p.open && p.mouse;
         auto stackAt = [&](u32 i) -> net::SlotState {
             return i < inv->slots.size() ? inv->slots[i] : net::SlotState{};
         };
+        // What a slot shows: less what is on the pointer.
+        auto shownAt = [&](u32 i) -> net::SlotState {
+            net::SlotState s = stackAt(i);
+            if (p.open && p.heldSlot == static_cast<i32>(i) && s.item == p.heldItem) {
+                s.count = static_cast<u16>(s.count - std::min<u32>(s.count, p.heldCount));
+                if (s.count == 0)
+                    s = {};
+            }
+            return s;
+        };
         auto drawSlot = [&](vec2 lo, u32 i, u32 bg, f32 alpha) {
             out.push_back(rect(lo, lo + vec2(slot), withAlpha(bg, alpha)));
-            const net::SlotState s = stackAt(i);
+            const net::SlotState s = shownAt(i);
             if (s.count == 0)
                 return;
             appendItemIcon(out, m_content, m_registry, s.item, lo + vec2(slot * 0.5f), slot - 6.0f * u, alpha);
@@ -327,8 +580,7 @@ void InventoryUi::build(uvec2 fb, f32 dt, std::vector<UiQuad>& out) {
         };
 
         // ---- HUD: hotbar, selected item name, held block.
-        const f32 barW = static_cast<f32>(kHotbar) * slot + static_cast<f32>(kHotbar - 1) * gap;
-        const vec2 barLo(vpLo.x + std::floor((vpSize.x - barW) * 0.5f), vpLo.y + vpSize.y - slot - 4.0f * u);
+        const vec2 barLo = L.barLo;
         for (u32 i = 0; i < kHotbar; ++i) {
             const vec2 lo = barLo + vec2(static_cast<f32>(i) * (slot + gap), 0.0f);
             drawSlot(lo, i, kSlotBgHotbar, 1.0f);
@@ -357,48 +609,50 @@ void InventoryUi::build(uvec2 fb, f32 dt, std::vector<UiQuad>& out) {
         // ---- Inventory screen.
         out.push_back(rect(vpLo, vpLo + vpSize, kDim));
         const items::Inventory items = toInventory(inv);
-        const f32 gridW = barW, gridH = static_cast<f32>(kRows) * slot + static_cast<f32>(kRows - 1) * gap + 4.0f * u;
-        const f32 listW = 150.0f * u, rowH = 12.0f * u, pad = 6.0f * u, titleH = 12.0f * u;
-        const f32 hintScale = std::max(1.0f, std::floor(u * 0.5f));
-        const f32 panelW = pad + gridW + pad + listW + pad;
-        const f32 detailH = 2.0f * rowH;
-        const f32 panelH = pad + titleH + gridH + pad + detailH + 10.0f * hintScale + pad;
-        const vec2 panelLo = vpLo + glm::floor((vpSize - vec2(panelW, panelH)) * 0.5f);
+        const f32 gridW = L.gridW, gridH = L.gridH, listW = L.listW, rowH = L.rowH, pad = L.pad, titleH = L.titleH;
+        const f32 hintScale = L.hintScale, panelW = L.panelW, panelH = L.panelH;
+        const vec2 panelLo = L.panelLo;
+        const bool hoverSlot = !mouse || p.hover == Hover::Slot;
+        const bool hoverRecipe = !mouse || p.hover == Hover::Recipe;
         out.push_back(rect(panelLo, panelLo + vec2(panelW, panelH), kPanelBg));
         frame(out, panelLo, panelLo + vec2(panelW, panelH), u, rgba(90, 70, 110));
         appendText(out, panelLo + vec2(pad, pad), "Inventory", u, kTitle);
         appendText(out, panelLo + vec2(pad + gridW + pad, pad), "Crafting", u, kTitle);
 
         // Grid: three backpack rows, then the hotbar a little apart.
-        const vec2 gridLo = panelLo + vec2(pad, pad + titleH);
         for (u32 r = 0; r < kRows; ++r)
             for (u32 c = 0; c < kHotbar; ++c) {
-                const u32 i = r < 3 ? 9 + r * 9 + c : c;
-                const vec2 lo = gridLo + vec2(static_cast<f32>(c) * (slot + gap),
-                                              static_cast<f32>(r) * (slot + gap) + (r == 3 ? 4.0f * u : 0.0f));
+                const u32 i = gridSlot(r, c);
+                const vec2 lo = L.gridSlotLo(r, c);
                 drawSlot(lo, i, r == 3 ? kSlotBgHotbar : kSlotBg, 1.0f);
                 if (static_cast<i32>(i) == p.picked)
                     frame(out, lo, lo + vec2(slot), 2.0f * u, kPicked);
-                if (!p.inRecipes && r == p.row && c == p.col)
+                if (hoverSlot && !p.inRecipes && r == p.row && c == p.col) {
+                    if (mouse)
+                        out.push_back(rect(lo, lo + vec2(slot), rgba(255, 244, 214, 32)));
                     frame(out, lo - vec2(u), lo + vec2(slot + u), u, kFrame);
+                }
             }
 
         // Recipe list: output icon and name; dim when the inputs are missing.
         const auto recipes = static_cast<u32>(m_content.recipes.size());
-        const vec2 listLo = panelLo + vec2(pad + gridW + pad, pad + titleH);
-        const u32 visible = std::max(1u, static_cast<u32>(gridH / rowH));
+        const vec2 listLo = L.listLo;
+        const u32 visible = L.visible;
         p.recipeRow = recipes > 0 ? std::min(p.recipeRow, recipes - 1) : 0;
-        if (p.recipeRow < p.recipeScroll)
-            p.recipeScroll = p.recipeRow;
-        if (p.recipeRow >= p.recipeScroll + visible)
-            p.recipeScroll = p.recipeRow - visible + 1;
+        if (!mouse) { // keep the chosen recipe in view (the mouse scrolls with the wheel)
+            if (p.recipeRow < p.recipeScroll)
+                p.recipeScroll = p.recipeRow;
+            if (p.recipeRow >= p.recipeScroll + visible)
+                p.recipeScroll = p.recipeRow - visible + 1;
+        }
+        p.recipeScroll = recipes > visible ? std::min(p.recipeScroll, recipes - visible) : 0;
         const u32 maxChars = static_cast<u32>((listW - rowH - 2.0f * u) / (8.0f * u));
         for (u32 k = 0; k < visible && p.recipeScroll + k < recipes; ++k) {
             const u32 r = p.recipeScroll + k;
             const items::Recipe& rec = m_content.recipes.get(static_cast<items::RecipeId>(r));
             const bool can = items.canCraft(m_content.items, rec);
             const vec2 lo = listLo + vec2(0.0f, static_cast<f32>(k) * rowH);
-            if (p.inRecipes && r == p.recipeRow)
+            if (hoverRecipe && p.inRecipes && r == p.recipeRow)
                 out.push_back(rect(lo, lo + vec2(listW, rowH), rgba(255, 244, 214, 60)));
             appendItemIcon(out, m_content, m_registry, rec.output.item, lo + vec2(rowH * 0.5f), rowH - 2.0f * u,
                            can ? 1.0f : 0.45f);
@@ -417,7 +671,7 @@ void InventoryUi::build(uvec2 fb, f32 dt, std::vector<UiQuad>& out) {
 
         // Details: the selected recipe's inputs and station, or the slot's item.
         const vec2 detailLo = panelLo + vec2(pad, pad + titleH + gridH + pad);
-        if (p.inRecipes && p.recipeRow < recipes) {
+        if (hoverRecipe && p.inRecipes && p.recipeRow < recipes) {
             const items::Recipe& rec = m_content.recipes.get(static_cast<items::RecipeId>(p.recipeRow));
             vec2 at = detailLo;
             appendText(out, at + vec2(0.0f, 2.0f * u), "Needs", u, kTextDim);
@@ -432,14 +686,46 @@ void InventoryUi::build(uvec2 fb, f32 dt, std::vector<UiQuad>& out) {
             if (!rec.station.empty())
                 appendText(out, detailLo + vec2(0.0f, rowH + 2.0f * u),
                            std::format("at a {}", items::ItemRegistry::defaultDisplayName(rec.station)), u, kTextDim);
-        } else {
+        } else if (hoverSlot && !p.inRecipes) {
             const net::SlotState s = stackAt(slotUnderCursor(p));
             if (s.count > 0)
                 appendText(out, detailLo + vec2(0.0f, 2.0f * u),
                            std::format("{} x{}", displayName(m_content, s.item), s.count), u, kText);
         }
         appendText(out, panelLo + vec2(pad, panelH - pad - 8.0f * hintScale),
-                   "Move: choose   Jump: take/put/craft   Crouch: drop one/craft 8   E: close", hintScale, kTextDim);
+                   mouse ? "Click: take/put/craft   Right click: half/one   Shift+click: move/craft all   "
+                           "Q: drop   E: close"
+                         : "Move: choose   Jump: take/put/craft   Crouch: drop one/craft 8   E: close",
+                   hintScale, kTextDim);
+
+        if (!mouse)
+            continue;
+        // The stack on the pointer, or a name tag for what is under it.
+        if (p.heldSlot >= 0 && p.heldCount > 0) {
+            appendItemIcon(out, m_content, m_registry, p.heldItem, p.pointer, slot - 4.0f * u);
+            if (p.heldCount > 1) {
+                const std::string c = std::to_string(p.heldCount);
+                appendText(out, p.pointer + vec2(slot * 0.5f - textWidth(c, u), slot * 0.5f - 8.0f * u), c, u, kText);
+            }
+        } else {
+            std::string tip;
+            if (p.hover == Hover::Slot) {
+                const net::SlotState s = stackAt(slotUnderCursor(p));
+                if (s.count > 0)
+                    tip = displayName(m_content, s.item);
+            } else if (p.hover == Hover::Recipe && p.recipeRow < recipes) {
+                const items::Recipe& rec = m_content.recipes.get(static_cast<items::RecipeId>(p.recipeRow));
+                tip = items.canCraft(m_content.items, rec) ? "Craft " + displayName(m_content, rec.output.item)
+                                                           : displayName(m_content, rec.output.item);
+            }
+            if (!tip.empty()) {
+                const vec2 lo = p.pointer + vec2(10.0f * u, -14.0f * u);
+                const vec2 hi = lo + vec2(textWidth(tip, u) + 4.0f * u, 12.0f * u);
+                out.push_back(rect(lo, hi, rgba(16, 10, 24, 235)));
+                frame(out, lo, hi, u, rgba(90, 70, 110));
+                appendText(out, lo + vec2(2.0f * u, 2.0f * u), tip, u, kText);
+            }
+        }
     }
 }
 

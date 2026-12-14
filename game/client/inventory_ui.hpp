@@ -6,13 +6,20 @@
 //     the selected item's name for a moment after it changes, and the held
 //     block in the corner.
 //   * Inventory screen (Inventory: E / pad Y): all 36 slots and the recipe
-//     list side by side, driven by movement input so a gamepad works as well
-//     as a keyboard and every split-screen player has their own screen.
+//     list side by side; every split-screen player has their own screen.
+//     With the mouse (the game frees the pointer while it is open):
+//       left click            pick up / put down / swap a stack; craft one
+//       right click           pick up half; put down one at a time
+//       shift + left click    move a stack between hotbar and backpack; craft all
+//       click outside         drop the stack on the pointer (right click: one)
+//       Q                     drop one (from the pointer, or the slot under it)
+//       wheel                 scroll the recipe list
+//     With a gamepad (or keys, when there is no pointer):
 //       move (WASD / stick)   choose a slot or recipe
 //       Jump or Place         take a slot / put it down (move or swap) / craft one
 //       Crouch or Break       drop one from the slot / craft as many as 8
-//       Inventory or Pause    close
-//     While it is open the player's input does nothing else.
+//     Inventory or Pause closes. While it is open the player's input does
+//     nothing else. Closed, Q drops one of the selected hotbar item.
 //
 // Everything goes through InventoryAccess, so tests drive it without a client.
 #include <string>
@@ -38,7 +45,9 @@ public:
     virtual const net::InventorySnapshot* inventory(u32 local) const = 0;
     virtual u32 selectedSlot(u32 local) const = 0;
     virtual void requestCraft(u32 local, items::RecipeId recipe, u8 times) = 0;
-    virtual void requestMoveSlot(u32 local, u8 from, u8 to) = 0;
+    // count 0: the whole stack (merge or swap); otherwise up to count items
+    // onto an empty or matching slot.
+    virtual void requestMoveSlot(u32 local, u8 from, u8 to, u8 count = 0) = 0;
     virtual void requestDrop(u32 local, u8 slot, u8 count) = 0;
 };
 
@@ -49,7 +58,7 @@ public:
     const net::InventorySnapshot* inventory(u32 local) const override;
     u32 selectedSlot(u32 local) const override;
     void requestCraft(u32 local, items::RecipeId recipe, u8 times) override;
-    void requestMoveSlot(u32 local, u8 from, u8 to) override;
+    void requestMoveSlot(u32 local, u8 from, u8 to, u8 count = 0) override;
     void requestDrop(u32 local, u8 slot, u8 count) override;
 
 private:
@@ -77,15 +86,32 @@ public:
         u32 slot = 0;            // inventory slot under the cursor (0..8 hotbar, 9..35 backpack)
         items::RecipeId recipe = 0;
         i32 picked = -1;         // slot taken by the last activate, waiting to be put down
+        i32 heldSlot = -1;       // mouse: slot the stack on the pointer comes from
+        u32 heldCount = 0;       // mouse: how many of it are on the pointer
     };
     Cursor cursor(u32 local) const;
+
+    // Framebuffer-pixel centres of an inventory slot and of the recipe list's
+    // n-th visible row on the open screen, as of the last build() (tests, tools).
+    vec2 slotCentre(u32 local, u32 slot) const;
+    vec2 recipeRowCentre(u32 local, u32 visibleRow) const;
 
     // UI scale (1 px of art = scale screen pixels) for a viewport size.
     static u32 scaleFor(uvec2 viewportPx);
 
 private:
+    enum class Hover : u8 { Outside, Panel, Slot, Recipe };
     struct PlayerUi {
         bool open = false;
+        // Mouse: the pointer, what is under it and the stack it carries. The
+        // stack stays in heldSlot on the server until it is put down.
+        bool mouse = false;
+        vec2 pointer{0.0f};
+        Hover hover = Hover::Outside;
+        i32 heldSlot = -1;
+        u32 heldCount = 0;
+        items::ItemId heldItem = items::kNoItem;
+        f32 heldGrace = 0.0f;     // seconds to wait for the server before checking the held stack
         u32 row = 3, col = 0;     // grid cursor: rows 0..2 backpack, row 3 hotbar
         bool inRecipes = false;
         u32 recipeRow = 0;        // index into the recipe list
@@ -98,12 +124,17 @@ private:
     };
     void navigate(PlayerUi& p, ivec2 dir);
     void activate(u32 local, PlayerUi& p, bool secondary);
+    void handleMouse(u32 local, PlayerUi& p, const platform::InputSnapshot& in, f32 dt);
+    void clickSlot(u32 local, PlayerUi& p, u32 slot, bool left, bool shift);
+    void quickMove(u32 local, u32 slot);
+    void takeHeld(PlayerUi& p, u32 n);
     u32 slotUnderCursor(const PlayerUi& p) const { return p.row < 3 ? 9 + p.row * 9 + p.col : p.col; }
 
     InventoryAccess& m_access;
     const items::Content& m_content;
     const world::BlockRegistry& m_registry;
     std::vector<PlayerUi> m_players;
+    uvec2 m_framebuffer{0}; // from the last build(), for hit testing
 };
 
 // Drawing helpers shared by the HUD and tests: an item's icon (an isometric
