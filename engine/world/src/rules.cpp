@@ -60,7 +60,6 @@ constexpr std::array kBoolRules{
 };
 constexpr std::array kIntRules{
     IntRule{"randomTickSpeed", &GameRules::randomTickSpeed, 0, 1000},
-    IntRule{"spawnRadius", &GameRules::spawnRadius, 0, 64},
 };
 
 constexpr std::array<std::string_view, kBoolRules.size() + kIntRules.size()> kNames = [] {

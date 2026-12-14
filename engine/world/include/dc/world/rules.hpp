@@ -52,7 +52,6 @@ struct GameRules {
     bool doDaylightCycle = true;     // time of day advances (day/night, workstream G)
     bool pvp = false;                // players can hurt each other
     i32 randomTickSpeed = 3;         // growth speed scale, 3 = normal, 0 = nothing grows
-    i32 spawnRadius = 0;             // metres around the world spawn new players and respawns scatter
     bool operator==(const GameRules&) const = default;
 };
 
