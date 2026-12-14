@@ -167,6 +167,10 @@ f32 scoreOf(const ThinkContext& c, const Motion& m, const Brain& b, const Vitals
             s = 3.0f;
         break;
     case Behaviour::Escape: s = wrongMedium(c, m) ? 3.0f : 0.0f; break;
+    case Behaviour::Follow:
+    case Behaviour::Mate:
+    case Behaviour::Sit:
+    case Behaviour::Guard: break; // TODO(husbandry)
     case Behaviour::Count: break;
     }
     if (s <= 0.0f)
@@ -306,6 +310,10 @@ bool think(const ThinkContext& c, Motion& m, Brain& b, Vitals& v) {
         b.behaviourTime = 1.0f;
         goal = escapeGoal(c, m);
         break;
+    case Behaviour::Follow:
+    case Behaviour::Mate:
+    case Behaviour::Sit:
+    case Behaviour::Guard: // TODO(husbandry)
     case Behaviour::Count:
         break;
     }

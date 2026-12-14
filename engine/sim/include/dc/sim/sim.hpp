@@ -226,8 +226,10 @@ public:
     };
     std::vector<Projectile> projectiles() const;
 
-    // Writes dirty chunks, metadata, sign text, furnaces, campfires and players
-    // (inventory, position, hunger; keyed by name, restored by addPlayer) to config.saveDir.
+    // Writes dirty chunks, metadata, sign text, furnaces, campfires, kept
+    // creatures (pets, bred and fed animals: creatures::SavedCreature) and
+    // players (inventory, position, hunger; keyed by name, restored by
+    // addPlayer) to config.saveDir.
     bool save();
 
 private:

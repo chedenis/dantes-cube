@@ -726,6 +726,16 @@ void CreatureSystem::clear() {
     m_impl->pathQueue.clear();
 }
 
+// TODO(husbandry): breeding, taming, shearing, milking, eggs and saving.
+FeedResult CreatureSystem::feed(net::EntityId, std::string_view, const Observer&) { return FeedResult::Refused; }
+std::optional<bool> CreatureSystem::toggleSitting(net::EntityId, u64) { return std::nullopt; }
+std::optional<u8> CreatureSystem::shear(net::EntityId) { return std::nullopt; }
+bool CreatureSystem::milkable(net::EntityId, std::string_view) const { return false; }
+bool CreatureSystem::dye(net::EntityId, std::string_view) { return false; }
+void CreatureSystem::drainLaid(std::vector<Laid>&) {}
+void CreatureSystem::savePersistent(std::vector<SavedCreature>&) const {}
+void CreatureSystem::restore(std::span<const SavedCreature>) {}
+
 std::optional<CreatureInfo> CreatureSystem::info(net::EntityId id) const {
     const Impl& s = *m_impl;
     auto it = s.byId.find(id);
