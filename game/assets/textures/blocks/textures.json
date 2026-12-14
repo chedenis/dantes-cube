@@ -213,7 +213,21 @@
     "jade",
     "blue_dye",
     "copper_bucket",
-    "apple"
+    "apple",
+    "chest_top",
+    "chest_side",
+    "bed_red_top",
+    "bed_blue_top",
+    "bed_white_top",
+    "bed_red_side",
+    "bed_blue_side",
+    "bed_white_side",
+    "painting_meadow",
+    "painting_sea",
+    "painting_peaks",
+    "painting_sunset",
+    "water_bucket",
+    "lava_bucket"
   ],
   "tint": {
     "grass_top": "grass",
@@ -336,7 +350,9 @@
     "acacia_sapling",
     "dark_oak_sapling",
     "cherry_sapling",
-    "apple"
+    "apple",
+    "water_bucket",
+    "lava_bucket"
   ],
   "translucent": [
     "water",
@@ -1397,6 +1413,70 @@
       "cherry_sapling",
       "cherry_sapling",
       "cherry_sapling"
+    ],
+    "chest": [
+      "chest_side",
+      "chest_side",
+      "chest_top",
+      "chest_top",
+      "chest_side",
+      "chest_side"
+    ],
+    "bed_red": [
+      "bed_red_side",
+      "bed_red_side",
+      "bed_red_top",
+      "oak_planks",
+      "bed_red_side",
+      "bed_red_side"
+    ],
+    "bed_blue": [
+      "bed_blue_side",
+      "bed_blue_side",
+      "bed_blue_top",
+      "oak_planks",
+      "bed_blue_side",
+      "bed_blue_side"
+    ],
+    "bed_white": [
+      "bed_white_side",
+      "bed_white_side",
+      "bed_white_top",
+      "oak_planks",
+      "bed_white_side",
+      "bed_white_side"
+    ],
+    "painting_meadow": [
+      "painting_meadow",
+      "painting_meadow",
+      "painting_meadow",
+      "painting_meadow",
+      "painting_meadow",
+      "painting_meadow"
+    ],
+    "painting_sea": [
+      "painting_sea",
+      "painting_sea",
+      "painting_sea",
+      "painting_sea",
+      "painting_sea",
+      "painting_sea"
+    ],
+    "painting_peaks": [
+      "painting_peaks",
+      "painting_peaks",
+      "painting_peaks",
+      "painting_peaks",
+      "painting_peaks",
+      "painting_peaks"
+    ],
+    "painting_sunset": [
+      "painting_sunset",
+      "painting_sunset",
+      "painting_sunset",
+      "painting_sunset",
+      "painting_sunset",
+      "painting_sunset"
     ]
   },
   "painted": [
@@ -1469,6 +1549,8 @@
     "azurite",
     "jade",
     "blue_dye",
-    "copper_bucket"
+    "copper_bucket",
+    "water_bucket",
+    "lava_bucket"
   ]
 }
