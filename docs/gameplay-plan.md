@@ -114,12 +114,22 @@ band (seed 11):
 | garnet | diamond | -512 .. -96 | ramp, richest at -512 | 0.1% (half of exposed blocks skipped) | 0.09% | 2-6 |
 | brimstone | nether quartz | hell | uniform | 0.4% | 0.41% | 8-18 |
 | hellfire | ancient debris | hell | uniform, never touches air | 0.02% | 0.019% | 2-4 |
+| copper | copper | -128 .. +48 | triangle, peak -32 | 0.5% | 0.41% at -32..0 | 5-12 |
+| azurite | lapis | -320 .. -32 | triangle, peak -160 (a quarter of exposed blocks skipped) | 0.1% | 0.085% at -160..-128 | 3-7 |
+| jade | emerald | mountain stone above +40 | uniform, single blocks | 0.06% | 0.060% (`Generator.LaterOresKeepToTheirBands`) | 1 |
 
 Order check: coal > iron > gold > garnet > hellfire, as in Minecraft. Garnet
 is richest just above the obsidian crust of hell, so the deep reward sits at
 the threshold. Hellfire never shows in a cave wall: you dig for it, like
 ancient debris. `GeneratorParams::oreDensity` still scales everything.
 This changed every world's ores (golden hashes updated).
+
+Copper, azurite and jade (workstream B) are game content registered after
+every other block (`game/content/ore_blocks.cpp`), so no older block id moves;
+the generator finds them by name and places them after the older ores from
+their own random draws, so the older ores stay exactly where they were
+(`Generator.LaterOresDoNotMoveOlderOres`). Copper and azurite need a stone
+pickaxe, jade an iron one (`Progression.LaterOresNeedTheirPickaxes`).
 
 Implementation: `engine/worldgen/src/ores.cpp`. Each ore draws veins at its
 peak rate in every chunk and keeps each with probability profile(y), so the

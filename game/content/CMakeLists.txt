@@ -9,6 +9,7 @@ add_library(dc_game_content STATIC
     crafting_blocks.cpp
     shaped_blocks.cpp
     biome_blocks.cpp
+    ore_blocks.cpp
     sign_blocks.cpp
     nature_features.cpp
     item_content.cpp)

@@ -99,6 +99,7 @@ passes.push_back(towns); // after nature: towns clear the air above their discs
 | stone, dirt, grass, sand | terrain (stone drops cobblestone; smelt 4 cobblestone + coal for 4 stone) |
 | deepstone, obsidian, hellrock, ash, brimstone, bone | deep and hell strata |
 | coal_ore, iron_ore, gold_ore, garnet_ore, hellfire_ore | ore veins |
+| copper_ore, azurite_ore, jade_ore | ore veins (jade: single blocks in mountains above +40 m) |
 | lava | unobtainable (not a holdable block) |
 | oak_log, oak_leaves | oak trees on lowland grass |
 | pine_log, pine_needles | pine trees on hills |
@@ -138,10 +139,11 @@ passes.push_back(towns); // after nature: towns clear the air above their discs
 | torch | coal + stick -> 4 (hand) |
 | lantern | iron ingot + torch (workbench) |
 | soul_lantern | iron ingot + brimstone (workbench) |
+| copper_lantern | copper ingot + torch (workbench) |
 | barrel | 7 oak planks (workbench) |
 | crate | 4 oak planks + 4 sticks (workbench) |
 | cloth_white | 4 plant fiber (from tall grass) (workbench) |
-| cloth_red / cloth_blue | white cloth + red flower / pine needles (workbench) |
+| cloth_red / cloth_blue | white cloth + red flower / pine needles or blue dye (workbench) |
 | banner | 6 red cloth + stick (workbench) |
 | door, trapdoor | 6 oak planks -> 3 doors / 2 trapdoors (workbench) |
 | bell | 4 gold ingots (workbench) |
