@@ -77,8 +77,10 @@ ArchetypeDesc rabbit() {
     a.name = "rabbit";
     a.locomotion = Locomotion::Hopper;
     a.temperament = Temperament::Skittish;
-    a.halfWidth = 0.2f;
-    a.height = 0.5f;
+    // Bunny-sized, matching Ches's rabbit model (0.45 m to the ear tips, head
+    // top 0.27 m, 0.21 x 0.28 m footprint).
+    a.halfWidth = 0.14f;
+    a.height = 0.3f;
     a.walkSpeed = 2.2f;
     a.runSpeed = 5.0f;
     a.jumpVelocity = 5.5f;
@@ -109,6 +111,12 @@ ArchetypeDesc rabbit() {
     for (ModelPart& p : a.model.parts)
         if (p.bone >= Bone::LegFrontLeft && p.bone <= Bone::LegBackRight)
             p.paletteSlot = 1;
+    // The box fallback was drawn for a 0.5 m hitbox; shrink it to the bunny's.
+    for (ModelPart& p : a.model.parts) {
+        p.min *= 0.6f;
+        p.max *= 0.6f;
+        p.pivot *= 0.6f;
+    }
     return a;
 }
 

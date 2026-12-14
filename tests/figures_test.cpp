@@ -55,6 +55,7 @@ TEST(Figures, OneTownsfolkPerVillagerVariantAndAChicken) {
     EXPECT_TRUE(files.contains("chicken.glb"));
     EXPECT_TRUE(files.contains("deer.glb"));
     EXPECT_EQ(spec("deer").archetype, "fawn");
+    EXPECT_TRUE(files.contains("rabbit.glb"));
 }
 
 TEST(Figures, GeneratedModelsLoadStandingOnTheirFeet) {
@@ -74,6 +75,16 @@ TEST(Figures, GeneratedModelsLoadStandingOnTheirFeet) {
             EXPECT_GT(h, 1.1f);
             EXPECT_LT(h, 1.4f);
             EXPECT_NEAR(m->boundsMin.x + m->boundsMax.x, 0.0f, 0.05f) << "deer is left-right symmetric";
+        } else if (s.archetype == "rabbit") {
+            // Bunny-sized (0.45 m to the ear tips), far smaller than the deer,
+            // and its body fits the rabbit's hitbox.
+            const auto& rabbit = creatures::defaultCatalog().get(*creatures::defaultCatalog().find("rabbit"));
+            EXPECT_GT(h, 0.38f);
+            EXPECT_LT(h, 0.52f);
+            EXPECT_LE(m->boundsMax.x, rabbit.halfWidth + 0.02f);
+            EXPECT_GE(m->boundsMin.x, -rabbit.halfWidth - 0.02f);
+            EXPECT_LE(m->boundsMax.z, rabbit.halfWidth + 0.02f);
+            EXPECT_GE(m->boundsMin.z, -rabbit.halfWidth - 0.02f);
         } else {
             EXPECT_GT(h, 1.6f) << s.file;
             EXPECT_LT(h, 2.3f) << s.file;

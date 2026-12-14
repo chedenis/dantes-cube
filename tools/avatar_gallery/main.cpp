@@ -211,6 +211,26 @@ int main(int argc, char** argv) {
             shoot(vec3(0.0f, 1.4f, 4.2f), vec3(0.0f, 0.6f, 0.0f), "deer.png");
             shoot(vec3(-1.8f, 0.95f, 1.5f), vec3(-1.8f, 0.85f, 0.0f), "deer_face.png");
         }
+        // Rabbits beside a deer for scale, and a rabbit close-up.
+        if (const auto* rb = figures.find(*cat.find("rabbit"), 0)) {
+            town.clear();
+            const f32 bunnyYaws[] = {kPi, kPi - 0.7f, kPi / 2.0f};
+            for (usize i = 0; i < std::size(bunnyYaws); ++i) {
+                client::FigurePose p;
+                p.feet = vec3(-0.3f + static_cast<f32>(i) * 0.6f, 0.0f, 0.6f);
+                p.yaw = bunnyYaws[i];
+                town.push_back(client::poseFigure(rb->model, *rb->spec, p, rb->height));
+            }
+            if (const auto* e = figures.find(*cat.find("fawn"), 0)) {
+                client::FigurePose p;
+                p.feet = vec3(-1.6f, 0.0f, -0.2f);
+                p.yaw = kPi - 0.5f;
+                town.push_back(client::poseFigure(e->model, *e->spec, p, e->height));
+            }
+            r->setModelInstances(town);
+            shoot(vec3(0.0f, 1.0f, 3.4f), vec3(-0.4f, 0.4f, 0.0f), "rabbits.png");
+            shoot(vec3(-0.3f, 0.32f, 1.25f), vec3(-0.3f, 0.22f, 0.6f), "rabbit_face.png");
+        }
     }
 
     // Walk cycle: one avatar walking towards the camera's right, 15 fps.

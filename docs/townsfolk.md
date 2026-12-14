@@ -25,6 +25,7 @@ player avatar (see [avatar.md](avatar.md)).
 | 14 | mayor.glb | Mayor Aldous | mayor | slow nods |
 | - | chicken.glb | Chicken | animal | pecks the ground |
 | - | deer.glb | Deer (`fawn` archetype) | animal | small slow grazing dips |
+| - | rabbit.glb | Rabbit | animal | small slow grazing dips |
 
 ## Deer
 
@@ -113,3 +114,18 @@ skin and hair marks and its blue hair is the character.
 
 * Roles are looks and idles only; jobs (the lamplighter lighting lanterns at
   dusk, the smith at an anvil) need day/night and work POIs first.
+
+## Rabbit
+
+![Rabbits beside a deer](images/rabbits.jpg)
+
+The `rabbit` archetype is drawn with Ches's Tripo3D rabbit.
+`tools/blender/fix_rabbit.py` turns `tools/blender/rabbit_tripo.glb` into
+`townsfolk/rabbit.glb`. Tripo built the eyes as sunken sockets (eyeballs,
+lids, a muzzle of many small pieces) that wrap round the head's corners, so
+the script renders the head's front and both sides unlit and straight on,
+repaints the eyes and cream eye patches (`paint_rabbit_eyes.py`), deletes
+every piece of those three sides and puts one flat textured quad on each. The
+old atlas shrinks to 3/4 of the texture and the three new faces sit along
+the bottom. It is 0.45 m to the ear tips; the rabbit's hitbox is 0.3 m tall
+and 0.28 m wide to match (its box fallback model is scaled down too).
