@@ -46,10 +46,17 @@ world::BlockDesc glowDesc() {
     return d;
 }
 
+world::BlockDesc brickDesc() {
+    world::BlockDesc d;
+    d.name = "test_brick"; // opaque, no glow: like stone for light
+    return d;
+}
+
 struct Scene {
     world::BlockRegistry registry;
     world::CoreBlocks core = world::registerCoreBlocks(registry);
     world::BlockId glow = registry.add(glowDesc());
+    world::BlockId brick = registry.add(brickDesc());
     world::World world{registry};
     MeshKeeper renderer;
     JobSystem jobs;
@@ -90,6 +97,18 @@ struct Scene {
     void edit(ivec3 voxel, world::BlockId id) {
         ASSERT_TRUE(world.setBlock(voxel, id));
         mesher.voxelEdited(voxel);
+    }
+
+    // A change from the server (flowing water, someone else's edit).
+    void change(ivec3 voxel, world::BlockId id, bool immediate) {
+        const world::BlockId before = world.getBlock(voxel);
+        ASSERT_TRUE(world.setBlock(voxel, id));
+        mesher.voxelChanged(voxel, before, immediate);
+    }
+
+    void updateOnce() {
+        const ivec3 player(0, 1, 0);
+        mesher.update({&player, 1}, 32, 1000);
     }
 };
 
@@ -132,4 +151,57 @@ TEST(MeshSchedulerLight, EditUnderARoofLeavesTheColumnBelowAlone) {
     s.edit({16, 20, 16}, s.core.stone); // under the roof: sky light below is unchanged
     s.settle();
     EXPECT_EQ(s.renderer.uploads[deep], 0u);
+}
+
+// Server-driven changes (fluids can touch dozens of chunks a tick) must not be
+// meshed on the frame's thread: they wait for a job, our own edits do not.
+TEST(MeshSchedulerChanges, BackgroundChangeMeshesOnAJobNotThisFrame) {
+    Scene s;
+    const world::ChunkCoord c(ivec3(0, 0, 0));
+    s.change({8, 4, 8}, s.core.stone, /*immediate=*/false);
+    s.updateOnce();
+    EXPECT_EQ(s.renderer.uploads[c], 0u) << "meshed on the calling thread";
+    s.settle();
+    EXPECT_GE(s.renderer.uploads[c], 1u);
+}
+
+TEST(MeshSchedulerChanges, OwnChangeMeshesThisFrame) {
+    Scene s;
+    const world::ChunkCoord c(ivec3(0, 0, 0));
+    s.change({8, 4, 8}, s.core.stone, /*immediate=*/true);
+    s.updateOnce();
+    EXPECT_EQ(s.renderer.uploads[c], 1u);
+}
+
+TEST(MeshSchedulerChanges, UnchangedVoxelMeshesNothing) {
+    Scene s;
+    // A confirmed prediction: the world already has the block.
+    s.mesher.voxelChanged({8, 4, 8}, s.world.getBlock({8, 4, 8}), true);
+    s.settle();
+    EXPECT_TRUE(s.renderer.uploads.empty());
+}
+
+TEST(MeshSchedulerChanges, ChangeThatKeepsLightOnlyRemeshesItsChunk) {
+    Scene s;
+    s.edit({29, 4, 16}, s.core.stone);
+    s.settle();
+    s.renderer.uploads.clear();
+    // Stone to another opaque, dark block: the floor's light is unchanged.
+    s.change({29, 4, 16}, s.brick, false);
+    s.settle();
+    EXPECT_GE(s.renderer.uploads[world::ChunkCoord(ivec3(0, 0, 0))], 1u);
+    EXPECT_EQ(s.renderer.uploads[kFloor], 0u);
+    EXPECT_EQ(s.renderer.uploads[kEastFloor], 0u);
+}
+
+TEST(MeshSchedulerChanges, GlowChangeRelightsItsReach) {
+    Scene s;
+    s.edit({29, 4, 16}, s.brick);
+    s.settle();
+    s.renderer.uploads.clear();
+    s.change({29, 4, 16}, s.glow, false); // same opacity, now glowing
+
+    s.settle();
+    EXPECT_GE(s.renderer.uploads[kFloor], 1u);
+    EXPECT_GE(s.renderer.uploads[kEastFloor], 1u);
 }

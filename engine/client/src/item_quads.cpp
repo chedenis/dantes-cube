@@ -30,11 +30,51 @@ vec3 turn(vec3 p, f32 c, f32 s) { return {p.x * c - p.z * s, p.y, p.x * s + p.z 
 
 } // namespace
 
-i32 itemTextureLayer(const world::BlockRegistry& registry, std::string_view itemName) {
-    const auto names = registry.textureNames();
-    for (usize i = 0; i < names.size(); ++i)
-        if (names[i] == itemName)
+namespace {
+
+bool isRegistryTexture(const world::BlockRegistry& registry, std::string_view name) {
+    for (const std::string& t : registry.textureNames())
+        if (t == name)
+            return true;
+    return false;
+}
+
+bool hasIconLayer(const world::BlockRegistry& registry, const items::ItemDesc& d) {
+    return d.block == world::kInvalidBlock && !isRegistryTexture(registry, d.name);
+}
+
+} // namespace
+
+std::vector<std::string> itemTextureNames(const world::BlockRegistry& registry, const items::Content* content) {
+    const auto base = registry.textureNames();
+    std::vector<std::string> names(base.begin(), base.end());
+    if (!content)
+        return names;
+    for (usize id = 1; id < content->items.size(); ++id) {
+        const items::ItemDesc& d = content->items.info(static_cast<items::ItemId>(id));
+        if (hasIconLayer(registry, d))
+            names.push_back(d.name);
+    }
+    return names;
+}
+
+i32 itemTextureLayer(const world::BlockRegistry& registry, const items::Content& content, items::ItemId item) {
+    if (!content.items.valid(item))
+        return -1;
+    const auto base = registry.textureNames();
+    const items::ItemDesc& want = content.items.info(item);
+    if (want.block != world::kInvalidBlock)
+        return -1;
+    for (usize i = 0; i < base.size(); ++i)
+        if (base[i] == want.name)
             return static_cast<i32>(i);
+    i32 layer = static_cast<i32>(base.size());
+    for (usize id = 1; id < content.items.size(); ++id) {
+        if (id == item)
+            return layer;
+        if (hasIconLayer(registry, content.items.info(static_cast<items::ItemId>(id))))
+            ++layer;
+    }
     return -1;
 }
 
@@ -71,7 +111,7 @@ void appendItemPickup(std::vector<render::WorldQuad>& out, const items::Content&
             appendBlockCube(out, registry, d.block, at, 0.25f, yaw, ~0u);
             continue;
         }
-        const i32 layer = itemTextureLayer(registry, d.name);
+        const i32 layer = itemTextureLayer(registry, content, item);
         for (u32 cross = 0; cross < 2; ++cross) {
             const f32 a = yaw + static_cast<f32>(cross) * 1.5707963f;
             const vec3 r(std::cos(a) * 0.15f, 0.0f, std::sin(a) * 0.15f), up(0.0f, 0.15f, 0.0f);

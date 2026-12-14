@@ -6,13 +6,18 @@
     "brimstone",
     "clay",
     "clay_tiles",
+    "coal",
     "cobblestone",
     "deepstone",
     "dirt",
+    "garnet",
+    "gold_ingot",
     "grass_side",
     "grass_top",
     "gravel",
+    "hellfire_shard",
     "hellrock",
+    "iron_ingot",
     "mossy_cobblestone",
     "oak_leaves",
     "oak_log",
@@ -23,12 +28,22 @@
     "pine_log_top",
     "pine_needles",
     "pine_planks",
+    "plant_fiber",
     "plaster",
     "sand",
     "slate_tiles",
+    "stick",
     "stone",
     "stone_bricks",
     "wood_shingles"
   ],
-  "cutout": []
+  "cutout": [
+    "coal",
+    "garnet",
+    "gold_ingot",
+    "hellfire_shard",
+    "iron_ingot",
+    "plant_fiber",
+    "stick"
+  ]
 }

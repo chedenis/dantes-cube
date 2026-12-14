@@ -49,10 +49,22 @@ public:
     // neighbours sharing that border) mesh immediately; chunks whose light it
     // changes are queued.
     void voxelEdited(ivec3 voxel);
+    // Voxel changed from `before` (call after the world has it). With
+    // `immediate`, as voxelEdited; otherwise its chunk and border neighbours
+    // are queued for jobs like any dirty chunk. That is for changes nobody on
+    // this machine is waiting on (flowing water and lava, other players), which
+    // can touch dozens of chunks every tick: meshing those on this thread
+    // stalled a frame at every server tick. Light is only re-done around the
+    // voxel when its opacity or glow changed.
+    void voxelChanged(ivec3 voxel, world::BlockId before, bool immediate);
 
     // Light gathers copy 27 chunks (~0.4 ms), on the calling thread, so jobs
-    // started per frame are capped at this many regardless of maxJobs.
+    // started per frame are capped at this many regardless of maxJobs, and
+    // stop once kGatherBudgetSeconds of this frame went to gathering, except
+    // for chunks within two of a player (squared chunk distance kNearChunks2).
     static constexpr u32 kMaxLitJobsPerFrame = 8;
+    static constexpr f64 kGatherBudgetSeconds = 0.002;
+    static constexpr i32 kNearChunks2 = 12;
 
     // Drains the world's dirty queue, meshes edited chunks, schedules jobs and uploads results.
     void update(std::span<const ivec3> playerVoxels, u32 maxJobs, u32 maxUploads);
@@ -68,6 +80,9 @@ private:
 
     void meshNow(world::ChunkCoord c);
     void queueLightAffected(ivec3 lo, ivec3 hi); // loaded chunks within 15 voxels of the box
+    void queueSkyAndLight(ivec3 voxel);          // the column the voxel opens or closes, plus light reach
+    // The voxel's chunk and the neighbours sharing its border, into `into`.
+    static void addFaceChunks(ivec3 voxel, std::unordered_set<world::ChunkCoord, world::ChunkCoordHash>& into);
     void apply(world::ChunkCoord c, const meshing::MeshData& mesh);
 
     world::World& m_world; // the client's copy; this class drains its dirty queue

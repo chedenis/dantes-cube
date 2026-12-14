@@ -1,6 +1,7 @@
 #pragma once
 // World quads the client draws itself (render::WorldQuad): item pickups lying
 // in the world. Cracks and break particles are in block_effects.hpp.
+#include <string>
 #include <vector>
 
 #include "dc/items/content.hpp"
@@ -21,8 +22,14 @@ void appendItemPickup(std::vector<render::WorldQuad>& out, const items::Content&
                       const world::BlockRegistry& registry, items::ItemId item, u16 count, vec3 position,
                       f32 time);
 
-// Texture layer for an item that is not a block: the registry texture with
-// the item's name, or -1.
-i32 itemTextureLayer(const world::BlockRegistry& registry, std::string_view itemName);
+// Item icons live in the block texture array after the registry's layers:
+// one layer per item that is not a block, named after the item, in item id
+// order (items whose name is already a registry texture reuse that layer).
+// Pass itemTextureNames() to Renderer::loadBlockTextures so the layers exist.
+// game/client/inventory_ui.cpp keeps the same rule for the HUD icons.
+std::vector<std::string> itemTextureNames(const world::BlockRegistry& registry, const items::Content* content);
+
+// Texture layer for an item that is not a block (see itemTextureNames()), or -1.
+i32 itemTextureLayer(const world::BlockRegistry& registry, const items::Content& content, items::ItemId item);
 
 } // namespace dc::client
