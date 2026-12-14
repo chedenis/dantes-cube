@@ -283,6 +283,7 @@ struct Sim::Impl {
     bool applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEdit& out);
     // Sign text: the store (whole world, saved to signs.dcs) and this tick's changes.
     world::SignStore signs;
+    world::MapStore map; // TODO(P): survey around map carriers, save to map.dcm
     std::vector<world::SignText> signChanges;
     std::vector<world::SignText> generatedScratch;
     void applySign(const PlayerInfo& p, const net::SignEditRequest& req);
@@ -1393,6 +1394,18 @@ void Sim::damagePlayer(net::PlayerId id, u16 amount, creatures::DamageCause caus
 
 const world::SignStore& Sim::signs() const {
     return m_impl->signs;
+}
+
+const world::MapStore& Sim::map() const {
+    return m_impl->map;
+}
+
+net::PlayerHome Sim::home(net::PlayerId player) const {
+    // TODO(P): the player's bed once beds exist (workstream E).
+    net::PlayerHome h;
+    h.player = player;
+    h.position = ivec3(glm::floor(m_impl->spawnPoint()));
+    return h;
 }
 
 net::Tick Sim::currentTick() const {

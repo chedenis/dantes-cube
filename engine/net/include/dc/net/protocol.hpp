@@ -16,16 +16,17 @@
 #include "dc/core/types.hpp"
 #include "dc/world/block.hpp"
 #include "dc/world/coords.hpp"
+#include "dc/world/map.hpp"
 #include "dc/world/physics.hpp"
 #include "dc/world/signs.hpp"
 
 namespace dc::net {
 
-inline constexpr u32 kProtocolVersion = 10; // 2: items in EntityState, 3: creature fields and health,
+inline constexpr u32 kProtocolVersion = 11; // 2: items in EntityState, 3: creature fields and health,
                                            // 4: tool wear, held item and swing, attack held,
                                            // 5: use held (bows), projectiles, 6: worn armour,
                                            // 7: sign text, 8: containers (furnaces), 9: food bar,
-                                           // 10: chat
+                                           // 10: chat, 11: map tiles and homes
 inline constexpr u16 kDefaultPort = 27020;
 
 using PlayerId = u32;       // stable for a session; 0 = invalid
@@ -233,6 +234,15 @@ struct CommandAck {
     world::MoveState state;
 };
 
+// Where a player respawns and their compass points: the bed they last slept
+// in while it is still a bed, else the world spawn (a voxel on the ground).
+struct PlayerHome {
+    PlayerId player = kInvalidPlayer;
+    ivec3 position{0};
+    bool bed = false;
+    bool operator==(const PlayerHome&) const = default;
+};
+
 struct ChunkSnapshot {
     world::ChunkCoord coord;
     std::vector<std::byte> data; // world::encodeChunk()
@@ -255,6 +265,12 @@ struct ServerUpdate {
     // Chat for this connection's players, in order: broadcasts and lines
     // addressed to one of them. Sent on the reliable channel.
     std::vector<ChatMessage> chat;
+    // Homes of this connection's players, when they change (and once after
+    // joining). Reliable.
+    std::vector<PlayerHome> homes;
+    // Map tiles (dc/world/map.hpp) under the chunks this client has, sent when
+    // new to it or changed (a newer revision). Reliable.
+    std::vector<world::MapTile> mapTiles;
 };
 
 struct Disconnect {

@@ -74,7 +74,21 @@ void ClientWorld::apply(const ServerUpdate& u) {
         if (c.kind != ContainerKind::None)
             m_containers.push_back(c);
     }
+    // Homes and map tiles arrive reliably, in order: the latest wins.
+    for (const PlayerHome& h : u.homes) {
+        std::erase_if(m_homes, [&](const PlayerHome& x) { return x.player == h.player; });
+        m_homes.push_back(h);
+    }
+    for (const world::MapTile& t : u.mapTiles)
+        m_map.apply(t);
     m_lastTick = std::max(m_lastTick, u.tick);
+}
+
+const PlayerHome* ClientWorld::home(PlayerId player) const {
+    for (const PlayerHome& h : m_homes)
+        if (h.player == player)
+            return &h;
+    return nullptr;
 }
 
 std::optional<CommandAck> ClientWorld::latestAck(PlayerId player) const {
