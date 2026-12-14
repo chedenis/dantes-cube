@@ -9,6 +9,9 @@
 //   <name>_east, <name>_south, <name>_west
 //   <name>_top, <name>_east_top, ...        (stairs and slabs only)
 // Slabs only have <name> and <name>_top; fences and plants have one id.
+// Signs (shape Sign) register four standing facings and four wall-mounted
+// ones (shape WallSign): <name>, <name>_east, ..., <name>_wall,
+// <name>_east_wall, ...; all of them have <name> as their family.
 
 #include <array>
 
@@ -38,12 +41,13 @@ ShapeBoxes shapeBoxes(const BlockInfo& info, u8 links = 0, bool collision = fals
 // True if a fence next to `neighbor` draws a rail to it (fences and solid cubes).
 bool fenceLinksTo(const BlockRegistry& registry, BlockId neighbor);
 
-// Registers `base` (shape Stairs, Slab or Ladder; Fence and Cross are added
-// as one id) and all its orientation variants. Returns the family id, or
+// Registers `base` (shape Stairs, Slab, Ladder or Sign; Fence and Cross are
+// added as one id) and all its orientation variants. Returns the family id, or
 // kInvalidBlock if base.name is taken.
 BlockId addShapedFamily(BlockRegistry& registry, const BlockDesc& base);
 
-// The family member with this facing / half, or kInvalidBlock.
+// The family member with this facing / half, or kInvalidBlock. For signs
+// `top` picks the wall-mounted variant.
 BlockId shapedVariant(const BlockRegistry& registry, BlockId family, Facing facing, bool top = false);
 
 // Nearest horizontal facing to a yaw (yaw 0 looks down -Z = North).
@@ -53,6 +57,8 @@ Facing facingFromYaw(f32 yaw);
 // normal `hitNormal` while looking along `yaw`: stairs ascend away from the
 // player, ladders face the player (or out of the clicked wall), and placing
 // against the underside of a block gives a top slab / upside-down stairs.
+// Signs: a wall sign out of a clicked side face, else a standing sign facing
+// the player.
 // Any other block returns itself.
 BlockId placementVariant(const BlockRegistry& registry, BlockId block, f32 yaw, ivec3 hitNormal);
 

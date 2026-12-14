@@ -16,12 +16,14 @@
 #include "dc/world/block.hpp"
 #include "dc/world/coords.hpp"
 #include "dc/world/physics.hpp"
+#include "dc/world/signs.hpp"
 
 namespace dc::net {
 
-inline constexpr u32 kProtocolVersion = 6; // 2: items in EntityState, 3: creature fields and health,
+inline constexpr u32 kProtocolVersion = 7; // 2: items in EntityState, 3: creature fields and health,
                                            // 4: tool wear, held item and swing, attack held,
-                                           // 5: use held (bows), projectiles, 6: worn armour
+                                           // 5: use held (bows), projectiles, 6: worn armour,
+                                           // 7: sign text
 inline constexpr u16 kDefaultPort = 27020;
 
 using PlayerId = u32;       // stable for a session; 0 = invalid
@@ -62,6 +64,15 @@ struct InventoryRequest {
     u8 to = 0;        // MoveSlot: destination slot (merge or swap); MoveCount: destination
 };
 
+// Writes the text of the sign at `voxel` (after placing it, or editing it
+// again). The server accepts it within reach on a sign block and sanitizes it
+// (world::sanitizeSignLines); all-empty lines clear the text.
+struct SignEditRequest {
+    bool set = false; // false: no sign edit in this command
+    ivec3 voxel{0};
+    world::SignLines lines;
+};
+
 struct PlayerCommand {
     PlayerId player = kInvalidPlayer;
     u32 sequence = 0;       // increments every client tick, per player
@@ -76,6 +87,7 @@ struct PlayerCommand {
     // the server draws the bow while it is held and shoots when it is let go.
     bool use = false;
     InventoryRequest inventory;
+    SignEditRequest sign;
 };
 
 struct ClientHello {
@@ -183,6 +195,10 @@ struct ServerUpdate {
     std::vector<ChunkSnapshot> chunks;    // newly in range
     std::vector<world::ChunkCoord> unloadChunks;
     std::vector<InventorySnapshot> inventories; // owner's players only, when changed
+    // Sign text, applied after chunks and edits: every sign in the chunks sent
+    // in this update, then text changed this tick in chunks the client already
+    // held. All-empty lines = the sign's text is gone (broken or cleared).
+    std::vector<world::SignText> signs;
 };
 
 struct Disconnect {

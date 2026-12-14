@@ -32,10 +32,14 @@ enum class BlockShape : u8 {
     Ladder, // thin panel against the wall behind it; climbable
     Fence,  // centre post, rails join neighbouring fences and solid cubes
     Cross,  // two crossed cutout quads (tall grass, flowers); no collision
+    // Signs (dc/world/signs.hpp): never solid, text drawn on the `facing` side.
+    Sign,     // standing: a board on a post; the text faces `facing`
+    WallSign, // a board hung on the wall behind it, like a ladder; the text faces `facing`
 };
 
-// Horizontal orientation. Stairs ascend toward `facing`; a ladder's front
-// faces `facing` (it hangs on the wall on the opposite side).
+// Horizontal orientation. Stairs ascend toward `facing`; a ladder's or a
+// sign's front faces `facing` (a ladder or wall sign hangs on the wall on the
+// opposite side).
 enum class Facing : u8 { North = 0 /* -Z */, East /* +X */, South /* +Z */, West /* -X */ };
 inline constexpr u32 kFacingCount = 4;
 

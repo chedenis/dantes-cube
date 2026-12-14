@@ -5,6 +5,7 @@
 // finished meshes and returns one View per local player.
 
 #include <filesystem>
+#include <optional>
 #include <memory>
 #include <span>
 #include <string>
@@ -18,6 +19,7 @@
 #include "dc/platform/input.hpp"
 #include "dc/render/renderer.hpp"
 #include "dc/world/block.hpp"
+#include "dc/world/signs.hpp"
 
 namespace dc::client {
 
@@ -66,6 +68,13 @@ struct PlayerStatus {
     u16 targetMaxHealth = 0;
 };
 
+// A sign a local player should write on: they just placed it, or used
+// (Action::Place, not crouching) one that was already there.
+struct SignEdit {
+    ivec3 voxel{0};
+    world::SignLines lines; // the text it has now
+};
+
 enum class ClientState : u8 { Connecting, Connected, Disconnected };
 
 class Client : NonCopyable {
@@ -92,6 +101,13 @@ public:
     void requestMoveSlot(u32 local, u8 from, u8 to, u8 count = 0);
     // Throws `count` items from `slot` in front of the player.
     void requestDrop(u32 local, u8 slot, u8 count = 1);
+
+    // Signs. The client draws the text of nearby signs on their boards. When a
+    // local player places or uses a sign, takeSignEdit() returns it once so the
+    // game can open its text editor; requestSignText() sends the result with
+    // that player's next command (the server checks reach and the block).
+    std::optional<SignEdit> takeSignEdit(u32 local);
+    void requestSignText(u32 local, ivec3 voxel, const world::SignLines& lines);
 
     // Health, breath and combat timers for local player `local`.
     PlayerStatus status(u32 local) const;

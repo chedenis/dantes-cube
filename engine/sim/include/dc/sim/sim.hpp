@@ -4,6 +4,7 @@
 // graphics or window code, so it runs headless as a dedicated server.
 
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -17,6 +18,7 @@
 #include "dc/items/inventory.hpp"
 #include "dc/net/protocol.hpp"
 #include "dc/sim/growth.hpp"
+#include "dc/world/signs.hpp"
 #include "dc/world/world.hpp"
 #include "dc/worldgen/generator.hpp"
 
@@ -39,6 +41,12 @@ struct SimConfig {
     // Generator in this order right after it is built. Each must be pure (see
     // worldgen::FeaturePass) so every server and client agrees on the world.
     std::vector<std::shared_ptr<const worldgen::FeaturePass>> featurePasses;
+    // Text for signs that generation passes place (town name boards): called
+    // on the sim thread with the Sim's generator (its seed may come from the
+    // save) when a chunk is generated (not when it is loaded from the save),
+    // appending the signs inside that chunk. Text a player already wrote there
+    // wins; entries on voxels that are not signs are ignored.
+    std::function<void(const worldgen::Generator&, world::ChunkCoord, std::vector<world::SignText>&)> generatedSigns;
     // Items, drops and recipes. Null = no inventories: any block may be placed
     // freely (tools and tests). Set = survival rules: breaking gives the drop,
     // placing spends the selected hotbar item, crafting needs inputs and station.
@@ -72,6 +80,7 @@ struct TickResult {
     u32 fluidUpdates = 0;                     // flow-sim cells stepped this tick (edits are in `edits`)
     u32 fluidPending = 0;                     // cells still scheduled
     std::vector<net::InventorySnapshot> inventories; // players whose inventory changed (or joined)
+    std::vector<world::SignText> signs;       // sign text changed this tick (empty lines = removed)
 };
 
 inline constexpr u16 kMaxBreathTicks = 300; // 10 s at 30 Hz
@@ -117,6 +126,10 @@ public:
     // commands). Returns how many did not fit. Needs SimConfig::content.
     u32 give(net::PlayerId player, items::ItemStack stack);
 
+    // Text of every sign in the world (loaded with the save, kept while the
+    // chunk is unloaded). Breaking a sign removes its text.
+    const world::SignStore& signs() const;
+
     // Chunks a player should have loaded, nearest first.
     std::vector<world::ChunkCoord> chunksNear(net::PlayerId player) const;
 
@@ -155,8 +168,8 @@ public:
     };
     std::vector<Projectile> projectiles() const;
 
-    // Writes dirty chunks, metadata and players (inventory, position; keyed by
-    // name, restored by addPlayer) to config.saveDir.
+    // Writes dirty chunks, metadata, sign text and players (inventory,
+    // position; keyed by name, restored by addPlayer) to config.saveDir.
     bool save();
 
 private:

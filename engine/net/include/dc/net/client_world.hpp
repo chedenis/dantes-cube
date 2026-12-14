@@ -8,6 +8,7 @@
 
 #include "dc/core/types.hpp"
 #include "dc/net/protocol.hpp"
+#include "dc/world/signs.hpp"
 #include "dc/world/world.hpp"
 
 namespace dc::net {
@@ -17,7 +18,7 @@ public:
     explicit ClientWorld(const world::BlockRegistry& registry);
     ~ClientWorld();
 
-    // Applies chunks, unloads, edits, entities and acks from the server.
+    // Applies chunks, unloads, edits, sign text, entities and acks from the server.
     // Changed chunks show up in world().drainDirty() for meshing.
     void apply(const ServerUpdate& update);
 
@@ -29,12 +30,16 @@ public:
     // Latest inventory the server sent for a local player, or null.
     const InventorySnapshot* inventory(PlayerId player) const;
     Tick lastServerTick() const { return m_lastTick; }
+    // Text of the signs in loaded chunks (dropped with their chunk, and when
+    // an edit turns the voxel into something that is not a sign).
+    const world::SignStore& signs() const { return m_signs; }
 
 private:
     world::World m_world;
     std::vector<EntityState> m_entities;
     std::vector<CommandAck> m_acks;
     std::vector<InventorySnapshot> m_inventories;
+    world::SignStore m_signs;
     Tick m_lastTick = 0;
 };
 
