@@ -113,6 +113,9 @@ Palette makePalette(const world::CoreBlocks& core, const WorldgenBlocks& x) {
     p.terracotta[0] = pick(x.terracotta[0], p.sandstone);
     for (usize i = 1; i < 4; ++i)
         p.terracotta[i] = pick(x.terracotta[i], p.terracotta[0]);
+    p.copperOre = pick(x.copperOre, p.stone);
+    p.azuriteOre = pick(x.azuriteOre, p.deepstone);
+    p.jadeOre = pick(x.jadeOre, p.stone);
     return p;
 }
 
