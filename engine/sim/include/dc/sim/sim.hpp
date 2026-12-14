@@ -14,8 +14,10 @@
 #include "dc/core/types.hpp"
 #include "dc/creatures/settlement.hpp"
 #include "dc/creatures/system.hpp"
+#include "dc/items/campfire.hpp"
 #include "dc/items/content.hpp"
 #include "dc/items/furnace.hpp"
+#include "dc/items/hunger.hpp"
 #include "dc/items/inventory.hpp"
 #include "dc/net/protocol.hpp"
 #include "dc/sim/commands.hpp"
@@ -65,6 +67,12 @@ struct SimConfig {
     // Furnaces: seconds per smelt (fuel values count smelts). A furnace keeps
     // burning while its chunk is unloaded; players open one within maxReach.
     f32 smeltSeconds = 10.0f;
+    // Campfires cook one raw food per spot in this many seconds, with no fuel.
+    f32 campfireCookSeconds = 30.0f;
+    // Hunger (dc/items/hunger.hpp): survival only (needs content). Off = the
+    // food bar stays full and players never heal from food.
+    bool hunger = true;
+    items::HungerRules hungerRules;
     // Dropped items (a break with a full inventory, or InventoryOp::Drop) lie
     // in the world as EntityKind::Item until a player walks over them.
     f32 itemPickupRadius = 1.5f;        // metres from the player's feet-to-eye segment
@@ -119,6 +127,10 @@ struct PlayerInfo {
     f32 attackCooldown = 0.0f;
     f32 drawSeconds = 0.0f;
     f32 immuneSeconds = 0.0f;
+    // Food bar, saturation and exhaustion; eatSeconds is how long the held
+    // food has been eaten (0 = not eating).
+    items::HungerState hunger;
+    f32 eatSeconds = 0.0f;
     items::Inventory inventory;   // empty unless SimConfig::content is set
     u8 selectedSlot = 0;          // hotbar slot from the latest command
     // The container (furnace) this player has open, if any.
@@ -146,6 +158,8 @@ public:
 
     // The furnace at `voxel`, or null (no furnace block there, or never used).
     const items::FurnaceState* furnace(ivec3 voxel) const;
+    // The campfire at `voxel`, or null (no campfire there, or nothing ever cooked on it).
+    const items::CampfireState* campfire(ivec3 voxel) const;
     // Text of every sign in the world (loaded with the save, kept while the
     // chunk is unloaded). Breaking a sign removes its text.
     const world::SignStore& signs() const;
@@ -212,8 +226,8 @@ public:
     };
     std::vector<Projectile> projectiles() const;
 
-    // Writes dirty chunks, metadata, sign text, furnaces and players (inventory,
-    // position; keyed by name, restored by addPlayer) to config.saveDir.
+    // Writes dirty chunks, metadata, sign text, furnaces, campfires and players
+    // (inventory, position, hunger; keyed by name, restored by addPlayer) to config.saveDir.
     bool save();
 
 private:
