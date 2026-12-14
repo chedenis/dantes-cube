@@ -24,8 +24,14 @@
 | PickBlock | Middle mouse | West (X) |
 | Next / previous item | Wheel up / down | RB / LB |
 | Inventory | E | North (Y) |
+| Hotbar slot 1-9 | 1 - 9 | (RB / LB) |
+| Drop held item | Q | (from the inventory screen) |
 | Pause | Esc | Start |
 | Debug overlay | F3 | Back / View |
+
+While the mouse is free (not captured) and over the window, player 1's
+snapshot carries `cursor` (framebuffer pixels) and `hasCursor`; menus such as
+the inventory screen use it with Break/Place as left/right click.
 
 Break and Place follow the frozen `Action` comments in `input.hpp`. Triggers
 press at 50% and release at 35%. Keys are matched by scancode (physical

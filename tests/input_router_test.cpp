@@ -276,3 +276,18 @@ TEST(InputRouter, EmptyBindingsAreUnbound) {
     EXPECT_TRUE(s[0].down.none());
     EXPECT_TRUE(s[0].pressed.none());
 }
+
+TEST(InputRouter, FreePointerGoesToTheKeyboardPlayerAndQDrops) {
+    InputRouter r;
+    r.gamepadAdded(7);
+    auto s = frame(r, [&] {
+        r.key(hid::Q, true);
+        r.setCursor(vec2(120.0f, 45.5f));
+    });
+    EXPECT_TRUE(s[0].hasCursor);
+    EXPECT_EQ(s[0].cursor, vec2(120.0f, 45.5f));
+    EXPECT_TRUE(s[0].wasPressed(Action::Drop));
+    EXPECT_FALSE(s[1].hasCursor) << "pads never get the pointer";
+    s = frame(r, [&] { r.setCursor(std::nullopt); }); // captured again, or left the window
+    EXPECT_FALSE(s[0].hasCursor);
+}

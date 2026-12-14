@@ -278,6 +278,7 @@ int main(int argc, char** argv) {
     const bool interactive = !window->isHeadless() && !args.autopilot && !useAgent;
     if (interactive)
         window->setMouseCaptured(true);
+    bool inventoryWasOpen = false;
 
     game::Autopilot autopilot;
     std::unique_ptr<game::AgentInput> agentInput;
@@ -330,6 +331,7 @@ int main(int argc, char** argv) {
         const std::span<const platform::InputSnapshot> raw = window->inputs();
         inputs.assign(raw.begin(), raw.end());
         inputs.resize(args.players);
+        u32 mousePlayer = ~0u; // the local player on keyboard and mouse, if any
         for (u32 i = 0; i < args.players; ++i) {
             platform::InputSnapshot& in = inputs[i];
             if (in.wasPressed(platform::Action::ToggleDebugOverlay))
@@ -345,6 +347,9 @@ int main(int argc, char** argv) {
             }
             if (in.device != platform::DeviceKind::KeyboardMouse || !interactive)
                 continue;
+            mousePlayer = i;
+            if (inventoryUi && inventoryUi->isOpen(i))
+                continue; // the inventory screen uses the free pointer and its clicks
             if (in.wasPressed(platform::Action::Pause) && window->isMouseCaptured()) {
                 window->setMouseCaptured(false);
             } else if (!window->isMouseCaptured()) {
@@ -359,6 +364,15 @@ int main(int argc, char** argv) {
         if (inventoryUi)
             for (u32 i = 0; i < args.players; ++i)
                 inventoryUi->handleInput(i, inputs[i], static_cast<f32>(dt));
+        // The inventory screen frees the mouse pointer; closing it takes it back.
+        if (inventoryUi && interactive && mousePlayer < args.players) {
+            const bool open = inventoryUi->isOpen(mousePlayer);
+            if (open && window->isMouseCaptured())
+                window->setMouseCaptured(false);
+            else if (!open && inventoryWasOpen && !window->isMouseCaptured())
+                window->setMouseCaptured(true);
+            inventoryWasOpen = open;
+        }
 
         const uvec2 fb = window->framebufferSize();
         const f32 aspect = fb.y > 0 ? static_cast<f32>(fb.x) / static_cast<f32>(fb.y) : 1.0f;

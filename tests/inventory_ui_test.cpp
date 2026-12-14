@@ -19,16 +19,37 @@ namespace {
 struct FakeAccess final : game::InventoryAccess {
     net::InventorySnapshot inv;
     u32 selected = 0;
+    const items::ItemRegistry* apply = nullptr; // set: moves and drops change `inv` like the server would
     struct Call {
         char op;
-        u32 a, b;
+        u32 a, b, c = 0;
     };
     std::vector<Call> calls;
     const net::InventorySnapshot* inventory(u32) const override { return &inv; }
     u32 selectedSlot(u32) const override { return selected; }
     void requestCraft(u32, items::RecipeId r, u8 times) override { calls.push_back({'c', r, times}); }
-    void requestMoveSlot(u32, u8 from, u8 to) override { calls.push_back({'m', from, to}); }
-    void requestDrop(u32, u8 slot, u8 count) override { calls.push_back({'d', slot, count}); }
+    void requestMoveSlot(u32, u8 from, u8 to, u8 count) override {
+        calls.push_back({'m', from, to, count});
+        change([&](items::Inventory& i) { count == 0 ? i.move(*apply, from, to) : i.moveCount(*apply, from, to, count); });
+    }
+    void requestDrop(u32, u8 slot, u8 count) override {
+        calls.push_back({'d', slot, count});
+        change([&](items::Inventory& i) {
+            items::ItemStack s = i.slot(slot);
+            s.count = static_cast<u16>(s.count - std::min<u16>(s.count, count));
+            i.setSlot(slot, s.count ? s : items::ItemStack{});
+        });
+    }
+    template <class F> void change(F&& f) {
+        if (!apply)
+            return;
+        items::Inventory i;
+        for (u32 k = 0; k < items::kInventorySlots; ++k)
+            i.setSlot(k, {inv.slots[k].item, inv.slots[k].count, inv.slots[k].instance});
+        f(i);
+        for (u32 k = 0; k < items::kInventorySlots; ++k)
+            inv.slots[k] = {i.slot(k).item, i.slot(k).count, i.slot(k).instance};
+    }
 };
 
 struct Fixture {
@@ -57,6 +78,30 @@ struct Fixture {
         return in;
     }
     void send(platform::InputSnapshot in, f32 dt = 0.016f) { ui.handleInput(0, in, dt); }
+    // Mouse: the pointer at `at`, optionally pressing an action that frame.
+    platform::InputSnapshot pointer(vec2 at, Action a = Action::Count, bool shift = false) {
+        platform::InputSnapshot in;
+        in.connected = true;
+        in.device = platform::DeviceKind::KeyboardMouse;
+        in.hasCursor = true;
+        in.cursor = at;
+        if (a != Action::Count) {
+            in.pressed[static_cast<usize>(a)] = true;
+            in.down[static_cast<usize>(a)] = true;
+        }
+        if (shift)
+            in.down[static_cast<usize>(Action::Crouch)] = true;
+        return in;
+    }
+    void click(u32 slot, Action a = Action::Break, bool shift = false) {
+        send(pointer(ui.slotCentre(0, slot), a, shift));
+    }
+    std::vector<render::UiQuad> frame() {
+        std::vector<render::UiQuad> q;
+        ui.build({1600, 900}, 0.016f, q);
+        return q;
+    }
+    FakeAccess::Call last() const { return access.calls.empty() ? FakeAccess::Call{} : access.calls.back(); }
     void tap(vec2 move) {
         send(step(move));
         send(step(vec2(0.0f)));
@@ -145,6 +190,117 @@ TEST(InventoryUi, TakesPutsDropsAndCrafts) {
     EXPECT_EQ(f.access.calls[3].b, 8u);
 }
 
+TEST(InventoryUi, MouseTakesSplitsAndPutsStacks) {
+    Fixture f;
+    f.access.apply = &f.content->items;
+    f.put(0, "oak_log", 10);
+    f.send(f.press(Action::Inventory));
+    f.frame();
+    // Left click picks up the whole stack; the slot shows what is left (none).
+    f.click(0);
+    EXPECT_EQ(f.ui.cursor(0).heldSlot, 0);
+    EXPECT_EQ(f.ui.cursor(0).heldCount, 10u);
+    EXPECT_TRUE(f.access.calls.empty()) << "picking up asks nothing of the server";
+    f.click(5); // put it all down on an empty slot
+    ASSERT_EQ(f.access.calls.size(), 1u);
+    EXPECT_EQ(f.last().op, 'm');
+    EXPECT_EQ(f.last().a, 0u);
+    EXPECT_EQ(f.last().b, 5u);
+    EXPECT_EQ(f.last().c, 10u);
+    EXPECT_EQ(f.ui.cursor(0).heldSlot, -1);
+    EXPECT_EQ(f.access.inv.slots[5].count, 10);
+    // Right click picks up half; right clicks put down one at a time.
+    f.click(5, Action::Place);
+    EXPECT_EQ(f.ui.cursor(0).heldCount, 5u);
+    f.click(6, Action::Place);
+    f.click(6, Action::Place);
+    EXPECT_EQ(f.access.inv.slots[6].count, 2);
+    EXPECT_EQ(f.ui.cursor(0).heldCount, 3u);
+    f.click(7); // left click puts the rest down
+    EXPECT_EQ(f.access.inv.slots[7].count, 3);
+    EXPECT_EQ(f.access.inv.slots[5].count, 5);
+    EXPECT_EQ(f.ui.cursor(0).heldSlot, -1);
+    // Clicking the slot it came from puts it back without a request.
+    const usize n = f.access.calls.size();
+    f.click(7);
+    f.click(7);
+    EXPECT_EQ(f.access.calls.size(), n);
+    EXPECT_EQ(f.ui.cursor(0).heldSlot, -1);
+}
+
+TEST(InventoryUi, MouseSwapsAndQuickMoves) {
+    Fixture f;
+    f.access.apply = &f.content->items;
+    f.put(1, "stick", 4);
+    f.put(2, "cobblestone", 5);
+    f.send(f.press(Action::Inventory));
+    f.frame();
+    // Whole stack onto a different item: swap; the pointer now carries that.
+    f.click(1);
+    f.click(2);
+    EXPECT_EQ(f.last().op, 'm');
+    EXPECT_EQ(f.last().c, 0u);
+    EXPECT_EQ(f.access.inv.slots[2].item, f.item("stick"));
+    EXPECT_EQ(f.ui.cursor(0).heldSlot, 1);
+    EXPECT_EQ(f.ui.cursor(0).heldCount, 5u);
+    f.click(1); // back down where it now lives
+    EXPECT_EQ(f.ui.cursor(0).heldSlot, -1);
+    // Shift-click: hotbar -> backpack, topping up a matching stack first.
+    f.put(12, "cobblestone", 63);
+    f.click(1, Action::Break, true);
+    EXPECT_EQ(f.access.inv.slots[12].count, 64);
+    EXPECT_EQ(f.access.inv.slots[9].item, f.item("cobblestone")) << "the rest goes to the first free backpack slot";
+    EXPECT_EQ(f.access.inv.slots[9].count, 4);
+    EXPECT_EQ(f.access.inv.slots[1].count, 0);
+    // ... and backpack -> hotbar.
+    f.click(9, Action::Break, true);
+    EXPECT_EQ(f.access.inv.slots[0].count, 4);
+}
+
+TEST(InventoryUi, MouseDropsCraftsAndKeepsTheGamepad) {
+    Fixture f;
+    f.access.apply = &f.content->items;
+    f.put(0, "oak_log", 10);
+    f.access.selected = 0;
+    // Closed: Q drops one of the selected item.
+    f.send(f.press(Action::Drop));
+    EXPECT_EQ(f.last().op, 'd');
+    EXPECT_EQ(f.access.inv.slots[0].count, 9);
+    f.send(f.press(Action::Inventory));
+    f.frame();
+    // Q over a slot drops one; with the pointer full it drops from that.
+    f.send(f.pointer(f.ui.slotCentre(0, 0), Action::Drop));
+    EXPECT_EQ(f.access.inv.slots[0].count, 8);
+    f.click(0);
+    f.send(f.pointer(f.ui.slotCentre(0, 3), Action::Drop));
+    EXPECT_EQ(f.access.inv.slots[0].count, 7);
+    EXPECT_EQ(f.ui.cursor(0).heldCount, 7u);
+    // Clicking outside the panel throws: right click one, left click the rest.
+    f.send(f.pointer({5.0f, 5.0f}, Action::Place));
+    EXPECT_EQ(f.access.inv.slots[0].count, 6);
+    f.send(f.pointer({5.0f, 5.0f}, Action::Break));
+    EXPECT_EQ(f.last().op, 'd');
+    EXPECT_EQ(f.last().b, 6u);
+    EXPECT_EQ(f.access.inv.slots[0].count, 0);
+    EXPECT_EQ(f.ui.cursor(0).heldSlot, -1);
+    // Recipes: click crafts one, shift-click as many as possible.
+    f.send(f.pointer(f.ui.recipeRowCentre(0, 0), Action::Break));
+    EXPECT_EQ(f.last().op, 'c');
+    EXPECT_EQ(f.last().b, 1u);
+    f.send(f.pointer(f.ui.recipeRowCentre(0, 1), Action::Break, true));
+    EXPECT_EQ(f.last().op, 'c');
+    EXPECT_EQ(f.last().a, 1u);
+    EXPECT_EQ(f.last().b, 64u);
+    // Hovering draws a name tag; a pad (no pointer) still navigates.
+    f.put(4, "stick", 2);
+    f.send(f.pointer(f.ui.slotCentre(0, 4)));
+    const usize withTip = f.frame().size();
+    f.send(f.pointer({5.0f, 5.0f}));
+    EXPECT_GT(withTip, f.frame().size());
+    f.tap({-1.0f, 0.0f});
+    EXPECT_FALSE(f.ui.cursor(0).inRecipes);
+}
+
 TEST(InventoryUi, BuildsHudInsideEachViewport) {
     Fixture f;
     f.put(0, "oak_log", 12);
@@ -226,5 +382,12 @@ TEST(InventoryUi, RendersOnTheGpu) {
     f.send(f.press(Action::Inventory));
     const std::vector<u8> open = shot("inventory.png");
     EXPECT_NE(at(open, 640, 300), clear) << "the open screen covers the middle";
+    // Mouse: half the logs on the pointer over an empty slot, then a name tag.
+    f.send(f.pointer(f.ui.slotCentre(0, 0), Action::Place));
+    f.send(f.pointer(f.ui.slotCentre(0, 14) + vec2(6.0f, 4.0f)));
+    shot("inventory_mouse.png");
+    f.send(f.pointer(f.ui.slotCentre(0, 0), Action::Break)); // put them back
+    f.send(f.pointer(f.ui.slotCentre(0, 1) + vec2(6.0f, 4.0f)));
+    shot("inventory_tooltip.png");
     EXPECT_EQ(r->validationMessageCount(), 0u);
 }

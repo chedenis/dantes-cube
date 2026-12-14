@@ -160,6 +160,7 @@ public:
         SDL_Event e;
         while (SDL_PollEvent(&e))
             handle(e, ev);
+        updateCursor();
         m_router.endFrame(dt);
 
         ev.framebufferWidth = m_size.x;
@@ -208,6 +209,22 @@ public:
     bool isHeadless() const override { return false; }
 
 private:
+    // The free pointer, in framebuffer pixels, for menus.
+    void updateCursor() {
+        if (m_captured || SDL_GetMouseFocus() != m_window) {
+            m_router.setCursor(std::nullopt);
+            return;
+        }
+        float x = 0.0f;
+        float y = 0.0f;
+        SDL_GetMouseState(&x, &y);
+        int ww = 0;
+        int wh = 0;
+        SDL_GetWindowSize(m_window, &ww, &wh);
+        const vec2 scale = (ww > 0 && wh > 0) ? vec2(m_size) / vec2(static_cast<f32>(ww), static_cast<f32>(wh)) : vec2(1.0f);
+        m_router.setCursor(vec2(x, y) * scale);
+    }
+
     void refreshSize() {
         int w = 0;
         int h = 0;
