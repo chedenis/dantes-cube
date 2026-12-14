@@ -27,6 +27,8 @@ struct ReplicationInput {
     std::span<const ContainerSnapshot> containers;  // changed open containers of this client's players
     const world::SignStore* signs = nullptr;        // all sign text (sent with each new chunk)
     std::span<const world::SignText> signEdits;     // sign text changed this tick (empty lines = removed)
+    u32 dayClock = 0;                               // ServerUpdate::dayClock
+    u32 dayLength = 0;                              // ServerUpdate::dayLength (0 = no cycle)
     std::span<const ChatMessage> chat;              // chat for this client's players (and broadcasts)
     std::span<const PlayerHome> homes;              // current homes of this client's players (sent when changed)
     const world::MapStore* map = nullptr;           // the world map; tiles under wantedChunks are sent when new or changed

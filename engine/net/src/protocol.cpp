@@ -541,6 +541,8 @@ void writeBody(Writer& w, const ServerUpdate& m) {
     writeVec(w, m.containers);
     writeVec(w, m.signs);
     writeVec(w, m.chat);
+    w.u32v(m.dayClock);
+    w.u32v(m.dayLength);
     w.count(m.homes.size());
     for (const PlayerHome& h : m.homes) {
         w.u32v(h.player);
@@ -573,6 +575,8 @@ bool readBody(Reader& r, ServerUpdate& m) {
     readVec(r, m.containers, kContainerSnapshotBytes);
     readVec(r, m.signs, kSignTextBytes);
     readVec(r, m.chat, kChatMessageBytes);
+    m.dayClock = r.u32v();
+    m.dayLength = r.u32v();
     m.homes.resize(r.count(4 + 12 + 1));
     for (PlayerHome& h : m.homes) {
         h.player = r.u32v();
