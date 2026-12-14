@@ -31,6 +31,8 @@ public:
     const InventorySnapshot* inventory(PlayerId player) const;
     // The container a local player has open (latest server copy), or null.
     const ContainerSnapshot* container(PlayerId player) const;
+    // A local player's status effects (latest server copy), or null before any arrived.
+    const EffectsSnapshot* effects(PlayerId player) const;
     Tick lastServerTick() const { return m_lastTick; }
     // Text of the signs in loaded chunks (dropped with their chunk, and when
     // an edit turns the voxel into something that is not a sign).
@@ -42,6 +44,7 @@ private:
     std::vector<CommandAck> m_acks;
     std::vector<InventorySnapshot> m_inventories;
     std::vector<ContainerSnapshot> m_containers;
+    std::vector<EffectsSnapshot> m_effects;
     world::SignStore m_signs;
     Tick m_lastTick = 0;
 };

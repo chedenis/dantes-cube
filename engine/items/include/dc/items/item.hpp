@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "dc/core/types.hpp"
+#include "dc/items/effects.hpp"
 #include "dc/world/block.hpp"
 
 namespace dc::items {
@@ -21,7 +22,7 @@ inline constexpr ItemId kNoItem = 0;
 
 // Broad item category. Block items place a block; the rest are reserved for
 // the Diablo-style loot that comes later (tools, weapons, armour, potions).
-enum class ItemKind : u8 { Block, Material, Tool, Weapon, Armor, Consumable };
+enum class ItemKind : u8 { Block, Material, Tool, Weapon, Armor, Consumable, Shield };
 
 // Mining tools (dc/items/tools.hpp has the rules). A tool is the right tool
 // for the blocks the content file's [mining <tool>] sections list: it breaks
@@ -80,6 +81,31 @@ struct FoodStats {
     ItemId leftover = kNoItem; // given back after eating (a stew's bowl)
 };
 
+// Potions and other drinks. Holding the use button with a drinkable item
+// drinks it after `seconds` (like eating) and applies ItemDesc::effects;
+// splash potions are thrown instead (use pressed), break where they land and
+// apply the effects to every player and creature within the splash radius,
+// weaker with distance. Brewing (dc/items/brewing.hpp) makes them.
+struct DrinkStats {
+    f32 seconds = 0.0f;        // > 0: drinkable
+    bool splash = false;       // thrown, not drunk
+    bool clearsEffects = false; // removes every effect first (milk)
+    ItemId leftover = kNoItem; // given back after drinking (the glass bottle)
+};
+
+// Shields. A shield is worn in the offhand slot (Inventory::kOffhandSlot) or
+// held; holding use with nothing else to use raises it after `raiseSeconds`.
+// Raised, it stops every melee, creature and arrow hit from within `arc`
+// degrees of where the player faces (the shield wears by the damage stopped),
+// halves knockback and slows the player to a walk. A hit from an axe-class
+// weapon knocks the shield down for `disableSeconds`.
+struct ShieldStats {
+    f32 raiseSeconds = 0.0f;   // > 0: this is a shield
+    f32 arc = 180.0f;          // degrees, centred on the facing direction
+    f32 disableSeconds = 5.0f;
+    f32 moveScale = 0.3f;      // move speed while raised
+};
+
 // Bare hands (and anything that is not a weapon).
 inline constexpr WeaponStats kFistStats{WeaponClass::None, 1, 1, 0.4f, 2.5f, 3.0f, 0.0f, kNoItem};
 
@@ -101,10 +127,20 @@ struct ItemDesc {
     ArmorStats armor;
     // Food stats; points 0 for everything that is not food.
     FoodStats food;
+    // Effects given when the item is eaten or drunk (each rolls its chance):
+    // potions, a gilded apple's regeneration, raw chicken's food poisoning.
+    std::vector<EffectGrant> effects;
+    // Drink stats; seconds 0 and splash false for everything that is not a drink.
+    DrinkStats drink;
+    // Shield stats; raiseSeconds 0 for everything that is not a shield.
+    ShieldStats shield;
 
     bool isFood() const { return food.points > 0; }
     bool isWeapon() const { return weapon.type != WeaponClass::None; }
     bool isArmor() const { return armor.slot != ArmorSlot::None; }
+    bool isDrinkable() const { return drink.seconds > 0.0f && !drink.splash; }
+    bool isSplash() const { return drink.splash; }
+    bool isShield() const { return shield.raiseSeconds > 0.0f; }
     const WeaponStats& weaponOrFist() const { return isWeapon() ? weapon : kFistStats; }
     bool hasTag(std::string_view tag) const;
 };

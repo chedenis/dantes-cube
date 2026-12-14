@@ -21,11 +21,12 @@
 
 namespace dc::net {
 
-inline constexpr u32 kProtocolVersion = 10; // 2: items in EntityState, 3: creature fields and health,
+inline constexpr u32 kProtocolVersion = 11; // 2: items in EntityState, 3: creature fields and health,
                                            // 4: tool wear, held item and swing, attack held,
                                            // 5: use held (bows), projectiles, 6: worn armour,
                                            // 7: sign text, 8: containers (furnaces), 9: food bar,
-                                           // 10: chat
+                                           // 10: chat, 11: status effects, shields,
+                                           // brewing stands (renumber at merge)
 inline constexpr u16 kDefaultPort = 27020;
 
 using PlayerId = u32;       // stable for a session; 0 = invalid
@@ -98,7 +99,10 @@ struct PlayerCommand {
     // Secondary action held this tick (Action::Place) while holding a bow:
     // the server draws the bow while it is held and shoots when it is let go.
     // Holding food: the server eats it once held for its FoodStats::eatSeconds
-    // (letting go early cancels).
+    // (letting go early cancels); a drink (potion) the same with its
+    // DrinkStats::seconds, and a glass bottle fills at the water the player
+    // looks at. A splash potion is thrown when use is pressed. With nothing
+    // else to use, a shield (offhand or held) is raised while use is held.
     bool use = false;
     InventoryRequest inventory;
     SignEditRequest sign;
@@ -185,6 +189,14 @@ struct EntityState {
     // EntityKind::Player: worn armour items (items::ItemId; head, chest, legs,
     // feet; 0 = none), so every client draws the gear on the avatar.
     std::array<u16, 4> armor{};
+    // Status effects active on this entity (players and creatures): bits
+    // items::effectBit(items::EffectType). Clients tint, hide invisible
+    // avatars and draw effect particles from it.
+    u32 effects = 0;
+    // EntityKind::Player: the shield in the offhand slot (items::ItemId, 0 =
+    // none) and whether it is raised now (blocking).
+    u16 shield = 0;
+    bool blocking = false;
 };
 
 inline constexpr u8 kAnimSwingMask = 0x7F;   // player anim: swing counter
@@ -211,11 +223,13 @@ struct InventorySnapshot {
     std::vector<SlotState> slots;
 };
 
-enum class ContainerKind : u8 { None = 0, Furnace };
+enum class ContainerKind : u8 { None = 0, Furnace, BrewingStand };
 
 // The container a player has open, sent reliably to its owner when it opens,
 // changes or closes (kind None = closed). Furnaces: slots are input, fuel,
-// output; burn and cook are the flame and arrow gauges, 0..255.
+// output; burn and cook are the flame and arrow gauges, 0..255. Brewing
+// stand: slots are three bottles, ingredient, fuel (items::kBrewSlots);
+// burn is the fuel left (brews of Content::brewsPerFuel), cook the progress.
 struct ContainerSnapshot {
     PlayerId player = kInvalidPlayer;
     ContainerKind kind = ContainerKind::None;
@@ -224,6 +238,21 @@ struct ContainerSnapshot {
     u8 burn = 0;
     u8 cook = 0;
     bool operator==(const ContainerSnapshot&) const = default;
+};
+
+// A local player's status effects with their levels and time left, sent
+// reliably to its owner when one starts, ends, changes level, or its whole
+// seconds left change (the HUD shows icons and times).
+struct EffectInfo {
+    u8 type = 0;        // items::EffectType
+    u8 amplifier = 0;   // 0 = level I
+    u16 seconds = 0;    // whole seconds left (rounded up)
+    bool operator==(const EffectInfo&) const = default;
+};
+struct EffectsSnapshot {
+    PlayerId player = kInvalidPlayer;
+    std::vector<EffectInfo> effects; // active effects, by type
+    bool operator==(const EffectsSnapshot&) const = default;
 };
 
 // Lets the client reconcile its prediction: replay commands after lastSequence on top of state.
@@ -248,6 +277,7 @@ struct ServerUpdate {
     std::vector<world::ChunkCoord> unloadChunks;
     std::vector<InventorySnapshot> inventories; // owner's players only, when changed
     std::vector<ContainerSnapshot> containers;  // owner's players only, when changed
+    std::vector<EffectsSnapshot> effects;       // owner's players only, when changed
     // Sign text, applied after chunks and edits: every sign in the chunks sent
     // in this update, then text changed this tick in chunks the client already
     // held. All-empty lines = the sign's text is gone (broken or cleared).

@@ -33,7 +33,12 @@ std::string encodeSavedPlayers(std::span<const SavedPlayer> players, const ItemR
         if (p.hasPosition)
             out += std::format("pos {} {} {}\n", p.position.x, p.position.y, p.position.z);
         out += std::format("hotbar {}\n", p.selectedSlot);
-        for (u32 i = 0; i < kTotalSlots; ++i) { // storage, then worn armour
+        for (u32 i = 1; i < kEffectCount; ++i) {
+            const ActiveEffect& e = p.effects.effects[i];
+            if (e.active())
+                out += std::format("effect {} {} {}\n", effectName(static_cast<EffectType>(i)), e.amplifier, e.seconds);
+        }
+        for (u32 i = 0; i < kTotalSlots; ++i) { // storage, then worn armour and shield
             const ItemStack& s = p.inventory.slot(i);
             if (s.empty() || !items.valid(s.item))
                 continue;
@@ -97,6 +102,19 @@ std::vector<SavedPlayer> decodeSavedPlayers(std::string_view text, const ItemReg
             u32 slot = 0;
             if (parse(nextWord(rest), slot) && slot < kHotbarSlots)
                 cur->selectedSlot = static_cast<u8>(slot);
+        } else if (key == "effect") {
+            const std::string_view name = nextWord(rest);
+            u32 amp = 0;
+            f32 secs = 0.0f;
+            const auto type = effectFromName(name);
+            if (type && !isInstant(*type) && parse(nextWord(rest), amp) && amp <= 255 && parse(nextWord(rest), secs) &&
+                secs > 0.0f) {
+                ActiveEffect& e = cur->effects.effects[static_cast<u32>(*type)];
+                e.amplifier = static_cast<u8>(amp);
+                e.seconds = secs;
+            } else {
+                warn(lineNo, "bad effect");
+            }
         } else if (key == "slot") {
             u32 index = 0, count = 0, instance = 0, wear = 0;
             const std::string_view is = nextWord(rest);
@@ -116,6 +134,10 @@ std::vector<SavedPlayer> decodeSavedPlayers(std::string_view text, const ItemReg
             }
             if (isArmorSlot(index) && armorSlot(items.info(*item).armor.slot) != index) {
                 warn(lineNo, "'" + std::string(name) + "' is not armour for slot " + std::to_string(index));
+                continue;
+            }
+            if (index == kOffhandSlot && !items.info(*item).isShield()) {
+                warn(lineNo, "'" + std::string(name) + "' is not a shield");
                 continue;
             }
             const u32 max = instance != 0 ? 1u : items.maxStack(*item);

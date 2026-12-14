@@ -8,6 +8,7 @@
 //     pos 12.5 31 -4.5
 //     hotbar 2
 //     food 17 2.5 1.25           # food bar, saturation, exhaustion
+//     effect speed 0 143.5       # status effect, amplifier, seconds left
 //     slot 0 oak_planks 12
 //     slot 3 iron_sword 1 7      # unique items keep their instance id
 //     end
@@ -18,6 +19,7 @@
 #include <vector>
 
 #include "dc/core/types.hpp"
+#include "dc/items/effects.hpp"
 #include "dc/items/hunger.hpp"
 #include "dc/items/inventory.hpp"
 
@@ -30,6 +32,7 @@ struct SavedPlayer {
     u8 selectedSlot = 0;
     bool hasHunger = false; // false: older save, start with a full bar
     HungerState hunger;
+    EffectState effects;
     Inventory inventory;
 };
 
