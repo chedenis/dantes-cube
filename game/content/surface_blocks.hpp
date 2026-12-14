@@ -9,10 +9,10 @@ namespace dc::game {
 struct SurfaceBlocks {
     world::BlockId oakLog = world::kInvalidBlock;
     world::BlockId oakPlanks = world::kInvalidBlock;
-    world::BlockId oakLeaves = world::kInvalidBlock; // opaque "fast leaves" for now (see surface_blocks.cpp)
+    world::BlockId oakLeaves = world::kInvalidBlock; // opaque, no see-through holes (see surface_blocks.cpp)
     world::BlockId pineLog = world::kInvalidBlock;
     world::BlockId pinePlanks = world::kInvalidBlock;
-    world::BlockId pineNeedles = world::kInvalidBlock; // opaque "fast leaves" for now (see surface_blocks.cpp)
+    world::BlockId pineNeedles = world::kInvalidBlock; // opaque, no see-through holes (see surface_blocks.cpp)
     world::BlockId gravel = world::kInvalidBlock;
     world::BlockId clay = world::kInvalidBlock;
     world::BlockId cobblestone = world::kInvalidBlock;

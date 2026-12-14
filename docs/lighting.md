@@ -12,7 +12,7 @@ Two channels, 0..15 each, packed `sky << 4 | block` per voxel.
 - **Block light**: blocks with `BlockDesc::lightEmission > 0` (torches, lava,
   glowstone-likes) emit their level and spread at -1 per step. Opaque emitters
   (lava) shine into their neighbours.
-- Opaque voxels hold 0 in both channels. Non-opaque blocks (glass, leaves,
+- Opaque voxels hold 0 in both channels. Non-opaque blocks (glass, plants,
   water) pass light at the normal -1 per step.
 
 The renderer turns sky light into daylight scaled by the depth band at the camera,

@@ -136,10 +136,11 @@ TEST(BlockTextures, SurfaceBlocksUseBarkAndEndGrain) {
     EXPECT_EQ(stem(b.oakLog, world::Face::PosY), "oak_log_top");
     EXPECT_EQ(stem(b.oakLog, world::Face::NegY), "oak_log_top");
     EXPECT_EQ(stem(b.pineLog, world::Face::NegZ), "pine_log");
-    // Leaves are cutout cubes: not opaque, meshed per voxel with alpha-tested texels.
-    EXPECT_FALSE(registry.isOpaque(b.oakLeaves));
-    EXPECT_TRUE(registry.info(b.oakLeaves).cutout);
-    EXPECT_TRUE(registry.info(b.pineNeedles).cutout);
+    // Leaves are solid, opaque cubes: nothing behind a tree shows through.
+    EXPECT_TRUE(registry.isOpaque(b.oakLeaves));
+    EXPECT_FALSE(registry.info(b.oakLeaves).cutout);
+    EXPECT_TRUE(registry.isOpaque(b.pineNeedles));
+    EXPECT_FALSE(registry.info(b.pineNeedles).cutout);
     EXPECT_TRUE(registry.isSolid(b.pineNeedles));
     EXPECT_TRUE(registry.isOpaque(b.cobblestone));
 }
@@ -183,7 +184,7 @@ TEST(BlockTextures, TintsAndVariants) {
     ASSERT_GE(stone, 0);
     EXPECT_EQ(p.info[static_cast<usize>(grassTop)].flags & 1, 1); // greyscale, tinted at runtime
     EXPECT_EQ(p.info[static_cast<usize>(grassSide)].flags & 3, 3); // tint mask in alpha
-    EXPECT_EQ(p.info[static_cast<usize>(leaves)].flags & 5, 5);    // tinted cutout
+    EXPECT_EQ(p.info[static_cast<usize>(leaves)].flags & 5, 1);    // tinted, never see-through
     EXPECT_EQ(p.info[static_cast<usize>(stone)].flags & 4, 0);     // solid rock never see-through
     EXPECT_GT(p.tintCount, 0u);
 

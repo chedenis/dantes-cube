@@ -151,8 +151,6 @@
     "grass_side"
   ],
   "cutout": [
-    "oak_leaves",
-    "pine_needles",
     "glass",
     "iron_bars",
     "lantern",
@@ -171,11 +169,6 @@
     "door_top",
     "trapdoor",
     "vines",
-    "birch_leaves",
-    "jungle_leaves",
-    "acacia_leaves",
-    "dark_oak_leaves",
-    "cherry_leaves",
     "dead_bush",
     "dry_grass",
     "fern",

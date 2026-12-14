@@ -19,11 +19,10 @@ BlockDesc log(const char* name, const char* top, f32 hardness) {
     return d;
 }
 
+// Leaves are solid, opaque cubes (Ches, 2026-12-14): no see-through holes, so you
+// can't see what's behind a tree, and faces between leaf blocks are culled.
 BlockDesc foliage(const char* name) {
-    BlockDesc d = solid(name, 0.3f);
-    d.opaque = false; // see-through holes: meshed per voxel with alpha-tested texels
-    d.cutout = true;  // (shaped-block cutout path), neighbours keep their faces
-    return d;
+    return solid(name, 0.3f);
 }
 
 } // namespace

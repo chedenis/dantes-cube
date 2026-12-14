@@ -121,13 +121,14 @@ mask averaged separately for tint-mask layers. Sample with nearest magnification
 `game/assets/textures/painted/` holds full-colour painted layers at 128x128,
 made by Ches with Midjourney: `pine_log` (bark), `pine_log_top` (end grain,
 square-cropped with a bark border), `pine_planks`, `gravel` and
-`pine_needles` (cutout: the dark gaps between needle clusters are see-through). A second set adds `clay` and the town materials `slate_tiles`, `clay_tiles`,
+`pine_needles` (opaque: the dark gaps between needle clusters stay painted). A second set adds `clay` and the town materials `slate_tiles`, `clay_tiles`,
 `wood_shingles` and `plaster`. The town ones need the town block layers (PR 13);
 until those are in the base set, `make_texture_source.py` skips them with a note.
-A third set covers the common surface blocks and the descent: `grass_top`, `dirt`, `sand`, `stone`, `cobblestone`, `mossy_cobblestone`, `oak_log`, `oak_log_top`, `oak_planks`, `oak_leaves` (cutout), `stone_bricks`, `deepstone`, `obsidian`, `ash`, `hellrock` and `brimstone`. Grass and leaves are painted in their final greens, since painted layers are never tinted. `grass_side` is derived from the prepared `grass_top` and `dirt` (a wavy grass lip over dirt that tiles left to right). `oak_planks` is rolled like `slate_tiles` so the wrap edge falls mid-board.
+A third set covers the common surface blocks and the descent: `grass_top`, `dirt`, `sand`, `stone`, `cobblestone`, `mossy_cobblestone`, `oak_log`, `oak_log_top`, `oak_planks`, `oak_leaves` (opaque), `stone_bricks`, `deepstone`, `obsidian`, `ash`, `hellrock` and `brimstone`. Grass and leaves are painted in their final greens, since painted layers are never tinted. `grass_side` is derived from the prepared `grass_top` and `dirt` (a wavy grass lip over dirt that tiles left to right). `oak_planks` is rolled like `slate_tiles` so the wrap edge falls mid-board.
 `tools/texgen/prepare_painted.py` made them from the 1024px originals (kept in
 the project files, `textures/painted-src/`): wrap-around resizing so the tiles
-still meet at their edges, the log-end crop and the needle cutout.
+still meet at their edges and the log-end crop. Leaves and needles are opaque
+(Ches, 2026-12-14: trees have no see-through holes), so no painted layer is a cutout.
 
 They are not in the default build. To play with them, build a texture folder
 and point the build at it (`DC_BLOCK_TEXTURE_SRC`, PR 28):
