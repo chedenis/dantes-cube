@@ -1507,7 +1507,7 @@ Sim::Sim(const world::BlockRegistry& registry, const SimConfig& config) : m_conf
                 m_impl->campfires[c.voxel] = c.state;
             for (const std::string& w : warnings)
                 DC_LOG_WARN("sim: campfires.dcf {}", w);
-
+        }
         if (std::optional<std::string> text = fs::readText(m_impl->chestsFile())) {
             std::vector<std::string> warnings;
             for (SavedChest& c : decodeChests(*text, m_config.content->items, &warnings))
