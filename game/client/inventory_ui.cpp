@@ -218,6 +218,7 @@ void ClientInventoryAccess::requestMoveSlot(u32 local, u8 from, u8 to, u8 count)
 void ClientInventoryAccess::requestDrop(u32 local, u8 slot, u8 count) { m_client.requestDrop(local, slot, count); }
 const net::ContainerSnapshot* ClientInventoryAccess::container(u32 local) const { return m_client.container(local); }
 void ClientInventoryAccess::requestCloseContainer(u32 local) { m_client.requestCloseContainer(local); }
+void ClientInventoryAccess::requestTrade(u32 local, u16 offer, u8 times) { m_client.requestTrade(local, offer, times); }
 
 // ---- Drawing helpers ----------------------------------------------------------
 
@@ -399,8 +400,27 @@ vec2 InventoryUi::recipeRowCentre(u32 local, u32 visibleRow) const {
     return L.listLo + vec2(L.listW * 0.5f, (static_cast<f32>(visibleRow) + 0.5f) * L.rowH);
 }
 
+u32 InventoryUi::listRowsFor(u32 local, const PlayerUi& p) const {
+    if (p.furnace)
+        return 0;
+    if (p.trader) {
+        const net::ContainerSnapshot* c = m_access.container(local);
+        return c && c->kind == net::ContainerKind::Trader ? static_cast<u32>(c->offers.size()) : 0u;
+    }
+    return static_cast<u32>(m_content.recipes.size());
+}
+
+void InventoryUi::useRow(u32 local, const PlayerUi& p, bool all) {
+    if (p.recipeRow >= p.listRows)
+        return;
+    if (p.trader)
+        m_access.requestTrade(local, static_cast<u16>(p.recipeRow), all ? 64 : 1);
+    else
+        m_access.requestCraft(local, static_cast<items::RecipeId>(p.recipeRow), all ? 64 : 1);
+}
+
 void InventoryUi::navigate(PlayerUi& p, ivec2 d) {
-    const auto recipes = static_cast<u32>(m_content.recipes.size());
+    const u32 recipes = p.listRows;
     if (p.furnace) {
         if (!p.inRecipes) {
             if (d.x > 0 && p.col == kHotbar - 1 && !p.inArmor) {
@@ -456,15 +476,15 @@ void InventoryUi::padInput(u32 local, PlayerUi& p, const platform::InputSnapshot
     const net::InventorySnapshot* inv = m_access.inventory(local);
     const bool keyboard = in.device == platform::DeviceKind::KeyboardMouse;
     // Bumpers switch between the inventory grid and the recipe list.
-    if (in.wasPressed(Action::NextItem) && (p.furnace || m_content.recipes.size() > 0))
+    if (in.wasPressed(Action::NextItem) && (p.furnace || p.listRows > 0))
         p.inRecipes = true;
     if (in.wasPressed(Action::PrevItem))
         p.inRecipes = false;
     const bool a = in.wasPressed(Action::Jump), x = in.wasPressed(Action::PickBlock);
     const bool y = !keyboard && in.wasPressed(Action::Inventory);
     if (p.inRecipes && !p.furnace) {
-        if (p.recipeRow < m_content.recipes.size() && (a || x || y))
-            m_access.requestCraft(local, static_cast<items::RecipeId>(p.recipeRow), y ? 64 : 1);
+        if (a || x || y)
+            useRow(local, p, y);
         return;
     }
     const u32 slot = slotUnderCursor(p);
@@ -642,7 +662,7 @@ void InventoryUi::handleMouse(u32 local, PlayerUi& p, const platform::InputSnaps
     if (!inv || m_framebuffer.x == 0 || local >= vps.size())
         return;
     const Layout L = layoutFor(m_framebuffer, vps[local]);
-    const auto recipes = static_cast<u32>(m_content.recipes.size());
+    const u32 recipes = p.listRows;
 
     validateHeld(local, p, dt);
 
@@ -715,7 +735,7 @@ void InventoryUi::handleMouse(u32 local, PlayerUi& p, const platform::InputSnaps
         break;
     case Hover::Recipe:
         if (p.heldSlot < 0)
-            m_access.requestCraft(local, static_cast<items::RecipeId>(p.recipeRow), left && shift ? 64 : 1);
+            useRow(local, p, left && shift);
         break;
     case Hover::Slot:
         clickSlot(local, p, hoverSlot, left, shift);
@@ -733,18 +753,25 @@ void InventoryUi::handleInput(u32 local, platform::InputSnapshot& in, f32 dt) {
     const net::ContainerSnapshot* container = m_access.container(local);
     if (!container)
         p.ignoreContainer = 0.0f;
-    const bool furnaceUp = container && container->kind == net::ContainerKind::Furnace && p.ignoreContainer <= 0.0f;
-    if (p.open && p.furnace && !furnaceUp && p.ignoreContainer <= 0.0f) {
-        p.open = false; // broken, or walked away: the server closed it
+    const bool live = container && p.ignoreContainer <= 0.0f;
+    const bool furnaceUp = live && container->kind == net::ContainerKind::Furnace;
+    const bool traderUp = live && container->kind == net::ContainerKind::Trader;
+    if (p.open && ((p.furnace && !furnaceUp) || (p.trader && !traderUp)) && p.ignoreContainer <= 0.0f) {
+        p.open = false; // broken, walked away or the trader left: the server closed it
         p.furnace = false;
+        p.trader = false;
         p.heldSlot = -1;
         p.heldCount = 0;
     }
     if (!p.open) {
         const bool openFurnace = furnaceUp && m_access.inventory(local);
-        if ((in.wasPressed(Action::Inventory) || openFurnace) && m_access.inventory(local)) {
+        const bool openTrader = traderUp && m_access.inventory(local);
+        if ((in.wasPressed(Action::Inventory) || openFurnace || openTrader) && m_access.inventory(local)) {
             p.open = true;
             p.furnace = openFurnace;
+            p.trader = openTrader;
+            p.recipeRow = 0;
+            p.recipeScroll = 0;
             p.furnaceSlot = items::kFurnaceInput;
             p.mouse = in.hasCursor && in.device == platform::DeviceKind::KeyboardMouse;
             p.pointer = in.cursor;
@@ -753,7 +780,7 @@ void InventoryUi::handleInput(u32 local, platform::InputSnapshot& in, f32 dt) {
             p.heldDir = ivec2(0);
             p.row = kRows - 1; // start on the selected hotbar slot
             p.col = std::min(m_access.selectedSlot(local), kHotbar - 1);
-            p.inRecipes = false;
+            p.inRecipes = openTrader; // the offers are what the player came for
             p.inArmor = false;
             in.pressed[static_cast<usize>(Action::Inventory)] = false;
         } else if (in.wasPressed(Action::Drop)) {
@@ -764,6 +791,8 @@ void InventoryUi::handleInput(u32 local, platform::InputSnapshot& in, f32 dt) {
         }
         return;
     }
+
+    p.listRows = listRowsFor(local, p);
 
     // Mouse or controller scheme: whichever was used last.
     const bool padUsed = in.device == platform::DeviceKind::Gamepad && (in.pressed.any() || in.move != vec2(0.0f));
@@ -814,10 +843,11 @@ void InventoryUi::closeScreen(u32 local, PlayerUi& p) {
     p.open = false;
     p.heldSlot = -1; // the held stack never left its slot
     p.heldCount = 0;
-    if (p.furnace) {
+    if (p.furnace || p.trader) {
         m_access.requestCloseContainer(local);
         p.ignoreContainer = 1.0f;
         p.furnace = false;
+        p.trader = false;
     }
 }
 
@@ -905,7 +935,16 @@ void InventoryUi::build(uvec2 fb, f32 dt, std::vector<UiQuad>& out) {
         out.push_back(rect(panelLo, panelLo + vec2(panelW, panelH), kPanelBg));
         frame(out, panelLo, panelLo + vec2(panelW, panelH), u, rgba(90, 70, 110));
         appendText(out, L.gridLo + vec2(0.0f, -titleH), "Inventory", u, kTitle);
-        appendText(out, L.listLo + vec2(0.0f, -titleH), p.furnace ? "Furnace" : "Crafting", u, kTitle);
+        const net::ContainerSnapshot* trader = p.trader ? m_access.container(local) : nullptr;
+        if (trader && trader->kind != net::ContainerKind::Trader)
+            trader = nullptr;
+        std::string title = p.furnace ? "Furnace" : "Crafting";
+        if (p.trader) {
+            title = "Trading";
+            if (trader && trader->profession < m_content.professions.size())
+                title = m_content.professions[trader->profession].title;
+        }
+        appendText(out, L.listLo + vec2(0.0f, -titleH), title, u, kTitle);
 
         // Grid: three backpack rows, then the hotbar a little apart.
         for (u32 r = 0; r < kRows; ++r)
@@ -986,7 +1025,21 @@ void InventoryUi::build(uvec2 fb, f32 dt, std::vector<UiQuad>& out) {
         }
 
         // Recipe list: output icon and name; dim when the inputs are missing.
-        const auto recipes = p.furnace ? 0u : static_cast<u32>(m_content.recipes.size());
+        const u32 recipes = p.furnace ? 0u : p.trader ? (trader ? static_cast<u32>(trader->offers.size()) : 0u)
+                                                     : static_cast<u32>(m_content.recipes.size());
+        // A trade offer: whether it is sold out, and whether the price is in the inventory.
+        auto offerState = [&](u32 r) {
+            const net::TradeOfferState& o = trader->offers[r];
+            const bool soldOut = o.uses >= o.maxUses;
+            u32 need1 = o.cost.count, need2 = o.cost2.count;
+            if (o.cost2.count > 0 && o.cost2.item == o.cost.item) {
+                need1 += need2;
+                need2 = 0;
+            }
+            const bool afford = (o.cost.count == 0 || items.count(o.cost.item) >= need1) &&
+                                (need2 == 0 || items.count(o.cost2.item) >= need2);
+            return std::pair{soldOut, afford};
+        };
         const vec2 listLo = L.listLo;
         const u32 visible = L.visible;
         p.recipeRow = recipes > 0 ? std::min(p.recipeRow, recipes - 1) : 0;
@@ -998,7 +1051,38 @@ void InventoryUi::build(uvec2 fb, f32 dt, std::vector<UiQuad>& out) {
         }
         p.recipeScroll = recipes > visible ? std::min(p.recipeScroll, recipes - visible) : 0;
         const u32 maxChars = static_cast<u32>((listW - rowH - 2.0f * u) / (8.0f * u));
-        for (u32 k = 0; k < visible && p.recipeScroll + k < recipes; ++k) {
+        for (u32 k = 0; trader && k < visible && p.recipeScroll + k < recipes; ++k) {
+            // price -> goods, as icons with counts
+            const u32 r = p.recipeScroll + k;
+            const net::TradeOfferState& o = trader->offers[r];
+            const auto [soldOut, afford] = offerState(r);
+            const f32 alpha = !soldOut && afford ? 1.0f : 0.45f;
+            const vec2 lo = listLo + vec2(0.0f, static_cast<f32>(k) * rowH);
+            if (hoverRecipe && p.inRecipes && r == p.recipeRow)
+                out.push_back(rect(lo, lo + vec2(listW, rowH), rgba(255, 244, 214, 60)));
+            f32 x = lo.x;
+            auto stack = [&](const net::SlotState& st) {
+                appendItemIcon(out, m_content, m_registry, st.item, vec2(x + rowH * 0.5f, lo.y + rowH * 0.5f),
+                               rowH - 2.0f * u, alpha);
+                x += rowH;
+                const std::string num = std::to_string(st.count);
+                appendText(out, vec2(x, lo.y + 2.0f * u), num, u, withAlpha(kText, alpha));
+                x += textWidth(num, u) + 2.0f * u;
+            };
+            if (o.cost.count > 0)
+                stack(o.cost);
+            if (o.cost2.count > 0) {
+                appendText(out, vec2(x, lo.y + 2.0f * u), "+", u, kTextDim);
+                x += textWidth("+ ", u);
+                stack(o.cost2);
+            }
+            appendText(out, vec2(x, lo.y + 2.0f * u), "->", u, kTextDim);
+            x += textWidth("-> ", u);
+            stack(o.result);
+            if (soldOut)
+                appendText(out, vec2(x, lo.y + 2.0f * u), "sold out", u, kPicked);
+        }
+        for (u32 k = 0; !p.trader && k < visible && p.recipeScroll + k < recipes; ++k) {
             const u32 r = p.recipeScroll + k;
             const items::Recipe& rec = m_content.recipes.get(static_cast<items::RecipeId>(r));
             const bool can = !rec.smelting && items.canCraft(m_content.items, rec);
@@ -1022,7 +1106,21 @@ void InventoryUi::build(uvec2 fb, f32 dt, std::vector<UiQuad>& out) {
 
         // Details: the selected recipe's inputs and station, or the slot's item.
         const vec2 detailLo = panelLo + vec2(pad, pad + titleH + gridH + pad);
-        if (hoverRecipe && p.inRecipes && p.recipeRow < recipes) {
+        if (trader && hoverRecipe && p.inRecipes && p.recipeRow < recipes) {
+            const net::TradeOfferState& o = trader->offers[p.recipeRow];
+            const auto [soldOut, afford] = offerState(p.recipeRow);
+            std::string line = displayName(m_content, o.result.item);
+            if (o.result.count > 1)
+                line += std::format(" x{}", o.result.count);
+            appendText(out, detailLo + vec2(0.0f, 2.0f * u), line, u, kText);
+            const std::string note = soldOut ? "Sold out for now: comes back in a while"
+                                     : !afford
+                                         ? "You can't pay for this yet"
+                                         : std::format("{} more before it sells out", o.maxUses - o.uses);
+            appendText(out, detailLo + vec2(0.0f, rowH + 2.0f * u), note, u, soldOut || !afford ? kPicked : kTextDim);
+        } else if (p.trader && hoverRecipe && p.inRecipes) {
+            // No offers yet (the server's copy is on its way).
+        } else if (hoverRecipe && p.inRecipes && p.recipeRow < recipes) {
             const items::Recipe& rec = m_content.recipes.get(static_cast<items::RecipeId>(p.recipeRow));
             vec2 at = detailLo;
             appendText(out, at + vec2(0.0f, 2.0f * u), "Needs", u, kTextDim);
@@ -1066,7 +1164,9 @@ void InventoryUi::build(uvec2 fb, f32 dt, std::vector<UiQuad>& out) {
             appendText(out, detailLo + vec2(0.0f, 2.0f * u), "Ore or logs on top, fuel below", u, kTextDim);
         }
         appendText(out, panelLo + vec2(pad, panelH - pad - 8.0f * hintScale),
-                   p.furnace ? (mouse ? "Click: take/put   Right click: half/one   Shift+click: to/from furnace   "
+                   p.trader ? (mouse ? "Click: buy   Shift+click: buy all you can   Q: drop   E: close"
+                                     : "A: buy   Y: buy all you can   LB/RB: inventory/offers   B: back")
+                   : p.furnace ? (mouse ? "Click: take/put   Right click: half/one   Shift+click: to/from furnace   "
                                         "Q: drop   E: close"
                                       : "A: take/put   X: half/one   Y: to/from furnace   LB/RB: inventory/furnace   "
                                         "LT/RT: throw one/all   B: back")
@@ -1103,7 +1203,11 @@ void InventoryUi::build(uvec2 fb, f32 dt, std::vector<UiQuad>& out) {
                 const net::SlotState s = stackAt(slotUnderCursor(p));
                 if (s.count > 0)
                     tip = displayName(m_content, s.item);
-            } else if (p.hover == Hover::Recipe && p.recipeRow < recipes) {
+            } else if (trader && p.hover == Hover::Recipe && p.recipeRow < recipes) {
+                const net::TradeOfferState& o = trader->offers[p.recipeRow];
+                const auto [soldOut, afford] = offerState(p.recipeRow);
+                tip = soldOut ? "Sold out" : (afford ? "Buy " : "") + displayName(m_content, o.result.item);
+            } else if (!p.trader && p.hover == Hover::Recipe && p.recipeRow < recipes) {
                 const items::Recipe& rec = m_content.recipes.get(static_cast<items::RecipeId>(p.recipeRow));
                 tip = items.canCraft(m_content.items, rec) ? "Craft " + displayName(m_content, rec.output.item)
                                                            : displayName(m_content, rec.output.item);

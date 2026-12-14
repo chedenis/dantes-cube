@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <optional>
 #include <string>
 
 #include "blocks.hpp"
@@ -43,6 +44,10 @@ struct FakeAccess final : game::InventoryAccess {
             i.setSlot(slot, s.count ? s : items::ItemStack{});
         });
     }
+    std::optional<net::ContainerSnapshot> box; // the open container (trader tests)
+    const net::ContainerSnapshot* container(u32) const override { return box ? &*box : nullptr; }
+    void requestCloseContainer(u32) override { calls.push_back({'x', 0, 0}); }
+    void requestTrade(u32, u16 offer, u8 times) override { calls.push_back({'t', offer, times}); }
     template <class F> void change(F&& f) {
         if (!apply)
             return;
@@ -506,4 +511,106 @@ TEST(InventoryUi, GroundPickupsAreCubesAndFlatPlants) {
     std::vector<render::WorldQuad> pile;
     client::appendItemPickup(pile, *f.content, f.r, f.item("dirt"), 20, vec3(0.5f, 1.0f, 0.5f), 0.0f);
     EXPECT_EQ(pile.size(), 18u);
+}
+
+// A trader the server opened (right click on a townsperson): the offers
+// replace the recipe list, clicks buy, closing ends the trade.
+TEST(InventoryUi, TradeScreenBuysOffers) {
+    Fixture f;
+    f.put(0, "jade", 5);
+    f.put(1, "wheat", 3);
+    net::ContainerSnapshot t;
+    t.kind = net::ContainerKind::Trader;
+    t.entity = 7;
+    t.profession = 0;
+    t.offers.push_back({{f.item("wheat"), 20, 0, 0}, {}, {f.item("jade"), 1, 0, 0}, 0, 12});
+    t.offers.push_back({{f.item("jade"), 1, 0, 0}, {}, {f.item("apple"), 4, 0, 0}, 16, 16}); // sold out
+    t.offers.push_back({{f.item("jade"), 3, 0, 0}, {f.item("stick"), 1, 0, 0}, {f.item("iron_hoe"), 1, 0, 0}, 0, 3});
+    f.access.box = t;
+    f.frame();
+    f.send(f.step(vec2(0.0f)));
+    ASSERT_TRUE(f.ui.traderOpen(0));
+    EXPECT_FALSE(f.ui.furnaceOpen(0));
+    EXPECT_TRUE(f.ui.cursor(0).inRecipes) << "starts on the offers";
+    const auto quads = f.frame();
+    EXPECT_FALSE(quads.empty());
+    // Pad: A buys the first offer once, down + Y buys the second "all".
+    f.send(f.pad(Action::Jump));
+    EXPECT_EQ(f.last().op, 't');
+    EXPECT_EQ(f.last().a, 0u);
+    EXPECT_EQ(f.last().b, 1u);
+    f.tap({0.0f, -1.0f});
+    EXPECT_EQ(f.ui.cursor(0).recipe, 1u);
+    f.send(f.pad(Action::Inventory));
+    EXPECT_EQ(f.last().op, 't');
+    EXPECT_EQ(f.last().a, 1u);
+    EXPECT_EQ(f.last().b, 64u);
+    f.frame();
+    // Mouse: shift-click on the third row buys as many as it can.
+    f.send(f.pointer(f.ui.recipeRowCentre(0, 2), Action::Break, true));
+    EXPECT_EQ(f.last().op, 't');
+    EXPECT_EQ(f.last().a, 2u);
+    EXPECT_EQ(f.last().b, 64u);
+    for (const auto& c : f.access.calls)
+        EXPECT_NE(c.op, 'c') << "never crafts on the trade screen";
+    // E closes the screen and the trade.
+    f.send(f.press(Action::Inventory));
+    EXPECT_FALSE(f.ui.isOpen(0));
+    EXPECT_EQ(f.last().op, 'x');
+}
+
+TEST(InventoryUi, TradeScreenClosesWhenTheServerEndsTheTrade) {
+    Fixture f;
+    net::ContainerSnapshot t;
+    t.kind = net::ContainerKind::Trader;
+    t.offers.push_back({{f.item("wheat"), 20, 0, 0}, {}, {f.item("jade"), 1, 0, 0}, 0, 12});
+    f.access.box = t;
+    f.send(f.step(vec2(0.0f)));
+    ASSERT_TRUE(f.ui.traderOpen(0));
+    f.access.box.reset(); // walked away, or the townsperson went to bed
+    f.send(f.step(vec2(0.0f)));
+    EXPECT_FALSE(f.ui.isOpen(0));
+}
+
+// With a Vulkan device: a smith's trade screen, written to the temp folder
+// (dc_inventory_ui/trade.png) for a look.
+TEST(InventoryUi, TradeScreenRendersOnTheGpu) {
+    Fixture f;
+    render::OffscreenDesc d;
+    d.width = 1280;
+    d.height = 720;
+    auto r = render::createOffscreenRenderer(d);
+    if (!r)
+        GTEST_SKIP() << "no Vulkan 1.3 device";
+    ASSERT_TRUE(r->loadBlockTextures(game::textureLayerNames(f.r, f.content.get()), DC_BLOCK_TEXTURE_DIR));
+    f.put(0, "jade", 9);
+    f.put(1, "coal", 30);
+    f.put(2, "iron_ingot", 4);
+    net::ContainerSnapshot t;
+    t.kind = net::ContainerKind::Trader;
+    for (u16 i = 0; i < f.content->professions.size(); ++i)
+        if (f.content->professions[i].name == "smith")
+            t.profession = i;
+    ASSERT_LT(t.profession, f.content->professions.size());
+    for (const items::TradeOffer& o : f.content->professions[t.profession].offers)
+        t.offers.push_back({{o.cost.item, o.cost.count, 0, 0}, {o.cost2.item, o.cost2.count, 0, 0},
+                            {o.result.item, o.result.count, 0, 0}, 0, o.maxUses});
+    ASSERT_FALSE(t.offers.empty());
+    t.offers.back().uses = t.offers.back().maxUses; // one sold out
+    f.access.box = t;
+    f.send(f.step(vec2(0.0f)));
+    ASSERT_TRUE(f.ui.traderOpen(0));
+    render::View v;
+    v.drawCrosshair = false;
+    const auto dir = std::filesystem::temp_directory_path() / "dc_inventory_ui";
+    std::filesystem::create_directories(dir);
+    std::vector<render::UiQuad> quads;
+    f.ui.build({d.width, d.height}, 0.016f, quads);
+    r->setUiQuads(quads);
+    r->render(std::span(&v, 1));
+    std::vector<u8> px;
+    uvec2 size;
+    ASSERT_TRUE(r->readback(px, size));
+    render::writePng(dir / "trade.png", size.x, size.y, px);
+    EXPECT_EQ(r->validationMessageCount(), 0u);
 }

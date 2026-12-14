@@ -35,6 +35,11 @@
 //     or Y sends an item to the input if it can be smelted, else to the fuel
 //     slot, and from the furnace back into the inventory. Closing the screen
 //     closes the furnace (it keeps burning).
+//   * Trade screen: using a townsperson (right click / LT on them) opens the
+//     screen with their offers in place of the recipe list, titled with
+//     their trade: price (one or two stacks) -> goods, dim when sold out or
+//     unaffordable. Click / A buys once, shift-click / Y as many times as
+//     the price allows. Closing the screen ends the trade.
 //     While it is open the player's input does nothing else. Closed, Q drops
 //     one of the selected hotbar item.
 //
@@ -70,6 +75,8 @@ public:
     // The container (furnace) the player has open, or null; closing it.
     virtual const net::ContainerSnapshot* container(u32 /*local*/) const { return nullptr; }
     virtual void requestCloseContainer(u32 /*local*/) {}
+    // Buys offer `offer` of the open trader `times` times.
+    virtual void requestTrade(u32 /*local*/, u16 /*offer*/, u8 /*times*/) {}
 };
 
 // InventoryAccess over a client::Client.
@@ -83,6 +90,7 @@ public:
     void requestDrop(u32 local, u8 slot, u8 count) override;
     const net::ContainerSnapshot* container(u32 local) const override;
     void requestCloseContainer(u32 local) override;
+    void requestTrade(u32 local, u16 offer, u8 times) override;
 
 private:
     client::Client& m_client;
@@ -104,6 +112,8 @@ public:
     bool isOpen(u32 local) const { return local < m_players.size() && m_players[local].open; }
     // Whether the open screen shows a furnace.
     bool furnaceOpen(u32 local) const { return isOpen(local) && m_players[local].furnace; }
+    // Whether the open screen shows a trader's offers.
+    bool traderOpen(u32 local) const { return isOpen(local) && m_players[local].trader; }
 
     // Where the cursor is (for tests and tools).
     struct Cursor {
@@ -111,7 +121,7 @@ public:
         // Slot under the cursor: 0..8 hotbar, 9..35 backpack, 36..39 armour,
         // and from net::kContainerSlotBase the furnace's input, fuel and output.
         u32 slot = 0;
-        items::RecipeId recipe = 0;
+        items::RecipeId recipe = 0; // recipe, or trade offer on the trade screen
         i32 heldSlot = -1;       // mouse: slot the stack on the pointer comes from
         u32 heldCount = 0;       // mouse: how many of it are on the pointer
     };
@@ -151,7 +161,13 @@ private:
         bool furnace = false;
         u32 furnaceSlot = 0;      // pad cursor in the furnace pane (input, fuel, output)
         f32 ignoreContainer = 0.0f; // after closing: seconds to ignore the server's stale copy
+        // Trade screen: the right-hand list shows the open trader's offers.
+        bool trader = false;
+        u32 listRows = 0;         // rows in the right-hand list (recipes or offers)
     };
+    // Crafts the recipe, or buys the offer, on the list's chosen row.
+    void useRow(u32 local, const PlayerUi& p, bool all);
+    u32 listRowsFor(u32 local, const PlayerUi& p) const;
     void navigate(PlayerUi& p, ivec2 dir);
     void padInput(u32 local, PlayerUi& p, const platform::InputSnapshot& in);
     void validateHeld(u32 local, PlayerUi& p, f32 dt);
