@@ -5,6 +5,7 @@ dc_add_module(sim
         src/sim.cpp
         src/fluid_sim.cpp
         src/chests.cpp
+        src/structure_sim.cpp
         src/combat.cpp
         src/server.cpp
         src/commands.cpp

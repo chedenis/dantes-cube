@@ -555,6 +555,8 @@ void Menus::createWorld(MenuRequest& req) {
     m_ui.toggle(widgetId("create.biomes"), rowL(), "Biomes", g.biomes,
                 "Deserts, forests, snowy peaks... Off: one gentle grassland");
     m_ui.toggle(widgetId("create.towns"), rowL(), "Towns", o.towns, "Villages with townsfolk to meet");
+    m_ui.toggle(widgetId("create.structures"), rowL(), "Dungeons", o.structures,
+                "Dungeons, mineshafts and ruins with loot (and monster spawners)");
     m_ui.toggle(widgetId("create.creatures"), rowL(), "Creatures", o.creatures, "Animals, fish and townsfolk");
     m_ui.toggle(widgetId("create.nature"), rowL(), "Plants", o.nature, "Trees, tall grass and flowers (and gravel and clay pockets)");
 

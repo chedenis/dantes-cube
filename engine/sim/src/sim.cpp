@@ -21,6 +21,7 @@
 #include "dc/world/signs.hpp"
 
 #include "chests.hpp"
+#include "structure_sim.hpp"
 #include "combat.hpp"
 #include "fluid_sim.hpp"
 
@@ -158,6 +159,7 @@ struct Sim::Impl {
     net::EntityId nextEntity = 1;
     std::unique_ptr<creatures::CreatureSystem> creatureSystem; // after the world it reads
     std::unique_ptr<Combat> combat;                            // made in Sim::Sim (needs the config)
+    std::unique_ptr<StructureSim> structures;                  // loot chests and spawners; made in Sim::Sim
     std::vector<creatures::Observer> observers;               // scratch
 
     mutable std::optional<vec3> spawnCache;
@@ -295,6 +297,7 @@ struct Sim::Impl {
     std::vector<world::SignText> generatedScratch;
     void applySign(const PlayerInfo& p, const net::SignEditRequest& req);
     void addGeneratedSigns(world::ChunkCoord c);
+    void addGeneratedChests(world::ChunkCoord c);
     // Text on voxels that stopped being signs (broken, replaced, washed away) goes.
     void dropStaleSigns(std::span<const net::BlockEdit> edits) {
         for (const net::BlockEdit& e : edits)
@@ -327,6 +330,7 @@ struct Sim::Impl {
     std::filesystem::path playersFile() const { return config->saveDir / "players.dcp"; }
     std::filesystem::path furnacesFile() const { return config->saveDir / "furnaces.dcf"; }
     std::filesystem::path chestsFile() const { return config->saveDir / "chests.dcc"; }
+    std::filesystem::path structuresFile() const { return config->saveDir / "structures.dcs"; }
 
     // Furnaces by voxel (made when first opened), ticked whether or not their
     // chunk is loaded; what each player was last sent about their open one.
@@ -1056,6 +1060,17 @@ void Sim::Impl::applySign(const PlayerInfo& p, const net::SignEditRequest& req) 
     }
 }
 
+// Loot chests that generation placed in a new chunk (SimConfig::generatedChests).
+void Sim::Impl::addGeneratedChests(world::ChunkCoord c) {
+    if (!config->generatedChests || !config->content)
+        return;
+    std::vector<SavedChest> filled;
+    structures->fillGeneratedChests(
+        generator, c, [this](ivec3 v) { return chests.contains(v); }, filled);
+    for (const SavedChest& chest : filled)
+        chests[chest.voxel] = chest.slots;
+}
+
 void Sim::Impl::addGeneratedSigns(world::ChunkCoord c) {
     if (!config->generatedSigns)
         return;
@@ -1207,8 +1222,11 @@ void Sim::Impl::streamChunks(i32 radius) {
                 std::optional<world::ChunkData> saved = store ? store->loadChunk(list[at]) : std::nullopt;
                 const bool wasSaved = saved.has_value();
                 world.insertChunk(list[at], saved ? std::move(*saved) : generator.generate(list[at]));
-                if (!saved)
+                if (!saved) {
                     addGeneratedSigns(list[at]);
+                    addGeneratedChests(list[at]);
+                }
+                structures->onChunkLoaded(list[at]);
                 fluidScan.push_back(list[at]);
                 if (wasSaved && !growable.empty()) // only players plant saplings, so only saved chunks hold them
                     growScan.push_back(list[at]);
@@ -1237,6 +1255,7 @@ void Sim::Impl::unloadFarChunks(i32 radius) {
     for (const world::ChunkCoord& c : drop) {
         std::optional<world::ChunkData> data = world.removeChunk(c);
         fluids.onChunkUnloaded(c);
+        structures->onChunkUnloaded(c);
         std::erase(fluidScan, c);
         std::erase(growScan, c);
         std::erase_if(growing, [&](const Growing& g) { return world::chunkOf(g.voxel) == c; });
@@ -1297,6 +1316,12 @@ Sim::Sim(const world::BlockRegistry& registry, const SimConfig& config) : m_conf
                 DC_LOG_WARN("sim: chests.dcc {}", w);
         }
     }
+    m_impl->structures = std::make_unique<StructureSim>(m_config, registry, m_impl->world, *m_impl->creatureSystem);
+    if (m_impl->store)
+        if (std::optional<std::string> text = fs::readText(m_impl->structuresFile())) {
+            const std::vector<ivec3> filled = decodeFilledChests(*text);
+            m_impl->structures->setFilled(filled);
+        }
     Combat::Hooks hooks;
     Impl* impl = m_impl.get();
     hooks.damagePlayer = [impl](PlayerInfo& p, u16 amount, creatures::DamageCause cause) {
@@ -1501,6 +1526,7 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
     for (const PlayerInfo& p : s.players)
         s.observers.push_back({p.id, p.entity, p.move.position});
     s.creatureSystem->tick(s.tick, dt, s.observers);
+    s.structures->tick(dt, s.players);
     s.combat->tick(s.players, s.tick, dt);
 
     for (const PlayerInfo& p : s.players) {
@@ -1639,6 +1665,10 @@ bool Sim::save() {
             return std::tie(x.voxel.x, x.voxel.y, x.voxel.z) < std::tie(y.voxel.x, y.voxel.y, y.voxel.z);
         });
         ok &= fs::writeTextAtomic(s.chestsFile(), encodeChests(chests, m_config.content->items));
+    }
+    if (m_config.generatedChests) {
+        const std::vector<ivec3> filled = s.structures->filled();
+        ok &= fs::writeTextAtomic(s.structuresFile(), encodeFilledChests(filled));
     }
     {
         std::vector<world::SignText> all = s.signs.all();

@@ -10,6 +10,7 @@
 #include "shaped_blocks.hpp"
 #include "sign_blocks.hpp"
 #include "storage_blocks.hpp"
+#include "structure_blocks.hpp"
 #include "surface_blocks.hpp"
 #include "town_blocks.hpp"
 
@@ -27,7 +28,8 @@ struct GameBlocks {
     SaplingBlocks saplings;            // saplings that grow into trees
     SignBlocks signs;                  // oak/pine/birch/blackwood signs (after everything: ids stay put)
     CropBlocks crops;                  // farm crops, a block per growth stage
-    StorageBlocks storage;             // chest, beds, carpets, paintings (newest: last)
+    StorageBlocks storage;             // chest, beds, carpets, paintings
+    StructureBlocks structures;        // monster spawners (newest: last)
 };
 
 GameBlocks registerGameBlocks(world::BlockRegistry& registry);

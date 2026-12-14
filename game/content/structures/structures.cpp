@@ -1,0 +1,619 @@
+#include "structures.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <string>
+#include <utility>
+
+#include "dc/core/hash.hpp"
+#include "dc/world/coords.hpp"
+#include "towns.hpp"
+
+namespace dc::game {
+
+using world::BlockId;
+using world::kInvalidBlock;
+
+namespace {
+
+constexpr u64 kSaltDungeon = 0x44756E67656F6E31ull;   // "Dungeon1"
+constexpr u64 kSaltMineshaft = 0x4D696E6573686631ull; // "Mineshf1"
+constexpr u64 kSaltRuin = 0x5275696E73303031ull;      // "Ruins001"
+constexpr u64 kSaltCatacomb = 0x436174616331ull;      // "Catac1"
+constexpr u64 kSaltVoxel = 0x566F78656C4D6978ull;     // per-voxel material mix
+
+struct Rng {
+    u64 s;
+    u64 next() {
+        s += 0x9E3779B97F4A7C15ull;
+        return mix64(s);
+    }
+    // Uniform integer in [lo, hi].
+    i32 range(i32 lo, i32 hi) {
+        return lo + static_cast<i32>(next() % static_cast<u64>(hi - lo + 1));
+    }
+    bool chance(f32 p) { return static_cast<f32>(next() >> 40) * (1.0f / 16777216.0f) < p; }
+};
+
+i32 floorDiv(i32 a, i32 b) { return a >= 0 ? a / b : -((-a + b - 1) / b); }
+
+bool overlaps(ivec3 alo, ivec3 ahi, ivec3 blo, ivec3 bhi) {
+    return alo.x <= bhi.x && ahi.x >= blo.x && alo.y <= bhi.y && ahi.y >= blo.y && alo.z <= bhi.z &&
+           ahi.z >= blo.z;
+}
+
+// Horizontal directions: +X, +Z, -X, -Z (turning left adds 1).
+constexpr std::array<ivec3, 4> kDirs{ivec3(1, 0, 0), ivec3(0, 0, 1), ivec3(-1, 0, 0), ivec3(0, 0, -1)};
+ivec3 lateralOf(ivec3 d) { return ivec3(-d.z, 0, d.x); }
+
+} // namespace
+
+// A material: block a, or b / c for a share of voxels (picked by a hash of the voxel).
+struct Mat {
+    BlockId a = kInvalidBlock;
+    BlockId b = kInvalidBlock;
+    u8 pb = 0;
+    BlockId c = kInvalidBlock;
+    u8 pc = 0;
+    BlockId pick(u64 h) const {
+        const u32 r = static_cast<u32>(h % 100u);
+        if (c != kInvalidBlock && r < pc)
+            return c;
+        if (b != kInvalidBlock && r < static_cast<u32>(pc) + pb)
+            return b;
+        return a;
+    }
+};
+
+enum class Mode : u8 {
+    Set,   // always
+    Solid, // only over blocks that are not air (walls keep cave openings, but seal fluids)
+    Air,   // only over air, fluids and plants (plank bridges, foundations)
+};
+
+struct Op {
+    ivec3 lo{0}, hi{0};
+    Mat mat;
+    Mode mode = Mode::Set;
+};
+
+struct StructurePass::Plan {
+    StructureInfo info;
+    std::vector<Op> ops;
+
+    void add(ivec3 a, ivec3 b, Mat m, Mode mode = Mode::Set) {
+        const ivec3 lo = glm::min(a, b), hi = glm::max(a, b);
+        if (m.a == kInvalidBlock)
+            return;
+        if (ops.empty()) {
+            info.lo = lo;
+            info.hi = hi;
+        } else {
+            info.lo = glm::min(info.lo, lo);
+            info.hi = glm::max(info.hi, hi);
+        }
+        ops.push_back({lo, hi, m, mode});
+    }
+    void set(ivec3 p, Mat m, Mode mode = Mode::Set) { add(p, p, m, mode); }
+    // Chests and spawners go in after everything else, so no later corridor
+    // or room of the same structure carves them away.
+    void place(ivec3 p, Mat m) {
+        add(p, p, m);
+        last.push_back(ops.back());
+        ops.pop_back();
+    }
+    std::vector<Op> last;
+};
+
+struct StructurePass::Impl {
+    const world::BlockRegistry* registry = nullptr;
+    std::shared_ptr<const TownPass> towns;
+
+    Mat air, cobble, deepWall, crypt, cryptFloor, ruinWall, desertWall, floorMix, plank, fence, dirt, chest;
+    BlockId spawnerGloomling = kInvalidBlock, spawnerBoneKnight = kInvalidBlock;
+    std::array<BlockId, 4> ladder{kInvalidBlock, kInvalidBlock, kInvalidBlock, kInvalidBlock}; // facing N E S W
+
+    BlockId find(std::string_view name, BlockId fallback = kInvalidBlock) const {
+        return registry->find(name).value_or(fallback);
+    }
+    bool solid(BlockId b) const { return b < registry->size() && registry->info(b).solid; }
+};
+
+namespace {
+
+using Plan = StructurePass::Plan;
+using Impl = StructurePass::Impl;
+
+// ---- dungeons ----------------------------------------------------------------
+
+std::optional<Plan> planDungeon(const Impl& im, const StructureParams& prm, const worldgen::Generator& g,
+                                ivec3 cell) {
+    Rng rng{g.hashAt(cell, kSaltDungeon)};
+    if (!rng.chance(prm.dungeonChance))
+        return std::nullopt;
+    const i32 S = prm.dungeonCell, V = prm.dungeonLayer;
+    const i32 hx = rng.range(2, 3), hz = rng.range(2, 3);
+    const ivec3 c(cell.x * S + rng.range(8, S - 9), cell.y * V + rng.range(1, V - 8), cell.z * S + rng.range(8, S - 9));
+    const worldgen::GeneratorParams& gp = g.params();
+    if (c.y < gp.hellStart + 16)
+        return std::nullopt;
+    const worldgen::Stratum st = g.stratumAt(c.y);
+    if (st != worldgen::Stratum::Stone && st != worldgen::Stratum::Deep)
+        return std::nullopt;
+    if (c.y + 5 > g.surfaceHeight(c.x, c.z) - prm.dungeonCover)
+        return std::nullopt;
+
+    const bool deep = st == worldgen::Stratum::Deep;
+    Plan p;
+    p.info.kind = StructureKind::Dungeon;
+    p.info.origin = c;
+    const Mat wall = deep ? im.deepWall : im.cobble;
+    // Shell over rock only, so caves that cross it stay open (the way in).
+    p.add(c + ivec3(-hx - 1, 0, -hz - 1), c + ivec3(hx + 1, 5, hz + 1), wall, Mode::Solid);
+    p.add(c + ivec3(-hx, 0, -hz), c + ivec3(hx, 0, hz), wall);         // floor, even over a cave
+    p.add(c + ivec3(-hx, 1, -hz), c + ivec3(hx, 4, hz), im.air);       // the room
+    const BlockId spawner = deep && rng.chance(0.7f) ? im.spawnerBoneKnight : im.spawnerGloomling;
+    if (spawner != kInvalidBlock) {
+        p.place(c + ivec3(0, 1, 0), Mat{spawner});
+        p.info.spawners.push_back(c + ivec3(0, 1, 0));
+    }
+    if (im.chest.a != kInvalidBlock) {
+        const u32 chests = rng.chance(0.5f) ? 2u : 1u;
+        for (u32 i = 0; i < chests; ++i) {
+            // Against a wall, away from the corners.
+            const i32 side = rng.range(0, 3);
+            ivec3 at = c + ivec3(0, 1, 0);
+            if (side < 2) {
+                at.x += side == 0 ? -hx : hx;
+                at.z += rng.range(-hz + 1, hz - 1);
+            } else {
+                at.z += side == 2 ? -hz : hz;
+                at.x += rng.range(-hx + 1, hx - 1);
+            }
+            if (std::any_of(p.info.chests.begin(), p.info.chests.end(),
+                            [&](const sim::GeneratedChest& x) { return x.voxel == at; }))
+                continue;
+            p.place(at, im.chest);
+            p.info.chests.push_back({at, deep ? "deep_dungeon_chest" : "dungeon_chest"});
+        }
+    }
+    return p;
+}
+
+// ---- mineshafts --------------------------------------------------------------
+
+std::optional<Plan> planMineshaft(const Impl& im, const StructureParams& prm, const worldgen::Generator& g,
+                                  ivec2 cell) {
+    Rng rng{g.hashAt(ivec3(cell.x, 0, cell.y), kSaltMineshaft)};
+    if (!rng.chance(prm.mineshaftChance))
+        return std::nullopt;
+    const i32 M = prm.mineshaftCell, reach = prm.mineshaftReach;
+    const i32 margin = reach + 6;
+    if (M < 2 * margin + 2)
+        return std::nullopt;
+    ivec3 hub(cell.x * M + rng.range(margin, M - margin - 1), 0, cell.y * M + rng.range(margin, M - margin - 1));
+    const worldgen::GeneratorParams& gp = g.params();
+    hub.y = std::min(g.surfaceHeight(hub.x, hub.z) - prm.mineshaftCover, gp.seaLevel - 40) - rng.range(0, 30);
+    if (g.stratumAt(hub.y) != worldgen::Stratum::Stone || hub.y < gp.deepStart + 8)
+        return std::nullopt;
+
+    Plan p;
+    p.info.kind = StructureKind::Mineshaft;
+    p.info.origin = hub;
+    // Hub: a dirt-floored room, 11 x 11 and 5 high.
+    p.add(hub + ivec3(-5, 0, -5), hub + ivec3(5, 0, 5), im.dirt);
+    p.add(hub + ivec3(-5, 1, -5), hub + ivec3(5, 5, 5), im.air);
+
+    struct Head {
+        ivec3 at; // corridor floor at its first voxel
+        u32 dir;
+        u32 depth;
+    };
+    std::vector<Head> open;
+    for (u32 d = 0; d < 4; ++d)
+        open.push_back({hub + kDirs[d] * 6, d, 0});
+    u32 segments = 0;
+    bool spawnerPlaced = !rng.chance(0.6f) || im.spawnerGloomling == kInvalidBlock;
+    usize next = 0;
+    while (next < open.size() && segments < prm.mineshaftSegments) {
+        const Head h = open[next++];
+        const ivec3 d = kDirs[h.dir], lat = lateralOf(d);
+        i32 len = 8 + 4 * rng.range(0, 4);
+        // Stay within reach of the hub.
+        for (; len > 4; len -= 4) {
+            const ivec3 end = h.at + d * (len - 1);
+            if (std::abs(end.x - hub.x) <= reach && std::abs(end.z - hub.z) <= reach)
+                break;
+        }
+        const ivec3 end = h.at + d * (len - 1);
+        if (std::abs(end.x - hub.x) > reach || std::abs(end.z - hub.z) > reach)
+            continue;
+        ++segments;
+        // Plank floor where the corridor crosses a cave, then the corridor itself.
+        p.add(h.at - lat, end + lat, im.plank, Mode::Air);
+        p.add(h.at - lat + ivec3(0, 1, 0), end + lat + ivec3(0, 3, 0), im.air);
+        // Timber frames every 4 m: fence posts on both sides, a plank beam over them.
+        for (i32 s = 2; s < len; s += 4) {
+            const ivec3 f = h.at + d * s;
+            p.add(f - lat + ivec3(0, 1, 0), f - lat + ivec3(0, 2, 0), im.fence);
+            p.add(f + lat + ivec3(0, 1, 0), f + lat + ivec3(0, 2, 0), im.fence);
+            p.add(f - lat + ivec3(0, 3, 0), f + lat + ivec3(0, 3, 0), im.plank);
+        }
+        // A chest in an alcove in the wall now and then.
+        if (im.chest.a != kInvalidBlock && rng.chance(0.25f)) {
+            const i32 s = 4 * rng.range(0, (len - 1) / 4); // between frames
+            const ivec3 at = h.at + d * s + lat * (rng.chance(0.5f) ? 2 : -2) + ivec3(0, 1, 0);
+            p.place(at, im.chest);
+            p.info.chests.push_back({at, "mineshaft_chest"});
+        }
+        if (!spawnerPlaced && h.depth >= 1 && rng.chance(0.3f)) {
+            const ivec3 at = h.at + d * (len / 2 - 1 + (len / 2) % 2) + ivec3(0, 1, 0);
+            p.place(at, Mat{im.spawnerGloomling});
+            p.info.spawners.push_back(at);
+            spawnerPlaced = true;
+        }
+        if (h.depth >= 5)
+            continue;
+        const ivec3 tip = end + d;
+        if (rng.chance(0.3f)) {
+            // Crossing: a 5 x 5 room, 4 high, with exits ahead and to both sides.
+            const ivec3 cc = tip + d * 2;
+            p.add(cc + ivec3(-2, 0, -2), cc + ivec3(2, 0, 2), im.plank, Mode::Air);
+            p.add(cc + ivec3(-2, 1, -2), cc + ivec3(2, 4, 2), im.air);
+            for (u32 turn : {0u, 1u, 3u}) {
+                const u32 nd = (h.dir + turn) % 4;
+                if (rng.chance(0.75f))
+                    open.push_back({cc + kDirs[nd] * 3, nd, h.depth + 1});
+            }
+        } else {
+            const i32 r = rng.range(0, 99);
+            if (r < 55)
+                open.push_back({tip, h.dir, h.depth + 1});
+            else if (r < 75)
+                open.push_back({tip - d * 2 + lat * 2, (h.dir + 1) % 4, h.depth + 1});
+            else if (r < 95)
+                open.push_back({tip - d * 2 - lat * 2, (h.dir + 3) % 4, h.depth + 1});
+            // else: a dead end
+        }
+    }
+    return p;
+}
+
+// ---- ruins -------------------------------------------------------------------
+
+bool nearTown(const Impl& im, const StructureParams& prm, const worldgen::Generator& g, ivec3 c, i32 size) {
+    if (!im.towns)
+        return false;
+    for (const TownInfo& t : im.towns->townsNear(g, ivec2(c.x, c.z), 1024)) {
+        const i32 keep = t.radius + t.blend + prm.ruinTownMargin + size;
+        const i32 dx = t.centre.x - c.x, dz = t.centre.z - c.z;
+        if (dx * dx + dz * dz < keep * keep)
+            return true;
+    }
+    return false;
+}
+
+std::optional<Plan> planRuin(const Impl& im, const StructureParams& prm, const worldgen::Generator& g, ivec2 cell) {
+    Rng rng{g.hashAt(ivec3(cell.x, 1, cell.y), kSaltRuin)};
+    if (!rng.chance(prm.ruinChance))
+        return std::nullopt;
+    const i32 R = prm.ruinCell;
+    const i32 hx = rng.range(3, 5), hz = rng.range(3, 5);
+    ivec3 c(cell.x * R + rng.range(24, R - 25), 0, cell.y * R + rng.range(24, R - 25));
+    const worldgen::GeneratorParams& gp = g.params();
+    // Dry, gentle ground away from water and towns.
+    i32 lo = 1 << 20, hi = -(1 << 20);
+    for (i32 dz : {-hz - 1, 0, hz + 1})
+        for (i32 dx : {-hx - 1, 0, hx + 1}) {
+            const i32 h = g.surfaceHeight(c.x + dx, c.z + dz);
+            lo = std::min(lo, h);
+            hi = std::max(hi, h);
+        }
+    if (lo <= gp.seaLevel + 1 || hi - lo > 4)
+        return std::nullopt;
+    if (g.nearWaterFeature(c.x, c.z, std::max(hx, hz) + 8))
+        return std::nullopt;
+    if (nearTown(im, prm, g, c, std::max(hx, hz) + 2))
+        return std::nullopt;
+    c.y = g.surfaceHeight(c.x, c.z);
+    const worldgen::Biome biome = g.biomeAt(c.x, c.z, c.y);
+    const bool desert = biome == worldgen::Biome::Desert || biome == worldgen::Biome::Badlands;
+    const Mat wall = desert ? im.desertWall : im.ruinWall;
+
+    Plan p;
+    p.info.kind = StructureKind::Ruin;
+    p.info.origin = c;
+    const u32 door = static_cast<u32>(rng.range(0, 3));
+    for (i32 z = -hz; z <= hz; ++z)
+        for (i32 x = -hx; x <= hx; ++x) {
+            const i32 gy = g.surfaceHeight(c.x + x, c.z + z);
+            const ivec3 col(c.x + x, gy, c.z + z);
+            const bool edge = std::abs(x) == hx || std::abs(z) == hz;
+            if (!edge) {
+                // A worn floor of cobble and gravel, open to the sky.
+                p.set(col, im.floorMix);
+                p.add(col + ivec3(0, 1, 0), col + ivec3(0, 5, 0), im.air);
+                continue;
+            }
+            const bool corner = std::abs(x) == hx && std::abs(z) == hz;
+            // Doorway in the middle of one side.
+            const bool doorway = (door == 0 && x == -hx && std::abs(z) <= 0) ||
+                                 (door == 1 && x == hx && std::abs(z) <= 0) ||
+                                 (door == 2 && z == -hz && std::abs(x) <= 0) ||
+                                 (door == 3 && z == hz && std::abs(x) <= 0);
+            // Crumbled walls: corners stand tallest.
+            i32 h = corner ? rng.range(2, 4) : rng.range(0, 3);
+            if (doorway)
+                h = 0;
+            p.add(col - ivec3(0, 2, 0), col, wall, Mode::Air); // footing over dips
+            p.set(col, wall);
+            if (h > 0)
+                p.add(col + ivec3(0, 1, 0), col + ivec3(0, h, 0), wall);
+            if (h < 5)
+                p.add(col + ivec3(0, h + 1, 0), col + ivec3(0, 5, 0), im.air);
+        }
+    const bool cellar = rng.chance(0.5f) && im.ladder[2] != kInvalidBlock;
+    if (im.chest.a != kInvalidBlock) {
+        const ivec3 at(c.x + (rng.chance(0.5f) ? hx - 1 : -hx + 1), 0, c.z + (rng.chance(0.5f) ? hz - 1 : -hz + 1));
+        const ivec3 chestAt(at.x, g.surfaceHeight(at.x, at.z) + 1, at.z);
+        p.place(chestAt, im.chest);
+        p.info.chests.push_back({chestAt, "ruin_chest"});
+    }
+    if (cellar) {
+        // A 5 x 5 cellar, 3 high, below the floor, reached down a ladder on its north wall.
+        const i32 top = lo - 3; // cellar ceiling
+        const ivec3 f(c.x, top - 4, c.z); // cellar floor centre
+        p.add(f + ivec3(-3, 0, -3), f + ivec3(3, 4, 3), wall);
+        p.add(f + ivec3(-2, 1, -2), f + ivec3(2, 3, 2), im.air);
+        const ivec3 shaft(c.x, 0, c.z - 1);
+        const i32 floorY = g.surfaceHeight(shaft.x, shaft.z);
+        p.add(ivec3(shaft.x, f.y + 1, shaft.z - 1), ivec3(shaft.x, floorY, shaft.z - 1), wall); // ladder's wall
+        p.add(ivec3(shaft.x, f.y + 1, shaft.z), ivec3(shaft.x, floorY + 1, shaft.z), Mat{im.ladder[2]});
+        const ivec3 lootAt = f + ivec3(rng.chance(0.5f) ? 2 : -2, 1, 2);
+        if (im.chest.a != kInvalidBlock) {
+            p.place(lootAt, im.chest);
+            p.info.chests.push_back({lootAt, "ruin_cellar_chest"});
+        }
+        if (im.spawnerGloomling != kInvalidBlock && rng.chance(0.3f)) {
+            const ivec3 at = f + ivec3(0, 1, 1);
+            p.place(at, Mat{im.spawnerGloomling});
+            p.info.spawners.push_back(at);
+        }
+    }
+    return p;
+}
+
+// ---- catacombs ---------------------------------------------------------------
+
+std::optional<Plan> planCatacomb(const Impl& im, const worldgen::Generator& g, const TownInfo& t) {
+    const ivec3 axis = t.cryptGate - t.cellarEntrance;
+    if (axis == ivec3(0))
+        return std::nullopt;
+    const ivec3 d = std::abs(axis.x) > std::abs(axis.z) ? ivec3(axis.x > 0 ? 1 : -1, 0, 0)
+                                                         : ivec3(0, 0, axis.z > 0 ? 1 : -1);
+    const ivec3 lat = lateralOf(d);
+    const ivec3 gate = t.cryptGate;
+    Rng rng{g.hashAt(gate, kSaltCatacomb)};
+    Plan p;
+    p.info.kind = StructureKind::Catacomb;
+    p.info.origin = gate;
+    // Corridor straight on from the gate: 3 wide, 3 high, crypt walls with bones in them.
+    const i32 len = 10;
+    const ivec3 c0 = gate + d, c1 = gate + d * len;
+    p.add(c0 - lat * 2 + ivec3(0, -2, 0), c1 + lat * 2 + ivec3(0, 2, 0), im.crypt);
+    p.add(c0 - lat + ivec3(0, -2, 0), c1 + lat + ivec3(0, -2, 0), im.cryptFloor);
+    p.add(c0 - lat + ivec3(0, -1, 0), c1 + lat + ivec3(0, 1, 0), im.air);
+    // Burial hall: 9 x 9, 4 high, with a bone knight spawner in the middle.
+    const ivec3 hc = gate + d * (len + 5);
+    p.add(hc + ivec3(-5, -2, -5), hc + ivec3(5, 3, 5), im.crypt);
+    p.add(hc + ivec3(-4, -2, -4), hc + ivec3(4, -2, 4), im.cryptFloor);
+    p.add(hc + ivec3(-4, -1, -4), hc + ivec3(4, 2, 4), im.air);
+    for (i32 sx : {-2, 2}) // pillars
+        for (i32 sz : {-2, 2})
+            p.add(hc + ivec3(sx, -1, sz), hc + ivec3(sx, 2, sz), im.crypt);
+    if (im.spawnerBoneKnight != kInvalidBlock) {
+        p.place(hc + ivec3(0, -1, 0), Mat{im.spawnerBoneKnight});
+        p.info.spawners.push_back(hc + ivec3(0, -1, 0));
+    }
+    if (im.chest.a != kInvalidBlock) {
+        // Two chests at the far end, in the corners beside the back wall.
+        for (i32 side : {-1, 1}) {
+            const ivec3 at = hc + d * 4 + lat * (3 * side) + ivec3(0, -1, 0);
+            if (side > 0 && !rng.chance(0.6f))
+                continue;
+            p.place(at, im.chest);
+            p.info.chests.push_back({at, "crypt_chest"});
+        }
+    }
+    return p;
+}
+
+} // namespace
+
+// ---- pass --------------------------------------------------------------------
+
+StructurePass::StructurePass(const world::BlockRegistry& registry, std::shared_ptr<const TownPass> towns,
+                             const StructureParams& params)
+    : m_params(params), m_impl(std::make_unique<Impl>()) {
+    Impl& im = *m_impl;
+    im.registry = &registry;
+    im.towns = std::move(towns);
+    const BlockId stone = im.find("stone", world::kAir);
+    const BlockId cobble = im.find("cobblestone", stone);
+    const BlockId mossy = im.find("mossy_cobblestone", cobble);
+    const BlockId bricks = im.find("stone_bricks", cobble);
+    const BlockId mossyBricks = im.find("mossy_stone_bricks", bricks);
+    const BlockId cracked = im.find("cracked_stone_bricks", bricks);
+    im.air = Mat{world::kAir};
+    im.cobble = Mat{cobble, mossy, 35};
+    im.deepWall = Mat{bricks, cracked, 30, mossyBricks, 15};
+    im.crypt = Mat{mossyBricks, bricks, 30, im.find("bone", mossyBricks), 8};
+    im.cryptFloor = Mat{im.find("flagstones", cracked), cracked, 30};
+    im.ruinWall = Mat{bricks, mossyBricks, 35, cracked, 20};
+    const BlockId sandstone = im.find("sandstone", bricks);
+    im.desertWall = Mat{sandstone, im.find("cut_sandstone", sandstone), 0, im.find("smooth_sandstone", sandstone), 0};
+    im.floorMix = Mat{cobble, im.find("gravel", cobble), 30, mossy, 25};
+    const BlockId planks = im.find("oak_planks", cobble);
+    im.plank = Mat{planks};
+    im.fence = Mat{im.find("oak_fence", planks)};
+    im.dirt = Mat{im.find("dirt", stone)};
+    im.chest = Mat{im.find("chest")};
+    im.spawnerGloomling = im.find("spawner_gloomling");
+    im.spawnerBoneKnight = im.find("spawner_bone_knight");
+    static constexpr const char* kLadder[4] = {"ladder", "ladder_east", "ladder_south", "ladder_west"};
+    for (u32 i = 0; i < 4; ++i)
+        im.ladder[i] = im.find(kLadder[i]);
+}
+
+StructurePass::~StructurePass() = default;
+
+std::vector<StructureInfo> StructurePass::structuresIn(const worldgen::Generator& g, ivec3 lo, ivec3 hi) const {
+    std::vector<Plan> plans;
+    plansIn(g, lo, hi, plans);
+    std::vector<StructureInfo> out;
+    out.reserve(plans.size());
+    for (Plan& p : plans)
+        out.push_back(std::move(p.info));
+    return out;
+}
+
+void StructurePass::plansIn(const worldgen::Generator& g, ivec3 lo, ivec3 hi, std::vector<Plan>& out) const {
+    const Impl& im = *m_impl;
+    const StructureParams& prm = m_params;
+    const worldgen::GeneratorParams& gp = g.params();
+    const i32 top = g.maxSurfaceHeight();
+    auto keep = [&](std::optional<Plan>&& p) {
+        if (p && overlaps(p->info.lo, p->info.hi, lo, hi))
+            out.push_back(std::move(*p));
+    };
+
+    // Dungeons sit inside their cell, so only the cells the box touches matter.
+    if (hi.y >= gp.hellStart && lo.y <= top - prm.dungeonCover) {
+        const i32 S = prm.dungeonCell, V = prm.dungeonLayer;
+        const i32 y0 = std::max(floorDiv(lo.y, V), floorDiv(gp.hellStart, V));
+        const i32 y1 = std::min(floorDiv(hi.y, V), floorDiv(top, V));
+        for (i32 cy = y0; cy <= y1; ++cy)
+            for (i32 cz = floorDiv(lo.z, S); cz <= floorDiv(hi.z, S); ++cz)
+                for (i32 cx = floorDiv(lo.x, S); cx <= floorDiv(hi.x, S); ++cx)
+                    keep(planDungeon(im, prm, g, ivec3(cx, cy, cz)));
+    }
+    // Mineshafts: in the stone stratum, inside their cell.
+    if (hi.y >= gp.deepStart && lo.y <= std::min(top - prm.mineshaftCover, gp.seaLevel - 40)) {
+        const i32 M = prm.mineshaftCell;
+        for (i32 cz = floorDiv(lo.z, M); cz <= floorDiv(hi.z, M); ++cz)
+            for (i32 cx = floorDiv(lo.x, M); cx <= floorDiv(hi.x, M); ++cx)
+                keep(planMineshaft(im, prm, g, ivec2(cx, cz)));
+    }
+    // Ruins: on dry ground, cellars reach ~12 m down.
+    if (hi.y >= gp.seaLevel - 16 && lo.y <= top + 8) {
+        const i32 R = prm.ruinCell;
+        for (i32 cz = floorDiv(lo.z, R); cz <= floorDiv(hi.z, R); ++cz)
+            for (i32 cx = floorDiv(lo.x, R); cx <= floorDiv(hi.x, R); ++cx)
+                keep(planRuin(im, prm, g, ivec2(cx, cz)));
+    }
+    // Catacombs behind the crypt gates (crypts are ~12 m under a plaza).
+    if (prm.catacombs && im.towns && hi.y >= gp.seaLevel - 32 && lo.y <= top) {
+        const ivec2 mid((lo.x + hi.x) / 2, (lo.z + hi.z) / 2);
+        const i32 half = std::max(hi.x - lo.x, hi.z - lo.z) / 2 + 1;
+        for (const TownInfo& t : im.towns->townsNear(g, mid, half + 256))
+            if (t.cryptGate != ivec3(0) || t.cellarEntrance != ivec3(0))
+                keep(planCatacomb(im, g, t));
+    }
+}
+
+void StructurePass::apply(const worldgen::Generator& g, world::ChunkCoord coord, world::ChunkData& chunk) const {
+    const ivec3 o = coord.origin();
+    const ivec3 clo = o, chi = o + ivec3(world::kChunkSize - 1);
+    std::vector<Plan> plans;
+    plansIn(g, clo, chi, plans);
+    const Impl& im = *m_impl;
+    const u64 seed = g.hashAt(ivec3(0), kSaltVoxel);
+    // Every structure's blocks first, then every chest and spawner on top.
+    for (bool lastPass : {false, true})
+        for (const Plan& p : plans)
+            for (const Op& op : lastPass ? p.last : p.ops) {
+                if (!overlaps(op.lo, op.hi, clo, chi))
+                    continue;
+                const ivec3 a = glm::max(op.lo, clo), b = glm::min(op.hi, chi);
+                for (i32 y = a.y; y <= b.y; ++y)
+                    for (i32 z = a.z; z <= b.z; ++z)
+                        for (i32 x = a.x; x <= b.x; ++x) {
+                            const ivec3 local = ivec3(x, y, z) - o;
+                            if (op.mode != Mode::Set) {
+                                const BlockId was = chunk.get(local);
+                                if (op.mode == Mode::Solid ? was == world::kAir : im.solid(was))
+                                    continue;
+                            }
+                            const BlockId to = op.mat.b == kInvalidBlock && op.mat.c == kInvalidBlock
+                                                   ? op.mat.a
+                                                   : op.mat.pick(hashCombine(seed, hashIvec3(x, y, z)));
+                            chunk.set(local, to);
+                        }
+            }
+}
+
+void StructurePass::chestsInChunk(const worldgen::Generator& g, world::ChunkCoord coord,
+                                  std::vector<sim::GeneratedChest>& out) const {
+    const ivec3 o = coord.origin();
+    std::vector<Plan> plans;
+    plansIn(g, o, o + ivec3(world::kChunkSize - 1), plans);
+    for (const Plan& p : plans)
+        for (const sim::GeneratedChest& c : p.info.chests)
+            if (world::chunkOf(c.voxel) == coord)
+                out.push_back(c);
+}
+
+std::vector<ivec3> StructurePass::ruinDiscs(const worldgen::Generator& g, ivec2 lo, ivec2 hi) const {
+    std::vector<ivec3> discs;
+    const i32 R = m_params.ruinCell;
+    for (i32 cz = floorDiv(lo.y - 16, R); cz <= floorDiv(hi.y + 16, R); ++cz)
+        for (i32 cx = floorDiv(lo.x - 16, R); cx <= floorDiv(hi.x + 16, R); ++cx)
+            if (std::optional<Plan> p = planRuin(*m_impl, m_params, g, ivec2(cx, cz))) {
+                const ivec3 c = p->info.origin;
+                discs.emplace_back(c.x, c.z, std::max(p->info.hi.x - c.x, p->info.hi.z - c.z) + 2);
+            }
+    return discs;
+}
+
+const char* toString(StructureKind kind) {
+    switch (kind) {
+    case StructureKind::Dungeon: return "dungeon";
+    case StructureKind::Mineshaft: return "mineshaft";
+    case StructureKind::Ruin: return "ruin";
+    case StructureKind::Catacomb: return "catacomb";
+    }
+    return "?";
+}
+
+sim::GeneratedChestSource structureChestSource(std::shared_ptr<const StructurePass> structures) {
+    return [s = std::move(structures)](const worldgen::Generator& g, world::ChunkCoord c,
+                                       std::vector<sim::GeneratedChest>& out) { s->chestsInChunk(g, c, out); };
+}
+
+std::vector<sim::SpawnerRule> spawnerRules(const world::BlockRegistry& registry) {
+    std::vector<sim::SpawnerRule> rules;
+    for (const char* creature : {"gloomling", "bone_knight", "ash_imp"})
+        if (std::optional<BlockId> b = registry.find(std::string("spawner_") + creature))
+            rules.push_back({*b, creature});
+    return rules;
+}
+
+ReservedGround worldReservedGround(std::shared_ptr<const TownPass> towns,
+                                   std::shared_ptr<const StructurePass> structures) {
+    return [towns = std::move(towns), structures = std::move(structures)](const worldgen::Generator& g, ivec2 lo,
+                                                                          ivec2 hi) {
+        std::vector<ivec3> discs;
+        if (towns) {
+            const i32 reach = std::max(hi.x - lo.x, hi.y - lo.y) + 256;
+            for (const TownInfo& t : towns->townsNear(g, (lo + hi) / 2, reach))
+                discs.emplace_back(t.centre.x, t.centre.z, t.radius + t.blend + 1);
+        }
+        if (structures)
+            for (const ivec3& d : structures->ruinDiscs(g, lo, hi))
+                discs.push_back(d);
+        return discs;
+    };
+}
+
+} // namespace dc::game
