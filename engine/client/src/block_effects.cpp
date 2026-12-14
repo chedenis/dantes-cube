@@ -30,8 +30,10 @@ constexpr std::array<FaceCorners, 6> kFaces = {{
     {Face::NegZ, {vec3(0.5f, 0.5f, -0.5f), vec3(0.5f, -0.5f, -0.5f), vec3(-0.5f, -0.5f, -0.5f), vec3(-0.5f, 0.5f, -0.5f)}},
 }};
 
-constexpr u32 kCrackColor = 0xFF14181Cu; // near-black, a little warm, RGBA8 with R in the low byte
-constexpr f32 kCrackLift = 1.006f;        // just outside the face so it wins the depth test
+// Cracks darken the block's own colours (render::UiTexture::Multiply) with a
+// warm brown, linear (0.16, 0.14, 0.12) written as sRGB; alpha is the strength.
+constexpr u32 kCrackRgb = 0x0064696Fu; // RGB8, R in the low byte
+constexpr f32 kCrackLift = 1.003f;     // just outside the face so it passes the depth test
 constexpr f32 kTwoPi = 6.2831853f;
 
 u32 hash3(ivec3 v, u32 salt) {
@@ -56,83 +58,144 @@ u32 xorshift(u32& s) {
 f32 unit(u32& s) { return static_cast<f32>(xorshift(s) >> 8) * (1.0f / 16777216.0f); }
 f32 range(u32& s, f32 lo, f32 hi) { return lo + (hi - lo) * unit(s); }
 
-// One crack segment in face uv (0..1), shown from `stage` on.
-struct CrackSeg {
-    vec2 a, b;
-    f32 width;
-    u32 stage;
+// One crack line in face uv (0..1): a polyline from the impact point outward.
+// Point i appears at stage `start + i`; the segment after it grows over the
+// next stage, so a crack creeps outward rather than popping in.
+constexpr u32 kMaxLinePoints = 12;
+struct CrackLine {
+    std::array<vec2, kMaxLinePoints> p{};
+    std::array<f32, kMaxLinePoints> width{}; // full width at each point (tapers to a tip)
+    u32 n = 0;
+    f32 start = 0.0f;
 };
-constexpr u32 kMaxCrackSegs = 128;
+constexpr u32 kMaxCrackLines = 16;
 
-bool insideFace(vec2 p) { return p.x > 0.03f && p.x < 0.97f && p.y > 0.03f && p.y < 0.97f; }
+bool insideFace(vec2 p) { return p.x > 0.05f && p.x < 0.95f && p.y > 0.05f && p.y < 0.95f; }
 
-// A few cracks running out from near the middle of the face, wobbling, with
-// side branches. Stage = steps from the middle, so the crack grows outward.
-u32 crackPattern(u32 seed, std::array<CrackSeg, kMaxCrackSegs>& out) {
+// Three or four hairlines from near the middle of the face with gentle bends,
+// and a few short side branches.
+u32 crackPattern(u32 seed, std::array<CrackLine, kMaxCrackLines>& out) {
     u32 n = 0;
     u32 s = seed;
-    const vec2 centre(0.5f + range(s, -0.1f, 0.1f), 0.5f + range(s, -0.1f, 0.1f));
-    const u32 rays = 4u + (xorshift(s) & 1u);
+    const vec2 centre(0.5f + range(s, -0.08f, 0.08f), 0.5f + range(s, -0.08f, 0.08f));
+    const u32 rays = 3u + (xorshift(s) & 1u);
     const f32 a0 = range(s, 0.0f, kTwoPi);
-    for (u32 r = 0; r < rays; ++r) {
-        f32 angle = a0 + kTwoPi * static_cast<f32>(r) / static_cast<f32>(rays) + range(s, -0.4f, 0.4f);
-        vec2 p = centre;
-        for (u32 step = 0; step < kCrackStages && n < kMaxCrackSegs; ++step) {
-            angle += range(s, -0.45f, 0.45f);
-            const vec2 q = p + range(s, 0.06f, 0.09f) * vec2(std::cos(angle), std::sin(angle));
+    for (u32 r = 0; r < rays && n < kMaxCrackLines; ++r) {
+        CrackLine& ray = out[n++];
+        ray.start = 0.3f * static_cast<f32>(r); // not all at once
+        f32 angle = a0 + kTwoPi * static_cast<f32>(r) / static_cast<f32>(rays) + range(s, -0.35f, 0.35f);
+        ray.p[0] = centre;
+        ray.n = 1;
+        while (ray.n < kCrackStages) {
+            angle += range(s, -0.28f, 0.28f);
+            const vec2 q = ray.p[ray.n - 1] + range(s, 0.07f, 0.095f) * vec2(std::cos(angle), std::sin(angle));
             if (!insideFace(q))
                 break;
-            const f32 width = 0.05f - 0.0035f * static_cast<f32>(step);
-            out[n++] = {p, q, width, step};
-            if (step >= 1 && step + 1 < kCrackStages && unit(s) < 0.4f) {
-                f32 bang = angle + (unit(s) < 0.5f ? -1.0f : 1.0f) * range(s, 0.6f, 1.1f);
-                vec2 bp = q;
-                for (u32 t = 0; t < 4 && n < kMaxCrackSegs; ++t) {
-                    bang += range(s, -0.4f, 0.4f);
-                    const vec2 bq = bp + range(s, 0.04f, 0.06f) * vec2(std::cos(bang), std::sin(bang));
-                    if (!insideFace(bq))
-                        break;
-                    out[n++] = {bp, bq, width * 0.6f, std::min(step + 1 + t, kCrackStages - 1)};
-                    bp = bq;
-                }
+            ray.p[ray.n++] = q;
+        }
+        for (u32 i = 0; i < ray.n; ++i) {
+            const f32 t = static_cast<f32>(i) / static_cast<f32>(std::max(ray.n - 1, 1u));
+            ray.width[i] = i + 1 == ray.n ? 0.008f : 0.07f + (0.026f - 0.07f) * t;
+        }
+        // Side branches off the middle of the ray.
+        for (u32 j = 2; j + 2 < ray.n && n < kMaxCrackLines; ++j) {
+            if (unit(s) >= 0.35f)
+                continue;
+            CrackLine& b = out[n++];
+            b.start = ray.start + static_cast<f32>(j);
+            const vec2 dir = ray.p[j] - ray.p[j - 1];
+            f32 bang = std::atan2(dir.y, dir.x) + (unit(s) < 0.5f ? -1.0f : 1.0f) * range(s, 0.5f, 0.9f);
+            b.p[0] = ray.p[j];
+            b.n = 1;
+            const u32 steps = 2u + (xorshift(s) % 3u);
+            while (b.n <= steps) {
+                bang += range(s, -0.3f, 0.3f);
+                const vec2 q = b.p[b.n - 1] + range(s, 0.05f, 0.07f) * vec2(std::cos(bang), std::sin(bang));
+                if (!insideFace(q))
+                    break;
+                b.p[b.n++] = q;
             }
-            p = q;
+            for (u32 i = 0; i < b.n; ++i)
+                b.width[i] = i + 1 == b.n ? 0.005f : ray.width[j] * (0.7f - 0.15f * static_cast<f32>(i));
+            if (b.n < 2)
+                --n;
         }
     }
     return n;
 }
+
+vec2 perp(vec2 d) { return {-d.y, d.x}; }
 
 } // namespace
 
 void appendCracks(std::vector<render::WorldQuad>& out, ivec3 voxel, f32 progress, u32 viewMask) {
     if (!(progress > 0.0f))
         return;
-    const u32 shown = std::min(static_cast<u32>(progress * static_cast<f32>(kCrackStages)), kCrackStages - 1) + 1;
+    progress = std::min(progress, 1.0f);
+    const f32 t = progress * static_cast<f32>(kCrackStages) + 0.6f; // a first hairline right away
+    const f32 strength = 0.6f + 0.4f * progress;                    // and they deepen as they spread
+    const u32 color = kCrackRgb | (static_cast<u32>(strength * 255.0f + 0.5f) << 24);
     const vec3 centre = vec3(voxel) + vec3(0.5f);
-    std::array<CrackSeg, kMaxCrackSegs> segs;
+    std::array<CrackLine, kMaxCrackLines> lines;
+    std::array<vec2, kMaxLinePoints> pts;
+    std::array<f32, kMaxLinePoints> wid;
     for (const FaceCorners& f : kFaces) {
-        const u32 n = crackPattern(hash3(voxel, static_cast<u32>(f.face)), segs);
+        const u32 nLines = crackPattern(hash3(voxel, static_cast<u32>(f.face)), lines);
         const vec3 o = f.c[0], du = f.c[3] - f.c[0], dv = f.c[1] - f.c[0];
-        for (u32 i = 0; i < n; ++i) {
-            const CrackSeg& g = segs[i];
-            if (g.stage >= shown)
+        for (u32 li = 0; li < nLines; ++li) {
+            const CrackLine& L = lines[li];
+            // The part of the line that has appeared: segment i-1 -> i grows over
+            // stage start + i - 1, its tip thin while growing.
+            if (t < L.start)
                 continue;
-            const vec2 d = glm::normalize(g.b - g.a) * (g.width * 0.5f);
-            const vec2 side(-d.y, d.x);
-            std::array<vec2, 4> uv = {g.a - d + side, g.a - d - side, g.b + d - side, g.b + d + side};
-            // Same winding as the face's own corners (top-left, bottom-left, bottom-right).
-            const vec2 e1 = uv[1] - uv[0], e2 = uv[2] - uv[0];
-            if (e1.x * e2.y - e1.y * e2.x > 0.0f)
-                std::swap(uv[1], uv[3]);
-            render::WorldQuad q;
-            for (u32 k = 0; k < 4; ++k) {
-                q.pos[k] = centre + (o + uv[k].x * du + uv[k].y * dv) * kCrackLift;
-                q.uv[k] = uv[k];
+            pts[0] = L.p[0];
+            wid[0] = L.width[0];
+            u32 m = 1;
+            for (u32 i = 1; i < L.n; ++i) {
+                const f32 g = t - (L.start + static_cast<f32>(i - 1));
+                if (g <= 0.0f)
+                    break;
+                if (g >= 1.0f) {
+                    pts[m] = L.p[i];
+                    wid[m++] = L.width[i];
+                    continue;
+                }
+                pts[m] = glm::mix(L.p[i - 1], L.p[i], g);
+                wid[m++] = glm::mix(L.width[i - 1], L.width[i], g) * std::max(g, 0.15f);
+                break;
             }
-            q.texture = render::UiTexture::Solid;
-            q.color = kCrackColor;
-            q.viewMask = viewMask;
-            out.push_back(q);
+            if (m < 2)
+                continue;
+            // Mitred strip: neighbouring quads share their edges, so the multiply never doubles up.
+            std::array<vec2, kMaxLinePoints> side;
+            for (u32 i = 0; i < m; ++i) {
+                const vec2 dPrev = i > 0 ? glm::normalize(pts[i] - pts[i - 1]) : glm::normalize(pts[1] - pts[0]);
+                const vec2 dNext = i + 1 < m ? glm::normalize(pts[i + 1] - pts[i]) : dPrev;
+                vec2 nrm = perp(dPrev) + perp(dNext);
+                const f32 len = glm::length(nrm);
+                nrm = len > 1e-4f ? nrm / len : perp(dPrev);
+                const f32 miter = std::max(glm::dot(nrm, perp(dPrev)), 0.6f);
+                side[i] = nrm * (0.5f * wid[i] / miter);
+            }
+            for (u32 i = 0; i + 1 < m; ++i) {
+                std::array<vec2, 4> fp = {pts[i] + side[i], pts[i] - side[i], pts[i + 1] - side[i + 1],
+                                          pts[i + 1] + side[i + 1]};
+                std::array<vec2, 4> uv = {vec2(0.0f, 0.0f), vec2(0.0f, 1.0f), vec2(1.0f, 1.0f), vec2(1.0f, 0.0f)};
+                // Same winding as the face's own corners (top-left, bottom-left, bottom-right).
+                const vec2 e1 = fp[1] - fp[0], e2 = fp[2] - fp[0];
+                if (e1.x * e2.y - e1.y * e2.x > 0.0f) {
+                    std::swap(fp[1], fp[3]);
+                    std::swap(uv[1], uv[3]);
+                }
+                render::WorldQuad q;
+                for (u32 k = 0; k < 4; ++k)
+                    q.pos[k] = centre + (o + fp[k].x * du + fp[k].y * dv) * kCrackLift;
+                q.uv = uv;
+                q.texture = render::UiTexture::Multiply;
+                q.color = color;
+                q.viewMask = viewMask;
+                out.push_back(q);
+            }
         }
     }
 }

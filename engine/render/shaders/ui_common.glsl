@@ -3,6 +3,7 @@
 const uint kUiSolid = 0u;
 const uint kUiBlock = 1u;
 const uint kUiFont = 2u;
+const uint kUiMultiply = 3u; // world quads only: world_quad_multiply.frag
 
 struct UiQuadGpu {      // UiQuad, 80 bytes
     vec4 pos01;         // corner 0 xy, corner 1 xy

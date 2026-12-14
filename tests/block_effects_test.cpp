@@ -43,22 +43,39 @@ TEST(BlockEffects, CracksGrowWithProgressAndStayOnTheBlock) {
     appendCracks(q, voxel, 0.0f, 1u);
     EXPECT_TRUE(q.empty()); // nothing before mining starts
 
-    usize last = 0;
+    // Every stage spreads the cracks further and darkens them: the total
+    // darkening (area x strength) grows stage by stage.
+    f32 last = 0.0f;
     for (u32 stage = 0; stage < kCrackStages; ++stage) {
         q.clear();
         appendCracks(q, voxel, (static_cast<f32>(stage) + 0.5f) / static_cast<f32>(kCrackStages), 0b10u);
-        EXPECT_GT(q.size(), last) << "stage " << stage; // every stage adds cracks
-        last = q.size();
+        f32 dark = 0.0f;
+        for (const render::WorldQuad& quad : q)
+            dark += glm::length(glm::cross(quad.pos[2] - quad.pos[0], quad.pos[3] - quad.pos[1])) * 0.5f *
+                    static_cast<f32>(quad.color >> 24);
+        EXPECT_GT(dark, last) << "stage " << stage;
+        last = dark;
     }
     for (const render::WorldQuad& quad : q) {
         EXPECT_EQ(quad.viewMask, 0b10u);
-        EXPECT_EQ(quad.texture, render::UiTexture::Solid);
+        // Darkens the block's own colours, soft-edged across each line.
+        EXPECT_EQ(quad.texture, render::UiTexture::Multiply);
+        EXPECT_LT(quad.color & 0xFFu, 0xC0u);
+        for (const vec2& uv : quad.uv)
+            EXPECT_TRUE(uv.y == 0.0f || uv.y == 1.0f);
         for (const vec3& p : quad.pos)
             EXPECT_TRUE(insideBox(p, vec3(voxel) - vec3(0.01f), vec3(voxel) + vec3(1.01f)));
+        // Hairlines: no quad wider than about two texels at 32 px.
+        for (u32 k = 0; k < 4; ++k)
+            if (quad.uv[k].y != quad.uv[(k + 1) % 4].y) { // an edge across the line
+                EXPECT_LT(glm::length(quad.pos[k] - quad.pos[(k + 1) % 4]), 0.08f);
+            }
         // Wound like a block face: the normal points out of the block.
-        const vec3 n = glm::cross(quad.pos[1] - quad.pos[0], quad.pos[3] - quad.pos[0]);
+        const vec3 n = glm::cross(quad.pos[1] - quad.pos[0], quad.pos[2] - quad.pos[0]);
         const vec3 mid = (quad.pos[0] + quad.pos[2]) * 0.5f;
-        EXPECT_GT(glm::dot(n, mid - (vec3(voxel) + vec3(0.5f))), 0.0f);
+        if (glm::length(n) > 1e-7f) {
+            EXPECT_GT(glm::dot(n, mid - (vec3(voxel) + vec3(0.5f))), 0.0f);
+        }
     }
 
     // The same voxel always cracks the same way (no flicker between frames).
@@ -242,6 +259,18 @@ TEST(BlockEffects, DrawOnTheGpu) {
     std::vector<render::WorldQuad> quads;
     client::appendCracks(quads, ivec3(16, 9, 12), 0.75f, ~0u);
     const usize crackQuads = quads.size();
+    {
+        // Cracks only darken the block under them (multiply), never cover it with a flat colour.
+        const std::vector<u8> cracked = shoot(quads);
+        u32 darker = 0, brighter = 0;
+        for (usize i = 0; i < plain.size(); i += 4) {
+            const int before = plain[i] + plain[i + 1] + plain[i + 2], after = cracked[i] + cracked[i + 1] + cracked[i + 2];
+            darker += after < before - 6 ? 1u : 0u;
+            brighter += after > before + 6 ? 1u : 0u;
+        }
+        EXPECT_GT(darker, 150u) << "the cracks show";
+        EXPECT_EQ(brighter, 0u);
+    }
     const client::EffectView ev = client::effectView(v.viewMatrix, v.position, ~0u);
     fx.appendQuads(quads, std::span(&ev, 1));
     ASSERT_GT(quads.size(), crackQuads);

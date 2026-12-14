@@ -27,6 +27,8 @@ void main() {
     // Shade like block faces: top brightest, bottom darkest, sides in between.
     vec3 n = normalize(cross(p[1] - p[0], p[3] - p[0]));
     float shade = n.y > 0.5 ? 1.0 : n.y < -0.5 ? 0.5 : (abs(n.x) > abs(n.z) ? 0.8 : 0.7);
+    if (q.misc.y == kUiMultiply)
+        shade = 1.0; // a darkening factor, not a lit surface
     vec4 tint = tintToLinear(q.misc.x);
     outUv = uv;
     outTexLayer = uvec2(q.misc.y, min(q.misc.z, pc.layerCount - 1u));

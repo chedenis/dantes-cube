@@ -25,6 +25,8 @@ layout(location = 0) out vec4 outColor;
 const vec3 kFogColor = vec3(0.30, 0.22, 0.20); // matches chunk.frag
 
 void main() {
+    if (inTexLayer.x == kUiMultiply)
+        discard; // drawn by world_quad_multiply.frag in the second pass
     vec4 texel = vec4(1.0);
     if (inTexLayer.x == kUiBlock) {
         texel = texture(blockTextures, vec3(inUv, float(inTexLayer.y)));

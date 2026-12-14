@@ -28,6 +28,7 @@
 #include "ui_frag.spv.h"
 #include "ui_vert.spv.h"
 #include "world_quad_frag.spv.h"
+#include "world_quad_multiply_frag.spv.h"
 #include "world_quad_vert.spv.h"
 
 namespace dc::render {
@@ -151,7 +152,8 @@ struct GraphicsDesc {
     VkCullModeFlags cull;
     bool depthWrite;
     bool vertexInput; // LineVertex
-    bool blend = false; // non-premultiplied "over" alpha blending (fluids, UI)
+    bool blend = false;    // non-premultiplied "over" alpha blending (fluids, UI)
+    bool multiply = false; // out = destination * source colour (darkening world quads)
 };
 
 VkPipeline makeGraphics(VkDevice dev, const GraphicsDesc& d) {
@@ -201,6 +203,14 @@ VkPipeline makeGraphics(VkDevice dev, const GraphicsDesc& d) {
         att.colorBlendOp = VK_BLEND_OP_ADD;
         att.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
         att.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        att.alphaBlendOp = VK_BLEND_OP_ADD;
+    } else if (d.multiply) {
+        att.blendEnable = VK_TRUE;
+        att.srcColorBlendFactor = VK_BLEND_FACTOR_ZERO;
+        att.dstColorBlendFactor = VK_BLEND_FACTOR_SRC_COLOR;
+        att.colorBlendOp = VK_BLEND_OP_ADD;
+        att.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+        att.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
         att.alphaBlendOp = VK_BLEND_OP_ADD;
     }
     att.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT |
@@ -475,7 +485,7 @@ VulkanRenderer::~VulkanRenderer() {
         m_device->destroy(m.texture);
     }
     for (VkPipeline p : {m_chunkPipe, m_skyPipe, m_cullPipe, m_hizPipe, m_linePipe, m_entityPipe, m_modelPipe, m_fluidPipe,
-                         m_uiPipe, m_worldQuadPipe})
+                         m_uiPipe, m_worldQuadPipe, m_worldQuadMultiplyPipe})
         vkDestroyPipeline(dev, p, nullptr);
     for (VkPipelineLayout l : {m_chunkPipeLayout, m_cullPipeLayout, m_hizPipeLayout, m_linePipeLayout, m_entityPipeLayout,
                                m_modelPipeLayout, m_uiPipeLayout, m_worldQuadPipeLayout})
@@ -672,6 +682,7 @@ bool VulkanRenderer::createPipelines() {
     VkShaderModule uiFrag = makeShader(dev, k_ui_frag);
     VkShaderModule wqVert = makeShader(dev, k_world_quad_vert);
     VkShaderModule wqFrag = makeShader(dev, k_world_quad_frag);
+    VkShaderModule wqMulFrag = makeShader(dev, k_world_quad_multiply_frag);
 
     m_chunkPipe = makeGraphics(dev, {chunkVert, chunkFrag, m_chunkPipeLayout, m_colorFormat,
                                      VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, VK_CULL_MODE_BACK_BIT, true, false});
@@ -695,12 +706,15 @@ bool VulkanRenderer::createPipelines() {
                                   VK_CULL_MODE_NONE, false, false, true});
     m_worldQuadPipe = makeGraphics(dev, {wqVert, wqFrag, m_worldQuadPipeLayout, m_colorFormat,
                                          VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, VK_CULL_MODE_BACK_BIT, true, false});
+    m_worldQuadMultiplyPipe =
+        makeGraphics(dev, {wqVert, wqMulFrag, m_worldQuadPipeLayout, m_colorFormat, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+                           VK_CULL_MODE_BACK_BIT, false, false, false, true});
 
     for (VkShaderModule m : {chunkVert, chunkFrag, cull, hiz, lineVert, lineFrag, skyVert, skyFrag, entityVert, entityFrag,
-                           modelVert, modelFrag, fluidFrag, uiVert, uiFrag, wqVert, wqFrag})
+                           modelVert, modelFrag, fluidFrag, uiVert, uiFrag, wqVert, wqFrag, wqMulFrag})
         vkDestroyShaderModule(dev, m, nullptr);
     if (!m_chunkPipe || !m_skyPipe || !m_linePipe || !m_cullPipe || !m_hizPipe || !m_entityPipe || !m_modelPipe || !m_fluidPipe ||
-        !m_uiPipe || !m_worldQuadPipe) {
+        !m_uiPipe || !m_worldQuadPipe || !m_worldQuadMultiplyPipe) {
         DC_LOG_ERROR("render: pipeline creation failed");
         return false;
     }
@@ -1382,6 +1396,9 @@ void VulkanRenderer::render(std::span<const View> allViews) {
     vmaFlushAllocation(m_device->allocator(), f.views.allocation, 0, VK_WHOLE_SIZE);
     f.uiCount = static_cast<u32>(m_uiQuads.size());
     f.worldQuadCount = static_cast<u32>(m_worldQuads.size());
+    f.worldQuadMultiplyCount = static_cast<u32>(std::count_if(m_worldQuads.begin(), m_worldQuads.end(), [](const WorldQuad& q) {
+        return q.texture == UiTexture::Multiply;
+    }));
     if (f.uiCount > 0) {
         std::memcpy(f.ui.mapped, m_uiQuads.data(), m_uiQuads.size() * sizeof(UiQuad));
         vmaFlushAllocation(m_device->allocator(), f.ui.allocation, 0, VK_WHOLE_SIZE);
@@ -1640,6 +1657,13 @@ void VulkanRenderer::recordWorldQuads(VkCommandBuffer cmd, Frame& f, u32 view, b
                        sizeof(push), &push);
     vkCmdBindIndexBuffer(cmd, m_indices.buffer, 0, VK_INDEX_TYPE_UINT32);
     vkCmdDrawIndexed(cmd, f.worldQuadCount * 6, 1, 0, 0, 0);
+    // Darkening quads (UiTexture::Multiply) over everything opaque, same descriptors.
+    if (f.worldQuadMultiplyCount > 0) {
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_worldQuadMultiplyPipe);
+        vkCmdSetDepthCompareOp(cmd, reverseZ ? VK_COMPARE_OP_GREATER_OR_EQUAL : VK_COMPARE_OP_LESS_OR_EQUAL);
+        vkCmdSetDepthTestEnable(cmd, VK_TRUE);
+        vkCmdDrawIndexed(cmd, f.worldQuadCount * 6, 1, 0, 0, 0);
+    }
 }
 
 void VulkanRenderer::recordUi(VkCommandBuffer cmd, Frame& f, VkImageView colorView) {
