@@ -792,7 +792,7 @@ void Menus::settingsAudio(Rect area, f32& y) {
     });
     const Rect note = row(area, y, 12 * u);
     if (m_ui.visible(note))
-        m_ui.textFit(note.lo + vec2(4 * u, 3 * u), "Music plays softly on the menus and in game; sound effects are on their way.", m_ui.textScale(),                      note.size().x - 8 * u, kInkDim);
+        m_ui.textFit(note.lo + vec2(4 * u, 3 * u), "Music plays softly on the menus and in game.", m_ui.textScale(),                      note.size().x - 8 * u, kInkDim);
     m_settingsChanged |= changed;
 }
 
@@ -884,7 +884,7 @@ void Menus::settingsControls(Rect area, f32& y) {
         const auto act = static_cast<Action>(a);
         const bool hotbar = act >= Action::Hotbar1 && act <= Action::Hotbar9;
         bindRow(platform::actionName(act), static_cast<i32>(a), &b.keyboardMouse[a],
-                hotbar || act == Action::Drop ? nullptr : &b.gamepad[a]);
+                hotbar || act == Action::Drop || act == Action::Chat || act == Action::Command ? nullptr : &b.gamepad[a]);
     }
     const Rect resetR = row(area, y, h + 2 * u);
     settingsRow(m_ui, widgetId("ctl.reset"), Rect::at(resetR.lo + vec2(resetR.size().x * 0.25f, 0), vec2(resetR.size().x * 0.5f, resetR.size().y)),
