@@ -160,6 +160,13 @@ public:
     std::optional<SignEdit> takeSignEdit(u32 local);
     void requestSignText(u32 local, ivec3 voxel, const world::SignLines& lines);
 
+    // Chat. sendChat queues a line (a '/' command or chat for everyone) to go
+    // with that player's next command. takeChat returns the chat lines the
+    // server sent that this local player should see (broadcasts and lines
+    // addressed to them), oldest first, once.
+    void sendChat(u32 local, std::string text);
+    std::vector<net::ChatMessage> takeChat(u32 local);
+
     // Health, breath and combat timers for local player `local`.
     PlayerStatus status(u32 local) const;
 

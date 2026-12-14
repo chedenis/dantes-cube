@@ -1197,6 +1197,10 @@ void Client::requestSignText(u32 local, ivec3 voxel, const world::SignLines& lin
         m_impl->players[local].signOps.push_back({true, voxel, world::sanitizeSignLines(lines)});
 }
 
+// TODO(Q1): chat.
+void Client::sendChat(u32, std::string) {}
+std::vector<net::ChatMessage> Client::takeChat(u32) { return {}; }
+
 PlayerStatus Client::status(u32 local) const {
     return m_impl->combat.status(local);
 }

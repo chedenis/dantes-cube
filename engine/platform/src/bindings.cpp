@@ -80,6 +80,8 @@ Bindings Bindings::defaults() {
     k[idx(Action::ToggleDebugOverlay)] = key(60); // F3
     k[idx(Action::ToggleCamera)] = key(62);       // F5
     k[idx(Action::Drop)] = key(20);       // Q
+    k[idx(Action::Chat)] = key(23);       // T
+    k[idx(Action::Command)] = key(56);    // /
     for (u16 i = 0; i < 9; ++i)
         k[idx(Action::Hotbar1) + i] = key(static_cast<u16>(30 + i)); // 1..9
     k[idx(Action::Break)] = {ControlKind::MouseButton, 0};
@@ -175,6 +177,8 @@ std::string_view actionName(Action a) {
     case Action::Hotbar8: return "Hotbar 8";
     case Action::Hotbar9: return "Hotbar 9";
     case Action::Drop: return "Drop Item";
+    case Action::Chat: return "Chat";
+    case Action::Command: return "Command";
     case Action::Count: break;
     }
     return "?";
