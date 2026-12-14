@@ -151,7 +151,7 @@ TEST(Progression, LaterOresNeedTheirPickaxes) {
         return i.value_or(items::kNoItem);
     };
     const char* copperAge[] = {"copper_ore", "copper_ingot", "copper_lantern", "copper_bucket",
-                               "azurite_ore", "azurite", "blue_dye"};
+                               "azurite_ore", "azurite"}; // blue dye also comes from cornflowers
     const std::vector<bool> wood = reachable(g, 0);
     const std::vector<bool> stone = reachable(g, 1);
     const std::vector<bool> iron = reachable(g, 2);

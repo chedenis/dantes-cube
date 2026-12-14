@@ -26,6 +26,7 @@ struct Pose {
     vec3 bodyOffset{0.0f};
     vec3 bodyScale{1.0f};
     f32 roll = 0.0f;
+    f32 sitTilt = 0.0f; // radians, nose up (sitting)
 };
 
 Pose computePose(const PoseInput& in) {
@@ -102,6 +103,13 @@ Pose computePose(const PoseInput& in) {
     case Anim::Dead:
         p.roll = 1.5707964f;
         break;
+    case Anim::Sit:
+        // Haunches down: back legs fold under, the body tips nose-up, front legs stay straight.
+        set(Bone::LegBackLeft, axisAngle(X, 1.25f));
+        set(Bone::LegBackRight, axisAngle(X, 1.25f));
+        set(Bone::Tail, axisAngle(Y, std::sin(t * 2.0f) * 0.3f));
+        p.sitTilt = 0.38f;
+        break;
     case Anim::Idle:
         p.bodyOffset.y = std::sin(t * 1.7f) * 0.01f;
         break;
@@ -123,7 +131,9 @@ bool hasLegs(const Model& model) {
 void poseModel(const Model& model, const PoseInput& in, std::vector<PosedBox>& out) {
     Pose pose = computePose(in);
     if (in.anim == Anim::Hide && !hasLegs(model)) {
-        pose = computePose({in.position, in.yaw, in.pitch, Anim::Idle, in.variant, in.time, in.walkPhase, in.hurt});
+        PoseInput idle = in;
+        idle.anim = Anim::Idle;
+        pose = computePose(idle);
         pose.bodyScale = vec3(1.35f); // a pufferfish puffs up
     }
     const quat body = glm::angleAxis(in.yaw, vec3(0, 1, 0));
@@ -131,19 +141,49 @@ void poseModel(const Model& model, const PoseInput& in, std::vector<PosedBox>& o
     const quat tilt = (in.anim == Anim::Swim || in.anim == Anim::Fly) ? glm::angleAxis(in.pitch, vec3(1, 0, 0))
                                                                       : quat(1.0f, 0.0f, 0.0f, 0.0f);
     const quat roll = glm::angleAxis(pose.roll, vec3(0, 0, 1));
+    // Sitting tips the body back about its tail end (+Z), so the hind quarters stay on the ground.
+    const quat sit = glm::angleAxis(pose.sitTilt, vec3(1, 0, 0));
     const quat whole = body * tilt * roll;
     const std::array<u32, 3>* palette =
         model.palettes.empty() ? nullptr : &model.palettes[in.variant % model.palettes.size()];
-    const vec3 scale = pose.bodyScale * model.scale;
+    // Babies: about half size, heads a little bigger for their bodies.
+    const f32 grow = glm::clamp(in.growth, 0.0f, 1.0f);
+    const f32 size = 0.5f + 0.5f * grow;
+    const f32 headBoost = 1.0f + 0.35f * (1.0f - grow);
+    const vec3 scale = pose.bodyScale * model.scale * size;
+    // Sitting tips the body nose-up about its hind end, which drops to the
+    // ground as the back legs fold under it.
+    vec3 sitPivot(0.0f);
+    if (pose.sitTilt != 0.0f) {
+        f32 legH = 0.0f;
+        for (const ModelPart& part : model.parts)
+            if (part.bone == Bone::LegBackLeft || part.bone == Bone::LegBackRight) {
+                legH = std::max(legH, part.max.y - part.min.y);
+                sitPivot.z = std::max(sitPivot.z, part.max.z);
+            }
+        sitPivot.y = legH * 0.6f;
+    }
     for (const ModelPart& part : model.parts) {
+        if (part.fleece && in.sheared)
+            continue;
         const quat bq = pose.bone[static_cast<usize>(part.bone)];
-        const vec3 centre = (part.min + part.max) * 0.5f;
-        const vec3 local = part.pivot + bq * (centre - part.pivot);
+        vec3 centre = (part.min + part.max) * 0.5f;
+        vec3 half = (part.max - part.min) * 0.5f;
+        if (part.bone == Bone::Head && headBoost != 1.0f) {
+            centre = part.pivot + (centre - part.pivot) * headBoost;
+            half *= headBoost;
+        }
+        vec3 local = part.pivot + bq * (centre - part.pivot);
+        quat r = whole * bq;
+        if (pose.sitTilt != 0.0f) {
+            // Around the hip, then down by the folded leg height.
+            local = sitPivot + sit * (local - sitPivot) - vec3(0.0f, sitPivot.y, 0.0f);
+            r = whole * sit * bq;
+        }
         PosedBox b;
-        const quat r = whole * bq;
         b.rotation = vec4(r.x, r.y, r.z, r.w);
         b.center = in.position + whole * ((local + pose.bodyOffset) * scale);
-        b.halfExtents = (part.max - part.min) * 0.5f * scale;
+        b.halfExtents = half * scale;
         u32 color = part.color;
         if (part.paletteSlot > 0 && palette)
             color = (*palette)[(part.paletteSlot - 1) % 3];

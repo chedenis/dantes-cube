@@ -151,6 +151,11 @@
     "glowberry_crop_1",
     "glowberry_crop_2",
     "glowberry_crop_3",
+    "cloth_yellow",
+    "cloth_pink",
+    "cloth_purple",
+    "cloth_green",
+    "cloth_black",
     "stone_v1",
     "stone_v2",
     "dirt_v1",
@@ -234,7 +239,16 @@
     "wheat",
     "carrot",
     "potato",
-    "glowberry"
+    "glowberry",
+    "egg",
+    "milk_bucket",
+    "white_dye",
+    "red_dye",
+    "yellow_dye",
+    "pink_dye",
+    "purple_dye",
+    "green_dye",
+    "black_dye"
   ],
   "tint": {
     "grass_top": "grass",
@@ -378,7 +392,16 @@
     "wheat",
     "carrot",
     "potato",
-    "glowberry"
+    "glowberry",
+    "egg",
+    "milk_bucket",
+    "white_dye",
+    "red_dye",
+    "yellow_dye",
+    "pink_dye",
+    "purple_dye",
+    "green_dye",
+    "black_dye"
   ],
   "translucent": [
     "water",
@@ -1567,6 +1590,46 @@
       "glowberry_crop_3",
       "glowberry_crop_3",
       "glowberry_crop_3"
+    ],
+    "cloth_yellow": [
+      "cloth_yellow",
+      "cloth_yellow",
+      "cloth_yellow",
+      "cloth_yellow",
+      "cloth_yellow",
+      "cloth_yellow"
+    ],
+    "cloth_pink": [
+      "cloth_pink",
+      "cloth_pink",
+      "cloth_pink",
+      "cloth_pink",
+      "cloth_pink",
+      "cloth_pink"
+    ],
+    "cloth_purple": [
+      "cloth_purple",
+      "cloth_purple",
+      "cloth_purple",
+      "cloth_purple",
+      "cloth_purple",
+      "cloth_purple"
+    ],
+    "cloth_green": [
+      "cloth_green",
+      "cloth_green",
+      "cloth_green",
+      "cloth_green",
+      "cloth_green",
+      "cloth_green"
+    ],
+    "cloth_black": [
+      "cloth_black",
+      "cloth_black",
+      "cloth_black",
+      "cloth_black",
+      "cloth_black",
+      "cloth_black"
     ]
   },
   "painted": [
@@ -1639,6 +1702,15 @@
     "azurite",
     "jade",
     "blue_dye",
-    "copper_bucket"
+    "copper_bucket",
+    "egg",
+    "milk_bucket",
+    "white_dye",
+    "red_dye",
+    "yellow_dye",
+    "pink_dye",
+    "purple_dye",
+    "green_dye",
+    "black_dye"
   ]
 }

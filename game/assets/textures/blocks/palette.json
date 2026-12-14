@@ -844,6 +844,41 @@
    "ebebeb",
    "f5f5f5",
    "ffffff"
+  ],
+  "cloth_yellow": [
+   "8a5a0c",
+   "b88414",
+   "dcae22",
+   "f0cc4a",
+   "f8e48c"
+  ],
+  "cloth_pink": [
+   "9c3a64",
+   "c45a86",
+   "e07ea4",
+   "f0a2c0",
+   "f8c8da"
+  ],
+  "cloth_purple": [
+   "3c1a6e",
+   "5c2a98",
+   "7e44bc",
+   "a06cd6",
+   "c49ae8"
+  ],
+  "cloth_green": [
+   "1e4a1c",
+   "2e6a2a",
+   "468c3a",
+   "68ac52",
+   "98cc7c"
+  ],
+  "cloth_black": [
+   "16141c",
+   "24222c",
+   "34323e",
+   "48464f",
+   "605e66"
   ]
  },
  "tints": {
