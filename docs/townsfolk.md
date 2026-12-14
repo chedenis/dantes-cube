@@ -24,6 +24,22 @@ player avatar (see [avatar.md](avatar.md)).
 | 13 | apothecary.glb | Juniper | apothecary | sway |
 | 14 | mayor.glb | Mayor Aldous | mayor | slow nods |
 | - | chicken.glb | Chicken | animal | pecks the ground |
+| - | deer.glb | Deer (`fawn` archetype) | animal | small slow grazing dips |
+
+## Deer
+
+![The deer in game](images/deer.jpg)
+
+The `fawn` archetype is drawn with Ches's Tripo3D deer, not a voxgen model.
+`tools/blender/fix_deer.py` (headless Blender or the `bpy` wheel) turns the raw
+export `tools/blender/deer_tripo.glb` into `townsfolk/deer.glb`: it deletes the
+modelled eyes (the eyes live only in the texture, repainted cleanly by
+`paint_deer_eyes.py`), squares the body, turns the head upright and centres it
+over the body, faces -Z with feet at the origin and scales it to 1.25 m (antler
+tips; the archetype's collision height is 1.2 m). The legs are left straight
+and symmetric because the model shader steps the bottom `footHeight` (0.22 m)
+of the model. Its idle is `FigureIdle::Graze`: a four-legged body tips about
+its feet, so grazing is a small slow dip instead of the chicken's deep peck.
 
 ## Skin and hair
 

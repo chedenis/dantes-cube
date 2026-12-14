@@ -195,6 +195,22 @@ int main(int argc, char** argv) {
         hens(crowdHens);
         r->setModelInstances(town);
         shoot(vec3(0.0f, 5.2f, 8.6f), vec3(0.0f, 0.4f, -0.8f), "variations.png");
+
+        // Deer (fawn archetype): facing the camera, three-quarter and side on,
+        // plus a close-up of the face.
+        if (const auto* e = figures.find(*cat.find("fawn"), 0)) {
+            town.clear();
+            const f32 deerYaws[] = {kPi, kPi - 0.7f, kPi / 2.0f};
+            for (usize i = 0; i < std::size(deerYaws); ++i) {
+                client::FigurePose p;
+                p.feet = vec3(-1.8f + static_cast<f32>(i) * 1.8f, 0.0f, 0.0f);
+                p.yaw = deerYaws[i];
+                town.push_back(client::poseFigure(e->model, *e->spec, p, e->height));
+            }
+            r->setModelInstances(town);
+            shoot(vec3(0.0f, 1.4f, 4.2f), vec3(0.0f, 0.6f, 0.0f), "deer.png");
+            shoot(vec3(-1.8f, 0.95f, 1.5f), vec3(-1.8f, 0.85f, 0.0f), "deer_face.png");
+        }
     }
 
     // Walk cycle: one avatar walking towards the camera's right, 15 fps.

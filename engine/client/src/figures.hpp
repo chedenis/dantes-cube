@@ -1,7 +1,8 @@
 #pragma once
 // Figures: creatures drawn as glTF models instead of boxes. The townsfolk
-// (villager variants 0..9) and the chicken come from
-// game/assets/models/townsfolk/*.glb, made by tools/voxgen/townsfolk.py. Like
+// (villager variants 0..14) and the chicken come from
+// game/assets/models/townsfolk/*.glb, made by tools/voxgen/townsfolk.py; the
+// deer (fawn) is Ches's Tripo model, cleaned up by tools/blender/fix_deer.py. Like
 // the player avatar they are static meshes; the life comes from the pose
 // (waddle, bob, lean, nod, peck) and the foot band that steps in the shader.
 // Without the files every creature stays a box model.
@@ -26,6 +27,7 @@ enum class FigureIdle : u8 {
     Rock,  // rocks heel to toe (merchant calling out, courier eager to go)
     Nod,   // slow head-down nods (the friar at prayer, the old trapper dozing)
     Peck,  // bobs down to peck the ground now and then (chicken)
+    Graze, // a four-legged grazer: small slow dips, never a deep tip (deer)
 };
 
 // Which skin and hair colours a figure is drawn with (recolouring the

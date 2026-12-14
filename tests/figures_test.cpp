@@ -53,6 +53,8 @@ TEST(Figures, OneTownsfolkPerVillagerVariantAndAChicken) {
     EXPECT_EQ(variants.size(), 15u);
     EXPECT_EQ(*variants.rbegin(), 14u);
     EXPECT_TRUE(files.contains("chicken.glb"));
+    EXPECT_TRUE(files.contains("deer.glb"));
+    EXPECT_EQ(spec("deer").archetype, "fawn");
 }
 
 TEST(Figures, GeneratedModelsLoadStandingOnTheirFeet) {
@@ -66,6 +68,12 @@ TEST(Figures, GeneratedModelsLoadStandingOnTheirFeet) {
         if (s.archetype == "chicken") {
             EXPECT_GT(h, 0.35f);
             EXPECT_LT(h, 0.6f);
+        } else if (s.archetype == "fawn") {
+            // About the fawn's 1.2 m collision height (antler tips 1.25 m),
+            // standing centred on its feet and facing -Z (head forward).
+            EXPECT_GT(h, 1.1f);
+            EXPECT_LT(h, 1.4f);
+            EXPECT_NEAR(m->boundsMin.x + m->boundsMax.x, 0.0f, 0.05f) << "deer is left-right symmetric";
         } else {
             EXPECT_GT(h, 1.6f) << s.file;
             EXPECT_LT(h, 2.3f) << s.file;
@@ -115,6 +123,23 @@ TEST(Figures, ChickensPeckAndTheDeadFallOver) {
     const render::ModelInstance dead = poseFigure(1, spec("friar"), p, 1.8f);
     EXPECT_LT(up(dead).y, 0.2f);
     EXPECT_EQ(dead.stepHeight, 0.0f);
+}
+
+TEST(Figures, DeerGrazeGentlyInsteadOfTipping) {
+    FigurePose p;
+    p.anim = creatures::Anim::Graze;
+    f32 lowest = 1.0f;
+    for (int k = 0; k < 80; ++k) {
+        p.time = static_cast<f32>(k) * 0.05f;
+        lowest = std::min(lowest, forward(poseFigure(1, spec("deer"), p, 1.25f)).y);
+    }
+    EXPECT_LT(lowest, -0.1f) << "a grazing deer dips";
+    EXPECT_GT(lowest, -0.25f) << "but a four-legged body must not tip onto its nose";
+    p.anim = creatures::Anim::Idle;
+    for (int k = 0; k < 120; ++k) {
+        p.time = static_cast<f32>(k) * 0.05f;
+        EXPECT_GT(up(poseFigure(1, spec("deer"), p, 1.25f)).y, 0.98f);
+    }
 }
 
 TEST(Figures, TalkingNods) {
