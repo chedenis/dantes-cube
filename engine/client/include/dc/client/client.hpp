@@ -77,6 +77,47 @@ struct SignEdit {
     world::SignLines lines; // the text it has now
 };
 
+// Something a player should hear, raised by the client from its own
+// prediction and from changes in the server's updates (no protocol change).
+// The game turns it into a sound name (game/client/sound_events.hpp); the
+// client itself has no audio dependency.
+enum class SoundKind : u8 {
+    BlockBreak,     // block: what broke
+    BlockPlace,     // block: what was placed
+    BlockHit,       // block: being dug, once per dig tick
+    Footstep,       // block: what the walker stands on (entity: who walked)
+    Land,           // block: landed on, after a fall
+    Splash,         // block: the fluid entered
+    Swim,           // stroke while swimming (block: the fluid)
+    Swing,          // a melee swing or mining swing that hit nothing
+    MeleeHit,       // a hit landed on an entity
+    BowDraw,        // started drawing a bow
+    BowShoot,       // arrow loosed
+    ArrowHit,       // an arrow stopped (block: what it hit, air = an entity)
+    PlayerHurt,     // a player lost health (local: which local player, or none)
+    PlayerDeath,
+    CreatureIdle,   // archetype: an ambient call now and then
+    CreatureHurt,   // archetype
+    CreatureDeath,  // archetype
+    ItemPickup,     // an item entity was collected by a local player
+    ItemDrop,       // a local player threw an item
+    Eat,            // a local player ate
+    ContainerOpen,  // block: the container (furnace, chest)
+    ContainerClose, // block
+    ToolBreak,      // a local player's tool wore out
+};
+
+inline constexpr u32 kNoLocalPlayer = ~0u;
+
+struct SoundEvent {
+    SoundKind kind = SoundKind::BlockBreak;
+    vec3 position{0.0f};            // world position of the source
+    u32 local = kNoLocalPlayer;     // the local player who made it, if one did
+    world::BlockId block = world::kAir;
+    u16 archetype = 0;              // creature archetype (net::EntityState::archetype)
+    net::EntityKind entity = net::EntityKind::Player;
+};
+
 enum class ClientState : u8 { Connecting, Connected, Disconnected };
 
 class Client : NonCopyable {
@@ -121,6 +162,15 @@ public:
 
     // Health, breath and combat timers for local player `local`.
     PlayerStatus status(u32 local) const;
+
+    // Sounds raised by the last frame(); valid until the next frame().
+    std::span<const SoundEvent> soundEvents() const;
+    // Where each local player hears from (their camera), after the last frame().
+    struct Ear {
+        vec3 position{0.0f};
+        vec3 forward{0.0f, 0.0f, -1.0f};
+    };
+    std::span<const Ear> ears() const;
 
 private:
     struct Impl;
