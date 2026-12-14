@@ -3,12 +3,15 @@
 // device) what the renderer makes of them.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <filesystem>
+#include <string>
 
 #include "blocks.hpp"
 #include "dc/items/inventory.hpp"
 #include "inventory_ui.hpp"
 #include "item_content.hpp"
+#include "item_quads.hpp"
 #include "render_internal.hpp"
 
 using namespace dc;
@@ -392,10 +395,12 @@ TEST(InventoryUi, RendersOnTheGpu) {
     auto r = render::createOffscreenRenderer(d);
     if (!r)
         GTEST_SKIP() << "no Vulkan 1.3 device";
-    r->loadBlockTextures(f.r.textureNames(), DC_BLOCK_TEXTURE_DIR);
+    ASSERT_TRUE(r->loadBlockTextures(game::textureLayerNames(f.r, f.content.get()), DC_BLOCK_TEXTURE_DIR));
     for (const auto& [slot, name, count] : std::vector<std::tuple<u32, const char*, u16>>{
              {0, "oak_log", 12}, {1, "cobblestone", 64}, {2, "stick", 4}, {3, "grass", 1}, {4, "oak_planks", 7},
-             {9, "coal", 3}, {20, "iron_ore", 2}, {30, "workbench", 1}})
+             {9, "coal", 3}, {20, "iron_ore", 2}, {30, "workbench", 1},
+             {10, "iron_ingot", 5}, {11, "gold_ingot", 2}, {12, "garnet", 1}, {13, "hellfire_shard", 3},
+             {14, "plant_fiber", 9}})
         if (f.item(name) != items::kNoItem)
             f.put(slot, name, count);
     render::View v;
@@ -424,6 +429,10 @@ TEST(InventoryUi, RendersOnTheGpu) {
     const u32 x0 = (1280 - barW) / 2, y0 = 720 - slot - 12;
     EXPECT_NE(at(hud, x0 + slot / 2, y0 + slot / 2), clear);
     EXPECT_EQ(at(hud, 640, 300), clear) << "nothing mid-screen while closed";
+    { // slot 2 holds sticks: the painted icon, not the old amber placeholder tile
+        const glm::u8vec4 c = at(hud, x0 + 2 * (slot + 6) + slot / 2, y0 + slot / 2);
+        EXPECT_FALSE(c.r == 200 && c.g == 138 && c.b == 58);
+    }
     f.send(f.press(Action::Inventory));
     const std::vector<u8> open = shot("inventory.png");
     EXPECT_NE(at(open, 640, 300), clear) << "the open screen covers the middle";
@@ -441,4 +450,33 @@ TEST(InventoryUi, RendersOnTheGpu) {
     f.tap({0.0f, 1.0f});
     shot("inventory_controller.png");
     EXPECT_EQ(r->validationMessageCount(), 0u);
+}
+
+// Every item that is not a block has an icon layer after the registry's, the
+// HUD and the world pickups agree on it, and the texture set has the art.
+TEST(InventoryUi, ItemIconsAreTextureLayers) {
+    Fixture f;
+    const std::vector<std::string> names = game::textureLayerNames(f.r, f.content.get());
+    EXPECT_EQ(names, client::itemTextureNames(f.r, f.content.get()));
+    EXPECT_EQ(game::textureLayerNames(f.r, nullptr).size(), f.r.textureNames().size());
+    u32 icons = 0;
+    for (usize id = 1; id < f.content->items.size(); ++id) {
+        const auto item = static_cast<items::ItemId>(id);
+        const items::ItemDesc& d = f.content->items.info(item);
+        const i32 layer = game::itemIconLayer(f.r, *f.content, item);
+        EXPECT_EQ(layer, client::itemTextureLayer(f.r, *f.content, item)) << d.name;
+        if (d.block != world::kInvalidBlock) {
+            EXPECT_EQ(layer, -1) << d.name;
+            continue;
+        }
+        ASSERT_GE(layer, 0) << d.name;
+        ASSERT_LT(static_cast<usize>(layer), names.size());
+        EXPECT_EQ(names[static_cast<usize>(layer)], d.name);
+        EXPECT_TRUE(std::filesystem::exists(std::filesystem::path(DC_BLOCK_TEXTURE_DIR) / (d.name + ".png")))
+            << "no icon art for " << d.name;
+        ++icons;
+    }
+    for (const char* name : {"stick", "coal", "iron_ingot", "gold_ingot", "garnet", "hellfire_shard", "plant_fiber"})
+        EXPECT_NE(std::find(names.begin(), names.end(), name), names.end()) << name;
+    EXPECT_GE(icons, 7u);
 }
