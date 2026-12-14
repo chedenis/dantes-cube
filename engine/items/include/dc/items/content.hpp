@@ -41,6 +41,15 @@ private:
     std::vector<Recipe> m_recipes;
 };
 
+// How a block is mined, from the content file's [mining <tool>] sections.
+// `tool` is the right tool (faster); with minTier >= 0 the block only drops
+// its item when broken with that tool at that tier or higher (by hand or with
+// the wrong tool it takes kUnharvestablePenalty times longer and drops nothing).
+struct MiningRule {
+    ToolType tool = ToolType::None;
+    i8 minTier = -1; // -1: drops when broken by hand
+};
+
 // Maps a block variant (an east-facing stair, a top slab) to the block players
 // hold and get back when they break it. Identity by default.
 using BlockFamilyFn = std::function<world::BlockId(world::BlockId)>;
@@ -55,11 +64,18 @@ struct Content {
     std::vector<world::BlockId> unobtainable;
     // Family block per block id (identity unless a BlockFamilyFn said otherwise).
     std::vector<world::BlockId> blockFamily;
+    // Mining rule per family block id (default: no right tool, drops by hand).
+    std::vector<MiningRule> mining;
     u64 hash = 0; // of item names and recipes, compared at connect time
 
     world::BlockId familyOf(world::BlockId b) const { return b < blockFamily.size() ? blockFamily[b] : b; }
     // What breaking `b` (any variant) gives.
     ItemStack dropFor(world::BlockId b) const { return items.dropFor(familyOf(b)); }
+    // How `b` (any variant) is mined.
+    MiningRule miningFor(world::BlockId b) const {
+        const world::BlockId f = familyOf(b);
+        return f < mining.size() ? mining[f] : MiningRule{};
+    }
 };
 
 struct ContentLoadResult {
@@ -79,8 +95,9 @@ ContentLoadResult loadContentFile(const std::string& path, const world::BlockReg
                                   const BlockFamilyFn& family = {});
 
 // Blocks (by family) that cannot be obtained: not natural or not dropping
-// anything obtainable, and not the output of a recipe whose inputs are all
-// obtainable. Used by tests to keep "every block is gettable" true.
+// anything obtainable (a natural block that needs a tool tier counts only once
+// such a tool is obtainable), and not the output of a recipe whose inputs are
+// all obtainable. Used by tests to keep "every block is gettable" true.
 std::vector<world::BlockId> unobtainableBlocks(const Content& content, const world::BlockRegistry& blocks,
                                                const BlockFamilyFn& family = {});
 

@@ -23,6 +23,24 @@ inline constexpr ItemId kNoItem = 0;
 // the Diablo-style loot that comes later (tools, weapons, armour, potions).
 enum class ItemKind : u8 { Block, Material, Tool, Weapon, Armor, Consumable };
 
+// Mining tools (dc/items/tools.hpp has the rules). A tool is the right tool
+// for the blocks the content file's [mining <tool>] sections list: it breaks
+// them `speed` times faster and harvests them when its tier is high enough.
+enum class ToolType : u8 { None = 0, Pickaxe, Shovel, Axe, Hoe, Shears };
+
+// Material tiers, lowest first. Gold mines fast but only at stone tier.
+inline constexpr u8 kTierWood = 0;
+inline constexpr u8 kTierStone = 1;
+inline constexpr u8 kTierIron = 2;
+inline constexpr u8 kTierGarnet = 3;
+inline constexpr u8 kTierHellfire = 4;
+
+struct ToolStats {
+    ToolType type = ToolType::None;
+    u8 tier = kTierWood;
+    f32 speed = 1.0f; // break-speed multiplier on blocks this tool is right for
+};
+
 struct ItemDesc {
     std::string name;                    // unique, e.g. "oak_planks", "iron_ingot"
     std::string displayName;             // empty = derived from name ("Iron ingot")
@@ -30,17 +48,23 @@ struct ItemDesc {
     u16 maxStack = 64;                   // 1 for unique gear
     world::BlockId block = world::kInvalidBlock; // block placed by this item (Block kind)
     std::vector<std::string> tags;       // free-form, e.g. "fuel", "wood"
+    ToolStats tool;                      // type None for everything that is not a tool
+    // Uses before the item breaks (tools, weapons); 0 = never wears out.
+    // ItemStack::wear counts the uses so far.
+    u16 durability = 0;
 
     bool hasTag(std::string_view tag) const;
 };
 
 // A pile of one item. `instance` is 0 for plain stackable items; unique gear
-// (rolled affixes, durability) will carry a nonzero server-side instance id
-// and never stacks with anything.
+// (rolled affixes) will carry a nonzero server-side instance id and never
+// stacks with anything. `wear` is how much of ItemDesc::durability is used up
+// (items with durability have max_stack 1, so a stack is one tool).
 struct ItemStack {
     ItemId item = kNoItem;
     u16 count = 0;
     u32 instance = 0;
+    u16 wear = 0;
 
     bool empty() const { return item == kNoItem || count == 0; }
     bool operator==(const ItemStack&) const = default;
