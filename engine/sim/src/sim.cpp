@@ -646,6 +646,10 @@ u32 Sim::give(net::PlayerId id, items::ItemStack stack) {
     return left;
 }
 
+std::vector<Sim::Projectile> Sim::projectiles() const {
+    return {}; // TODO(combat)
+}
+
 std::vector<Sim::DroppedItem> Sim::droppedItems() const {
     std::vector<DroppedItem> out;
     for (const Impl::Dropped& d : m_impl->dropped)

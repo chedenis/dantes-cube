@@ -104,6 +104,8 @@ struct ArchetypeDesc {
     f32 attackReach = 1.6f;
     u16 attackDamage = 2;
     f32 attackCooldown = 1.0f;     // seconds
+    f32 attackKnockback = 4.0f;    // m/s pushed onto the player it hits
+    f32 knockbackResistance = 0.0f; // 0..1: share of weapon knockback ignored (heavy monsters)
     bool schools = false;          // swimmers/fliers flock with their own kind
     bool canSwim = false;          // walkers that paddle on water instead of avoiding it
     bool fireproof = false;        // lava does not hurt

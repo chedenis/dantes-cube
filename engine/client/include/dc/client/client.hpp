@@ -50,6 +50,16 @@ struct ClientDeps {
     const items::Content* content = nullptr;
 };
 
+// What the HUD shows for a local player.
+struct PlayerStatus {
+    u16 health = 0;         // whole points from the server (0 before the first update)
+    u16 maxHealth = 0;
+    u8 breath = 255;        // 255 = full
+    f32 hurt = 0.0f;        // 1 right after losing health, fading to 0 (screen flash, heart shake)
+    f32 attackReady = 1.0f; // 0 just after a swing .. 1 ready (predicted locally)
+    f32 draw = 0.0f;        // bow draw 0..1 (0 = not drawing)
+};
+
 enum class ClientState : u8 { Connecting, Connected, Disconnected };
 
 class Client : NonCopyable {
@@ -76,6 +86,9 @@ public:
     void requestMoveSlot(u32 local, u8 from, u8 to, u8 count = 0);
     // Throws `count` items from `slot` in front of the player.
     void requestDrop(u32 local, u8 slot, u8 count = 1);
+
+    // Health, breath and combat timers for local player `local`.
+    PlayerStatus status(u32 local) const;
 
 private:
     struct Impl;

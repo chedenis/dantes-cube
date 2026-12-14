@@ -24,7 +24,8 @@
 
 namespace dc::creatures {
 
-enum class DamageCause : u8 { Generic = 0, Fall, Drown, Lava, Fire, Creature, Suffocate };
+// Melee: a player's swing. Projectile: an arrow.
+enum class DamageCause : u8 { Generic = 0, Fall, Drown, Lava, Fire, Creature, Suffocate, Melee, Projectile };
 
 inline constexpr usize kSpawnCategoryCount = static_cast<usize>(SpawnCategory::Count);
 
@@ -55,6 +56,8 @@ struct CreatureEnv {
     const worldgen::Generator* generator = nullptr; // strata for spawn rules
     std::function<net::EntityId()> allocateId;      // shared with player entities
     std::function<void(net::PlayerId, u16, DamageCause)> damagePlayer; // hostile attacks
+    // Knockback from a hostile hit: a velocity change (m/s) for the player.
+    std::function<void(net::PlayerId, vec3)> pushPlayer;
     const SettlementSource* settlements = nullptr;
     u64 seed = 0;
 };
@@ -69,6 +72,33 @@ struct CreatureStats {
     u64 spawnedTotal = 0;
     u64 despawnedTotal = 0;
     std::array<u32, kSpawnCategoryCount> perCategory{};
+};
+
+// A blow against a creature: from a player's weapon, an arrow, or the world.
+struct Hit {
+    u16 amount = 0;
+    DamageCause cause = DamageCause::Generic;
+    vec3 from{0.0f};          // where the blow came from (knockback points away from it)
+    f32 knockback = 0.0f;     // m/s, scaled down by the archetype's knockbackResistance
+    net::PlayerId attacker = net::kInvalidPlayer; // hostiles turn on the attacker; drops need one
+};
+
+// Something a weapon can hit: a live creature's world box.
+struct Target {
+    net::EntityId id = net::kInvalidEntity;
+    net::EntityKind kind = net::EntityKind::Creature;
+    ArchetypeId archetype = kNoArchetype;
+    vec3 min{0.0f};
+    vec3 max{0.0f};
+};
+
+// A creature that died this tick (hits, lava, suffocation).
+struct Death {
+    net::EntityId id = net::kInvalidEntity;
+    ArchetypeId archetype = kNoArchetype;
+    vec3 position{0.0f};      // feet
+    DamageCause cause = DamageCause::Generic;
+    net::PlayerId killer = net::kInvalidPlayer; // the player whose hit killed it, if any
 };
 
 // Debug view of one creature.
@@ -96,6 +126,14 @@ public:
     net::EntityId spawn(ArchetypeId archetype, vec3 position, u8 variant = 0);
     // Returns false if the creature does not exist. At 0 health it dies.
     bool damage(net::EntityId id, u16 amount, DamageCause cause);
+    // Damage with knockback and an attacker. Returns false if the creature
+    // does not exist or is already dying. A hit creature flinches (no
+    // steering for a moment), skittish ones flee, hostile ones turn on the attacker.
+    bool hit(net::EntityId id, const Hit& hit);
+    // Live (not dying) creatures whose box comes within `radius` of `centre`.
+    void query(vec3 centre, f32 radius, std::vector<Target>& out) const;
+    // Creatures that died since the last call (for loot and kill counts).
+    void drainDeaths(std::vector<Death>& out);
     void despawn(net::EntityId id);
     void clear();
 

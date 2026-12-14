@@ -51,6 +51,19 @@ struct MiningRule {
     i8 minTier = -1; // -1: drops when broken by hand
 };
 
+// What a creature drops when a player kills it ([loot <creature>] sections:
+// "drop = feather 1-2 50%"). Each entry rolls on its own.
+struct LootDrop {
+    ItemId item = kNoItem;
+    u16 min = 1;
+    u16 max = 1;
+    f32 chance = 1.0f; // 0..1
+};
+struct LootTable {
+    std::string creature; // archetype name (dc/creatures/catalog.hpp)
+    std::vector<LootDrop> drops;
+};
+
 // Maps a block variant (an east-facing stair, a top slab) to the block players
 // hold and get back when they break it. Identity by default.
 using BlockFamilyFn = std::function<world::BlockId(world::BlockId)>;
@@ -70,7 +83,17 @@ struct Content {
     // What a hoe turns a block into when used on its top face ([till]
     // section, "dirt = farmland"), as (from, to) pairs.
     std::vector<std::pair<world::BlockId, world::BlockId>> tilling;
+    // Creature loot, by archetype name.
+    std::vector<LootTable> loot;
     u64 hash = 0; // of item names and recipes, compared at connect time
+
+    // Loot for an archetype name, or null.
+    const LootTable* lootFor(std::string_view creature) const {
+        for (const LootTable& t : loot)
+            if (t.creature == creature)
+                return &t;
+        return nullptr;
+    }
 
     world::BlockId familyOf(world::BlockId b) const { return b < blockFamily.size() ? blockFamily[b] : b; }
     // What breaking `b` (any variant) gives.
