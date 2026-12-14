@@ -5,6 +5,7 @@
 // client from the same content, so they agree; ServerWelcome carries a hash to
 // detect a mismatch.
 
+#include <array>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -80,6 +81,15 @@ struct FoodStats {
     ItemId leftover = kNoItem; // given back after eating (a stew's bowl)
 };
 
+// One enchantment on an item (dc/items/enchant.hpp has the list and rules).
+// `id` is an items::EnchantId; level 0 = empty entry.
+struct Enchant {
+    u8 id = 0;
+    u8 level = 0;
+    bool operator==(const Enchant&) const = default;
+};
+inline constexpr u32 kMaxEnchants = 4; // per item
+
 // Bare hands (and anything that is not a weapon).
 inline constexpr WeaponStats kFistStats{WeaponClass::None, 1, 1, 0.4f, 2.5f, 3.0f, 0.0f, kNoItem};
 
@@ -101,6 +111,13 @@ struct ItemDesc {
     ArmorStats armor;
     // Food stats; points 0 for everything that is not food.
     FoodStats food;
+    // Enchanting table: how good the offers are (Minecraft: wood 15, stone 5,
+    // iron 14 / armour 9, gold 22 / 25, garnet 10, hellfire 15, books 1).
+    // 0 = the table refuses it (the anvil may still add a book to it).
+    u8 enchantability = 0;
+    // Anvil: items that repair it, 25% of durability each ("repair = iron_ingot",
+    // "repair = tag:planks"); empty = only another copy repairs it.
+    std::vector<ItemId> repairWith;
 
     bool isFood() const { return food.points > 0; }
     bool isWeapon() const { return weapon.type != WeaponClass::None; }
@@ -113,11 +130,16 @@ struct ItemDesc {
 // (rolled affixes) will carry a nonzero server-side instance id and never
 // stacks with anything. `wear` is how much of ItemDesc::durability is used up
 // (items with durability have max_stack 1, so a stack is one tool).
+// `enchants` are the item's enchantments (empty entries have level 0) and
+// `repairCost` counts anvil jobs done on it (the anvil's prior-work penalty).
+// Stacks only merge when all of these match.
 struct ItemStack {
     ItemId item = kNoItem;
     u16 count = 0;
     u32 instance = 0;
     u16 wear = 0;
+    std::array<Enchant, kMaxEnchants> enchants{};
+    u8 repairCost = 0;
 
     bool empty() const { return item == kNoItem || count == 0; }
     bool operator==(const ItemStack&) const = default;

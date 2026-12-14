@@ -21,11 +21,11 @@
 
 namespace dc::net {
 
-inline constexpr u32 kProtocolVersion = 10; // 2: items in EntityState, 3: creature fields and health,
+inline constexpr u32 kProtocolVersion = 11; // 2: items in EntityState, 3: creature fields and health,
                                            // 4: tool wear, held item and swing, attack held,
                                            // 5: use held (bows), projectiles, 6: worn armour,
                                            // 7: sign text, 8: containers (furnaces), 9: food bar,
-                                           // 10: chat
+                                           // 10: chat, 11: experience, enchantments, stations
 inline constexpr u16 kDefaultPort = 27020;
 
 using PlayerId = u32;       // stable for a session; 0 = invalid
@@ -63,7 +63,12 @@ struct EditRequest {
 // MoveCount and Drop, so stacks move between the inventory and the container
 // with the same ops. The server closes it when the player walks out of reach
 // or the block is broken; CloseContainer closes it from the client.
-enum class InventoryOp : u8 { None = 0, Craft, MoveSlot, Drop, MoveCount, OpenContainer, CloseContainer };
+//
+// Stations (enchanting table, anvil, grindstone, smithing table) open like
+// containers. Their output slot (items::kStationOutput) is a preview: taking
+// it with MoveSlot/MoveCount spends the inputs (and levels) on the server.
+// Enchant picks offer `to` (0..2) of the open enchanting table.
+enum class InventoryOp : u8 { None = 0, Craft, MoveSlot, Drop, MoveCount, OpenContainer, CloseContainer, Enchant };
 
 inline constexpr u8 kContainerSlotBase = 64;
 
@@ -152,7 +157,8 @@ struct ServerWelcome {
 // Npc: villagers and other friendly people. Monster: hostile.
 // Projectile: an arrow in flight or stuck in a block; `item` says what it is,
 // yaw/pitch its flight direction (kept once it stops), `owner` who shot it.
-enum class EntityKind : u8 { Player = 0, Item, Monster, Creature, Npc, Projectile };
+// XpOrb: experience lying in the world; `count` is how many points.
+enum class EntityKind : u8 { Player = 0, Item, Monster, Creature, Npc, Projectile, XpOrb };
 
 struct EntityState {
     EntityId id = kInvalidEntity;
@@ -177,6 +183,8 @@ struct EntityState {
     u16 maxHealth = 0;
     u8 breath = 255;    // air left underwater, 255 = full (players)
     u8 food = 0;        // players: food bar 0..20 (20 when hunger is off); others 0
+    u16 xpLevel = 0;    // players: experience level
+    u8 xpBar = 0;       // players: progress to the next level, 0..255
     // EntityKind::Item: what is lying there (items::ItemId) and how many.
     // EntityKind::Player: the item in the selected hotbar slot (count unused).
     // EntityKind::Projectile: the ammunition item (arrow).
@@ -197,11 +205,15 @@ struct BlockEdit {
 };
 
 // One inventory slot on the wire (mirrors items::ItemStack without depending on it).
+inline constexpr u32 kSlotEnchants = 4; // items::kMaxEnchants
 struct SlotState {
     u16 item = 0;       // 0 = empty
     u16 count = 0;
     u32 instance = 0;   // unique-gear instance, 0 for stackable items
     u16 wear = 0;       // items::ItemStack::wear
+    // items::ItemStack::enchants as (id, level) pairs, and repairCost.
+    std::array<u8, 2 * kSlotEnchants> enchants{};
+    u8 repairCost = 0;
     bool operator==(const SlotState&) const = default;
 };
 
@@ -211,11 +223,24 @@ struct InventorySnapshot {
     std::vector<SlotState> slots;
 };
 
-enum class ContainerKind : u8 { None = 0, Furnace };
+// Chests take the next free value when they land; append only.
+enum class ContainerKind : u8 { None = 0, Furnace, EnchantingTable, Anvil, Grindstone, SmithingTable };
+
+// One enchanting table offer: the level it needs (0 = none) and one
+// enchantment it gives (items::EnchantOffer on the wire).
+struct EnchantOfferState {
+    u8 cost = 0;
+    u8 enchant = 0; // items::EnchantId
+    u8 level = 0;
+    bool operator==(const EnchantOfferState&) const = default;
+};
 
 // The container a player has open, sent reliably to its owner when it opens,
 // changes or closes (kind None = closed). Furnaces: slots are input, fuel,
 // output; burn and cook are the flame and arrow gauges, 0..255.
+// Enchanting table: slots item, azurite; `offers` are the three choices.
+// Anvil, grindstone, smithing table: slots left, right, output preview;
+// `levelCost` is what taking the anvil's output costs (255 = too expensive).
 struct ContainerSnapshot {
     PlayerId player = kInvalidPlayer;
     ContainerKind kind = ContainerKind::None;
@@ -223,6 +248,8 @@ struct ContainerSnapshot {
     std::vector<SlotState> slots;
     u8 burn = 0;
     u8 cook = 0;
+    std::array<EnchantOfferState, 3> offers{};
+    u8 levelCost = 0;
     bool operator==(const ContainerSnapshot&) const = default;
 };
 

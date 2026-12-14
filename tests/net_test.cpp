@@ -373,7 +373,7 @@ TEST(Protocol, PlayerEntitiesCarryWornArmour) {
     ServerUpdate onlyPlayer, onlyCreature;
     onlyPlayer.entities = {p};
     onlyCreature.entities = {c};
-    EXPECT_EQ(encodeMessage(Message{onlyPlayer}).size(), encodeMessage(Message{onlyCreature}).size() + 9u); // armour + food
+    EXPECT_EQ(encodeMessage(Message{onlyPlayer}).size(), encodeMessage(Message{onlyCreature}).size() + 12u); // armour + food + xp
 }
 
 TEST(Protocol, PlayerEntitiesCarryTheFoodBar) {
@@ -391,4 +391,69 @@ TEST(Protocol, PlayerEntitiesCarryTheFoodBar) {
     ASSERT_EQ(decoded.entities.size(), 2u);
     EXPECT_EQ(decoded.entities[0].food, 13);
     EXPECT_EQ(decoded.entities[1].food, 0);
+}
+
+TEST(Protocol, ExperienceEnchantsAndStationsRoundTrip) {
+    ServerUpdate u;
+    EntityState p;
+    p.id = 3;
+    p.kind = EntityKind::Player;
+    p.xpLevel = 31;
+    p.xpBar = 200;
+    EntityState orb;
+    orb.id = 9;
+    orb.kind = EntityKind::XpOrb;
+    orb.count = 17;
+    u.entities = {p, orb};
+
+    InventorySnapshot inv;
+    inv.player = 3;
+    SlotState sword;
+    sword.item = 40;
+    sword.count = 1;
+    sword.wear = 12;
+    sword.enchants = {1, 3, 17, 1, 0, 0, 0, 0}; // keen 3, sturdy 1
+    sword.repairCost = 2;
+    inv.slots = {SlotState{}, sword};
+    u.inventories = {inv};
+
+    ContainerSnapshot table;
+    table.player = 3;
+    table.kind = ContainerKind::EnchantingTable;
+    table.slots = {sword, SlotState{}};
+    table.offers = {EnchantOfferState{3, 1, 1}, EnchantOfferState{12, 8, 2}, EnchantOfferState{30, 9, 1}};
+    ContainerSnapshot anvil;
+    anvil.player = 3;
+    anvil.kind = ContainerKind::Anvil;
+    anvil.slots = {sword, sword, sword};
+    anvil.levelCost = 7;
+    u.containers = {table, anvil};
+
+    const auto decoded = roundTrip(u);
+    ASSERT_EQ(decoded.entities.size(), 2u);
+    EXPECT_EQ(decoded.entities[0].xpLevel, 31);
+    EXPECT_EQ(decoded.entities[0].xpBar, 200);
+    EXPECT_EQ(decoded.entities[1].kind, EntityKind::XpOrb);
+    EXPECT_EQ(decoded.entities[1].count, 17);
+    ASSERT_EQ(decoded.inventories.size(), 1u);
+    EXPECT_EQ(decoded.inventories[0].slots, inv.slots);
+    ASSERT_EQ(decoded.containers.size(), 2u);
+    EXPECT_EQ(decoded.containers[0], table);
+    EXPECT_EQ(decoded.containers[1], anvil);
+}
+
+TEST(Protocol, EnchantOpRoundTrips) {
+    ClientCommands cc;
+    PlayerCommand c;
+    c.player = 1;
+    c.inventory.op = InventoryOp::Enchant;
+    c.inventory.to = 2;
+    cc.commands = {c};
+    const auto bytes = encodeMessage(Message{cc});
+    const auto m = decodeMessage(bytes);
+    ASSERT_TRUE(m.has_value());
+    const auto& got = std::get<ClientCommands>(*m);
+    ASSERT_EQ(got.commands.size(), 1u);
+    EXPECT_EQ(got.commands[0].inventory.op, InventoryOp::Enchant);
+    EXPECT_EQ(got.commands[0].inventory.to, 2);
 }
