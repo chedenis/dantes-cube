@@ -10,7 +10,7 @@ dc_add_executable(dantes_cube
 target_include_directories(dantes_cube PRIVATE content client)
 
 add_subdirectory(assets)
-add_dependencies(dantes_cube block_textures game_data models music)
+add_dependencies(dantes_cube block_textures game_data models music sounds)
 
 # Headless dedicated server: must never link platform, render or client.
 dc_add_executable(dantes_cube_server
