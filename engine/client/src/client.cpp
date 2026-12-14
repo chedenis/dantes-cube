@@ -1245,6 +1245,13 @@ void Client::requestSignText(u32 local, ivec3 voxel, const world::SignLines& lin
 void Client::sendChat(u32, std::string) {}
 std::vector<net::ChatMessage> Client::takeChat(u32) { return {}; }
 
+// TODO(Q2): statistics, advancements and the creative palette.
+std::span<const std::string> Client::advancements(u32) const { return {}; }
+std::vector<std::string> Client::takeNewAdvancements(u32) { return {}; }
+void Client::requestStats(u32) {}
+std::span<const net::StatValue> Client::stats(u32) const { return {}; }
+void Client::requestCreativeTake(u32, items::ItemId, u8, u8) {}
+
 PlayerStatus Client::status(u32 local) const {
     return m_impl->combat.status(local);
 }

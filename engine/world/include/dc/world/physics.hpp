@@ -61,6 +61,10 @@ struct MoveInput {
     bool crouch = false;
     bool sprint = false;
     bool fly = false; // debug / creative
+    // Spectators: fly straight through blocks and fluids (no collision, no
+    // swimming). Not on the wire: the server sets it (and fly) from the
+    // player's game mode, and client prediction does the same.
+    bool noclip = false;
 };
 
 struct MoveState {

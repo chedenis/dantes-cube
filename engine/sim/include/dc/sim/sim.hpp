@@ -19,6 +19,7 @@
 #include "dc/items/furnace.hpp"
 #include "dc/items/hunger.hpp"
 #include "dc/items/inventory.hpp"
+#include "dc/items/progress.hpp"
 #include "dc/net/protocol.hpp"
 #include "dc/sim/commands.hpp"
 #include "dc/sim/growth.hpp"
@@ -106,6 +107,15 @@ struct SimConfig {
     world::Difficulty difficulty = world::Difficulty::Normal;
     world::GameRules rules;
     bool cheats = false;                // players may run cheat commands (/give, /tp, /gamerule ...)
+    // Game modes, statistics and advancements (workstream Q2, dc/items/progress.hpp).
+    // gameMode: what a player new to this world starts in (a returning
+    // player keeps their own, saved in progress.dcp). Hardcore: the
+    // difficulty is locked to Hard and a player who dies becomes a spectator
+    // where they fell; saved with the world (rules.dcr), so a hardcore world stays one.
+    world::GameMode gameMode = world::GameMode::Survival;
+    bool hardcore = false;
+    // Advancements players can earn. Null = none (statistics still count).
+    std::shared_ptr<const items::AdvancementBook> advancements;
 };
 
 struct TickResult {
@@ -120,6 +130,9 @@ struct TickResult {
     std::vector<net::ContainerSnapshot> containers;  // players whose open container changed (kind None: closed)
     std::vector<world::SignText> signs;       // sign text changed this tick (empty lines = removed)
     std::vector<net::ChatMessage> chat;       // chat and command replies this tick, in order
+    // Players whose advancements changed (or who joined), and statistics asked
+    // for with PlayerCommand::wantStats; one entry per player at most.
+    std::vector<net::ProgressSnapshot> progress;
 };
 
 inline constexpr u16 kMaxBreathTicks = 300; // 10 s at 30 Hz
@@ -152,6 +165,11 @@ struct PlayerInfo {
     // The container (furnace) this player has open, if any.
     bool containerOpen = false;
     ivec3 container{0};
+    // Game mode, statistics and earned advancements (names, in the order
+    // earned); saved by name like the inventory.
+    world::GameMode mode = world::GameMode::Survival;
+    items::PlayerStats stats;
+    std::vector<std::string> advancements;
 };
 
 class Sim : NonCopyable {
@@ -232,6 +250,20 @@ public:
     // snaps there through its next ack.
     void teleport(net::PlayerId player, vec3 feet);
 
+    // Game modes, statistics and advancements (workstream Q2).
+    bool hardcore() const;
+    // Switches a player's mode (announced to them; spectators drop any open
+    // container, creative and spectator players are healed and stop drowning).
+    void setGameMode(net::PlayerId player, world::GameMode mode);
+    // Bumps one statistic (dc/items/progress.hpp names); modules call this for
+    // their own events (trades, breeding, brewing ...). Advancements whose
+    // needs are now met are awarded at the end of the tick.
+    void addStat(net::PlayerId player, std::string_view key, u64 amount = 1);
+    // Awards or takes back an advancement by name (/advancement); false if
+    // unknown or nothing changed. Granting skips its needs but not its parent.
+    bool grantAdvancement(net::PlayerId player, std::string_view name);
+    bool revokeAdvancement(net::PlayerId player, std::string_view name);
+
     // Items lying in the world (for tests and debug views).
     struct DroppedItem {
         net::EntityId entity = net::kInvalidEntity;
@@ -254,7 +286,8 @@ public:
     std::vector<Projectile> projectiles() const;
 
     // Writes dirty chunks, metadata, sign text, furnaces, campfires and players
-    // (inventory, position, hunger; keyed by name, restored by addPlayer) to config.saveDir.
+    // (inventory, position, hunger; keyed by name, restored by addPlayer; game
+    // mode, statistics and advancements in progress.dcp) to config.saveDir.
     bool save();
 
 private:

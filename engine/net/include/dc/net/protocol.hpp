@@ -21,11 +21,12 @@
 
 namespace dc::net {
 
-inline constexpr u32 kProtocolVersion = 11; // 2: items in EntityState, 3: creature fields and health,
+inline constexpr u32 kProtocolVersion = 12; // 2: items in EntityState, 3: creature fields and health,
                                            // 4: tool wear, held item and swing, attack held,
                                            // 5: use held (bows), projectiles, 6: worn armour,
                                            // 7: sign text, 8: containers (furnaces), 9: food bar,
-                                           // 10: chat, 11: day clock
+                                           // 10: chat, 11: day clock,
+                                           // 12: game modes, statistics, advancements
 inline constexpr u16 kDefaultPort = 27020;
 
 using PlayerId = u32;       // stable for a session; 0 = invalid
@@ -63,7 +64,10 @@ struct EditRequest {
 // MoveCount and Drop, so stacks move between the inventory and the container
 // with the same ops. The server closes it when the player walks out of reach
 // or the block is broken; CloseContainer closes it from the client.
-enum class InventoryOp : u8 { None = 0, Craft, MoveSlot, Drop, MoveCount, OpenContainer, CloseContainer };
+//
+// CreativeTake (creative mode only): puts `times` of `item` into slot `to`,
+// replacing what was there (the creative palette).
+enum class InventoryOp : u8 { None = 0, Craft, MoveSlot, Drop, MoveCount, OpenContainer, CloseContainer, CreativeTake };
 
 inline constexpr u8 kContainerSlotBase = 64;
 
@@ -74,6 +78,7 @@ struct InventoryRequest {
     u8 from = 0;      // MoveSlot, Drop: source slot
     u8 to = 0;        // MoveSlot: destination slot (merge or swap); MoveCount: destination
     ivec3 container{0}; // OpenContainer: the container block
+    u16 item = 0;       // CreativeTake: the item (items::ItemId)
 };
 
 // Writes the text of the sign at `voxel` (after placing it, or editing it
@@ -106,6 +111,9 @@ struct PlayerCommand {
     // (dc/sim/commands.hpp); otherwise everyone sees it. The server takes at
     // most kMaxChatChars printable characters (sanitizeChat).
     std::string chat;
+    // The statistics screen is open: the server answers with this player's
+    // statistics (ProgressSnapshot::hasStats) in its next update.
+    bool wantStats = false;
 };
 
 inline constexpr u32 kMaxChatChars = 256;
@@ -145,6 +153,7 @@ struct ServerWelcome {
     u32 tickRateHz = 30;
     u64 worldSeed = 0;
     u64 contentHash = 0;           // items::Content::hash; 0 = no inventories (free placement)
+    bool hardcore = false;         // one life: dying makes the player a spectator (hardcore hearts)
     std::vector<PlayerId> players; // one per ClientHello name, same order
 };
 
@@ -185,6 +194,9 @@ struct EntityState {
     // EntityKind::Player: worn armour items (items::ItemId; head, chest, legs,
     // feet; 0 = none), so every client draws the gear on the avatar.
     std::array<u16, 4> armor{};
+    // EntityState::Player: world::GameMode. Clients hide spectators (other
+    // than themselves) and predict their own movement with it.
+    u8 mode = 0;
 };
 
 inline constexpr u8 kAnimSwingMask = 0x7F;   // player anim: swing counter
@@ -226,6 +238,25 @@ struct ContainerSnapshot {
     bool operator==(const ContainerSnapshot&) const = default;
 };
 
+// Statistics and advancements of one player (workstream Q2,
+// dc/items/progress.hpp), sent reliably to its owner. Advancements: the whole
+// earned list, on joining and whenever it changes. Statistics: every counter,
+// only in answer to PlayerCommand::wantStats (at most twice a second).
+struct StatValue {
+    std::string key;
+    u64 value = 0;
+    bool operator==(const StatValue&) const = default;
+};
+
+struct ProgressSnapshot {
+    PlayerId player = kInvalidPlayer;
+    bool hasAdvancements = false;
+    std::vector<std::string> advancements; // earned, in the order earned
+    bool hasStats = false;
+    std::vector<StatValue> stats;          // sorted by key
+    bool operator==(const ProgressSnapshot&) const = default;
+};
+
 // Lets the client reconcile its prediction: replay commands after lastSequence on top of state.
 struct CommandAck {
     PlayerId player = kInvalidPlayer;
@@ -260,6 +291,8 @@ struct ServerUpdate {
     // Chat for this connection's players, in order: broadcasts and lines
     // addressed to one of them. Sent on the reliable channel.
     std::vector<ChatMessage> chat;
+    // Statistics and advancements of this connection's players, when changed or asked for.
+    std::vector<ProgressSnapshot> progress;
 };
 
 struct Disconnect {
