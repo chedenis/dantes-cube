@@ -544,8 +544,10 @@ static f32 worstOverlap(const Harness& h, std::span<const net::EntityId> ids) {
         for (usize j = i + 1; j < ids.size(); ++j) {
             const auto a = h.sys->info(ids[i]);
             const auto b = h.sys->info(ids[j]);
-            const f32 ra = h.sys->catalog().get(a->state.archetype).halfWidth;
-            const f32 rb = h.sys->catalog().get(b->state.archetype).halfWidth;
+            const ArchetypeDesc& da = h.sys->catalog().get(a->state.archetype);
+            const ArchetypeDesc& db = h.sys->catalog().get(b->state.archetype);
+            const f32 ra = da.bodyRadius > 0.0f ? da.bodyRadius : da.halfWidth;
+            const f32 rb = db.bodyRadius > 0.0f ? db.bodyRadius : db.halfWidth;
             const f32 d = glm::distance(vec2(a->state.position.x, a->state.position.z),
                                         vec2(b->state.position.x, b->state.position.z));
             worst = std::min(worst, d - ra - rb);
@@ -588,7 +590,7 @@ TEST(CreatureBodies, PlayersShoveCreaturesAside) {
     const net::EntityId id = h.sys->spawn(h.id("villager"), vec3(5.6f, 0.0f, 5.5f));
     h.run(30, std::span(&player, 1));
     const vec3 p = h.sys->info(id)->state.position;
-    EXPECT_GT(glm::distance(vec2(p.x, p.z), vec2(player.position.x, player.position.z)), 0.5f);
+    EXPECT_GT(glm::distance(vec2(p.x, p.z), vec2(player.position.x, player.position.z)), 0.3f + 0.45f - 0.05f);
 }
 
 TEST(CreatureBodies, WallsStillWinOverPushes) {

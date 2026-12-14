@@ -119,6 +119,7 @@ ArchetypeDesc fawn() {
     a.temperament = Temperament::Skittish;
     a.halfWidth = 0.3f;
     a.height = 1.2f;
+    a.bodyRadius = 0.4f; // the deer figure is about a metre long
     a.walkSpeed = 1.6f;
     a.runSpeed = 6.0f;
     a.maxHealth = 8;
@@ -570,8 +571,9 @@ ArchetypeDesc villager() {
     a.kind = net::EntityKind::Npc;
     a.locomotion = Locomotion::Walker;
     a.temperament = Temperament::Villager;
-    a.halfWidth = 0.3f;
+    a.halfWidth = 0.3f; // fits 1 m doors
     a.height = 1.7f;
+    a.bodyRadius = 0.45f; // the townsfolk figures are ~1.2 m across (arms) and 0.9 m deep
     a.walkSpeed = 1.3f;
     a.runSpeed = 3.0f;
     a.maxHealth = 20;

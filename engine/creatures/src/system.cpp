@@ -360,7 +360,7 @@ struct CreatureSystem::Impl {
             const ArchetypeDesc& a = catalog.get(ident.archetype);
             Body b;
             b.pos = m.pos;
-            b.radius = a.halfWidth;
+            b.radius = a.bodyRadius > 0.0f ? a.bodyRadius : a.halfWidth;
             b.height = a.height;
             b.mass = std::max(1e-3f, a.halfWidth * a.halfWidth * a.height);
             const vec2 hv(m.vel.x, m.vel.z);
