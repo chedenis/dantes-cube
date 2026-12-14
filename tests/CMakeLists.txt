@@ -43,7 +43,12 @@ add_executable(dc_tests
     inventory_ui_test.cpp
     block_effects_test.cpp
     mining_tools_test.cpp
-    ${PROJECT_SOURCE_DIR}/game/client/inventory_ui.cpp)
+    menus_test.cpp
+    ${PROJECT_SOURCE_DIR}/game/client/inventory_ui.cpp
+    ${PROJECT_SOURCE_DIR}/game/client/menu_ui.cpp
+    ${PROJECT_SOURCE_DIR}/game/client/menus.cpp
+    ${PROJECT_SOURCE_DIR}/game/client/settings.cpp
+    ${PROJECT_SOURCE_DIR}/game/client/worlds.cpp)
 target_include_directories(dc_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(dc_tests PRIVATE
     dc::build_options
