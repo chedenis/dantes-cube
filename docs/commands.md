@@ -1,7 +1,7 @@
 # Chat, commands and difficulty
 
 Workstream Q1 of the parity plan. Headers: `dc/world/rules.hpp`,
-`dc/sim/commands.hpp`, chat in `dc/net/protocol.hpp` (protocol v9),
+`dc/sim/commands.hpp`, chat in `dc/net/protocol.hpp` (protocol v10),
 `Client::sendChat` / `takeChat`. Code: `engine/sim/src/builtin_commands.cpp`,
 `engine/sim/src/sim.cpp` (rules, chat queue), `game/client/chat_ui.*`.
 
