@@ -118,6 +118,7 @@ hand = oak_planks pine_planks blackwood_planks birch_planks jungle_planks acacia
 hand = oak_stairs oak_slab oak_fence pine_stairs pine_slab pine_fence blackwood_stairs blackwood_slab blackwood_fence
 hand = stained_planks wood_shingles timber_frame timber_frame_cross workbench barrel crate ladder door trapdoor
 hand = bamboo cactus
+hand = oak_sign pine_sign birch_sign blackwood_sign
 
 [mining hoe]
 hand = hay_bale thatch
@@ -333,6 +334,26 @@ station = workbench
 [recipe oak_fence]
 in = 4 oak_planks, 2 stick
 out = 3 oak_fence
+station = workbench
+
+[recipe oak_sign]
+in = 6 oak_planks, stick
+out = 3 oak_sign
+station = workbench
+
+[recipe pine_sign]
+in = 6 pine_planks, stick
+out = 3 pine_sign
+station = workbench
+
+[recipe birch_sign]
+in = 6 birch_planks, stick
+out = 3 birch_sign
+station = workbench
+
+[recipe blackwood_sign]
+in = 6 blackwood_planks, stick
+out = 3 blackwood_sign
 station = workbench
 
 [recipe pine_stairs]

@@ -18,12 +18,14 @@
 #include "dc/world/physics.hpp"
 #include "dc/world/shapes.hpp"
 #include "dc/world/region.hpp"
+#include "dc/world/signs.hpp"
 
 #include "combat.hpp"
 #include "fluid_sim.hpp"
 
 #include <algorithm>
 #include <optional>
+#include <tuple>
 #include <cmath>
 #include <unordered_map>
 #include <unordered_set>
@@ -265,6 +267,19 @@ struct Sim::Impl {
     bool applyTill(PlayerInfo& p, const net::EditRequest& e, net::BlockEdit& out);
 
     bool applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEdit& out);
+    // Sign text: the store (whole world, saved to signs.dcs) and this tick's changes.
+    world::SignStore signs;
+    std::vector<world::SignText> signChanges;
+    std::vector<world::SignText> generatedScratch;
+    void applySign(const PlayerInfo& p, const net::SignEditRequest& req);
+    void addGeneratedSigns(world::ChunkCoord c);
+    // Text on voxels that stopped being signs (broken, replaced, washed away) goes.
+    void dropStaleSigns(std::span<const net::BlockEdit> edits) {
+        for (const net::BlockEdit& e : edits)
+            if (!world::isSign(registry.info(e.block)) && signs.erase(e.voxel))
+                signChanges.push_back({e.voxel, {}});
+    }
+    std::filesystem::path signsFile() const { return config->saveDir / "signs.dcs"; }
     bool applyInventory(PlayerInfo& p, const net::InventoryRequest& req);
     bool stationNear(const PlayerInfo& p, world::BlockId station) const;
     void markInventory(net::PlayerId id) {
@@ -621,6 +636,34 @@ bool Sim::Impl::applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEd
     return true;
 }
 
+void Sim::Impl::applySign(const PlayerInfo& p, const net::SignEditRequest& req) {
+    if (!world.hasChunk(world::chunkOf(req.voxel)) || !world::isSign(registry.info(world.getBlock(req.voxel))))
+        return;
+    const vec3 eye = eyeOf(p);
+    const vec3 lo(req.voxel);
+    // A little slack over the edit reach: the editor stays open while the player drifts.
+    if (glm::distance(eye, glm::clamp(eye, lo, lo + vec3(1.0f))) > config->maxReach + 2.0f)
+        return;
+    if (signs.set(req.voxel, req.lines)) {
+        const world::SignLines* now = signs.find(req.voxel);
+        signChanges.push_back({req.voxel, now ? *now : world::SignLines{}});
+    }
+}
+
+void Sim::Impl::addGeneratedSigns(world::ChunkCoord c) {
+    if (!config->generatedSigns)
+        return;
+    generatedScratch.clear();
+    config->generatedSigns(generator, c, generatedScratch);
+    for (const world::SignText& t : generatedScratch) {
+        if (!(world::chunkOf(t.voxel) == c) || signs.find(t.voxel) || !world::isSign(registry.info(world.getBlock(t.voxel))))
+            continue;
+        if (signs.set(t.voxel, t.lines))
+            if (const world::SignLines* now = signs.find(t.voxel))
+                signChanges.push_back({t.voxel, *now});
+    }
+}
+
 // A hoe on the top face of dirt or grass (with air above) makes farmland.
 bool Sim::Impl::applyTill(PlayerInfo& p, const net::EditRequest& e, net::BlockEdit& out) {
     const items::Content& content = *config->content;
@@ -758,6 +801,8 @@ void Sim::Impl::streamChunks(i32 radius) {
                 std::optional<world::ChunkData> saved = store ? store->loadChunk(list[at]) : std::nullopt;
                 const bool wasSaved = saved.has_value();
                 world.insertChunk(list[at], saved ? std::move(*saved) : generator.generate(list[at]));
+                if (!saved)
+                    addGeneratedSigns(list[at]);
                 fluidScan.push_back(list[at]);
                 if (wasSaved && !growable.empty()) // only players plant saplings, so only saved chunks hold them
                     growScan.push_back(list[at]);
@@ -845,6 +890,16 @@ Sim::Sim(const world::BlockRegistry& registry, const SimConfig& config) : m_conf
     hooks.solid = [impl](ivec3 v) { return impl->solid(v); };
     m_impl->combat = std::make_unique<Combat>(m_impl->world, m_config, *m_impl->creatureSystem, std::move(hooks),
                                               m_config.seed.value);
+    if (m_impl->store)
+        if (std::optional<std::vector<std::byte>> bytes = fs::readBinary(m_impl->signsFile())) {
+            if (std::optional<std::vector<world::SignText>> list = world::decodeSigns(*bytes)) {
+                for (const world::SignText& t : *list)
+                    m_impl->signs.set(t.voxel, t.lines);
+                DC_LOG_INFO("sim: {} sign(s)", m_impl->signs.size());
+            } else {
+                DC_LOG_WARN("sim: signs.dcs is damaged; sign text starts empty");
+            }
+        }
     m_impl->tick = tick;
     if (m_impl->store)
         save(); // write the metadata now so the folder is a valid world from the start
@@ -963,8 +1018,13 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
             s.markInventory(p->id);
         s.trackAttack(*p, c.attack, dt);
         net::BlockEdit edit;
-        if (c.edit.kind != net::EditKind::None && s.applyEdit(*p, c.edit, edit))
+        if (c.edit.kind != net::EditKind::None && s.applyEdit(*p, c.edit, edit)) {
             r.edits.push_back(edit);
+            s.dropStaleSigns(std::span(&edit, 1));
+        }
+        // After the edit: a sign placed in this command can take its text at once.
+        if (c.sign.set)
+            s.applySign(*p, c.sign);
         if (!c.attack)
             s.mining[p->id].heldSeconds = 0.0f; // after the edit: the releasing tick may carry the break
         s.combat->command(*p, s.players, c.move.yaw, c, dt);
@@ -992,6 +1052,9 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
     r.fluidPending = static_cast<u32>(s.fluids.pending());
     for (usize i = firstFluidEdit; i < r.edits.size(); ++i)
         s.editedChunks.insert(world::chunkOf(r.edits[i].voxel));
+    s.dropStaleSigns(std::span(r.edits).subspan(firstFluidEdit));
+    r.signs = std::move(s.signChanges);
+    s.signChanges.clear();
     if (s.tick % kUnloadIntervalTicks == 0)
         s.unloadFarChunks(m_config.viewRadiusChunks);
     s.world.drainDirty(s.dirty); // nothing consumes the server's dirty queue until saving lands
@@ -1085,6 +1148,10 @@ void Sim::damagePlayer(net::PlayerId id, u16 amount, creatures::DamageCause caus
         m_impl->damagePlayer(*p, amount, cause);
 }
 
+const world::SignStore& Sim::signs() const {
+    return m_impl->signs;
+}
+
 net::Tick Sim::currentTick() const {
     return m_impl->tick;
 }
@@ -1115,6 +1182,13 @@ bool Sim::save() {
             all.push_back(std::move(sp));
         std::sort(all.begin(), all.end(), [](const auto& x, const auto& y) { return x.name < y.name; });
         ok &= fs::writeTextAtomic(s.playersFile(), items::encodeSavedPlayers(all, m_config.content->items));
+    }
+    {
+        std::vector<world::SignText> all = s.signs.all();
+        std::sort(all.begin(), all.end(), [](const world::SignText& a, const world::SignText& b) {
+            return std::tie(a.voxel.x, a.voxel.y, a.voxel.z) < std::tie(b.voxel.x, b.voxel.y, b.voxel.z);
+        });
+        ok &= fs::writeBinaryAtomic(s.signsFile(), world::encodeSigns(all));
     }
     ok &= s.store->flush();
     if (ok)
