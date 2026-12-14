@@ -32,6 +32,13 @@ step up 1, drop up to 3, swim if allowed, lava never; partial paths when the nod
 cap is hit). Swimmers and fliers steer in 3D (seek + flocking for `schools`,
 containment probes keep them in their medium).
 
+Passive animals are calm around players, like farm animals: a player walking
+right up to a rabbit or deer is no reason to run, so they keep wandering,
+grazing and glancing at the player. Only being hurt makes them `Flee`, for the
+3 s of panic after the hit, running about `fearRadius + 4` m from the blow.
+Animals with a `Hide` weight (hedgehogs, pufferfish) still curl up when a
+player is within `fearRadius`, since that keeps them in place.
+
 Adding a hostile hell monster: add an `ArchetypeDesc` with `kind = Monster`,
 `temperament = Hostile`, Hunt/Attack weights, a `SpawnRule` with category
 `Monster` and the hell strata, and a model. Append it to the end of

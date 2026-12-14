@@ -189,6 +189,33 @@ TEST(CreatureModel, WalkCycleSwingsLegsAndHopLifts) {
     EXPECT_GT(air[0].center.y, ground[0].center.y + 0.2f);
 }
 
+// Ches saw small creatures "grow" as they walked up to them: hiding used to
+// scale every box model up 1.35x, so a hedgehog curling up got bigger.
+TEST(CreatureModel, HidingCurlsLeggedCreaturesSmallerAndPuffsPufferfish) {
+    const auto extent = [](const std::vector<PosedBox>& boxes) {
+        vec3 lo(1e9f), hi(-1e9f);
+        for (const PosedBox& b : boxes) {
+            const f32 r = glm::length(b.halfExtents);
+            lo = glm::min(lo, b.center - vec3(r));
+            hi = glm::max(hi, b.center + vec3(r));
+        }
+        return hi - lo;
+    };
+    const auto pose = [](const char* name, Anim anim) {
+        std::vector<PosedBox> out;
+        PoseInput p;
+        p.anim = anim;
+        poseModel(defaultCatalog().get(*defaultCatalog().find(name)).model, p, out);
+        return out;
+    };
+    const vec3 standing = extent(pose("hedgehog", Anim::Idle));
+    const vec3 curled = extent(pose("hedgehog", Anim::Hide));
+    EXPECT_LT(curled.y, standing.y);
+    EXPECT_LE(curled.x, standing.x + 1e-4f);
+    EXPECT_LE(curled.z, standing.z + 1e-4f);
+    EXPECT_GT(extent(pose("pufferfish", Anim::Hide)).y, extent(pose("pufferfish", Anim::Idle)).y * 1.2f);
+}
+
 TEST(CreatureModel, VariantsPickPaletteColours) {
     const Model& m = defaultCatalog().get(*defaultCatalog().find("reef_fish")).model;
     std::vector<PosedBox> a, b;
@@ -454,14 +481,38 @@ TEST(CreatureSystem, WalkersWanderButStayOnTheGround) {
     EXPECT_GT(travelled, 2.0f) << "never wandered";
 }
 
-TEST(CreatureSystem, SkittishAnimalsFleeFromPlayers) {
+TEST(CreatureSystem, PassiveAnimalsStayCalmAroundPlayers) {
+    // Like farm animals: a player walking up close is no reason to bolt.
+    for (const char* name : {"rabbit", "fawn", "duck", "chicken"}) {
+        Harness h(Harness::noSpawns());
+        const net::EntityId id = h.sys->spawn(h.id(name), vec3(0.5f, 0.0f, 0.5f));
+        const Observer player{1, 1, vec3(2.0f, 0.0f, 0.5f)};
+        for (int t = 0; t < 150; ++t) {
+            h.run(1, std::span(&player, 1));
+            const CreatureInfo info = *h.sys->info(id);
+            ASSERT_NE(info.behaviour, Behaviour::Flee) << name << " fled at tick " << t;
+            ASSERT_NE(static_cast<Anim>(info.state.anim), Anim::Run) << name << " ran at tick " << t;
+        }
+    }
+}
+
+TEST(CreatureSystem, HurtAnimalsPanicAndRunAway) {
     Harness h(Harness::noSpawns());
     const net::EntityId id = h.sys->spawn(h.id("rabbit"), vec3(0.5f, 0.0f, 0.5f));
-    const Observer player{1, 1, vec3(3.5f, 0.0f, 0.5f)};
+    const Observer player{1, 1, vec3(2.0f, 0.0f, 0.5f)};
+    h.run(3, std::span(&player, 1));
+    Hit blow;
+    blow.amount = 1;
+    blow.from = player.position;
+    blow.attacker = player.player;
+    ASSERT_TRUE(h.sys->hit(id, blow));
     h.run(3, std::span(&player, 1));
     EXPECT_EQ(h.sys->info(id)->behaviour, Behaviour::Flee);
     h.run(60, std::span(&player, 1));
     EXPECT_GT(glm::distance(h.sys->info(id)->state.position, player.position), 6.0f);
+    // Once the panic wears off it settles down again, even with the player near.
+    h.run(240, std::span(&player, 1));
+    EXPECT_NE(h.sys->info(id)->behaviour, Behaviour::Flee);
 }
 
 TEST(CreatureSystem, HedgehogsCurlUpInsteadOfRunning) {

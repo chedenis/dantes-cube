@@ -88,8 +88,11 @@ Pose computePose(const PoseInput& in) {
         break;
     }
     case Anim::Hide:
-        // Curl up (walkers) or puff up (swimmers); the archetype's model decides which reads better.
-        p.bodyScale = vec3(1.35f);
+        // Legged creatures (hedgehogs) curl up: lower and a touch shorter,
+        // head tucked, never bigger than standing. poseModel puffs legless
+        // ones (pufferfish) up instead.
+        p.bodyScale = vec3(1.0f, 0.7f, 0.9f);
+        set(Bone::Head, axisAngle(X, -0.5f));
         break;
     case Anim::Attack:
         set(Bone::Head, axisAngle(X, -0.3f + std::sin(t * 14.0f) * 0.3f));
@@ -108,10 +111,21 @@ Pose computePose(const PoseInput& in) {
     return p;
 }
 
+bool hasLegs(const Model& model) {
+    for (const ModelPart& part : model.parts)
+        if (part.bone >= Bone::LegFrontLeft && part.bone <= Bone::LegBackRight)
+            return true;
+    return false;
+}
+
 } // namespace
 
 void poseModel(const Model& model, const PoseInput& in, std::vector<PosedBox>& out) {
-    const Pose pose = computePose(in);
+    Pose pose = computePose(in);
+    if (in.anim == Anim::Hide && !hasLegs(model)) {
+        pose = computePose({in.position, in.yaw, in.pitch, Anim::Idle, in.variant, in.time, in.walkPhase, in.hurt});
+        pose.bodyScale = vec3(1.35f); // a pufferfish puffs up
+    }
     const quat body = glm::angleAxis(in.yaw, vec3(0, 1, 0));
     // Swimmers and fliers tilt their whole body with the climb angle; walkers only move the head.
     const quat tilt = (in.anim == Anim::Swim || in.anim == Anim::Fly) ? glm::angleAxis(in.pitch, vec3(1, 0, 0))
