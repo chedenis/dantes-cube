@@ -8,6 +8,7 @@
 #include "dc/core/hash.hpp"
 #include "dc/core/log.hpp"
 #include "dc/core/profile.hpp"
+#include "dc/items/enchant.hpp"
 
 namespace dc::sim {
 
@@ -35,6 +36,8 @@ std::vector<std::string_view> words(std::string_view line) {
     }
     return out;
 }
+
+constexpr u32 kLootBookshelves = 15; // loot books roll like a full enchanting table
 
 f32 unit(u64& rng) {
     rng = mix64(rng + 0x9E3779B97F4A7C15ull);
@@ -65,6 +68,16 @@ void rollLoot(const items::Content& content, const items::LootTable& table, u64&
                     continue;
                 if (pick-- == 0) {
                     s = items::ItemStack{drop.item, static_cast<u16>(take), 0};
+                    // An enchanted book in a chest carries a random enchantment,
+                    // as if a plain book took one of a full table's offers.
+                    if (drop.item == content.enchantedBook && content.book != items::kNoItem) {
+                        const u32 seed = static_cast<u32>(mix64(rng) >> 32);
+                        const u32 offer = std::min(items::kEnchantOffers - 1u, static_cast<u32>(unit(rng) * 3.0f));
+                        const items::ItemStack made = items::applyEnchantOffer(
+                            content, items::ItemStack{content.book, 1, 0}, kLootBookshelves, seed, offer);
+                        if (!made.empty())
+                            s = made;
+                    }
                     break;
                 }
             }

@@ -407,3 +407,40 @@ TEST(Spawners, BreakingOneStopsIt) {
     s.run(10.0f);
     EXPECT_EQ(s.gloomlingsNear(16.0f), 0u);
 }
+
+// Integration pass: chest books come enchanted, and every structure chest can
+// hold potions or enchanted books.
+TEST(StructureLoot, EnchantedBooksInChestsCarryAnEnchantment) {
+    Game g;
+    items::LootTable t;
+    t.drops.push_back({g.content->enchantedBook, 1, 1, 1.0f});
+    for (u64 seed = 1; seed <= 20; ++seed) {
+        u64 rng = seed;
+        sim::ChestSlots slots{};
+        sim::rollLoot(*g.content, t, rng, slots);
+        u32 books = 0;
+        for (const items::ItemStack& s : slots) {
+            if (s.empty())
+                continue;
+            ++books;
+            EXPECT_EQ(s.item, g.content->enchantedBook);
+            EXPECT_GT(s.enchants[0].level, 0) << "seed " << seed;
+        }
+        EXPECT_EQ(books, 1u);
+    }
+}
+
+TEST(StructureLoot, ChestsCanHoldPotionsAndBooks) {
+    Game g;
+    for (const char* name : {"dungeon_chest", "deep_dungeon_chest", "mineshaft_chest", "ruin_chest",
+                             "ruin_cellar_chest", "crypt_chest"}) {
+        const items::LootTable* t = g.content->lootFor(name);
+        ASSERT_NE(t, nullptr) << name;
+        bool special = false;
+        for (const items::LootDrop& d : t->drops) {
+            const std::string_view item = g.content->items.info(d.item).name;
+            special = special || d.item == g.content->enchantedBook || item.ends_with("_potion");
+        }
+        EXPECT_TRUE(special) << name;
+    }
+}
