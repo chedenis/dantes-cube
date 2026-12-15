@@ -525,15 +525,21 @@ TEST(EnchantingSim, PlayersEnchantAtTheTable) {
     EXPECT_EQ(w.me().station[items::kEnchantItemSlot].item, w.g.item("iron_sword"));
     EXPECT_EQ(w.me().station[items::kEnchantFuelSlot].count, 5);
     const auto offers = items::enchantOffers(*w.g.content, w.me().station[0], 0, w.me().enchantSeed);
-    ASSERT_GT(offers[2].cost, 0);
+    // The best offer there is (without bookshelves a low roll leaves the
+    // bottom offers empty): offer i spends i + 1 levels and azurite.
+    u8 best = 0;
+    for (u8 i = 0; i < items::kEnchantOffers; ++i)
+        if (offers[i].cost > 0)
+            best = i;
+    ASSERT_GT(offers[best].cost, 0);
     const u32 before = items::xpLevelOf(w.me().xp).level;
     net::InventoryRequest pick;
     pick.op = net::InventoryOp::Enchant;
-    pick.to = 2;
+    pick.to = best;
     w.send({}, pick);
     EXPECT_TRUE(items::isEnchanted(w.me().station[0]));
-    EXPECT_EQ(items::xpLevelOf(w.me().xp).level, before - 3);
-    EXPECT_EQ(w.me().station[1].count, 2);
+    EXPECT_EQ(items::xpLevelOf(w.me().xp).level, before - (best + 1u));
+    EXPECT_EQ(w.me().station[1].count, 5 - (best + 1));
     // Closing gives the items back.
     net::InventoryRequest close;
     close.op = net::InventoryOp::CloseContainer;
@@ -541,7 +547,7 @@ TEST(EnchantingSim, PlayersEnchantAtTheTable) {
     const u8 s = w.slotOf(w.g.item("iron_sword"));
     ASSERT_NE(s, 255);
     EXPECT_TRUE(items::isEnchanted(w.inv().slot(s)));
-    EXPECT_EQ(w.inv().count(w.g.item("azurite")), 2u);
+    EXPECT_EQ(w.inv().count(w.g.item("azurite")), 5u - (best + 1u));
 }
 
 TEST(EnchantingSim, AnvilRepairsAndChargesLevels) {
