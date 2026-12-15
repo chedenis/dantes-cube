@@ -118,7 +118,8 @@ u32 iconTint(const world::BlockRegistry& registry, u32 layer) {
     if (layer >= names.size())
         return rgba(255, 255, 255);
     const std::string& n = names[layer];
-    if (n == "grass_top" || n.ends_with("leaves") || n == "pine_needles" || n == "tall_grass" || n == "vines")
+    if (n == "grass_top" || n.ends_with("leaves") || n == "pine_needles" || n == "tall_grass" || n == "fern" ||
+        n == "vines")
         return rgba(118, 186, 84);
     if (n.starts_with("water"))
         return rgba(70, 130, 220);
@@ -421,46 +422,106 @@ i32 itemIconLayer(const world::BlockRegistry& registry, const items::Content& co
     return -1;
 }
 
+namespace {
+
+// Props whose texture is a picture with see-through texels around it (a
+// torch, a hanging lantern): wrapped round a cube they fall apart into
+// floating bits, so their icon is the picture itself.
+bool flatPropIcon(std::string_view name) {
+    static constexpr std::string_view kFlat[] = {"torch", "lantern", "soul_lantern", "copper_lantern", "bell"};
+    return std::find(std::begin(kFlat), std::end(kFlat), name) != std::end(kFlat);
+}
+
+// A box inside the unit block, drawn as three faces of an isometric view.
+struct IconBox {
+    vec3 lo, hi;
+};
+
+std::vector<IconBox> blockIconBoxes(world::BlockShape shape) {
+    using S = world::BlockShape;
+    switch (shape) {
+    case S::Slab: return {{vec3(0.0f), vec3(1.0f, 0.5f, 1.0f)}};
+    // The step at the back (the item variant ascends north), like the world.
+    case S::Stairs: return {{vec3(0.0f), vec3(1.0f, 0.5f, 1.0f)}, {vec3(0.0f, 0.5f, 0.0f), vec3(1.0f, 1.0f, 0.5f)}};
+    case S::Fence:
+        return {{vec3(0.0625f, 0.0f, 0.375f), vec3(0.3125f, 1.0f, 0.625f)},
+                {vec3(0.3125f, 0.75f, 0.4375f), vec3(0.6875f, 0.9375f, 0.5625f)},
+                {vec3(0.3125f, 0.375f, 0.4375f), vec3(0.6875f, 0.5625f, 0.5625f)},
+                {vec3(0.6875f, 0.0f, 0.375f), vec3(0.9375f, 1.0f, 0.625f)}};
+    case S::Sign:
+        return {{vec3(0.4375f, 0.0f, 0.4375f), vec3(0.5625f, 0.5f, 0.5625f)},
+                {vec3(0.0f, 0.4375f, 0.4375f), vec3(1.0f, 0.9375f, 0.5625f)}};
+    case S::Carpet: return {{vec3(0.0f), vec3(1.0f, 0.125f, 1.0f)}};
+    default: return {{vec3(0.0f), vec3(1.0f)}};
+    }
+}
+
+void appendBlockIcon(std::vector<UiQuad>& out, const world::BlockRegistry& registry, world::BlockId block, vec2 c,
+                     f32 size, f32 alpha) {
+    const world::BlockShape shape = registry.shape(block);
+    // Plants (saplings, flowers), wall panels (ladders, paintings, wall
+    // signs) and hanging props show their picture flat, the way it reads in
+    // the world.
+    const bool flat = shape == world::BlockShape::Cross || shape == world::BlockShape::Ladder ||
+                      shape == world::BlockShape::WallSign || flatPropIcon(registry.info(block).name);
+    if (flat) {
+        const vec2 lo = c - vec2(size * 0.5f), hi = c + vec2(size * 0.5f);
+        const u32 layer = registry.texture(block, world::Face::PosZ);
+        UiQuad q = rect(lo, hi, withAlpha(shade(iconTint(registry, layer), 1.0f), alpha));
+        q.texture = render::UiTexture::Block;
+        q.layer = layer;
+        out.push_back(q);
+        return;
+    }
+    // Isometric view from above the south-east corner: block point (x, y, z)
+    // lands at c + ((x - z) w, (x + z - 2y) q4); the top, south (left) and
+    // east (right) faces show. Shapes are boxes drawn back to front.
+    const f32 w = size * 0.4330127f, q4 = size * 0.25f;
+    auto P = [&](f32 x, f32 y, f32 z) { return c + vec2((x - z) * w, (x + z - 2.0f * y) * q4); };
+    for (const IconBox& b : blockIconBoxes(shape)) {
+        const vec3 l = b.lo, h = b.hi;
+        struct FaceQuad {
+            world::Face face;
+            std::array<vec2, 4> p, uv;
+            f32 light;
+        };
+        const FaceQuad faces[] = {
+            {world::Face::PosY,
+             {P(l.x, h.y, l.z), P(h.x, h.y, l.z), P(h.x, h.y, h.z), P(l.x, h.y, h.z)},
+             {vec2(l.x, l.z), vec2(h.x, l.z), vec2(h.x, h.z), vec2(l.x, h.z)},
+             1.0f},
+            {world::Face::PosZ,
+             {P(l.x, h.y, h.z), P(h.x, h.y, h.z), P(h.x, l.y, h.z), P(l.x, l.y, h.z)},
+             {vec2(l.x, 1.0f - h.y), vec2(h.x, 1.0f - h.y), vec2(h.x, 1.0f - l.y), vec2(l.x, 1.0f - l.y)},
+             0.78f},
+            {world::Face::PosX,
+             {P(h.x, h.y, h.z), P(h.x, h.y, l.z), P(h.x, l.y, l.z), P(h.x, l.y, h.z)},
+             {vec2(1.0f - h.z, 1.0f - h.y), vec2(1.0f - l.z, 1.0f - h.y), vec2(1.0f - l.z, 1.0f - l.y),
+              vec2(1.0f - h.z, 1.0f - l.y)},
+             0.6f},
+        };
+        for (const FaceQuad& f : faces) {
+            UiQuad q;
+            q.pos = f.p;
+            q.uv = f.uv;
+            q.texture = render::UiTexture::Block;
+            q.layer = registry.texture(block, f.face);
+            q.color = withAlpha(shade(iconTint(registry, q.layer), f.light), alpha);
+            out.push_back(q);
+        }
+    }
+}
+
+} // namespace
+
 void appendItemIcon(std::vector<UiQuad>& out, const items::Content& content, const world::BlockRegistry& registry,
                     items::ItemId item, vec2 c, f32 size, f32 alpha) {
     if (!content.items.valid(item))
         return;
     const items::ItemDesc& d = content.items.info(item);
     const i32 icon = itemIconLayer(registry, content, item);
-    // Plants (saplings, flowers) show their picture flat, like in the world.
-    if (icon < 0 && d.block != world::kInvalidBlock && d.block < registry.size() &&
-        registry.shape(d.block) == world::BlockShape::Cross) {
-        const vec2 lo = c - vec2(size * 0.5f), hi = c + vec2(size * 0.5f);
-        UiQuad q = rect(lo, hi, withAlpha(shade(iconTint(registry, registry.texture(d.block, world::Face::PosZ)), 1.0f), alpha));
-        q.texture = render::UiTexture::Block;
-        q.layer = registry.texture(d.block, world::Face::PosZ);
-        out.push_back(q);
-        return;
-    }
     if (icon < 0 && d.block != world::kInvalidBlock && d.block < registry.size()) {
-        // Isometric cube: top, left (south) and right (east) faces.
-        const f32 h = size * 0.5f, w = size * 0.4330127f, q4 = size * 0.25f;
-        const vec2 T(c.x, c.y - h), UL(c.x - w, c.y - q4), UR(c.x + w, c.y - q4), C = c, LL(c.x - w, c.y + q4),
-            LR(c.x + w, c.y + q4), B(c.x, c.y + h);
-        struct FaceQuad {
-            world::Face face;
-            std::array<vec2, 4> p;
-            f32 light;
-        };
-        const FaceQuad faces[] = {
-            {world::Face::PosY, {T, UR, C, UL}, 1.0f},
-            {world::Face::PosZ, {UL, C, B, LL}, 0.78f},
-            {world::Face::PosX, {C, UR, LR, B}, 0.6f},
-        };
-        for (const FaceQuad& f : faces) {
-            UiQuad q;
-            q.pos = f.p;
-            q.uv = {vec2(0, 0), vec2(1, 0), vec2(1, 1), vec2(0, 1)};
-            q.texture = render::UiTexture::Block;
-            q.layer = registry.texture(d.block, f.face);
-            q.color = withAlpha(shade(iconTint(registry, q.layer), f.light), alpha);
-            out.push_back(q);
-        }
+        appendBlockIcon(out, registry, d.block, c, size, alpha);
         return;
     }
     // Not a block (or seeds): its painted icon (a cutout filling the slot), else a tile with its initial.

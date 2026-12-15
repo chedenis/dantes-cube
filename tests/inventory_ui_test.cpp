@@ -152,6 +152,55 @@ usize indexOf(const std::vector<game::RecipeEntry>& book, items::ItemId item) {
 }
 } // namespace
 
+TEST(InventoryUi, ItemIconsShowTheBlockShape) {
+    Fixture f;
+    auto icon = [&](const char* name) {
+        std::vector<render::UiQuad> q;
+        game::appendItemIcon(q, *f.content, f.r, f.item(name), vec2(100.0f), 64.0f);
+        return q;
+    };
+    auto topY = [](const std::vector<render::UiQuad>& q) {
+        f32 y = 1e9f;
+        for (const render::UiQuad& u : q)
+            for (const vec2& p : u.pos)
+                y = std::min(y, p.y);
+        return y;
+    };
+    auto layerName = [&](const render::UiQuad& q) { return std::string(f.r.textureNames()[q.layer]); };
+    // A full block: three faces.
+    const auto planks = icon("oak_planks");
+    ASSERT_EQ(planks.size(), 3u);
+    // Stairs: a slab and a step (two boxes); slabs and carpets sit lower than a cube.
+    if (f.item("oak_stairs") != items::kNoItem) {
+        EXPECT_EQ(icon("oak_stairs").size(), 6u);
+        EXPECT_FLOAT_EQ(topY(icon("oak_stairs")), topY(planks));
+        EXPECT_GT(topY(icon("oak_slab")), topY(planks));
+    }
+    if (f.item("carpet_red") != items::kNoItem) {
+        EXPECT_GT(topY(icon("carpet_red")), topY(icon("bed_red")));
+        EXPECT_GT(topY(icon("bed_red")), topY(icon("cloth_red")));
+    }
+    if (f.item("oak_fence") != items::kNoItem) {
+        EXPECT_EQ(icon("oak_fence").size(), 12u) << "two posts and two rails";
+    }
+    // Pictures that fall apart on a cube show flat: one quad.
+    for (const char* flat : {"torch", "lantern", "bell", "ladder", "painting_meadow", "fern"}) {
+        if (f.item(flat) != items::kNoItem) {
+            EXPECT_EQ(icon(flat).size(), 1u) << flat;
+        }
+    }
+    // Fern is greyscale in the texture set: its icon is tinted green.
+    if (f.item("fern") != items::kNoItem) {
+        const u32 c = icon("fern")[0].color;
+        EXPECT_GT((c >> 8) & 255u, c & 255u) << "green over red";
+    }
+    // The furnace shows its glowing mouth, not plain cobblestone.
+    const auto furnace = icon("furnace");
+    ASSERT_EQ(furnace.size(), 3u);
+    EXPECT_EQ(layerName(furnace[1]), "furnace_side");
+    EXPECT_EQ(layerName(furnace[2]), "furnace_side");
+}
+
 TEST(InventoryUi, OpensClosesAndSwallowsInput) {
     Fixture f;
     f.access.selected = 4;

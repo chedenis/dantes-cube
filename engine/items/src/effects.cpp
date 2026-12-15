@@ -12,26 +12,27 @@ struct EffectInfoRow {
     u32 color;
 };
 
-// Indexed by EffectType.
+// Indexed by EffectType. Potion icon colours (tools/potions/make_potion_art.py)
+// match these; no two potions share a hue family.
 constexpr EffectInfoRow kRows[kEffectCount] = {
     {"none", "None", 0x385DC6},
-    {"speed", "Speed", 0x7CAFC6},
-    {"slowness", "Slowness", 0x5A6C81},
+    {"speed", "Speed", 0x4FCBEF},
+    {"slowness", "Slowness", 0x4D5A78},
     {"haste", "Haste", 0xD9C043},
     {"mining_fatigue", "Mining fatigue", 0x4A4217},
-    {"strength", "Strength", 0x932423},
-    {"weakness", "Weakness", 0x484D48},
-    {"regeneration", "Regeneration", 0xCD5CAB},
-    {"poison", "Poison", 0x4E9331},
-    {"resistance", "Resistance", 0x99453A},
-    {"fire_resistance", "Fire resistance", 0xE49A3A},
-    {"water_breathing", "Water breathing", 0x2E5299},
-    {"night_vision", "Night vision", 0x1F1FA1},
-    {"invisibility", "Invisibility", 0x7F8392},
-    {"jump_boost", "Jump boost", 0x22FF4C},
-    {"slow_falling", "Slow falling", 0xF3CFB9},
-    {"instant_health", "Healing", 0xF82423},
-    {"instant_damage", "Harming", 0x430A09},
+    {"strength", "Strength", 0xE0A81E},
+    {"weakness", "Weakness", 0x3F443F},
+    {"regeneration", "Regeneration", 0xFF7EC4},
+    {"poison", "Poison", 0x6B7F12},
+    {"resistance", "Resistance", 0x8C6E52},
+    {"fire_resistance", "Fire resistance", 0xF07028},
+    {"water_breathing", "Water breathing", 0x1EB0A6},
+    {"night_vision", "Night vision", 0x2B2BC4},
+    {"invisibility", "Invisibility", 0xC4C6E0},
+    {"jump_boost", "Jump boost", 0x7CE840},
+    {"slow_falling", "Slow falling", 0xF6EAD0},
+    {"instant_health", "Healing", 0xE62E2E},
+    {"instant_damage", "Harming", 0x4A1236},
     {"hunger", "Hunger", 0x587653},
 };
 

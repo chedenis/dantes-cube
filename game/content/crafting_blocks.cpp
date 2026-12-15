@@ -16,8 +16,11 @@ CraftingBlocks registerCraftingBlocks(world::BlockRegistry& r) {
     bench.hardness = 3.75f;
     b.workbench = r.add(bench);
 
-    BlockDesc furnace = BlockDesc::uniform("furnace", "cobblestone");
+    // A glowing mouth on every side (make_furnace_art.py), so it reads as a
+    // furnace from any side and as an icon.
+    BlockDesc furnace = BlockDesc::uniform("furnace", "furnace_side");
     face(furnace, Face::PosY, "deepstone_top");
+    face(furnace, Face::NegY, "cobblestone");
     furnace.hardness = 5.25f;
     furnace.lightEmission = 6;
     b.furnace = r.add(furnace);

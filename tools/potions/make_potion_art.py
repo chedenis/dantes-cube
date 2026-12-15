@@ -29,16 +29,25 @@ import gen_potion_content as table  # noqa: E402
 
 S = 512  # working size
 
+# Keep in step with effectColor (engine/items/src/effects.cpp). Chosen so no
+# two potions share a hue family at icon size; the emblem on each bottle tells
+# them apart without colour too.
 EFFECT_COLOR = {
-    "speed": 0x7CAFC6, "slowness": 0x5A6C81, "jump_boost": 0x22FF4C, "instant_health": 0xF82423,
-    "instant_damage": 0x430A09, "regeneration": 0xCD5CAB, "poison": 0x4E9331, "strength": 0x932423,
-    "weakness": 0x484D48, "night_vision": 0x1F1FA1, "invisibility": 0x7F8392, "water_breathing": 0x2E5299,
-    "fire_resistance": 0xE49A3A, "slow_falling": 0xF3CFB9, "resistance": 0x99453A,
+    "speed": 0x4FCBEF, "slowness": 0x4D5A78, "jump_boost": 0x7CE840, "instant_health": 0xE62E2E,
+    "instant_damage": 0x4A1236, "regeneration": 0xFF7EC4, "poison": 0x6B7F12, "strength": 0xE0A81E,
+    "weakness": 0x3F443F, "night_vision": 0x2B2BC4, "invisibility": 0xC4C6E0, "water_breathing": 0x1EB0A6,
+    "fire_resistance": 0xF07028, "slow_falling": 0xF6EAD0, "resistance": 0x8C6E52,
+}
+EMBLEM = {
+    "speed": "chevrons", "slowness": "weight", "jump_boost": "up", "instant_health": "heart",
+    "instant_damage": "cross", "regeneration": "plus", "poison": "drop", "strength": "bolt",
+    "weakness": "down", "night_vision": "eye", "invisibility": "ring", "water_breathing": "bubbles",
+    "fire_resistance": "flame", "slow_falling": "dome", "resistance": "shield",
 }
 WATER = 0x3F76E4
 MURKY = 0x6B6A3A
-LONG_BAND = (70, 110, 220)
-STRONG_BAND = (214, 120, 60)
+LONG_BADGE = (52, 96, 214)    # a clock: lasts longer
+STRONG_BADGE = (222, 104, 36)  # "II": stronger
 
 
 def rgb(c):
@@ -85,8 +94,12 @@ def flask(img, liquid, splash=False, band=None, cork=(150, 104, 64), empty=False
         body = (cx - 150, 190, cx + 150, 490)
         neck = (cx - 52, 92, cx + 52, 230)
     else:
-        body = (cx - 160, 210, cx + 160, 470)  # squat, wide shoulders
-        neck = (cx - 44, 110, cx + 44, 240)
+        body = (cx - 170, 230, cx + 170, 490)  # squat, wide shoulders
+        neck = (cx - 44, 150, cx + 44, 250)  # short neck
+    if splash:
+        # A loop handle on the left: thrown, not drunk.
+        d.arc((body[0] - 70, neck[1] + 10, cx + 10, body[1] + 170), 150, 300, fill=glass_dark + (255,), width=46)
+        d.arc((body[0] - 58, neck[1] + 22, cx - 2, body[1] + 158), 150, 300, fill=glass + (255,), width=22)
     # Glass body and neck (rim first, then glass).
     d.rounded_rectangle((neck[0] - 12, neck[1] - 4, neck[2] + 12, neck[3]), 24, fill=glass_dark + (255,))
     if splash:
@@ -128,8 +141,111 @@ def flask(img, liquid, splash=False, band=None, cork=(150, 104, 64), empty=False
     d.rounded_rectangle((cx - 38, neck[1] - 62, cx + 38, neck[1] + 10), 12, fill=cork + (255,))
     d.rectangle((cx - 30, neck[1] - 54, cx - 12, neck[1]), fill=shade(cork, 0.35) + (255,))
     if band:
-        d.rectangle((neck[0] - 12, neck[3] - 62, neck[2] + 12, neck[3] - 26), fill=band + (255,))
-        d.rectangle((neck[0] - 12, neck[3] - 62, neck[2] + 12, neck[3] - 52), fill=shade(band, 0.4) + (255,))
+        badge(img, band)
+    return body
+
+
+def badge(img, kind):
+    """Top-right corner mark: a blue clock (long) or an orange "II" (strong)."""
+    d = ImageDraw.Draw(img)
+    col = LONG_BADGE if kind == "long" else STRONG_BADGE
+    x, y, r = 418, 96, 86
+    d.ellipse((x - r - 12, y - r - 12, x + r + 12, y + r + 12), fill=(30, 24, 44, 255))
+    d.ellipse((x - r, y - r, x + r, y + r), fill=col + (255,))
+    d.ellipse((x - r + 14, y - r + 10, x - r + 54, y - r + 50), fill=shade(col, 0.45) + (255,))
+    white = (255, 252, 240, 255)
+    if kind == "long":
+        d.ellipse((x - 54, y - 54, x + 54, y + 54), outline=white, width=18)
+        d.line((x, y, x, y - 40), fill=white, width=18)
+        d.line((x, y, x + 32, y), fill=white, width=18)
+    else:
+        d.rectangle((x - 40, y - 50, x - 12, y + 50), fill=white)
+        d.rectangle((x + 12, y - 50, x + 40, y + 50), fill=white)
+
+
+def emblem(img, kind, centre):
+    """A bold light symbol with a dark outline on the bottle: tells potions
+    apart without relying on colour."""
+    cx, cy = centre
+    fill = (255, 252, 240, 255)
+    dark = (30, 24, 44, 255)
+    layers = []  # (draw function taking (d, colour, grow))
+
+    def poly(pts):
+        layers.append(lambda d, c, g: d.polygon(pts, fill=c, outline=c, width=g * 2 if g else 0))
+
+    def ell(box):
+        x0, y0, x1, y1 = box
+        layers.append(lambda d, c, g: d.ellipse((x0 - g, y0 - g, x1 + g, y1 + g), fill=c))
+
+    def ring(box, w):
+        x0, y0, x1, y1 = box
+        layers.append(lambda d, c, g: d.ellipse((x0 - g, y0 - g, x1 + g, y1 + g), outline=c, width=w + 2 * g))
+
+    def bar(box):
+        x0, y0, x1, y1 = box
+        layers.append(lambda d, c, g: d.rectangle((x0 - g, y0 - g, x1 + g, y1 + g), fill=c))
+
+    def line(pts, w):
+        layers.append(lambda d, c, g: d.line(pts, fill=c, width=w + 2 * g, joint="curve"))
+
+    R = 62
+    if kind == "chevrons":
+        for dx in (-34, 30):
+            line([(cx + dx - 26, cy - 46), (cx + dx + 22, cy), (cx + dx - 26, cy + 46)], 26)
+    elif kind == "weight":
+        poly([(cx - 34, cy - 40), (cx + 34, cy - 40), (cx + 56, cy + 46), (cx - 56, cy + 46)])
+        ring((cx - 20, cy - 70, cx + 20, cy - 34), 14)
+    elif kind in ("up", "down"):
+        s_ = -1 if kind == "up" else 1
+        poly([(cx, cy + s_ * 60), (cx - 54, cy + s_ * 4), (cx + 54, cy + s_ * 4)])
+        bar((cx - 18, min(cy - s_ * 56, cy + s_ * 8), cx + 18, max(cy - s_ * 56, cy + s_ * 8)))
+    elif kind == "heart":
+        ell((cx - 56, cy - 48, cx + 2, cy + 8))
+        ell((cx - 2, cy - 48, cx + 56, cy + 8))
+        poly([(cx - 54, cy - 10), (cx + 54, cy - 10), (cx, cy + 56)])
+    elif kind == "cross":
+        line([(cx - 44, cy - 44), (cx + 44, cy + 44)], 30)
+        line([(cx + 44, cy - 44), (cx - 44, cy + 44)], 30)
+    elif kind == "plus":
+        bar((cx - 16, cy - R, cx + 16, cy + R))
+        bar((cx - R, cy - 16, cx + R, cy + 16))
+    elif kind == "drop":
+        poly([(cx, cy - 66), (cx + 42, cy + 4), (cx - 42, cy + 4)])
+        ell((cx - 44, cy - 24, cx + 44, cy + 60))
+    elif kind == "bolt":
+        poly([(cx + 18, cy - 72), (cx - 44, cy + 8), (cx - 4, cy + 8), (cx - 22, cy + 70), (cx + 46, cy - 14),
+              (cx + 6, cy - 14), (cx + 28, cy - 72)])
+    elif kind == "eye":
+        poly([(cx - 66, cy), (cx - 20, cy - 36), (cx + 20, cy - 36), (cx + 66, cy), (cx + 20, cy + 36),
+              (cx - 20, cy + 36)])
+    elif kind == "ring":
+        for a in range(0, 360, 45):
+            x = cx + math.cos(math.radians(a)) * 48
+            y = cy + math.sin(math.radians(a)) * 48
+            ell((x - 13, y - 13, x + 13, y + 13))
+    elif kind == "bubbles":
+        ring((cx - 58, cy - 6, cx - 8, cy + 44), 14)
+        ring((cx + 2, cy - 24, cx + 62, cy + 36), 14)
+        ring((cx - 26, cy - 66, cx + 6, cy - 34), 12)
+    elif kind == "flame":
+        poly([(cx, cy - 70), (cx + 46, cy + 4), (cx + 30, cy - 22), (cx + 50, cy + 30), (cx, cy + 60),
+              (cx - 50, cy + 30), (cx - 34, cy - 8), (cx - 20, cy + 6)])
+        ell((cx - 48, cy - 4, cx + 48, cy + 60))
+    elif kind == "dome":
+        layers.append(lambda d, c, g: d.pieslice((cx - 64 - g, cy - 58 - g, cx + 64 + g, cy + 50 + g), 180, 360,
+                                                 fill=c))
+        line([(cx - 60, cy - 4), (cx, cy + 56), (cx + 60, cy - 4)], 10)
+        line([(cx, cy - 4), (cx, cy + 56)], 10)
+    elif kind == "shield":
+        poly([(cx - 50, cy - 60), (cx + 50, cy - 60), (cx + 50, cy + 4), (cx, cy + 64), (cx - 50, cy + 4)])
+    d = ImageDraw.Draw(img)
+    for f in layers:
+        f(d, dark, 12)
+    for f in layers:
+        f(d, fill, 0)
+    if kind == "eye":
+        d.ellipse((cx - 22, cy - 22, cx + 22, cy + 22), fill=dark)
 
 
 def dust(img, color):
@@ -273,9 +389,10 @@ def art():
         color = rgb(EFFECT_COLOR[effect])
         for splash in (False, True):
             for prefix, _, _, _ in table.variants(p):
-                band = LONG_BAND if prefix == "long_" else STRONG_BAND if prefix == "strong_" else None
+                band = "long" if prefix == "long_" else "strong" if prefix == "strong_" else None
                 im = new()
-                flask(im, color, splash=splash, band=band)
+                body = flask(im, color, splash=splash, band=band)
+                emblem(im, EMBLEM[effect], ((body[0] + body[2]) // 2, body[1] + (body[3] - body[1]) * 0.62))
                 out[table.item_name(prefix, name, splash)] = im
     return out
 

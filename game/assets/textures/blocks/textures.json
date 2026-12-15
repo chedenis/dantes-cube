@@ -181,6 +181,7 @@
     "cartography_table_side",
     "workbench_top",
     "workbench_side",
+    "furnace_side",
     "stone_v1",
     "stone_v2",
     "dirt_v1",
@@ -2216,6 +2217,14 @@
       "oak_planks",
       "workbench_side",
       "workbench_side"
+    ],
+    "furnace": [
+      "furnace_side",
+      "furnace_side",
+      "deepstone_top",
+      "cobblestone",
+      "furnace_side",
+      "furnace_side"
     ]
   },
   "painted": [
