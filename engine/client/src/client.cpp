@@ -439,6 +439,7 @@ void Client::Impl::receive() {
                 survival = w->contentHash != 0;
                 tickSeconds = 1.0f / static_cast<f32>(std::max(1u, w->tickRateHz));
                 sounds.setTickSeconds(tickSeconds);
+                sounds.setContent(deps.content);
                 state = ClientState::Connected;
                 DC_LOG_INFO("client: joined (seed {:#x}, {} Hz)", w->worldSeed, w->tickRateHz);
                 // Biome colours follow the world's climate (default generator params, like the game server).

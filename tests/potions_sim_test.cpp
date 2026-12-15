@@ -68,17 +68,11 @@ struct PotionSim {
         c.pitch = pitch;
         return sim->tick(std::span(&c, 1));
     }
-    // Runs "/effect ..." through its registered handler (as Sim::runCommand
-    // will), then ticks once. Returns the tick; errors land in lastErrors.
+    // Types a chat command as the player; errors from it land in lastErrors.
     std::vector<std::string> lastErrors;
     sim::TickResult say(std::string_view line) {
-        std::vector<std::string_view> words = sim::splitCommandWords(line.substr(1));
-        const sim::CommandHandler* h = sim->commands().handler(words.at(0));
-        EXPECT_NE(h, nullptr);
-        sim::CommandContext ctx{*sim, p, words[0], std::span(words).subspan(1), {}, {}, {}};
-        if (h)
-            (*h)(ctx);
-        lastErrors = ctx.errors;
+        const sim::CommandResult res = sim->runCommand(p, line);
+        lastErrors = res.errors;
         return send();
     }
     const sim::PlayerInfo& me() const { return *sim->player(p); }
@@ -364,4 +358,17 @@ TEST(PotionSim, WaterBreathingStopsDrowning) {
         tick();
     EXPECT_EQ(sim.player(p)->deaths, 0u);
     EXPECT_EQ(sim.player(p)->health, sim.player(p)->maxHealth);
+}
+
+TEST(PotionSim, MilkClearsEffects) {
+    PotionSim s;
+    s.say("/effect poison 1 60");
+    s.say("/effect speed 1 60");
+    ASSERT_TRUE(s.effects().any());
+    s.sim->give(s.p, s.g.stack("milk_bucket", 1));
+    s.send();
+    const u8 slot = s.slotOf("milk_bucket");
+    ASSERT_NE(slot, 255);
+    s.useFor(1.8f, slot);
+    EXPECT_FALSE(s.effects().any());
 }

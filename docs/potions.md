@@ -34,7 +34,7 @@ ingredients.
 * Foods: raw chicken gives hunger for 30 s (30% chance), the gilded apple
   regeneration II for 5 s (`effect = ...` keys on food items).
 * `/effect <effect|clear> [level] [seconds] [player]` (cheat): 30 s by default.
-  It is registered with `Sim::commands()` and runs once chat commands land.
+* Milk (`clears_effects = true` on the milk bucket) clears every effect.
 
 ## Drinking and throwing
 
@@ -102,9 +102,13 @@ by kind, liquid in the effect colour) at 32 px and 128 px.
   (`render::applyNightVision`, `View::nightVision`), fading over the last ten seconds.
 * Invisible players are not drawn for others.
 
+## Sounds
+
+* `potion.drink` when a drink finishes, `potion.splash` where a splash potion
+  bursts (its projectile vanishes), `shield.block` when the local player's
+  offhand shield wears from a stopped hit.
+
 ## Follow-ups
 
-* `potion.splash` and `shield.block` sounds are named but not yet raised
-  (the client cannot see a splash land or a block happen yet).
-* Milk (husbandry) clears effects with `clears_effects = true`.
 * Creatures do not regenerate from effects (no creature heal API).
+* Remote players' shield blocks make no sound (only the owner sees the wear).
