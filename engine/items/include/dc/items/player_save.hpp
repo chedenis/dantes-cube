@@ -11,7 +11,9 @@
 //     food 17 2.5 1.25           # food bar, saturation, exhaustion
 //     effect speed 0 143.5       # status effect, amplifier, seconds left
 //     slot 0 oak_planks 12
+//     xp 352 91827               # experience points, enchanting seed
 //     slot 3 iron_sword 1 7      # unique items keep their instance id
+//     slot 4 iron_pickaxe 1 0 12 ench swift 3 sturdy 1 rc 1  # enchant.hpp extras
 //     end
 
 #include <span>
@@ -35,6 +37,8 @@ struct SavedPlayer {
     ivec3 bed{0};
     bool hasHunger = false; // false: older save, start with a full bar
     HungerState hunger;
+    u32 xp = 0;          // experience points (dc/items/enchant.hpp)
+    u32 enchantSeed = 0; // fixes the enchanting table's offers until the next enchant
     EffectState effects;
     Inventory inventory;
 };

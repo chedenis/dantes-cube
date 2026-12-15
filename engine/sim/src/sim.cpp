@@ -776,6 +776,8 @@ bool Sim::Impl::applyInventory(PlayerInfo& p, const net::InventoryRequest& req) 
     switch (req.op) {
     case net::InventoryOp::None:
         return false;
+    case net::InventoryOp::Enchant:
+        return false; // TODO(I): enchanting table
     case net::InventoryOp::OpenContainer:
         return openContainer(p, req.container);
     case net::InventoryOp::CloseContainer:
@@ -1931,6 +1933,20 @@ u32 Sim::give(net::PlayerId id, items::ItemStack stack) {
     if (left != stack.count)
         m_impl->markInventory(id);
     return left;
+}
+
+void Sim::giveXp(net::PlayerId id, u32 points) {
+    if (PlayerInfo* p = m_impl->findPlayer(id))
+        p->xp += points; // TODO(I): Mend repairs first
+}
+
+void Sim::dropXp(vec3 position, u32 points) {
+    (void)position;
+    (void)points; // TODO(I): orbs
+}
+
+std::vector<Sim::XpOrb> Sim::xpOrbs() const {
+    return {}; // TODO(I)
 }
 
 const items::FurnaceState* Sim::furnace(ivec3 voxel) const {

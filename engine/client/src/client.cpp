@@ -1345,6 +1345,15 @@ void Client::requestOpenContainer(u32 local, ivec3 voxel) {
     m_impl->players[local].inventoryOps.push_back(open);
 }
 
+void Client::requestEnchant(u32 local, u8 offer) {
+    if (local >= m_impl->players.size())
+        return;
+    net::InventoryRequest r;
+    r.op = net::InventoryOp::Enchant;
+    r.to = offer;
+    m_impl->players[local].inventoryOps.push_back(r);
+}
+
 void Client::requestCloseContainer(u32 local) {
     if (local >= m_impl->players.size())
         return;
