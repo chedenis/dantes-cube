@@ -141,8 +141,9 @@ void walk(const Env& w, const ArchetypeDesc& a, Motion& m, Brain& b, Nav& nav, f
         // Float with the head out: buoyant below the surface, gravity above it.
         const bool headUnder = w.at(m.pos + vec3(0.0f, a.height * 0.6f, 0.0f)) != Medium::Air;
         m.vel.y = headUnder ? approach(m.vel.y, 1.5f, 8.0f * dt) : m.vel.y - kGravity * 0.3f * dt;
-        if (m.blocked && moving && !headUnder)
-            m.vel.y = std::max(a.jumpVelocity, kStepJumpVelocity); // climb out onto the bank
+        // Climb out onto a bank one block high; a taller bank only bounces.
+        if (m.blocked && moving && !headUnder && stepAhead)
+            m.vel.y = std::max(a.jumpVelocity, kStepJumpVelocity);
     } else {
         m.vel.y = std::max(m.vel.y - kGravity * dt, -kMaxFall);
     }

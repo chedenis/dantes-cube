@@ -24,6 +24,7 @@
 #include "builtin_commands.hpp"
 #include "chests.hpp"
 #include "combat.hpp"
+#include "husbandry.hpp"
 #include "fluid_sim.hpp"
 
 #include <algorithm>
@@ -213,6 +214,7 @@ struct Sim::Impl {
     net::EntityId nextEntity = 1;
     std::unique_ptr<creatures::CreatureSystem> creatureSystem; // after the world it reads
     std::unique_ptr<Combat> combat;                            // made in Sim::Sim (needs the config)
+    std::unique_ptr<Husbandry> husbandry;                      // using items on animals, eggs, kept creatures
     std::vector<creatures::Observer> observers;               // scratch
 
     // Chat and commands (workstream Q1).
@@ -481,6 +483,7 @@ struct Sim::Impl {
     }
     std::filesystem::path playersFile() const { return config->saveDir / "players.dcp"; }
     std::filesystem::path furnacesFile() const { return config->saveDir / "furnaces.dcf"; }
+    std::filesystem::path creaturesFile() const { return config->saveDir / "creatures.dck"; }
     std::filesystem::path campfiresFile() const { return config->saveDir / "campfires.dcf"; }
 
     // Hunger (dc/items/hunger.hpp): survival only.
@@ -1702,6 +1705,26 @@ Sim::Sim(const world::BlockRegistry& registry, const SimConfig& config) : m_conf
     hooks.solid = [impl](ivec3 v) { return impl->solid(v); };
     m_impl->combat = std::make_unique<Combat>(m_impl->world, m_config, *m_impl->creatureSystem, std::move(hooks),
                                               m_config.seed.value);
+    {
+        Husbandry::Hooks h;
+        h.spawnDropped = [impl](vec3 at, vec3 vel, items::ItemStack st, f32 delay) {
+            impl->spawnDropped(at, vel, st, delay);
+        };
+        h.inventoryChanged = [impl](net::PlayerId id) { impl->markInventory(id); };
+        h.solid = [impl](ivec3 v) { return impl->solid(v); };
+        m_impl->husbandry =
+            std::make_unique<Husbandry>(m_config, *m_impl->creatureSystem, std::move(h), m_config.seed.value);
+    }
+    // Pets, bred and fed animals come back where they were (once their chunk loads).
+    if (m_impl->store)
+        if (std::optional<std::string> text = fs::readText(m_impl->creaturesFile())) {
+            std::vector<std::string> warnings;
+            const std::vector<creatures::SavedCreature> kept = Husbandry::decode(*text, &warnings);
+            m_impl->creatureSystem->restore(kept);
+            for (const std::string& w : warnings)
+                DC_LOG_WARN("sim: creatures.dck {}", w);
+            DC_LOG_INFO("sim: {} kept creature(s)", kept.size());
+        }
     if (m_impl->store)
         if (std::optional<std::vector<std::byte>> bytes = fs::readBinary(m_impl->signsFile())) {
             if (std::optional<std::vector<world::SignText>> list = world::decodeSigns(*bytes)) {
@@ -1768,6 +1791,7 @@ void Sim::removePlayer(net::PlayerId id) {
     }
     std::erase_if(m_impl->players, [&](const PlayerInfo& p) { return p.id == id; });
     m_impl->combat->forget(id);
+    m_impl->husbandry->forget(id);
     m_impl->yaw.erase(id);
     m_impl->damageCarry.erase(id);
     m_impl->near.erase(id);
@@ -1877,11 +1901,16 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
             chatFrom(*this, p->id, c.chat);
         if (!c.attack)
             s.mining[p->id].heldSeconds = 0.0f; // after the edit: the releasing tick may carry the break
+        // A use press aimed at an animal (feeding, shearing, milking, a pet) is
+        // not also a bow draw or a bite of food.
+        net::PlayerCommand cmd = c;
+        if (s.husbandry->command(*p, c.move.yaw, c))
+            cmd.use = false;
         const u8 swingsBefore = s.combat->animOf(p->id);
-        s.combat->command(*p, s.players, c.move.yaw, c, dt);
+        s.combat->command(*p, s.players, c.move.yaw, cmd, dt);
         if (s.combat->animOf(p->id) != swingsBefore)
             s.exhaust(*p, items::kExhaustAttack);
-        s.stepEating(*p, c.use, dt);
+        s.stepEating(*p, cmd.use, dt);
     }
 
     r.tick = ++s.tick;
@@ -1920,7 +1949,8 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
     // Creatures see every player, then think and move.
     s.observers.clear();
     for (const PlayerInfo& p : s.players)
-        s.observers.push_back({p.id, p.entity, p.move.position});
+        s.observers.emplace_back(p.id, p.entity, p.move.position, Husbandry::ownerKey(p.name),
+                                 s.husbandry->heldName(p));
     if (s.dayLength > 0 && m_config.rules.doDaylightCycle)
         ++s.dayClock;
     // Everyone asleep for a few seconds at night: morning comes.
@@ -1935,6 +1965,7 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
     }
     s.creatureSystem->tick(s.tick, dt, s.observers);
     s.combat->tick(s.players, s.tick, dt);
+    s.husbandry->tick();
 
     for (const PlayerInfo& p : s.players) {
         net::EntityState e;
@@ -2100,6 +2131,11 @@ bool Sim::save() {
             return std::tie(x.voxel.x, x.voxel.y, x.voxel.z) < std::tie(y.voxel.x, y.voxel.y, y.voxel.z);
         });
         ok &= fs::writeTextAtomic(s.chestsFile(), encodeChests(chests, m_config.content->items));
+    }
+    {
+        std::vector<creatures::SavedCreature> kept;
+        s.creatureSystem->savePersistent(kept);
+        ok &= fs::writeTextAtomic(s.creaturesFile(), Husbandry::encode(kept));
     }
     {
         std::vector<world::SignText> all = s.signs.all();
