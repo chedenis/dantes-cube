@@ -267,6 +267,8 @@ void write(Writer& w, const PlayerCommand& c) {
     w.u8v(c.inventory.from);
     w.u8v(c.inventory.to);
     w.ivec3v(c.inventory.container);
+    if (c.inventory.op == InventoryOp::OpenTrade) // only trade requests carry the villager
+        w.u32v(c.inventory.entity);
     if (c.sign.set) { // only commands that carry sign text pay for it
         w.ivec3v(c.sign.voxel);
         for (const std::string& line : c.sign.lines)
@@ -292,12 +294,13 @@ void read(Reader& r, PlayerCommand& c) {
     c.attack = (actions & 1u) != 0;
     c.use = (actions & 2u) != 0;
     c.sign.set = (actions & 4u) != 0;
-    c.inventory.op = r.enumv<InventoryOp>(static_cast<u8>(InventoryOp::CloseContainer));
+    c.inventory.op = r.enumv<InventoryOp>(static_cast<u8>(InventoryOp::Trade));
     c.inventory.recipe = r.u16v();
     c.inventory.times = r.u8v();
     c.inventory.from = r.u8v();
     c.inventory.to = r.u8v();
     c.inventory.container = r.ivec3v();
+    c.inventory.entity = c.inventory.op == InventoryOp::OpenTrade ? r.u32v() : kInvalidEntity;
     if (c.sign.set) {
         c.sign.voxel = r.ivec3v();
         for (std::string& line : c.sign.lines)
@@ -463,11 +466,24 @@ void write(Writer& w, const ContainerSnapshot& s) {
     }
     w.u8v(s.burn);
     w.u8v(s.cook);
+    w.u32v(s.entity);
+    w.u16v(s.profession);
+    w.count(s.offers.size());
+    for (const TradeOfferState& o : s.offers) {
+        for (const SlotState* slot : {&o.cost, &o.cost2, &o.result}) {
+            w.u16v(slot->item);
+            w.u16v(slot->count);
+            w.u32v(slot->instance);
+            w.u16v(slot->wear);
+        }
+        w.u8v(o.uses);
+        w.u8v(o.maxUses);
+    }
 }
-constexpr usize kContainerSnapshotBytes = 4 + 1 + 12 + 4 + 1 + 1;
+constexpr usize kContainerSnapshotBytes = 4 + 1 + 12 + 4 + 1 + 1 + 4 + 2 + 4;
 void read(Reader& r, ContainerSnapshot& s) {
     s.player = r.u32v();
-    s.kind = r.enumv<ContainerKind>(static_cast<u8>(ContainerKind::BrewingStand));
+    s.kind = r.enumv<ContainerKind>(static_cast<u8>(ContainerKind::Trader));
     s.voxel = r.ivec3v();
     s.slots.resize(r.count(10));
     for (SlotState& slot : s.slots) {
@@ -478,6 +494,19 @@ void read(Reader& r, ContainerSnapshot& s) {
     }
     s.burn = r.u8v();
     s.cook = r.u8v();
+    s.entity = r.u32v();
+    s.profession = r.u16v();
+    s.offers.resize(r.count(3 * 10 + 2));
+    for (TradeOfferState& o : s.offers) {
+        for (SlotState* slot : {&o.cost, &o.cost2, &o.result}) {
+            slot->item = r.u16v();
+            slot->count = r.u16v();
+            slot->instance = r.u32v();
+            slot->wear = r.u16v();
+        }
+        o.uses = r.u8v();
+        o.maxUses = r.u8v();
+    }
 }
 
 void write(Writer& w, const EffectsSnapshot& s) {

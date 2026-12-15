@@ -21,6 +21,7 @@
 #include "dc/items/furnace.hpp"
 #include "dc/items/hunger.hpp"
 #include "dc/items/inventory.hpp"
+#include "dc/items/trading.hpp"
 #include "dc/net/protocol.hpp"
 #include "dc/sim/boss.hpp"
 #include "dc/sim/commands.hpp"
@@ -86,6 +87,9 @@ struct SimConfig {
     // Furnaces: seconds per smelt (fuel values count smelts). A furnace keeps
     // burning while its chunk is unloaded; players open one within maxReach.
     f32 smeltSeconds = 10.0f;
+    // Trading (dc/items/trading.hpp): a villager restocks its sold-out offers
+    // this long after its last restock. Players trade within maxReach.
+    f32 tradeRestockSeconds = 600.0f;
     // Campfires cook one raw food per spot in this many seconds, with no fuel.
     f32 campfireCookSeconds = 30.0f;
     // Brewing stands (dc/items/brewing.hpp): seconds per brew.
@@ -208,6 +212,9 @@ public:
 
     // The furnace at `voxel`, or null (no furnace block there, or never used).
     const items::FurnaceState* furnace(ivec3 voxel) const;
+    // The trades of villager `entity`, or null (not a villager, or nobody
+    // has traded with it yet). Kept while the villager lives.
+    const items::TraderState* trader(net::EntityId entity) const;
     // The campfire at `voxel`, or null (no campfire there, or nothing ever cooked on it).
     const items::CampfireState* campfire(ivec3 voxel) const;
     // The brewing stand at `voxel`, or null (none there, or never used).

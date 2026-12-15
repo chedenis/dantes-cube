@@ -737,6 +737,9 @@ bool Sim::Impl::applyInventory(PlayerInfo& p, const net::InventoryRequest& req) 
     case net::InventoryOp::CloseContainer:
         p.containerOpen = false;
         return false;
+    case net::InventoryOp::OpenTrade:
+    case net::InventoryOp::Trade:
+        return false; // TODO(K): trading
     case net::InventoryOp::MoveSlot:
         if (req.from >= net::kContainerSlotBase || req.to >= net::kContainerSlotBase)
             return containerMove(p, req.from, req.to, 0);
@@ -2369,5 +2372,8 @@ void Sim::setTimeOfDay(f32 timeOfDay) {
     const auto target = static_cast<u32>(std::lround(world::wrapTimeOfDay(timeOfDay) * static_cast<f32>(len))) % len;
     m_impl->dayClock += target >= now ? target - now : len - now + target;
 }
+
+// TODO(K): stub until the trading implementation lands.
+const items::TraderState* Sim::trader(net::EntityId) const { return nullptr; }
 
 } // namespace dc::sim
