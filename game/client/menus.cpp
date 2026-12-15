@@ -552,14 +552,26 @@ void Menus::createWorld(MenuRequest& req) {
                     m == 0 ? "Gather, craft and survive" : "Every block, free to place");
         o.mode = static_cast<GameMode>(m);
     }
-    m_ui.toggle(widgetId("create.biomes"), rowL(), "Biomes", g.biomes,
-                "Deserts, forests, snowy peaks... Off: one gentle grassland");
+    {
+        static constexpr std::string_view levels[] = {"Peaceful", "Easy", "Normal", "Hard"};
+        static constexpr std::string_view tips[] = {"No monsters, no hunger, health refills",
+                                                    "Monsters hit softly; hunger stops at half health",
+                                                    "The intended challenge",
+                                                    "Monsters hit hard; starving can kill"};
+        u32 d = static_cast<u32>(o.difficulty);
+        m_ui.choice(widgetId("create.difficulty"), rowL(), "Difficulty", d, levels, tips[std::min(d, 3u)]);
+        o.difficulty = static_cast<world::Difficulty>(std::min(d, 3u));
+    }
+    m_ui.toggle(widgetId("create.cheats"), rowL(), "Allow cheats", o.cheats,
+                "Chat commands like /give, /tp and /gamerule (press / in game)");
     m_ui.toggle(widgetId("create.towns"), rowL(), "Towns", o.towns, "Villages with townsfolk to meet");
     m_ui.toggle(widgetId("create.creatures"), rowL(), "Creatures", o.creatures, "Animals, fish and townsfolk");
     m_ui.toggle(widgetId("create.nature"), rowL(), "Plants", o.nature, "Trees, tall grass and flowers (and gravel and clay pockets)");
 
     m_ui.text(vec2(right.x + 4 * u, yr), "Terrain", m_ui.textScale(), kBark);
     yr += 11 * u;
+    m_ui.toggle(widgetId("create.biomes"), rowR(), "Biomes", g.biomes,
+                "Deserts, forests, snowy peaks... Off: one gentle grassland");
     {
         f32 v = static_cast<f32>(g.surfaceAmplitude);
         m_ui.slider(widgetId("create.hills"), rowR(), "Hills", v, 4, 48, 2, std::format("{} m", static_cast<i32>(v)),

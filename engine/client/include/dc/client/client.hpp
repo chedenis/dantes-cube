@@ -19,6 +19,7 @@
 #include "dc/platform/input.hpp"
 #include "dc/render/renderer.hpp"
 #include "dc/world/block.hpp"
+#include "dc/world/map.hpp"
 #include "dc/world/signs.hpp"
 
 namespace dc::client {
@@ -73,6 +74,11 @@ struct PlayerStatus {
     net::EntityKind targetKind = net::EntityKind::Creature;
     u16 targetHealth = 0;
     u16 targetMaxHealth = 0;
+    // Where this player respawns and their compass points (net::PlayerHome):
+    // their bed, or the world spawn. hasHome is false until the server says.
+    bool hasHome = false;
+    ivec3 home{0};
+    bool homeIsBed = false;
 };
 
 // A sign a local player should write on: they just placed it, or used
@@ -177,6 +183,10 @@ public:
 
     // Health, breath and combat timers for local player `local`.
     PlayerStatus status(u32 local) const;
+
+    // The world map the server has sent (tiles under chunks this client has
+    // held; dc/world/map.hpp), for drawing held maps.
+    const world::MapStore& map() const;
 
     // Sounds raised by the last frame(); valid until the next frame().
     std::span<const SoundEvent> soundEvents() const;

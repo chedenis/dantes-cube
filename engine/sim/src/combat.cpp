@@ -379,7 +379,7 @@ void Combat::tick(std::span<PlayerInfo> players, net::Tick, f32 dt) {
         for (PlayerInfo& p : players)
             if (p.id == d.killer)
                 ++p.kills;
-        if (!m_config.content || !m_hooks.spawnDropped)
+        if (!m_config.content || !m_hooks.spawnDropped || !m_config.rules.mobLoot)
             continue;
         const items::LootTable* table = m_config.content->lootFor(m_creatures.catalog().get(d.archetype).name);
         if (!table)

@@ -9,6 +9,7 @@
 
 #include "dc/core/types.hpp"
 #include "dc/net/protocol.hpp"
+#include "dc/world/map.hpp"
 #include "dc/world/signs.hpp"
 #include "dc/world/world.hpp"
 
@@ -30,11 +31,14 @@ struct ReplicationInput {
     u32 dayClock = 0;                               // ServerUpdate::dayClock
     u32 dayLength = 0;                              // ServerUpdate::dayLength (0 = no cycle)
     std::span<const ChatMessage> chat;              // chat for this client's players (and broadcasts)
+    std::span<const PlayerHome> homes;              // current homes of this client's players (sent when changed)
+    const world::MapStore* map = nullptr;           // the world map; tiles under wantedChunks are sent when new or changed
 };
 
 struct ReplicatorSettings {
     u32 maxChunksPerUpdate = 8;        // bandwidth cap per tick
     u32 maxChunkBytesPerUpdate = 256 * 1024;
+    u32 maxMapTilesPerUpdate = 16;     // 4 KiB each before run-length coding
 };
 
 class Replicator : NonCopyable {
