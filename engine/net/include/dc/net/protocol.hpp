@@ -45,6 +45,11 @@ enum class Channel : u8 { Reliable = 0, Unreliable, Chunks, Count };
 
 enum class EditKind : u8 { None = 0, Break, Place };
 
+// Place with block = kAir uses the held item or the target block instead of
+// placing: a hoe tills `target`, an empty bucket scoops the fluid source at
+// `target` (the client's ray stops at fluid sources while one is held), a
+// filled bucket pours at target + normal, and any item used on a bed lies
+// down in it (the bed becomes the player's spawn point).
 struct EditRequest {
     EditKind kind = EditKind::None;
     ivec3 target{0};        // the voxel the crosshair hit
@@ -57,7 +62,7 @@ struct EditRequest {
 // MoveCount moves `times` items from `from` onto `to` when `to` is empty or
 // holds the same stackable item (splitting stacks, placing one at a time).
 //
-// Containers (furnaces; later chests): OpenContainer opens the block at
+// Containers (furnaces, chests, barrels): OpenContainer opens the block at
 // `container` for this player (within reach); from then on slot numbers from
 // kContainerSlotBase up name the open container's slots in MoveSlot,
 // MoveCount and Drop, so stacks move between the inventory and the container
@@ -220,7 +225,7 @@ struct InventorySnapshot {
     std::vector<SlotState> slots;
 };
 
-enum class ContainerKind : u8 { None = 0, Furnace, Trader };
+enum class ContainerKind : u8 { None = 0, Furnace, Chest, Trader };
 
 // One offer on a trader's screen: pay `cost` (and `cost2` when it is not
 // empty), get `result`. `uses` counts trades since the last restock; at
@@ -236,7 +241,10 @@ struct TradeOfferState {
 
 // The container a player has open, sent reliably to its owner when it opens,
 // changes or closes (kind None = closed). Furnaces: slots are input, fuel,
-// output; burn and cook are the flame and arrow gauges, 0..255. Trader: no
+// output; burn and cook are the flame and arrow gauges, 0..255. Chest: plain
+// storage (chests and barrels), 27 slots, or 54 when two chests stand side by
+// side (a double chest: `voxel` is the half that was opened, the lower-x / z
+// half's 27 slots come first). Trader: no
 // slots; `entity` is the villager, `profession` its index in the content's
 // professions (items::Content::professions) and `offers` what it sells and buys.
 struct ContainerSnapshot {
