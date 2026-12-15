@@ -8,6 +8,7 @@
 #include "crop_blocks.hpp"
 #include "food_blocks.hpp"
 #include "enchanting_blocks.hpp"
+#include "trading_blocks.hpp"
 #include "husbandry_blocks.hpp"
 #include "ore_blocks.hpp"
 #include "plant_blocks.hpp"
@@ -42,6 +43,7 @@ struct GameBlocks {
     BrewingBlocks brewing;             // brewing stand (potions)
     HellBlocks hell;                   // hell fortresses and the boss lair (newest: last)
     PlantBlocks plants;                // sugar cane, melons, pumpkins and their stems (newest: ids stay put)
+    TradingBlocks trading;             // cartography table (newest: last)
 };
 
 GameBlocks registerGameBlocks(world::BlockRegistry& registry);

@@ -177,6 +177,8 @@
     "fruit_stem_1",
     "fruit_stem_2",
     "fruit_stem_3",
+    "cartography_table_top",
+    "cartography_table_side",
     "stone_v1",
     "stone_v2",
     "dirt_v1",
@@ -2188,6 +2190,14 @@
       "fruit_stem_3",
       "fruit_stem_3",
       "fruit_stem_3"
+    ],
+    "cartography_table": [
+      "cartography_table_side",
+      "cartography_table_side",
+      "cartography_table_top",
+      "oak_planks",
+      "cartography_table_side",
+      "cartography_table_side"
     ]
   },
   "painted": [

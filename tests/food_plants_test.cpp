@@ -200,9 +200,10 @@ TEST(FoodPlants, BlocksAndItemsAreRegistered) {
             EXPECT_EQ(g.r.shape(s), world::BlockShape::Cross);
             EXPECT_EQ(g.r.info(s).hardness, 0.0f);
         }
-    // The plants are the newest blocks (saved ids never move).
+    // The plants come after the older blocks (saved ids never move); only
+    // newer blocks (the cartography table) follow them.
     EXPECT_GT(p.sugarCane, g.b.food.campfire);
-    EXPECT_EQ(p.pumpkinStem[3] + 1u, g.r.size());
+    EXPECT_EQ(p.pumpkinStem[3] + 1u, g.b.trading.cartographyTable);
     // Seeds plant stems; sugar cane is its own item.
     EXPECT_EQ(g.info("melon_seeds").block, p.melonStem[0]);
     EXPECT_EQ(g.info("pumpkin_seeds").block, p.pumpkinStem[0]);

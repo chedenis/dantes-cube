@@ -3751,3 +3751,21 @@ eat_seconds = 2.4
 in = 3 wheat, 2 sugar, 2 egg
 out = cake
 station = workbench
+
+# The cartographer (cartography table) buys paper and glass, sells maps,
+# compasses, clocks and spyglasses. Every map shows the one shared world map.
+[recipe cartography_table]
+in = 2 paper, 4 oak_planks
+out = cartography_table
+station = workbench
+
+[profession cartographer]
+title = Cartographer
+workstation = cartography_table
+offer = 24 paper -> 1 jade uses 16
+offer = 11 glass -> 1 jade uses 12
+offer = 4 jade -> 1 compass uses 4
+offer = 7 jade -> 1 map uses 4
+offer = 5 jade -> 1 clock uses 4
+offer = 6 jade -> 1 spyglass uses 3
+offer = 1 jade -> 6 paper uses 12
