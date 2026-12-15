@@ -56,6 +56,11 @@ item = dirt
 [drop dirt_path]
 item = dirt
 
+# Farmland is only made in the world, by a hoe on grass or dirt ([till]); it
+# breaks back into dirt, so there is no farmland item to carry around.
+[drop farmland]
+item = dirt
+
 # Leaves (tree and leaf drops, docs/gameplay-plan.md section 6 F): broken by
 # hand or with any tool but shears they drop no leaves, only a chance of a
 # stick, a sapling of their tree and (oak, dark oak) an apple, each rolled on
@@ -330,10 +335,6 @@ station = workbench
 [recipe dirt_path]
 in = 4 dirt, gravel
 out = 4 dirt_path
-
-[recipe farmland]
-in = dirt, stick
-out = farmland
 
 # ---------------------------------------------------------------------------
 # Workbench: building blocks and shaped blocks
