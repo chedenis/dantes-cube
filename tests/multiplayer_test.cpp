@@ -214,3 +214,35 @@ TEST(Multiplayer, GnsLocalhostEditReplicatesToOtherClient) {
     EXPECT_GT(a.transport().stats(net::kServerConnection).bytesReceived, 0u);
 #endif
 }
+
+TEST(Multiplayer, ChatReachesEveryoneAndWhispersOnlyTheirTarget) {
+    Fixture f;
+    net::LoopbackNetwork network;
+    sim::Server server(f.registry, Fixture::config(), network.createServer());
+    NetTestClient a(f.registry, network.connectClient(), {"Dante"});
+    NetTestClient b(f.registry, network.connectClient(), {"Virgil"});
+    NetTestClient c(f.registry, network.connectClient(), {"Beatrice"});
+    ASSERT_TRUE(runLoopback(server, network, {&a, &b, &c},
+                            [&] { return a.welcomed() && b.welcomed() && c.welcomed(); }));
+    const auto saw = [](const NetTestClient& n, net::ChatKind kind, std::string_view text) {
+        return std::any_of(n.chat().begin(), n.chat().end(),
+                           [&](const net::ChatMessage& m) { return m.kind == kind && m.text == text; });
+    };
+    a.say("hello all");
+    ASSERT_TRUE(runLoopback(server, network, {&a, &b, &c}, [&] {
+        return saw(a, net::ChatKind::Chat, "hello all") && saw(b, net::ChatKind::Chat, "hello all") &&
+               saw(c, net::ChatKind::Chat, "hello all");
+    }, 30));
+    EXPECT_TRUE(saw(c, net::ChatKind::System, "Dante joined the game"));
+
+    a.say("/msg Virgil psst");
+    ASSERT_TRUE(runLoopback(server, network, {&a, &b, &c}, [&] { return saw(b, net::ChatKind::Whisper, "psst"); }, 30));
+    for (int i = 0; i < 5; ++i)
+        runLoopback(server, network, {&a, &b, &c}, [] { return false; }, 1);
+    EXPECT_FALSE(saw(c, net::ChatKind::Whisper, "psst"));
+    // The sender's confirmation goes to the sender only.
+    EXPECT_TRUE(std::any_of(a.chat().begin(), a.chat().end(),
+                            [](const net::ChatMessage& m) { return m.kind == net::ChatKind::Feedback; }));
+    EXPECT_FALSE(std::any_of(b.chat().begin(), b.chat().end(),
+                             [](const net::ChatMessage& m) { return m.kind == net::ChatKind::Feedback; }));
+}
