@@ -49,7 +49,13 @@ add_custom_command(
     DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/data/content.dcc
     COMMENT "Copying item content"
     VERBATIM)
-add_custom_target(game_data ALL DEPENDS ${DC_GAME_DATA_DIR}/content.dcc)
+add_custom_command(
+    OUTPUT ${DC_GAME_DATA_DIR}/advancements.dca
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_CURRENT_SOURCE_DIR}/data/advancements.dca ${DC_GAME_DATA_DIR}/advancements.dca
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/data/advancements.dca
+    COMMENT "Copying advancements"
+    VERBATIM)
+add_custom_target(game_data ALL DEPENDS ${DC_GAME_DATA_DIR}/content.dcc ${DC_GAME_DATA_DIR}/advancements.dca)
 set_target_properties(game_data PROPERTIES FOLDER "assets")
 
 # Models (glTF/GLB): copied next to the executables (bin/assets/models), where

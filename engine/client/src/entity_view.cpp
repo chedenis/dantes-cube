@@ -6,6 +6,7 @@
 #include "dc/core/profile.hpp"
 #include "dc/core/hash.hpp"
 #include "dc/creatures/catalog.hpp"
+#include "dc/world/rules.hpp"
 #include "figures.hpp"
 
 #include <glm/gtc/quaternion.hpp>
@@ -77,6 +78,59 @@ void EntityView::addArrow(const creatures::SmoothedEntity& s) {
     part(vec3(0.0f, 0.0f, 0.33f), vec3(0.008f, 0.06f, 0.07f), rgba(200, 60, 56));
 }
 
+bool EntityView::isFireball(u16 item) const {
+    return m_content && m_content->items.valid(item) && m_content->items.info(item).name == "fireball";
+}
+
+void EntityView::addFireball(const creatures::SmoothedEntity& s) {
+    // A burning ball: a white-hot core in two tumbling shells of flame, with a
+    // short trail behind it. Emissive, so it reads in the dark of hell.
+    using creatures::rgba;
+    const net::EntityState& e = s.state;
+    const f32 spin = m_time * 9.0f + static_cast<f32>(e.id % 13);
+    const auto part = [&](vec3 centre, f32 half, f32 angle, u32 color) {
+        const quat q = glm::angleAxis(angle, glm::normalize(vec3(0.4f, 1.0f, 0.2f)));
+        creatures::PosedBox b;
+        b.rotation = vec4(q.x, q.y, q.z, q.w);
+        b.center = centre;
+        b.halfExtents = vec3(half);
+        b.color = color;
+        b.emissive = 1.0f;
+        m_posed.push_back(b);
+    };
+    part(e.position, 0.16f, spin, rgba(255, 246, 196));
+    part(e.position, 0.24f, -spin * 0.7f, rgba(255, 168, 48));
+    part(e.position, 0.3f, spin * 0.4f + 0.8f, rgba(214, 68, 12));
+    const f32 speed = glm::length(e.velocity);
+    if (speed > 0.1f) {
+        const vec3 back = -e.velocity / speed;
+        part(e.position + back * 0.45f, 0.17f, spin * 1.3f, rgba(240, 120, 30));
+        part(e.position + back * 0.8f, 0.1f, -spin, rgba(190, 60, 20));
+    }
+}
+
+// An experience orb: a small glowing green-gold gem that bobs and spins,
+// bigger for more points (`count`).
+void EntityView::addXpOrb(const creatures::SmoothedEntity& s) {
+    using creatures::rgba;
+    const net::EntityState& e = s.state;
+    const f32 t = m_time + static_cast<f32>(e.id % 61) * 0.41f;
+    const f32 size = std::min(0.06f + 0.012f * std::log2(1.0f + static_cast<f32>(e.count)), 0.14f);
+    const quat q = glm::angleAxis(t * 2.2f, vec3(0.0f, 1.0f, 0.0f)) * glm::angleAxis(0.6f, vec3(1.0f, 0.0f, 1.0f) * 0.7071f);
+    const vec3 centre = e.position + vec3(0.0f, 0.18f + 0.05f * std::sin(t * 3.0f), 0.0f);
+    const f32 pulse = 0.5f + 0.5f * std::sin(t * 5.0f);
+    creatures::PosedBox b;
+    b.rotation = vec4(q.x, q.y, q.z, q.w);
+    b.center = centre;
+    b.halfExtents = vec3(size);
+    b.color = pulse > 0.5f ? rgba(178, 240, 70) : rgba(226, 236, 90);
+    b.emissive = 1.0f;
+    m_posed.push_back(b);
+    b.halfExtents = vec3(size * 0.45f);
+    b.color = rgba(250, 255, 200);
+    m_posed.push_back(b);
+}
+
 void EntityView::push(const net::ServerUpdate& u) { m_interp.push(u.tick, u.entities, u.despawned); }
 
 std::span<const render::EntityBox> EntityView::build(f32 dt, f32 tickRateHz, std::span<const net::PlayerId> localPlayers,
@@ -92,9 +146,12 @@ std::span<const render::EntityBox> EntityView::build(f32 dt, f32 tickRateHz, std
     const f32 max2 = maxDistance * maxDistance;
     for (const creatures::SmoothedEntity& s : m_smoothed) {
         const net::EntityState& e = s.state;
+        if (e.kind == net::EntityKind::Player && e.mode == static_cast<u8>(world::GameMode::Spectator))
+            continue; // spectators are unseen (their own camera still works)
         if (e.kind == net::EntityKind::Player) {
             const bool local = std::find(localPlayers.begin(), localPlayers.end(), e.owner) != localPlayers.end();
-            m_players.push_back({e.owner, e.position, e.velocity, e.yaw, s.walkPhase, s.hurt, local, e.item, e.anim, e.armor});
+            m_players.push_back({e.owner, e.position, e.velocity, e.yaw, s.walkPhase, s.hurt, local, e.item, e.anim, e.armor,
+                                  e.shield, e.blocking, e.effects});
             if (local || !m_playerBoxes)
                 continue;
         }
@@ -106,7 +163,14 @@ std::span<const render::EntityBox> EntityView::build(f32 dt, f32 tickRateHz, std
         if (!visible)
             continue;
         if (e.kind == net::EntityKind::Projectile) {
-            addArrow(s);
+            if (isFireball(e.item))
+                addFireball(s);
+            else
+                addArrow(s);
+            continue;
+        }
+        if (e.kind == net::EntityKind::XpOrb) {
+            addXpOrb(s);
             continue;
         }
         if (e.kind == net::EntityKind::Item) {
@@ -147,7 +211,23 @@ std::span<const render::EntityBox> EntityView::build(f32 dt, f32 tickRateHz, std
                 continue;
             }
         }
+        pose.growth = static_cast<f32>(e.growth) / 255.0f;
+        pose.sheared = (e.creatureFlags & net::kCreatureSheared) != 0;
+        const usize first = m_posed.size();
         creatures::poseModel(catalog.get(e.archetype).model, pose, m_posed);
+        if ((e.creatureFlags & net::kCreatureInLove) != 0 && m_posed.size() > first) {
+            // A small bobbing heart above an animal that is ready to breed.
+            f32 top = e.position.y;
+            for (usize i = first; i < m_posed.size(); ++i)
+                top = std::max(top, m_posed[i].center.y + m_posed[i].halfExtents.y);
+            const f32 bob = 0.08f * std::sin(pose.time * 3.0f);
+            creatures::PosedBox heart;
+            heart.center = vec3(e.position.x, top + 0.35f + bob, e.position.z);
+            heart.halfExtents = vec3(0.09f);
+            heart.color = 0xFF5A4AE8u; // ABGR: warm pink-red
+            heart.emissive = 0.6f;
+            m_posed.push_back(heart);
+        }
     }
     m_boxes.resize(m_posed.size());
     for (usize i = 0; i < m_posed.size(); ++i) {

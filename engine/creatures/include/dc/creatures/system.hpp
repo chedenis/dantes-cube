@@ -13,6 +13,8 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
+#include <string_view>
 #include <vector>
 
 #include "dc/core/types.hpp"
@@ -46,9 +48,23 @@ struct CreatureConfig {
 
 // A player the creatures can see.
 struct Observer {
+    Observer() = default;
+    Observer(net::PlayerId p, net::EntityId e, vec3 feet, u64 key = 0, std::string_view heldItem = {})
+        : player(p), entity(e), position(feet), ownerKey(key), held(heldItem) {}
+
     net::PlayerId player = net::kInvalidPlayer;
     net::EntityId entity = net::kInvalidEntity;
     vec3 position{0.0f}; // feet
+    // False for creative and spectator players: hostiles never pick them as a
+    // target (and drop them if they were chasing). They still keep creatures
+    // near them active and count for spawning.
+    bool targetable = true;
+    // Stable across sessions (the Sim hashes the player's name); pets know
+    // their owner by it, also while the owner is offline.
+    u64 ownerKey = 0;
+    // Name of the item in the player's hand ("" = none): animals follow a
+    // player holding their breed food. Must outlive the tick call.
+    std::string_view held;
 };
 
 struct CreatureEnv {
@@ -106,11 +122,53 @@ struct Death {
 
 // Debug view of one creature.
 struct CreatureInfo {
-    net::EntityState state;
+    net::EntityState state; // growth and creatureFlags filled in; owner only when the owner is observed
     Behaviour behaviour = Behaviour::Idle;
     SpawnCategory category = SpawnCategory::None;
     vec3 goal{0.0f};
     bool hasPath = false;
+    // Settlement creatures (villagers, guardians, plaza chickens): their home
+    // (a villager's front door) and the settlement centre it belongs to.
+    bool hasHome = false;
+    vec3 home{0.0f};
+    ivec3 settlement{0};
+    u64 ownerKey = 0;        // 0 = wild
+    f32 ageSeconds = 0.0f;   // since birth; grown once it reaches Husbandry::growSeconds
+    bool persistent = false; // kept and saved (tamed, bred or fed by a player)
+};
+
+// ---- Husbandry ---------------------------------------------------------------
+
+enum class FeedResult : u8 {
+    Refused = 0, // not food for it, or it is not ready (keep the item)
+    InLove,      // grown and rested: looking for a mate
+    Grew,        // a baby grew a little
+    Tamed,       // now the feeder's pet
+    TameFailed,  // ate it, still wild (try again)
+    Healed,      // a hurt pet ate breed food
+};
+
+// Something an animal laid (an egg) since the last drainLaid().
+struct Laid {
+    ArchetypeId archetype = kNoArchetype; // Husbandry::layItem says what
+    vec3 position{0.0f};
+};
+
+// A creature worth keeping: tamed, bred, or fed by a player. Such creatures
+// never despawn; when their chunk unloads they wait (still saved) until it
+// loads again. The Sim writes them with the world.
+struct SavedCreature {
+    std::string archetype;     // by name, so a save survives roster changes
+    u8 variant = 0;
+    vec3 position{0.0f};
+    f32 yaw = 0.0f;
+    u16 health = 0;
+    f32 ageSeconds = 1.0e9f;   // since birth (large = grown)
+    u64 ownerKey = 0;
+    bool sitting = false;
+    f32 shearedSeconds = 0.0f; // > 0: sheared, grows back when it reaches regrowSeconds
+    f32 breedCooldown = 0.0f;  // seconds before it can fall in love again
+    f32 layTimer = 0.0f;       // seconds until the next egg (0 = pick a new time)
 };
 
 class CreatureSystem : NonCopyable {
@@ -144,6 +202,30 @@ public:
     // game rules (Peaceful: no monsters; doMobSpawning off: none at all).
     void setSpawnCaps(const std::array<u16, kSpawnCategoryCount>& capPerPlayer);
     const std::array<u16, kSpawnCategoryCount>& spawnCaps() const;
+
+    // ---- Husbandry (see Husbandry in catalog.hpp) ----
+    // Feeds `item` (an item name) to a creature from `feeder`. Breed food puts
+    // a grown, rested animal in love and makes a baby grow; tame food may tame
+    // a wild one to feeder.ownerKey; a hurt pet heals on breed food.
+    FeedResult feed(net::EntityId id, std::string_view item, const Observer& feeder);
+    // The owner sits a standing pet or stands a sitting one. Returns whether
+    // it now sits, or nullopt when it is not ownerKey's pet.
+    std::optional<bool> toggleSitting(net::EntityId id, u64 ownerKey);
+    // Shears a grown animal that has its fleece. Returns its variant (the
+    // colour of what falls off) or nullopt (bare, a baby, or no fleece).
+    std::optional<u8> shear(net::EntityId id);
+    // A grown animal that gives milk into `container` (an item name).
+    bool milkable(net::EntityId id, std::string_view container) const;
+    // Dyes a creature: `dye` (an item name) picks the variant from its
+    // Husbandry::dyeItems. False when it is not dyeable with it or already that colour.
+    bool dye(net::EntityId id, std::string_view dye);
+    // Eggs laid since the last call.
+    void drainLaid(std::vector<Laid>& out);
+    // Every persistent creature, live or waiting for its chunk.
+    void savePersistent(std::vector<SavedCreature>& out) const;
+    // Brings saved creatures back (each appears once its chunk is loaded).
+    // Unknown archetype names are skipped.
+    void restore(std::span<const SavedCreature> saved);
 
     std::optional<CreatureInfo> info(net::EntityId id) const;
     usize count() const;

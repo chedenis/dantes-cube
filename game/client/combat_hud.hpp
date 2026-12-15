@@ -11,6 +11,8 @@
 //     hungry to sprint).
 //   * A red flash at the screen edges when hurt.
 //   * Under the crosshair: the swing cooldown, the bow's draw, or eating.
+//   * Top right: status effects with level and time left (blinking near
+//     the end).
 //   * Top centre: the name and health bar of the creature under the
 //     crosshair, Diablo style (monsters in red, villagers named only).
 

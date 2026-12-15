@@ -11,7 +11,9 @@
 
 namespace dc::creatures {
 
-enum class PoiKind : u8 { Well, Market, Door, Church, Bench, Lantern, Other };
+// Bed: where a household sleeps (inside a house); villagers sleep in the bed
+// nearest their Door at night.
+enum class PoiKind : u8 { Well, Market, Door, Church, Bench, Lantern, Other, Bed };
 
 struct SettlementPoi {
     ivec3 pos{0};  // the air voxel to stand in

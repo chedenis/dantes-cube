@@ -6,6 +6,8 @@
 //     --creative  no inventories: players place any block
 //     --cheats    players may run cheat commands (/give, /tp, /gamerule ...)
 //     --difficulty peaceful|easy|normal|hard   (a new world; saved worlds keep theirs)
+//     --hardcore  one life: dying makes a player a spectator (a new world; saved worlds keep theirs)
+//     --gamemode survival|creative|spectator   what players new to the world start in
 //
 // Lines typed on stdin run as server commands (/help lists them; the console
 // may always cheat). Chat is printed to the log.
@@ -25,6 +27,8 @@
 #include "item_content.hpp"
 #include "nature_features.hpp"
 #include "settlements.hpp"
+#include "hell.hpp"
+#include "structures.hpp"
 #include "town_ground.hpp"
 #include "dc/core/log.hpp"
 #include "dc/core/profile.hpp"
@@ -57,6 +61,10 @@ int main(int argc, char** argv) {
             creative = true;
         } else if (k == "--cheats") {
             config.sim.cheats = true;
+        } else if (k == "--hardcore") {
+            config.sim.hardcore = true;
+        } else if (k == "--gamemode" && i + 1 < argc && world::parseGameMode(argv[i + 1])) {
+            config.sim.gameMode = *world::parseGameMode(argv[++i]);
         } else if (k == "--difficulty" && i + 1 < argc && world::parseDifficulty(argv[i + 1])) {
             config.sim.difficulty = *world::parseDifficulty(argv[++i]);
         } else if (k == "--save" && i + 1 < argc) {
@@ -69,12 +77,23 @@ int main(int argc, char** argv) {
 
     world::BlockRegistry blocks;
     game::registerGameBlocks(blocks);
+    config.sim.advancements = game::loadGameAdvancements();
     config.sim.growth = game::makeGameGrowth(blocks); // saplings grow into trees, crops ripen
-    { // nature first (keeping off town ground), then towns; their villagers live there
+    { // nature first (keeping off town and ruin ground), then towns (their villagers live
+      // there), then structures: dungeons, mineshafts, ruins, catacombs behind crypt gates
         auto towns = std::make_shared<game::TownPass>(blocks);
-        config.sim.featurePasses.push_back(game::makeNatureFeatures(blocks, game::townReservedGround(towns)));
+        auto structures = std::make_shared<game::StructurePass>(blocks, towns);
+        config.sim.featurePasses.push_back(game::makeNatureFeatures(blocks, game::worldReservedGround(towns, structures)));
         config.sim.featurePasses.push_back(towns);
-        config.sim.generatedSigns = game::townSignSource(towns);
+        config.sim.featurePasses.push_back(structures);
+        // The bottom of hell: abyss floor, the Hollow King's lair and hell fortresses.
+        auto hell = std::make_shared<game::HellPass>(blocks);
+        config.sim.featurePasses.push_back(hell);
+        config.sim.generatedSigns = game::combineSignSources(game::townSignSource(towns), game::hellSignSource(hell));
+        config.sim.generatedChests =
+            game::combineChestSources(game::structureChestSource(structures), game::hellChestSource(hell));
+        config.sim.spawners = game::hellSpawnerRules(blocks);
+        config.sim.bossLair = hell->lair(config.sim.generator);
         config.sim.settlements = game::makeTownSettlements(towns, blocks, config.sim.seed, config.sim.generator);
     }
     if (!creative) {

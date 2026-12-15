@@ -8,6 +8,7 @@
 #include "dc/client/client.hpp"
 #include "dc/core/jobs.hpp"
 #include "dc/items/content.hpp"
+#include "dc/items/inventory.hpp"
 #include "dc/net/transport.hpp"
 #include "dc/platform/window.hpp"
 #include "dc/sim/server.hpp"
@@ -302,6 +303,46 @@ TEST(SoundTracker, ArrowsHitWhenTheyStopOrVanishInFlight) {
     f.t.observe(update(5, {}, {21})); // hit a creature in mid air
     ASSERT_EQ(f.count(SoundKind::ArrowHit), 1u);
     EXPECT_EQ(f.first(SoundKind::ArrowHit)->block, world::kAir);
+}
+
+TEST(SoundTracker, SplashPotionsBurstWhereTheyVanish) {
+    Fake f;
+    items::Content content;
+    ASSERT_TRUE(items::loadContent("[item splash_x]\nkind = consumable\ndrink = 1\nsplash = true\n[item dart]\n", f.reg,
+                                   content)
+                    .ok());
+    f.t.setContent(&content);
+    net::EntityState a;
+    a.id = 30;
+    a.kind = net::EntityKind::Projectile;
+    a.position = vec3(3.5f, 2.0f, 0.5f);
+    a.velocity = vec3(0.0f, -1.0f, 0.0f); // slow: an arrow this slow would make no sound
+    a.item = content.items.find("splash_x").value();
+    f.t.observe(update(1, {a}));
+    f.t.beginFrame();
+    f.t.observe(update(2, {}, {30}));
+    EXPECT_EQ(f.count(SoundKind::PotionSplash), 1u);
+    EXPECT_EQ(f.count(SoundKind::ArrowHit), 0u);
+}
+
+TEST(SoundTracker, ShieldWearIsABlock) {
+    Fake f;
+    items::Content content;
+    ASSERT_TRUE(items::loadContent("[item shield]\nkind = shield\ndurability = 336\nshield = 0.25\n", f.reg, content).ok());
+    const items::ItemId shield = content.items.find("shield").value();
+    net::InventorySnapshot inv;
+    inv.slots.resize(items::kTotalSlots);
+    inv.slots[items::kOffhandSlot] = {shield, 1, 0, 0};
+    f.t.localInventory(0, &inv, nullptr, &content, vec3(0.0f));
+    inv.slots[items::kOffhandSlot].wear = 5;
+    f.t.beginFrame();
+    f.t.localInventory(0, &inv, nullptr, &content, vec3(0.0f));
+    EXPECT_EQ(f.count(SoundKind::ShieldBlock), 1u);
+    // Taking it off is silent.
+    std::swap(inv.slots[items::kOffhandSlot], inv.slots[3]);
+    f.t.beginFrame();
+    f.t.localInventory(0, &inv, nullptr, &content, vec3(0.0f));
+    EXPECT_EQ(f.count(SoundKind::ShieldBlock), 0u);
 }
 
 TEST(SoundTracker, ContainerOpenAndClose) {

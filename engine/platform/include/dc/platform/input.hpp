@@ -39,6 +39,7 @@ enum class Action : u8 {
     Drop, // throw one of the held item (Q; no gamepad binding: the pad drops from the inventory screen)
     Chat,    // open the chat line (T; no gamepad binding)
     Command, // open the chat line with '/' typed (/; no gamepad binding)
+    Advancements, // advancements and statistics screen (L; pads open it from the pause menu)
     Count
 };
 inline constexpr usize kActionCount = static_cast<usize>(Action::Count);

@@ -6,6 +6,7 @@
 #include <memory>
 
 #include "dc/items/content.hpp"
+#include "dc/items/progress.hpp"
 #include "dc/world/block.hpp"
 
 namespace dc::game {
@@ -19,5 +20,12 @@ std::filesystem::path defaultContentPath();
 // Logs warnings (names not registered yet) and errors; returns null on errors.
 std::shared_ptr<const items::Content> loadGameContent(const world::BlockRegistry& registry,
                                                       const std::filesystem::path& path = defaultContentPath());
+
+// Advancements (game/assets/data/advancements.dca, dc/items/progress.hpp):
+// <exe dir>/assets/data/advancements.dca. Null (logged) when the file is
+// missing or has errors; the game then plays without advancements.
+std::filesystem::path defaultAdvancementsPath();
+std::shared_ptr<const items::AdvancementBook> loadGameAdvancements(
+    const std::filesystem::path& path = defaultAdvancementsPath());
 
 } // namespace dc::game

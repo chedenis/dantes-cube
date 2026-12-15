@@ -139,6 +139,21 @@ Template buildHouse(const HouseSpec& s) {
         b.set(cx, 1, 1, Role::Barrel);
         t.pois.push_back({ivec3(cx - 2, 1, d + 1) - origin, PoiKind::Bench});
     }
+    // The household's trade (trading, docs/trading.md): a workstation just
+    // inside the door makes its villager a farmer, smith, carpenter or cook.
+    // Some houses have none (their villager is a peddler).
+    static constexpr Role kTrades[] = {Role::Hay, Role::Furnace, Role::Workbench, Role::Campfire, Role::Bookshelf, Role::BrewingStand,
+                                       Role::Keep};
+    const Role trade = kTrades[(s.seed >> 17) % std::size(kTrades)];
+    if (trade != Role::Keep) {
+        if (cx + 1 < w - 2)
+            b.set(cx + 1, 1, d - 2, trade);
+        else if (!s.tavern)
+            b.set(cx, 1, 1, trade);
+    }
+    // Where the household sleeps: the back of the ground floor.
+    if (d - 2 >= 2)
+        t.pois.push_back({ivec3(cx, 1, 2) - origin, PoiKind::Bed});
     t.pois.push_back({ivec3(cx, 1, d) - origin, PoiKind::Door});
     t.structure = b.bake();
     return t;

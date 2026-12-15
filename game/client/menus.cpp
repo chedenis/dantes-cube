@@ -51,7 +51,7 @@ std::string times(f32 v) {
 }
 
 std::string modeName(GameMode m) {
-    return m == GameMode::Creative ? "Creative" : "Survival";
+    return m == GameMode::Creative ? "Creative" : m == GameMode::Hardcore ? "Hardcore" : "Survival";
 }
 
 constexpr std::string_view kTabNames[] = {"Graphics", "Audio", "Controls", "Players"};
@@ -546,11 +546,14 @@ void Menus::createWorld(MenuRequest& req) {
         }
     }
     {
-        static constexpr std::string_view modes[] = {"Survival", "Creative"};
-        u32 m = static_cast<u32>(o.mode);
-        m_ui.choice(widgetId("create.mode"), rowL(), "Game mode", m, modes,
-                    m == 0 ? "Gather, craft and survive" : "Every block, free to place");
-        o.mode = static_cast<GameMode>(m);
+        static constexpr std::string_view modes[] = {"Survival", "Creative", "Hardcore"};
+        static constexpr std::string_view modeTips[] = {"Gather, craft and survive", "Every block, free to place",
+                                                        "Survival on Hard with one life: die and you can only watch"};
+        u32 m = std::min(static_cast<u32>(o.mode), 2u);
+        m_ui.choice(widgetId("create.mode"), rowL(), "Game mode", m, modes, modeTips[std::min(m, 2u)]);
+        o.mode = static_cast<GameMode>(std::min(m, 2u));
+        if (o.mode == GameMode::Hardcore)
+            o.difficulty = world::Difficulty::Hard; // hardcore is always hard
     }
     {
         static constexpr std::string_view levels[] = {"Peaceful", "Easy", "Normal", "Hard"};
@@ -565,6 +568,8 @@ void Menus::createWorld(MenuRequest& req) {
     m_ui.toggle(widgetId("create.cheats"), rowL(), "Allow cheats", o.cheats,
                 "Chat commands like /give, /tp and /gamerule (press / in game)");
     m_ui.toggle(widgetId("create.towns"), rowL(), "Towns", o.towns, "Villages with townsfolk to meet");
+    m_ui.toggle(widgetId("create.structures"), rowL(), "Dungeons", o.structures,
+                "Dungeons, mineshafts and ruins with loot (and monster spawners)");
     m_ui.toggle(widgetId("create.creatures"), rowL(), "Creatures", o.creatures, "Animals, fish and townsfolk");
     m_ui.toggle(widgetId("create.nature"), rowL(), "Plants", o.nature, "Trees, tall grass and flowers (and gravel and clay pockets)");
 

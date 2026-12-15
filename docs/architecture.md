@@ -18,7 +18,7 @@ Each module is a static library `dc::<name>` with public headers under
 | worldgen | `Generator::generate()` (pure, deterministic), strata | core, world | WS5 |
 | net | protocol messages, Transport (loopback, GNS), Replicator, ClientWorld | core, world | WS8 |
 | creatures | creature/NPC catalog, utility AI, voxel A*, steering, spawning, box models, client interpolation (EnTT) | core, world, worldgen, net | creatures thread |
-| sim | authoritative Sim (30 Hz) and Server, chat commands and game rules (see [commands.md](commands.md)); headless | core, world, items, worldgen, net, creatures | WS8 |
+| sim | authoritative Sim (30 Hz) and Server, chat commands and game rules (see [commands.md](commands.md)), statistics, advancements and game modes ([advancements.md](advancements.md)); headless | core, world, items, worldgen, net, creatures | WS8 |
 | render | Renderer (Vulkan), View, split-screen layouts | core, platform, world, meshing | WS1 |
 | tools | debug panel registry, ImGui overlay, frame stats | core, platform | WS6 |
 | assets | glTF/GLB model loading (cgltf) into flat CPU meshes | core | avatar thread |

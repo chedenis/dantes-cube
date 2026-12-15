@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Item icons for the exploration items (workstream P): paper, compass, clock,
+"""Item icons for the exploration items (workstream P): compass, clock,
 map and spyglass.
 
 There are no paintings for these yet, so they are drawn here in the painted
@@ -31,7 +31,7 @@ SIZE = 128
 S = SIZE * 4  # drawn large, then resized down for soft edges
 
 # Item order matches game/assets/data/content.dcc (icon layers follow item ids).
-ITEMS = ["paper", "compass", "clock", "map", "spyglass"]
+ITEMS = ["compass", "clock", "map", "spyglass"]
 
 
 def c(h, a=255):

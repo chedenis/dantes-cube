@@ -61,6 +61,10 @@ struct MoveInput {
     bool crouch = false;
     bool sprint = false;
     bool fly = false; // debug / creative
+    // Spectators: fly straight through blocks and fluids (no collision, no
+    // swimming). Not on the wire: the server sets it (and fly) from the
+    // player's game mode, and client prediction does the same.
+    bool noclip = false;
 };
 
 struct MoveState {
@@ -69,7 +73,14 @@ struct MoveState {
     bool onGround = false;
     bool crouching = false;
     bool onLadder = false; // overlapping a climbable voxel this step
+    // Set by the server from status effects and a raised shield; carried in
+    // CommandAck so client prediction replays with the same values.
+    f32 speedScale = 1.0f;    // every walk, sprint, crouch and swim speed
+    f32 jumpScale = 1.0f;     // jump velocity
+    bool slowFalling = false; // falls at most kSlowFallSpeed (no fall damage)
 };
+
+inline constexpr f32 kSlowFallSpeed = 2.0f; // m/s
 
 // Fluid in a voxel (waterlogged plants count as water). Unloaded chunks: None.
 using FluidQuery = std::function<Fluid(ivec3 voxel)>;

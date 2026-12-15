@@ -6,7 +6,7 @@ Workstream P of the parity plan. Four items help players find their way:
 
 | Item | Recipe (workbench) | What it does while selected in the hotbar |
 | --- | --- | --- |
-| Paper | 3 plant fibre → 2 paper | Material for maps. |
+| Paper | 3 plant fibre → 2 paper at a workbench (also 3 bamboo → 3 by hand, from enchanting) | Material for maps and books. |
 | Compass | 4 iron ingot + copper ingot | A dial above the hotbar; the needle points at your home (your bed, else the world spawn), with the distance. |
 | Clock | 4 gold ingot + copper ingot | A dial whose face turns with the day (sun and moon go round, the sky colour of the hour at the top) and the time, 06:00 at sunrise. |
 | Map | 8 paper + compass | A parchment map in the top right, north up, centred on you (the arrow), with your home marked. Use (right click / right trigger) cycles the scale: 1, 2, 4, 8 blocks a pixel. |

@@ -464,3 +464,27 @@ TEST(EntityView, DroppedItemsTakeTheirBlockColour) {
     EXPECT_EQ(boxes[0].color, client::EntityView::blockColor(blocks, core.grass));
     EXPECT_NE(boxes[0].color, client::EntityView::blockColor(blocks, world::kInvalidBlock));
 }
+
+TEST(EntityView, ExperienceOrbsGlow) {
+    world::BlockRegistry blocks;
+    world::registerCoreBlocks(blocks);
+    items::Content content;
+    ASSERT_TRUE(items::loadContent("", blocks, content).ok());
+    client::EntityView view(&blocks, &content);
+    net::ServerUpdate u;
+    u.tick = 1;
+    net::EntityState orb;
+    orb.id = 9;
+    orb.kind = net::EntityKind::XpOrb;
+    orb.count = 12; // points
+    orb.position = vec3(1.0f, 2.0f, 3.0f);
+    u.entities.push_back(orb);
+    view.push(u);
+    u.tick = 2;
+    view.push(u);
+    const auto boxes = view.build(0.5f, 30.0f, {}, {}, 100.0f);
+    ASSERT_EQ(boxes.size(), 2u); // the gem and its bright core
+    EXPECT_GT(boxes[0].emissive, 0.0f);
+    EXPECT_NEAR(boxes[0].center.x, 1.0f, 0.01f);
+    EXPECT_GT(boxes[0].center.y, 2.0f); // floats a little over the ground
+}

@@ -20,13 +20,15 @@
 
 namespace dc::game {
 
-enum class GameMode : u8 { Survival, Creative };
+// Hardcore: survival on Hard with one life (dying makes you a spectator).
+enum class GameMode : u8 { Survival, Creative, Hardcore };
 
 struct WorldOptions {
     std::string name = "New World";
     u64 seed = 0;
     GameMode mode = GameMode::Survival;
     bool towns = true;
+    bool structures = true;       // dungeons, mineshafts, ruins, catacombs (docs/structures.md)
     bool creatures = true;
     bool nature = true;           // trees, flowers, tall grass, gravel and clay pockets
     // Starting values for the server; afterwards the world's rules.dcr (changed
