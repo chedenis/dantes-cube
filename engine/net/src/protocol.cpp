@@ -363,6 +363,8 @@ void write(Writer& w, const EntityState& e) {
         for (u16 a : e.armor)
             w.u16v(a);
         w.u8v(e.food);
+        w.u16v(e.xpLevel);
+        w.u8v(e.xpBar);
         w.u16v(e.shield);
         w.u8v(e.blocking ? 1u : 0u);
         w.u8v(e.mode);
@@ -375,7 +377,7 @@ void write(Writer& w, const EntityState& e) {
 constexpr usize kEntityStateBytes = 4 + 1 + 4 + 12 + 12 + 4 + 4 + 1 + 2 + 1 + 1 + 2 + 2 + 1 + 2 + 2 + 4;
 void read(Reader& r, EntityState& e) {
     e.id = r.u32v();
-    e.kind = r.enumv<EntityKind>(static_cast<u8>(EntityKind::Projectile));
+    e.kind = r.enumv<EntityKind>(static_cast<u8>(EntityKind::XpOrb));
     e.owner = r.u32v();
     e.position = r.vec3v();
     e.velocity = r.vec3v();
@@ -399,6 +401,8 @@ void read(Reader& r, EntityState& e) {
         for (u16& a : e.armor)
             a = r.u16v();
         e.food = r.u8v();
+        e.xpLevel = r.u16v();
+        e.xpBar = r.u8v();
         e.shield = r.u16v();
         const u8 blocking = r.u8v();
         if (blocking > 1)
@@ -438,26 +442,58 @@ void read(Reader& r, CommandAck& a) {
     read(r, a.state);
 }
 
+// Enchantments go as a count of used (id, level) pairs, then the pairs.
+void write(Writer& w, const SlotState& slot) {
+    w.u16v(slot.item);
+    w.u16v(slot.count);
+    w.u32v(slot.instance);
+    w.u16v(slot.wear);
+    u8 n = 0;
+    while (n < kSlotEnchants && slot.enchants[2u * n + 1u] != 0)
+        ++n;
+    w.u8v(n);
+    for (u32 i = 0; i < 2u * n; ++i)
+        w.u8v(slot.enchants[i]);
+    w.u8v(slot.repairCost);
+}
+constexpr usize kSlotStateBytes = 2 + 2 + 4 + 2 + 1 + 1;
+void read(Reader& r, SlotState& slot) {
+    slot.item = r.u16v();
+    slot.count = r.u16v();
+    slot.instance = r.u32v();
+    slot.wear = r.u16v();
+    const u8 n = r.u8v();
+    if (n > kSlotEnchants)
+        r.fail();
+    slot.enchants = {};
+    for (u32 i = 0; i < 2u * n && i < slot.enchants.size(); ++i)
+        slot.enchants[i] = r.u8v();
+    slot.repairCost = r.u8v();
+}
+
+void write(Writer& w, const EnchantOfferState& o) {
+    w.u8v(o.cost);
+    w.u8v(o.enchant);
+    w.u8v(o.level);
+}
+void read(Reader& r, EnchantOfferState& o) {
+    o.cost = r.u8v();
+    o.enchant = r.u8v();
+    o.level = r.u8v();
+}
+
 void write(Writer& w, const InventorySnapshot& s) {
     w.u32v(s.player);
     w.count(s.slots.size());
-    for (const SlotState& slot : s.slots) {
-        w.u16v(slot.item);
-        w.u16v(slot.count);
-        w.u32v(slot.instance);
-        w.u16v(slot.wear);
-    }
+    for (const SlotState& slot : s.slots)
+        write(w, slot);
 }
 constexpr usize kInventorySnapshotBytes = 4 + 4;
 void read(Reader& r, InventorySnapshot& s) {
     s.player = r.u32v();
-    s.slots.resize(r.count(8));
-    for (SlotState& slot : s.slots) {
-        slot.item = r.u16v();
-        slot.count = r.u16v();
-        slot.instance = r.u32v();
-        slot.wear = r.u16v();
-    }
+    s.slots.resize(r.count(kSlotStateBytes));
+    for (SlotState& slot : s.slots)
+        read(r, slot);
 }
 
 void write(Writer& w, const ContainerSnapshot& s) {
@@ -465,52 +501,42 @@ void write(Writer& w, const ContainerSnapshot& s) {
     w.u8v(static_cast<u8>(s.kind));
     w.ivec3v(s.voxel);
     w.count(s.slots.size());
-    for (const SlotState& slot : s.slots) {
-        w.u16v(slot.item);
-        w.u16v(slot.count);
-        w.u32v(slot.instance);
-        w.u16v(slot.wear);
-    }
+    for (const SlotState& slot : s.slots)
+        write(w, slot);
     w.u8v(s.burn);
     w.u8v(s.cook);
+    for (const EnchantOfferState& o : s.enchantOffers)
+        write(w, o);
+    w.u8v(s.levelCost);
     w.u32v(s.entity);
     w.u16v(s.profession);
     w.count(s.offers.size());
     for (const TradeOfferState& o : s.offers) {
-        for (const SlotState* slot : {&o.cost, &o.cost2, &o.result}) {
-            w.u16v(slot->item);
-            w.u16v(slot->count);
-            w.u32v(slot->instance);
-            w.u16v(slot->wear);
-        }
+        for (const SlotState* slot : {&o.cost, &o.cost2, &o.result})
+            write(w, *slot); // enchantments too (enchanted books)
         w.u8v(o.uses);
         w.u8v(o.maxUses);
     }
 }
-constexpr usize kContainerSnapshotBytes = 4 + 1 + 12 + 4 + 1 + 1 + 4 + 2 + 4;
+constexpr usize kContainerSnapshotBytes = 4 + 1 + 12 + 4 + 1 + 1 + 9 + 1 + 4 + 2 + 4;
 void read(Reader& r, ContainerSnapshot& s) {
     s.player = r.u32v();
-    s.kind = r.enumv<ContainerKind>(static_cast<u8>(ContainerKind::Trader));
+    s.kind = r.enumv<ContainerKind>(static_cast<u8>(ContainerKind::SmithingTable));
     s.voxel = r.ivec3v();
-    s.slots.resize(r.count(10));
-    for (SlotState& slot : s.slots) {
-        slot.item = r.u16v();
-        slot.count = r.u16v();
-        slot.instance = r.u32v();
-        slot.wear = r.u16v();
-    }
+    s.slots.resize(r.count(kSlotStateBytes));
+    for (SlotState& slot : s.slots)
+        read(r, slot);
     s.burn = r.u8v();
     s.cook = r.u8v();
+    for (EnchantOfferState& o : s.enchantOffers)
+        read(r, o);
+    s.levelCost = r.u8v();
     s.entity = r.u32v();
     s.profession = r.u16v();
-    s.offers.resize(r.count(3 * 10 + 2));
+    s.offers.resize(r.count(3 * kSlotStateBytes + 2));
     for (TradeOfferState& o : s.offers) {
-        for (SlotState* slot : {&o.cost, &o.cost2, &o.result}) {
-            slot->item = r.u16v();
-            slot->count = r.u16v();
-            slot->instance = r.u32v();
-            slot->wear = r.u16v();
-        }
+        for (SlotState* slot : {&o.cost, &o.cost2, &o.result})
+            read(r, *slot);
         o.uses = r.u8v();
         o.maxUses = r.u8v();
     }

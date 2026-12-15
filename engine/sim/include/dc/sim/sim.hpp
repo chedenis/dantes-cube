@@ -3,6 +3,7 @@
 // Owns the world, players and entities; validates every edit. Has no
 // graphics or window code, so it runs headless as a dedicated server.
 
+#include <array>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -17,6 +18,7 @@
 #include "dc/items/brewing.hpp"
 #include "dc/items/campfire.hpp"
 #include "dc/items/content.hpp"
+#include "dc/items/enchant.hpp"
 #include "dc/items/effects.hpp"
 #include "dc/items/furnace.hpp"
 #include "dc/items/hunger.hpp"
@@ -130,6 +132,10 @@ struct SimConfig {
     world::Difficulty difficulty = world::Difficulty::Normal;
     world::GameRules rules;
     bool cheats = false;                // players may run cheat commands (/give, /tp, /gamerule ...)
+    // Experience (dc/items/enchant.hpp). Orbs drift towards players within
+    // xpAttractRadius and are collected within itemPickupRadius.
+    f32 xpAttractRadius = 7.0f;         // metres
+    f32 xpOrbLifetimeSeconds = 300.0f;
     // Game modes, statistics and advancements (workstream Q2, dc/items/progress.hpp).
     // gameMode: what a player new to this world starts in (a returning
     // player keeps their own, saved in progress.dcp). Hardcore: the
@@ -184,6 +190,11 @@ struct PlayerInfo {
     // food (or drink) has been eaten (0 = not eating).
     items::HungerState hunger;
     f32 eatSeconds = 0.0f;
+    // Experience points (items::xpLevelOf gives the level) and the seed that
+    // fixes enchanting table offers until this player enchants something.
+    u32 xp = 0;
+    u32 enchantSeed = 0;
+    f32 xpCarry = 0.0f;           // fractional smelting XP not given yet
     // Status effects (dc/items/effects.hpp); kept through saves, cleared on death.
     items::EffectState effects;
     // Shield: seconds it has been held up (0 = lowered; it blocks once past
@@ -192,9 +203,13 @@ struct PlayerInfo {
     f32 shieldDisabledSeconds = 0.0f;
     items::Inventory inventory;   // empty unless SimConfig::content is set
     u8 selectedSlot = 0;          // hotbar slot from the latest command
-    // The container (furnace, chest, barrel) this player has open, if any.
+    // The container (furnace, chest) or station (enchanting table, anvil,
+    // grindstone, smithing table) this player has open, if any. Station
+    // inputs live with the player while it is open and go back to the
+    // inventory (or the ground) when it closes, like Minecraft.
     bool containerOpen = false;
     ivec3 container{0};
+    std::array<items::ItemStack, 3> station{}; // open station's slots (items::kStationSlots)
     // Spawn point: the bed this player last slept in (saved with the player).
     // A player who dies respawns beside it while it is still a bed, else at
     // the world spawn (and the bed is forgotten).
@@ -227,6 +242,18 @@ public:
     // Puts items into a player's inventory (starting kits, quest rewards, admin
     // commands). Returns how many did not fit. Needs SimConfig::content.
     u32 give(net::PlayerId player, items::ItemStack stack);
+
+    // Experience: adds points straight to a player (commands, tests) or drops
+    // orbs worth `points` at `position` that drift to nearby players. A
+    // player's worn or held gear with Mend takes the points as repairs first.
+    void giveXp(net::PlayerId player, u32 points);
+    void dropXp(vec3 position, u32 points);
+    struct XpOrb {
+        net::EntityId entity = net::kInvalidEntity;
+        vec3 position{0.0f};
+        u16 points = 0;
+    };
+    std::vector<XpOrb> xpOrbs() const;
 
     // The furnace at `voxel`, or null (no furnace block there, or never used).
     const items::FurnaceState* furnace(ivec3 voxel) const;
