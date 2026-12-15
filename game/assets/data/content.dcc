@@ -119,6 +119,7 @@ hand = oak_stairs oak_slab oak_fence pine_stairs pine_slab pine_fence blackwood_
 hand = stained_planks wood_shingles timber_frame timber_frame_cross workbench barrel crate ladder door trapdoor
 hand = bamboo cactus
 hand = oak_sign pine_sign birch_sign blackwood_sign
+hand = campfire
 
 [mining hoe]
 hand = hay_bale thatch
@@ -1505,6 +1506,17 @@ drop = leather 0-2
 [loot rabbit]
 drop = rabbit_hide 0-1
 
+# Night monsters (day/night): shades leave a little coal-dark dust and bones,
+# bramble hounds shed fibre (bow strings) and sticks.
+[loot shade]
+drop = coal 0-2
+drop = bone 0-1
+drop = iron_ingot 1 4%
+
+[loot bramble_hound]
+drop = plant_fiber 1-3
+drop = stick 0-1
+
 # ---------------------------------------------------------------------------
 # Later ores: copper, azurite, jade (docs/gameplay-plan.md, workstream B).
 # Items go last so the ids of older items never move.
@@ -1573,16 +1585,16 @@ station = workbench
 # ids never move.
 # ---------------------------------------------------------------------------
 
-# From oak and dark oak leaves (1%). Food: eating comes with workstream D.
+# From oak and dark oak leaves (1%).
 [item apple]
 kind = consumable
 tags = food fruit
+food = 4 0.3
 
 # ---------------------------------------------------------------------------
 # Farming (docs/farming.md). Till dirt or grass with a hoe, plant seeds on the
 # farmland, harvest when ripe. Water within 4 blocks makes crops grow about
-# three times faster. Food values and cooking (bread, baked potato) come with
-# workstream D. New items go at the end so older item ids never move.
+# three times faster. Food values and cooking: docs/food.md. New items go at the end so older item ids never move.
 # ---------------------------------------------------------------------------
 
 # Seeds and produce. Carrots, potatoes and glowberries are planted as they are.
@@ -1599,17 +1611,20 @@ tags = crop
 kind = consumable
 tags = food crop seed
 block = carrot_crop
+food = 3 0.6
 
 [item potato]
 kind = consumable
 tags = food crop seed
 block = potato_crop
+food = 1 0.3
 
 # A fantasy crop: berries that glow softly once ripe (ripe bushes give light 9).
 [item glowberry]
 kind = consumable
 tags = food crop seed fruit
 block = glowberry_crop
+food = 2 0.1
 
 # Crop stages are never held: every stage drops seeds, ripe ones the harvest.
 [unobtainable]
@@ -1672,6 +1687,259 @@ chance = glowberry 1 2%
 [recipe hay_bale_from_wheat]
 in = 9 wheat
 out = hay_bale
+
+# ---------------------------------------------------------------------------
+# Food and cooking (workstream D, docs/food.md). food = <points of 20>
+# <saturation modifier> (Minecraft's numbers for the matching food). Raw
+# meat comes from animal loot; cook it in a furnace or on a campfire (any
+# single-item smelting recipe whose input is food also cooks on a campfire).
+# Items go last so older item ids never move.
+# ---------------------------------------------------------------------------
+
+[item raw_venison]
+kind = consumable
+display = Raw venison
+tags = food meat raw
+food = 3 0.3
+
+[item cooked_venison]
+kind = consumable
+display = Cooked venison
+tags = food meat
+food = 8 0.8
+
+[item raw_rabbit]
+kind = consumable
+display = Raw rabbit
+tags = food meat raw
+food = 3 0.3
+
+[item roast_rabbit]
+kind = consumable
+display = Roast rabbit
+tags = food meat
+food = 5 0.6
+
+[item raw_chicken]
+kind = consumable
+display = Raw chicken
+tags = food meat raw
+food = 2 0.3
+
+[item roast_chicken]
+kind = consumable
+display = Roast chicken
+tags = food meat
+food = 6 0.6
+
+[item raw_duck]
+kind = consumable
+display = Raw duck
+tags = food meat raw
+food = 2 0.3
+
+[item roast_duck]
+kind = consumable
+display = Roast duck
+tags = food meat
+food = 6 0.6
+
+[item raw_fish]
+kind = consumable
+display = Raw fish
+tags = food fish raw
+food = 2 0.1
+
+[item cooked_fish]
+kind = consumable
+display = Cooked fish
+tags = food fish
+food = 5 0.6
+
+[item raw_crab]
+kind = consumable
+display = Raw crab
+tags = food fish raw
+food = 2 0.1
+
+[item cooked_crab]
+kind = consumable
+display = Cooked crab
+tags = food fish
+food = 5 0.6
+
+# Bread needs wheat and the stew needs carrots, potatoes and glowberries:
+# their recipes load once farming's items exist (skipped with a warning before).
+[item bread]
+kind = consumable
+tags = food
+food = 5 0.6
+
+[item bowl]
+kind = material
+tags = wood
+
+[item harvest_stew]
+kind = consumable
+display = Harvest stew
+max_stack = 1
+tags = food
+food = 10 0.6
+leftover = bowl
+
+[item baked_potato]
+kind = consumable
+display = Baked potato
+tags = food
+food = 5 0.6
+
+[item gilded_apple]
+kind = consumable
+display = Gilded apple
+tags = food fruit
+food = 4 1.2
+always_edible = true
+
+# Meat from animal loot. A second [loot <creature>] section adds to the first.
+[loot chicken]
+drop = raw_chicken 1
+
+[loot duck]
+drop = raw_duck 1
+
+[loot fawn]
+drop = raw_venison 1-3
+
+[loot rabbit]
+drop = raw_rabbit 0-1
+
+[loot minnow]
+drop = raw_fish 1
+
+[loot reef_fish]
+drop = raw_fish 1
+
+[loot crab]
+drop = raw_crab 1
+
+[recipe cooked_venison]
+in = raw_venison
+out = cooked_venison
+station = furnace
+
+[recipe roast_rabbit]
+in = raw_rabbit
+out = roast_rabbit
+station = furnace
+
+[recipe roast_chicken]
+in = raw_chicken
+out = roast_chicken
+station = furnace
+
+[recipe roast_duck]
+in = raw_duck
+out = roast_duck
+station = furnace
+
+[recipe cooked_fish]
+in = raw_fish
+out = cooked_fish
+station = furnace
+
+[recipe cooked_crab]
+in = raw_crab
+out = cooked_crab
+station = furnace
+
+[recipe baked_potato]
+in = potato
+out = baked_potato
+station = furnace
+
+[recipe bread]
+in = 3 wheat
+out = bread
+station = workbench
+
+[recipe harvest_stew]
+in = bowl, baked_potato, carrot, glowberry
+out = harvest_stew
+station = workbench
+
+[recipe gilded_apple]
+in = apple, 8 gold_ingot
+out = gilded_apple
+station = workbench
+
+[recipe bowl_from_oak]
+in = 3 oak_planks
+out = 4 bowl
+station = workbench
+
+[recipe bowl_from_pine]
+in = 3 pine_planks
+out = 4 bowl
+station = workbench
+
+[recipe bowl_from_blackwood]
+in = 3 blackwood_planks
+out = 4 bowl
+station = workbench
+
+[recipe bowl_from_birch]
+in = 3 birch_planks
+out = 4 bowl
+station = workbench
+
+[recipe bowl_from_jungle]
+in = 3 jungle_planks
+out = 4 bowl
+station = workbench
+
+[recipe bowl_from_acacia]
+in = 3 acacia_planks
+out = 4 bowl
+station = workbench
+
+[recipe bowl_from_dark_oak]
+in = 3 dark_oak_planks
+out = 4 bowl
+station = workbench
+
+[recipe bowl_from_cherry]
+in = 3 cherry_planks
+out = 4 bowl
+station = workbench
+
+[recipe campfire_from_oak_coal]
+in = 3 stick, coal, 3 oak_log
+out = campfire
+station = workbench
+
+[recipe campfire_from_oak_charcoal]
+in = 3 stick, charcoal, 3 oak_log
+out = campfire
+station = workbench
+
+[recipe campfire_from_pine_coal]
+in = 3 stick, coal, 3 pine_log
+out = campfire
+station = workbench
+
+[recipe campfire_from_pine_charcoal]
+in = 3 stick, charcoal, 3 pine_log
+out = campfire
+station = workbench
+
+[recipe campfire_from_birch_coal]
+in = 3 stick, coal, 3 birch_log
+out = campfire
+station = workbench
+
+[recipe campfire_from_birch_charcoal]
+in = 3 stick, charcoal, 3 birch_log
+out = campfire
 station = workbench
 
 # ---------------------------------------------------------------------------

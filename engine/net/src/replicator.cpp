@@ -58,6 +58,8 @@ ServerUpdate Replicator::buildUpdate(ConnectionId client, const ReplicationInput
     ServerUpdate u;
     u.tick = in.tick;
     u.acks.assign(in.acks.begin(), in.acks.end());
+    u.dayClock = in.dayClock;
+    u.dayLength = in.dayLength;
 
     auto found = m_impl->clients.find(client);
     if (found == m_impl->clients.end())

@@ -38,6 +38,8 @@ std::string encodeSavedPlayers(std::span<const SavedPlayer> players, const ItemR
             if (e.active())
                 out += std::format("effect {} {} {}\n", effectName(static_cast<EffectType>(i)), e.amplifier, e.seconds);
         }
+        if (p.hasHunger)
+            out += std::format("food {} {} {}\n", p.hunger.food, p.hunger.saturation, p.hunger.exhaustion);
         for (u32 i = 0; i < kTotalSlots; ++i) { // storage, then worn armour and shield
             const ItemStack& s = p.inventory.slot(i);
             if (s.empty() || !items.valid(s.item))
@@ -114,6 +116,18 @@ std::vector<SavedPlayer> decodeSavedPlayers(std::string_view text, const ItemReg
                 e.seconds = secs;
             } else {
                 warn(lineNo, "bad effect");
+            }
+        } else if (key == "food") {
+            u32 food = 0;
+            f32 sat = 0.0f, ex = 0.0f;
+            if (parse(nextWord(rest), food) && food <= kMaxFood && parse(nextWord(rest), sat) && sat >= 0.0f &&
+                parse(nextWord(rest), ex) && ex >= 0.0f) {
+                cur->hasHunger = true;
+                cur->hunger.food = static_cast<u8>(food);
+                cur->hunger.saturation = std::min(sat, static_cast<f32>(food));
+                cur->hunger.exhaustion = std::min(ex, kExhaustionPerPoint);
+            } else {
+                warn(lineNo, "bad food");
             }
         } else if (key == "slot") {
             u32 index = 0, count = 0, instance = 0, wear = 0;
