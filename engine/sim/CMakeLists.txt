@@ -5,8 +5,10 @@ dc_add_module(sim
         src/sim.cpp
         src/fluid_sim.cpp
         src/combat.cpp
+        src/husbandry.cpp
         src/server.cpp
         src/commands.cpp
+        src/builtin_commands.cpp
     DEPS
         core
         world

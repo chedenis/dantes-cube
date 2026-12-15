@@ -25,6 +25,7 @@ struct ReplicationInput {
     std::span<const CommandAck> acks;       // acks for this client's players
     std::span<const InventorySnapshot> inventories; // changed inventories of this client's players
     std::span<const ContainerSnapshot> containers;  // changed open containers of this client's players
+    std::span<const EffectsSnapshot> effects;       // changed status effects of this client's players
     const world::SignStore* signs = nullptr;        // all sign text (sent with each new chunk)
     std::span<const world::SignText> signEdits;     // sign text changed this tick (empty lines = removed)
     u32 dayClock = 0;                               // ServerUpdate::dayClock

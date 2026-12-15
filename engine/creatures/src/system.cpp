@@ -98,7 +98,9 @@ Anim animFor(const ArchetypeDesc& a, const Motion& m, const Brain& b, const Vita
     }
     if (b.behaviour == Behaviour::Hide)
         return Anim::Hide;
-    if (b.behaviour == Behaviour::Attack)
+    if (b.behaviour == Behaviour::Sit && glm::length(vec2(m.vel.x, m.vel.z)) < 0.2f && m.onGround)
+        return Anim::Sit;
+    if (b.behaviour == Behaviour::Attack || (b.behaviour == Behaviour::Guard && v.attackCooldown > a.attackCooldown - 0.4f))
         return Anim::Attack;
     if (b.behaviour == Behaviour::Sleep && !b.hasGoal && glm::length(vec2(m.vel.x, m.vel.z)) < 0.15f)
         return Anim::Sleep;
@@ -172,6 +174,7 @@ struct CreatureSystem::Impl {
         Vitals& v = reg.emplace<Vitals>(e);
         v.health = v.maxHealth = std::max<u16>(1, a.maxHealth);
         reg.emplace<Nav>(e);
+        reg.emplace<Life>(e);
         m.medium = w.at(m.pos + vec3(0.0f, a.height * 0.5f, 0.0f));
         byId[id] = e;
         ++stats.spawnedTotal;
@@ -210,8 +213,14 @@ struct CreatureSystem::Impl {
             v.panic = 3.0f;
             v.panicFrom = from;
         }
-        if (attacker != net::kInvalidPlayer)
+        if (attacker != net::kInvalidPlayer) {
             v.lastAttacker = attacker;
+            // The owner's guarding pets join in (never against their own kind of pet).
+            const u64 key = keyOf(attacker);
+            const Life& victim = reg.get<Life>(e);
+            if (key != 0 && victim.owner != key)
+                callGuards(key, reg.get<Identity>(e).id);
+        }
         reg.get<Brain>(e).nextThink = tick; // react now
         if (v.health == 0) {
             kill(e);
@@ -323,7 +332,12 @@ struct CreatureSystem::Impl {
             if (tooClose)
                 continue;
             const ArchetypeDesc& a = catalog.get(spot->archetype);
-            const u8 variant = static_cast<u8>(rng.rangeInt(0, 255));
+            u8 variant = static_cast<u8>(rng.rangeInt(0, 255));
+            // Dyeable animals (sheep) are born plain: mostly the first colour, now and then the last.
+            if (!catalog.get(spot->archetype).husbandry.dyeItems.empty()) {
+                const usize looks = std::max<usize>(1, catalog.get(spot->archetype).model.palettes.size());
+                variant = rng.uniform() < 0.12f ? static_cast<u8>(looks - 1) : 0;
+            }
             for (u8 g = 0; g < spot->group; ++g) {
                 vec3 pos = spot->pos;
                 if (g > 0) {
@@ -333,7 +347,7 @@ struct CreatureSystem::Impl {
                     pos = *p;
                 }
                 // Herds share a look; schools of reef fish mix a little.
-                const u8 v = a.schools && rng.uniform() < 0.3f ? static_cast<u8>(rng.rangeInt(0, 255)) : variant;
+                const u8 v = a.schools && a.husbandry.dyeItems.empty() && rng.uniform() < 0.3f ? static_cast<u8>(rng.rangeInt(0, 255)) : variant;
                 create(spot->archetype, pos, v, cat);
                 ++counts[pi][static_cast<usize>(cat)];
             }
@@ -417,6 +431,21 @@ struct CreatureSystem::Impl {
                         rec.villagers.push_back(id);
                     }
                 }
+                // And one stray cat, to be won over with fish.
+                const std::optional<ArchetypeId> cat = catalog.find("cat");
+                if (cat && env.world->hasChunk(world::chunkOf(plaza))) {
+                    const vec3 pos = vec3(plaza) + vec3(0.5f + static_cast<f32>(rng.rangeInt(-4, 4)), 0.0f,
+                                                        0.5f + static_cast<f32>(rng.rangeInt(-4, 4)));
+                    const net::EntityId id =
+                        create(*cat, pos, static_cast<u8>(rng.rangeInt(0, 255)), SpawnCategory::Settlement);
+                    if (id != net::kInvalidEntity) {
+                        Home& home = reg.emplace<Home>(byId[id]);
+                        home.pos = pos;
+                        home.settlement = rec.data.centre;
+                        home.radius = 16.0f;
+                        rec.villagers.push_back(id);
+                    }
+                }
                 if (!rec.villagers.empty())
                     settlements.emplace(rec.data.centre, std::move(rec));
             }
@@ -470,6 +499,337 @@ struct CreatureSystem::Impl {
         }
     }
 
+    // ---- Husbandry -------------------------------------------------------
+
+    struct SeenPlayer {
+        net::PlayerId player = net::kInvalidPlayer;
+        u64 key = 0;
+        vec3 position{0.0f};
+    };
+    std::vector<SeenPlayer> seen;         // this tick's observers
+    std::vector<SavedCreature> waiting;   // kept creatures whose chunk is unloaded
+    std::vector<Laid> laid;               // since the last drainLaid()
+    std::vector<entt::entity> lovers;     // scratch
+
+    void rememberObservers(std::span<const Observer> players) {
+        seen.clear();
+        for (const Observer& o : players)
+            seen.push_back({o.player, o.ownerKey, o.position});
+    }
+    u64 keyOf(net::PlayerId player) const {
+        for (const SeenPlayer& p : seen)
+            if (p.player == player)
+                return p.key;
+        return 0;
+    }
+    const SeenPlayer* ownerSeen(u64 key) const {
+        if (key == 0)
+            return nullptr;
+        for (const SeenPlayer& p : seen)
+            if (p.key == key)
+                return &p;
+        return nullptr;
+    }
+
+    static bool listed(const std::vector<std::string>& list, std::string_view item) {
+        return !item.empty() && std::find(list.begin(), list.end(), item) != list.end();
+    }
+    bool grown(const ArchetypeDesc& a, const Life& l) const {
+        return !a.husbandry.breeds() || l.age >= a.husbandry.growSeconds;
+    }
+    u8 growthOf(const ArchetypeDesc& a, const Life& l) const {
+        if (grown(a, l))
+            return 255;
+        return static_cast<u8>(std::clamp(l.age / std::max(1.0f, a.husbandry.growSeconds) * 255.0f, 0.0f, 254.0f));
+    }
+    u8 flagsOf(const Life& l) const {
+        u8 f = 0;
+        if (l.owner != 0)
+            f |= net::kCreatureTamed;
+        if (l.sitting)
+            f |= net::kCreatureSitting;
+        if (l.love > 0.0f)
+            f |= net::kCreatureInLove;
+        if (l.sheared > 0.0f)
+            f |= net::kCreatureSheared;
+        return f;
+    }
+
+    // Every guarding pet of `owner` goes after `target`.
+    void callGuards(u64 owner, net::EntityId target) {
+        for (auto [e, ident, l] : reg.view<Identity, Life>().each()) {
+            if (l.owner != owner || l.sitting || ident.id == target)
+                continue;
+            if (!catalog.get(ident.archetype).husbandry.guards)
+                continue;
+            auto it = byId.find(target);
+            if (it == byId.end() || reg.get<Life>(it->second).owner == owner)
+                continue;
+            if (catalog.get(reg.get<Identity>(it->second).archetype).temperament == Temperament::Villager)
+                continue;
+            l.guardTarget = target;
+            l.guardTime = 12.0f;
+            reg.get<Brain>(e).nextThink = tick;
+        }
+    }
+
+    void guardBite(entt::entity e, const ArchetypeDesc& a, const Motion& m, Vitals& v) {
+        Life& l = reg.get<Life>(e);
+        auto it = byId.find(l.guardTarget);
+        if (it == byId.end())
+            return;
+        const Motion& tm = reg.get<Motion>(it->second);
+        if (glm::distance(tm.pos, m.pos) > a.attackReach + 0.3f)
+            return;
+        Hit h;
+        h.amount = a.attackDamage;
+        h.cause = DamageCause::Creature;
+        h.from = m.pos;
+        h.knockback = a.attackKnockback;
+        if (const SeenPlayer* owner = ownerSeen(l.owner))
+            h.attacker = owner->player; // kills by a pet count as the owner's (loot)
+        // The bite must not set the guards on the pet's own target again; hitCreature does that harmlessly.
+        hitCreature(it->second, h);
+        v.attackCooldown = a.attackCooldown;
+    }
+
+    void husbandryCues(entt::entity e, const ArchetypeDesc& a, std::span<const Observer> players, Cues& cues) {
+        const Life& l = reg.get<Life>(e);
+        const Motion& m = reg.get<Motion>(e);
+        const ArchetypeId self = reg.get<Identity>(e).archetype;
+        const Husbandry& h = a.husbandry;
+        cues.sitting = l.sitting;
+        if (l.guardTarget != net::kInvalidEntity) {
+            auto it = byId.find(l.guardTarget);
+            if (it != byId.end() && reg.get<Vitals>(it->second).deadTicks == 0) {
+                const vec3 at = reg.get<Motion>(it->second).pos;
+                if (glm::distance(at, m.pos) < 24.0f) {
+                    cues.hasGuard = true;
+                    cues.guard = at;
+                }
+            }
+        }
+        // Pets keep near their owner.
+        if (l.owner != 0 && !l.sitting) {
+            if (const SeenPlayer* owner = ownerSeen(l.owner)) {
+                cues.hasFollow = true;
+                cues.follow = owner->position;
+                cues.followNear = 5.0f;
+                cues.followScore = 1.5f;
+            }
+        }
+        // Grown or not, animals trail a player holding their food.
+        if (!cues.hasFollow && h.breeds() && l.owner == 0) {
+            f32 best = 10.0f;
+            for (const Observer& o : players) {
+                const f32 d = glm::distance(o.position, m.pos);
+                if (d < best && listed(h.breedItems, o.held)) {
+                    best = d;
+                    cues.hasFollow = true;
+                    cues.follow = o.position;
+                    cues.followNear = 2.0f;
+                    cues.followScore = 1.3f;
+                }
+            }
+        }
+        const bool adult = grown(a, l);
+        // Babies stay near a grown one of their kind.
+        if (!cues.hasFollow && !adult) {
+            f32 best = 16.0f;
+            for (auto [o, oi, om] : reg.view<Identity, Motion>().each()) {
+                if (o == e || oi.archetype != self || !grown(a, reg.get<Life>(o)))
+                    continue;
+                const f32 d = glm::distance(om.pos, m.pos);
+                if (d < best) {
+                    best = d;
+                    cues.hasFollow = true;
+                    cues.follow = om.pos;
+                    cues.followNear = 3.5f;
+                    cues.followScore = 0.7f;
+                }
+            }
+        }
+        // In love: walk to the nearest partner who is too.
+        if (l.love > 0.0f && adult && !l.sitting)
+            if (const entt::entity partner = partnerOf(e, 8.0f); partner != entt::null) {
+                cues.hasMate = true;
+                cues.mate = reg.get<Motion>(partner).pos;
+            }
+    }
+
+    entt::entity partnerOf(entt::entity e, f32 radius) {
+        const ArchetypeId self = reg.get<Identity>(e).archetype;
+        const ArchetypeDesc& a = catalog.get(self);
+        const vec3 pos = reg.get<Motion>(e).pos;
+        entt::entity best = entt::null;
+        f32 bestDist = radius;
+        for (auto [o, oi, om, ol, ov] : reg.view<Identity, Motion, Life, Vitals>().each()) {
+            if (o == e || oi.archetype != self || ol.love <= 0.0f || ol.sitting || ov.deadTicks > 0 || !grown(a, ol))
+                continue;
+            const f32 d = glm::distance(om.pos, pos);
+            if (d < bestDist) {
+                bestDist = d;
+                best = o;
+            }
+        }
+        return best;
+    }
+
+    // A standable cell next to `around` for a pet catching up with its owner.
+    std::optional<vec3> spotNear(const ArchetypeDesc& a, vec3 around, Rng& r) {
+        const WalkerShape shape = shapeOf(a);
+        const ivec3 base(glm::floor(around + vec3(0.0f, 0.01f, 0.0f)));
+        for (int attempt = 0; attempt < 12; ++attempt) {
+            const ivec3 off(r.rangeInt(-2, 2), 0, r.rangeInt(-2, 2));
+            if (off.x == 0 && off.z == 0)
+                continue;
+            for (i32 dy = 1; dy >= -2; --dy) {
+                const ivec3 cell = base + off + ivec3(0, dy, 0);
+                if (w.walkable(cell, shape) && w.at(cell) == Medium::Air)
+                    return vec3(cell) + vec3(0.5f, 0.0f, 0.5f);
+            }
+        }
+        return std::nullopt;
+    }
+
+    void tickHusbandry(f32 dt, std::span<const Observer> players) {
+        lovers.clear();
+        for (auto [e, ident, m, b, v, l, nav] : reg.view<Identity, Motion, Brain, Vitals, Life, Nav>(entt::exclude<Frozen>).each()) {
+            if (v.deadTicks > 0)
+                continue;
+            const ArchetypeDesc& a = catalog.get(ident.archetype);
+            const Husbandry& h = a.husbandry;
+            if (l.age < 1.0e8f)
+                l.age += dt;
+            l.breedCooldown = std::max(0.0f, l.breedCooldown - dt);
+            if (l.love > 0.0f) {
+                l.love = std::max(0.0f, l.love - dt);
+                if (l.love > 0.0f)
+                    lovers.push_back(e);
+            }
+            if (l.guardTime > 0.0f) {
+                l.guardTime -= dt;
+                if (l.guardTime <= 0.0f || !byId.contains(l.guardTarget))
+                    l.guardTarget = net::kInvalidEntity, l.guardTime = 0.0f;
+            }
+            if (l.sheared > 0.0f) {
+                l.sheared += dt;
+                if (l.sheared >= h.regrowSeconds)
+                    l.sheared = 0.0f;
+            }
+            if (!h.layItem.empty() && grown(a, l)) {
+                if (l.layTimer <= 0.0f)
+                    l.layTimer = b.rng.range(h.layMinSeconds, std::max(h.layMinSeconds, h.layMaxSeconds));
+                l.layTimer -= dt;
+                if (l.layTimer <= 0.0f) {
+                    laid.push_back({ident.archetype, m.pos + vec3(0.0f, 0.2f, 0.0f)});
+                    l.layTimer = b.rng.range(h.layMinSeconds, std::max(h.layMinSeconds, h.layMaxSeconds));
+                }
+            }
+            // A pet left far behind catches up (not while sitting, nor mid-air or swimming owners' wake).
+            if (l.owner != 0 && !l.sitting && !isSwimmerLike(a))
+                if (const SeenPlayer* owner = ownerSeen(l.owner);
+                    owner && glm::distance(owner->position, m.pos) > 20.0f)
+                    if (std::optional<vec3> spot = spotNear(a, owner->position, b.rng)) {
+                        m.pos = *spot;
+                        m.vel = vec3(0.0f);
+                        nav.path.clear();
+                        nav.next = 0;
+                        b.hasGoal = false;
+                        b.nextThink = tick;
+                    }
+        }
+        (void)players;
+        // Two lovers that met make a baby.
+        for (usize i = 0; i < lovers.size(); ++i) {
+            const entt::entity a1 = lovers[i];
+            if (!reg.valid(a1) || reg.get<Life>(a1).love <= 0.0f)
+                continue;
+            for (usize j = i + 1; j < lovers.size(); ++j) {
+                const entt::entity a2 = lovers[j];
+                if (!reg.valid(a2))
+                    continue;
+                Life& l1 = reg.get<Life>(a1);
+                Life& l2 = reg.get<Life>(a2);
+                const Identity& i1 = reg.get<Identity>(a1);
+                const Identity& i2 = reg.get<Identity>(a2);
+                if (l2.love <= 0.0f || i1.archetype != i2.archetype)
+                    continue;
+                const vec3 p1 = reg.get<Motion>(a1).pos, p2 = reg.get<Motion>(a2).pos;
+                const ArchetypeDesc& a = catalog.get(i1.archetype);
+                if (glm::distance(p1, p2) > 1.2f + a.halfWidth * 2.0f)
+                    continue;
+                l1.love = l2.love = 0.0f;
+                l1.breedCooldown = l2.breedCooldown = a.husbandry.breedCooldownSeconds;
+                const u64 owner = l1.owner != 0 ? l1.owner : l2.owner;
+                const u8 variant = rng.uniform() < 0.5f ? i1.variant : i2.variant;
+                const SpawnCategory cat = i1.category;
+                const net::EntityId baby = create(i1.archetype, (p1 + p2) * 0.5f, variant, cat);
+                if (baby != net::kInvalidEntity) {
+                    Life& bl = reg.get<Life>(byId[baby]);
+                    bl.age = 0.0f;
+                    bl.persistent = true;
+                    bl.owner = owner;
+                    reg.get<Identity>(byId[baby]).variant = variant;
+                }
+                break;
+            }
+        }
+    }
+
+    SavedCreature saveOf(entt::entity e) const {
+        const Identity& ident = reg.get<Identity>(e);
+        const Motion& m = reg.get<Motion>(e);
+        const Life& l = reg.get<Life>(e);
+        SavedCreature c;
+        c.archetype = catalog.get(ident.archetype).name;
+        c.variant = ident.variant;
+        c.position = m.pos;
+        c.yaw = m.yaw;
+        c.health = reg.get<Vitals>(e).health;
+        c.ageSeconds = l.age;
+        c.ownerKey = l.owner;
+        c.sitting = l.sitting;
+        c.shearedSeconds = l.sheared;
+        c.breedCooldown = l.breedCooldown;
+        c.layTimer = l.layTimer;
+        return c;
+    }
+
+    net::EntityId createFrom(const SavedCreature& c) {
+        const std::optional<ArchetypeId> arch = catalog.find(c.archetype);
+        if (!arch)
+            return net::kInvalidEntity;
+        const ArchetypeDesc& a = catalog.get(*arch);
+        const SpawnCategory cat = a.spawns.empty() ? SpawnCategory::None : a.spawns.front().category;
+        const net::EntityId id = create(*arch, c.position, c.variant, cat);
+        if (id == net::kInvalidEntity)
+            return id;
+        const entt::entity e = byId[id];
+        reg.get<Motion>(e).yaw = c.yaw;
+        Vitals& v = reg.get<Vitals>(e);
+        if (c.health > 0)
+            v.health = std::min(c.health, v.maxHealth);
+        Life& l = reg.get<Life>(e);
+        l.age = c.ageSeconds;
+        l.owner = c.ownerKey;
+        l.sitting = c.sitting;
+        l.sheared = c.shearedSeconds;
+        l.breedCooldown = c.breedCooldown;
+        l.layTimer = c.layTimer;
+        l.persistent = true;
+        return id;
+    }
+
+    void restoreWaiting() {
+        std::erase_if(waiting, [this](const SavedCreature& c) {
+            if (!env.world->hasChunk(world::chunkOf(ivec3(glm::floor(c.position)))))
+                return false;
+            createFrom(c);
+            return true;
+        });
+    }
+
     void tickAll(net::Tick now, f32 dt, std::span<const Observer> players) {
         tick = now;
         daylight = env.daylight ? std::clamp(env.daylight(), 0.0f, 1.0f) : 1.0f;
@@ -486,6 +846,16 @@ struct CreatureSystem::Impl {
                 best = std::min(best, glm::dot(d, d));
             }
             const bool loaded = env.world->hasChunk(world::chunkOf(ivec3(glm::floor(m.pos))));
+            const bool keep = v.deadTicks == 0 && reg.get<Life>(e).persistent;
+            if (keep && !loaded) { // waits, saved, for its chunk to come back
+                waiting.push_back(saveOf(e));
+                doomed.push_back(e);
+                continue;
+            }
+            if (keep && best > despawn2) {
+                reg.emplace_or_replace<Frozen>(e);
+                continue;
+            }
             if (best > despawn2 || !loaded || (v.deadTicks > 0 && v.deadTicks >= kDeathTicks)) {
                 doomed.push_back(e);
                 continue;
@@ -505,7 +875,10 @@ struct CreatureSystem::Impl {
         for (entt::entity e : doomed)
             destroy(e);
 
-        // 2. Spawning.
+        // 2. Spawning (and kept creatures whose chunks came back).
+        rememberObservers(players);
+        if (now % 15 == 0)
+            restoreWaiting();
         spawnNatural(players);
         populateSettlements(players);
         buildGrid();
@@ -532,7 +905,9 @@ struct CreatureSystem::Impl {
             }
             gather(e, m.pos, 12.0f, a.temperament == Temperament::Villager || a.schools ? ident.archetype : kNoArchetype,
                    neighbours);
-            ThinkContext ctx{w, a, players, neighbours, settlement, home, dt};
+            Cues cues;
+            husbandryCues(e, a, players, cues);
+            ThinkContext ctx{w, a, players, neighbours, settlement, home, dt, &cues};
             ctx.daylight = daylight;
             if (a.temperament == Temperament::Guardian)
                 findPrey(e, a, m, home, ctx);
@@ -680,6 +1055,8 @@ struct CreatureSystem::Impl {
                     if (o.player == b.target && glm::distance(o.position, m.pos) <= a.attackReach + 0.3f) {
                         if (env.damagePlayer)
                             env.damagePlayer(o.player, a.attackDamage, DamageCause::Creature);
+                        if (o.ownerKey != 0)
+                            callGuards(o.ownerKey, ident.id);
                         if (env.pushPlayer && a.attackKnockback > 0.0f) {
                             vec3 dir = o.position - m.pos;
                             dir.y = 0.0f;
@@ -690,8 +1067,14 @@ struct CreatureSystem::Impl {
                         v.attackCooldown = a.attackCooldown;
                     }
             }
+            // Guarding pets bite what they are after.
+            if (b.behaviour == Behaviour::Guard && v.attackCooldown <= 0.0f)
+                guardBite(e, a, m, v);
             b.anim = animFor(a, m, b, v);
         }
+
+        // 5b. Husbandry: growing up, love and babies, fleece, eggs, pets keeping up.
+        tickHusbandry(dt, players);
 
         // 6. Bodies do not overlap.
         separateBodies(players);
@@ -732,6 +1115,11 @@ void CreatureSystem::appendStates(std::vector<net::EntityState>& out) const {
         st.anim = static_cast<u8>(b.anim);
         st.health = v.health;
         st.maxHealth = v.maxHealth;
+        const Life& l = s.reg.get<Life>(e);
+        st.growth = s.growthOf(a, l);
+        st.creatureFlags = s.flagsOf(l);
+        if (const auto* owner = s.ownerSeen(l.owner))
+            st.owner = owner->player;
         out.push_back(st);
     }
 }
@@ -805,6 +1193,138 @@ void CreatureSystem::clear() {
     m_impl->pathQueue.clear();
 }
 
+FeedResult CreatureSystem::feed(net::EntityId id, std::string_view item, const Observer& feeder) {
+    Impl& s = *m_impl;
+    auto it = s.byId.find(id);
+    if (it == s.byId.end() || item.empty())
+        return FeedResult::Refused;
+    const entt::entity e = it->second;
+    Vitals& v = s.reg.get<Vitals>(e);
+    if (v.deadTicks > 0)
+        return FeedResult::Refused;
+    const ArchetypeDesc& a = s.catalog.get(s.reg.get<Identity>(e).archetype);
+    const Husbandry& h = a.husbandry;
+    Life& l = s.reg.get<Life>(e);
+    if (l.owner == 0 && Impl::listed(h.tameItems, item)) {
+        if (feeder.ownerKey == 0)
+            return FeedResult::Refused;
+        if (s.reg.get<Brain>(e).rng.uniform() >= h.tameChance)
+            return FeedResult::TameFailed;
+        l.owner = feeder.ownerKey;
+        l.persistent = true;
+        // A town stray leaves its town for its new owner.
+        if (const Home* home = s.reg.try_get<Home>(e)) {
+            auto town = s.settlements.find(home->settlement);
+            if (town != s.settlements.end())
+                std::erase(town->second.villagers, id);
+            s.reg.remove<Home>(e);
+        }
+        l.sitting = true; // a new pet sits where it was tamed until told otherwise
+        l.love = 0.0f;
+        v.health = v.maxHealth;
+        v.panic = 0.0f;
+        return FeedResult::Tamed;
+    }
+    if (!Impl::listed(h.breedItems, item))
+        return FeedResult::Refused;
+    if (l.owner != 0 && v.health < v.maxHealth) {
+        v.health = static_cast<u16>(std::min<u32>(v.maxHealth, u32{v.health} + 4u));
+        return FeedResult::Healed;
+    }
+    if (!s.grown(a, l)) {
+        l.age = std::min(h.growSeconds, l.age + h.growSeconds * 0.1f);
+        l.persistent = true;
+        return FeedResult::Grew;
+    }
+    if (l.love > 0.0f || l.breedCooldown > 0.0f)
+        return FeedResult::Refused;
+    l.love = 30.0f;
+    l.sitting = false;
+    l.persistent = true;
+    s.reg.get<Brain>(e).nextThink = s.tick;
+    return FeedResult::InLove;
+}
+
+std::optional<bool> CreatureSystem::toggleSitting(net::EntityId id, u64 ownerKey) {
+    Impl& s = *m_impl;
+    auto it = s.byId.find(id);
+    if (it == s.byId.end() || ownerKey == 0)
+        return std::nullopt;
+    Life& l = s.reg.get<Life>(it->second);
+    if (l.owner != ownerKey)
+        return std::nullopt;
+    l.sitting = !l.sitting;
+    l.guardTarget = net::kInvalidEntity;
+    Brain& b = s.reg.get<Brain>(it->second);
+    b.hasGoal = false;
+    b.nextThink = s.tick;
+    s.reg.get<Nav>(it->second).path.clear();
+    return l.sitting;
+}
+
+std::optional<u8> CreatureSystem::shear(net::EntityId id) {
+    Impl& s = *m_impl;
+    auto it = s.byId.find(id);
+    if (it == s.byId.end())
+        return std::nullopt;
+    const Identity& ident = s.reg.get<Identity>(it->second);
+    const ArchetypeDesc& a = s.catalog.get(ident.archetype);
+    Life& l = s.reg.get<Life>(it->second);
+    if (a.husbandry.shearItems.empty() || l.sheared > 0.0f || !s.grown(a, l) ||
+        s.reg.get<Vitals>(it->second).deadTicks > 0)
+        return std::nullopt;
+    l.sheared = 0.001f;
+    return ident.variant;
+}
+
+bool CreatureSystem::milkable(net::EntityId id, std::string_view container) const {
+    const Impl& s = *m_impl;
+    auto it = s.byId.find(id);
+    if (it == s.byId.end())
+        return false;
+    const ArchetypeDesc& a = s.catalog.get(s.reg.get<Identity>(it->second).archetype);
+    return !a.husbandry.milkInto.empty() && a.husbandry.milkFrom == container &&
+           s.grown(a, s.reg.get<Life>(it->second)) && s.reg.get<Vitals>(it->second).deadTicks == 0;
+}
+
+bool CreatureSystem::dye(net::EntityId id, std::string_view dyeItem) {
+    Impl& s = *m_impl;
+    auto it = s.byId.find(id);
+    if (it == s.byId.end() || dyeItem.empty())
+        return false;
+    Identity& ident = s.reg.get<Identity>(it->second);
+    const ArchetypeDesc& a = s.catalog.get(ident.archetype);
+    const auto& dyes = a.husbandry.dyeItems;
+    for (usize v = 0; v < dyes.size() && v < std::max<usize>(1, a.model.palettes.size()); ++v)
+        if (dyes[v] == dyeItem) {
+            if (ident.variant == v)
+                return false;
+            ident.variant = static_cast<u8>(v);
+            return true;
+        }
+    return false;
+}
+
+void CreatureSystem::drainLaid(std::vector<Laid>& out) {
+    out.insert(out.end(), m_impl->laid.begin(), m_impl->laid.end());
+    m_impl->laid.clear();
+}
+
+void CreatureSystem::savePersistent(std::vector<SavedCreature>& out) const {
+    const Impl& s = *m_impl;
+    for (auto [e, l, v] : s.reg.view<const Life, const Vitals>().each())
+        if (l.persistent && v.deadTicks == 0)
+            out.push_back(s.saveOf(e));
+    out.insert(out.end(), s.waiting.begin(), s.waiting.end());
+}
+
+void CreatureSystem::restore(std::span<const SavedCreature> saved) {
+    for (const SavedCreature& c : saved)
+        if (m_impl->catalog.find(c.archetype))
+            m_impl->waiting.push_back(c);
+    m_impl->restoreWaiting();
+}
+
 std::optional<CreatureInfo> CreatureSystem::info(net::EntityId id) const {
     const Impl& s = *m_impl;
     auto it = s.byId.find(id);
@@ -830,6 +1350,15 @@ std::optional<CreatureInfo> CreatureSystem::info(net::EntityId id) const {
     info.category = ident.category;
     info.goal = b.goal;
     info.hasPath = !s.reg.get<Nav>(e).path.empty();
+    const Life& l = s.reg.get<Life>(e);
+    const ArchetypeDesc& a = s.catalog.get(ident.archetype);
+    info.state.growth = s.growthOf(a, l);
+    info.state.creatureFlags = s.flagsOf(l);
+    if (const auto* owner = s.ownerSeen(l.owner))
+        info.state.owner = owner->player;
+    info.ownerKey = l.owner;
+    info.ageSeconds = l.age;
+    info.persistent = l.persistent;
     if (const Home* home = s.reg.try_get<Home>(e)) {
         info.hasHome = true;
         info.home = home->pos;

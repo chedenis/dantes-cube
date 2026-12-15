@@ -89,6 +89,33 @@ struct Home {
 
 struct Frozen {}; // tag: no player in range this tick
 
+// Husbandry state (every creature has one; most never use it).
+struct Life {
+    f32 age = 1.0e9f;          // seconds since birth (large = grown)
+    u64 owner = 0;             // tamed: the owner's Observer::ownerKey
+    bool sitting = false;
+    bool persistent = false;   // never despawns; saved (tamed, bred or fed)
+    f32 love = 0.0f;           // seconds left looking for a mate
+    f32 breedCooldown = 0.0f;
+    f32 sheared = 0.0f;        // > 0: sheared this many seconds ago
+    f32 layTimer = 0.0f;       // seconds to the next egg (0 = not started)
+    net::EntityId guardTarget = net::kInvalidEntity;
+    f32 guardTime = 0.0f;
+};
+
+// What a creature's husbandry wants this think (filled in by the system).
+struct Cues {
+    bool sitting = false;
+    bool hasFollow = false;
+    vec3 follow{0.0f};
+    f32 followNear = 2.0f;   // Follow scores only when farther than this
+    f32 followScore = 0.0f;
+    bool hasMate = false;
+    vec3 mate{0.0f};
+    bool hasGuard = false;
+    vec3 guard{0.0f};
+};
+
 // ---- Shared state ----------------------------------------------------------
 
 struct SettlementRecord {
@@ -144,6 +171,7 @@ struct ThinkContext {
     const SettlementRecord* settlement;    // villagers only
     const Home* home;
     f32 dt;
+    const Cues* cues = nullptr;
     f32 daylight = 1.0f;                   // CreatureEnv::daylight this tick
     // Guardians: the nearest live monster inside their settlement, if any.
     net::EntityId prey = net::kInvalidEntity;

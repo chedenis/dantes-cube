@@ -114,7 +114,7 @@ TEST(CreatureCatalog, DefaultRosterIsCompleteAndStable) {
     const char* expected[] = {"rabbit", "fawn", "duck", "hedgehog", "frog", "crab", "minnow", "reef_fish",
                               "pufferfish", "jellyfish", "anglerfish", "bat", "cave_newt", "ember_eel", "villager",
                               "ash_imp", "chicken", "gloomling", "bone_knight", "shade", "bramble_hound",
-                              "moss_guardian"};
+                              "sheep", "cow", "fox", "cat", "moss_guardian"};
     ASSERT_EQ(c.size(), std::size(expected) + 1);
     for (usize i = 0; i < std::size(expected); ++i) {
         EXPECT_EQ(c.get(static_cast<ArchetypeId>(i + 1)).name, expected[i]);
@@ -794,15 +794,18 @@ TEST(CreatureSystem, VillagersLiveInTheirSettlement) {
     h.run(41, std::span(&player, 1));
     std::vector<net::EntityState> s;
     h.sys->appendStates(s);
-    ASSERT_EQ(s.size(), 9u); // one villager per door, plus the plaza chickens and the guardian
-    const ArchetypeId villager = h.id("villager"), chicken = h.id("chicken"), guardian = h.id("moss_guardian");
+    ASSERT_EQ(s.size(), 10u); // one villager per door, plus the plaza chickens, a stray cat and the guardian
+    const ArchetypeId villager = h.id("villager"), chicken = h.id("chicken"), cat = h.id("cat"),
+                      guardian = h.id("moss_guardian");
     std::set<u8> variants;
-    u32 villagers = 0, chickens = 0, guardians = 0;
+    u32 villagers = 0, chickens = 0, cats = 0, guardians = 0;
     for (const net::EntityState& e : s) {
         if (e.archetype == villager) {
             EXPECT_EQ(e.kind, net::EntityKind::Npc);
             variants.insert(e.variant);
             ++villagers;
+        } else if (e.archetype == cat) {
+            ++cats;
         } else if (e.archetype == guardian) {
             EXPECT_EQ(e.kind, net::EntityKind::Npc);
             ++guardians;
@@ -813,6 +816,7 @@ TEST(CreatureSystem, VillagersLiveInTheirSettlement) {
     }
     EXPECT_EQ(villagers, 5u);
     EXPECT_EQ(chickens, 3u);
+    EXPECT_EQ(cats, 1u);
     EXPECT_EQ(guardians, 1u);
     EXPECT_EQ(variants.size(), 5u) << "a town's villagers are all different townsfolk";
     std::set<Behaviour> seen;
@@ -829,7 +833,7 @@ TEST(CreatureSystem, VillagersLiveInTheirSettlement) {
     EXPECT_TRUE(seen.contains(Behaviour::Visit) || seen.contains(Behaviour::Socialize));
     // Not repopulated while they live.
     h.run(80, std::span(&player, 1));
-    EXPECT_EQ(h.sys->count(), 9u);
+    EXPECT_EQ(h.sys->count(), 10u);
 }
 
 TEST(CreatureSystem, BatsFlyInCavesAndRoost) {
@@ -978,6 +982,7 @@ TEST(CreatureSim, WalkersClimbRealTerrainWithoutBouncing) {
         f32 startY = 0.0f;
     };
     std::map<net::EntityId, Track> tracks;
+    std::map<net::EntityId, int> wetUntil;
     u32 jumps = 0, bounces = 0;
     for (int i = 0; i < 900; ++i) {
         const sim::TickResult r = s.tick({});
@@ -987,6 +992,13 @@ TEST(CreatureSim, WalkersClimbRealTerrainWithoutBouncing) {
             const ArchetypeDesc& a = s.creatureSystem().catalog().get(e.archetype);
             if (a.locomotion != Locomotion::Walker)
                 continue;
+            // Bobbing in water and scrambling out of it is not climbing a ledge.
+            if (e.anim == static_cast<u8>(Anim::Swim))
+                wetUntil[e.id] = i + 45;
+            if (auto wet = wetUntil.find(e.id); wet != wetUntil.end() && i < wet->second) {
+                tracks.erase(e.id);
+                continue;
+            }
             auto [it, fresh] = tracks.try_emplace(e.id, Track{e.position.y});
             Track& t = it->second;
             const f32 dy = e.position.y - t.y;
