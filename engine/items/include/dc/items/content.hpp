@@ -124,6 +124,14 @@ struct Content {
     std::vector<Profession> professions;
     // The "campfire" block (dc/items/campfire.hpp), or kInvalidBlock.
     world::BlockId campfireBlock = world::kInvalidBlock;
+    // Exploration items ([exploration] section: "map = map", "compass =
+    // compass", "clock = clock", "spyglass = spyglass"). Carrying the map item
+    // fills the world map (dc/world/map.hpp); holding one shows it. kNoItem =
+    // not in this content.
+    ItemId mapItem = kNoItem;
+    ItemId compassItem = kNoItem;
+    ItemId clockItem = kNoItem;
+    ItemId spyglassItem = kNoItem;
     u64 hash = 0; // of item names and recipes, compared at connect time
 
     // Loot for an archetype name, or null.
@@ -185,7 +193,7 @@ struct ContentLoadResult {
 // Registers one Block item per registered block whose family is itself (air
 // and variants are skipped), then applies the text: [item], [drop],
 // [natural], [unobtainable], [recipe], [fuel], [storage], [beds],
-// [buckets] and [profession] sections.
+// [buckets], [exploration] and [profession] sections.
 ContentLoadResult loadContent(std::string_view text, const world::BlockRegistry& blocks, Content& out,
                               const BlockFamilyFn& family = {});
 

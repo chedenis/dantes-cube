@@ -1257,8 +1257,17 @@ void Client::sendChat(u32, std::string) {}
 std::vector<net::ChatMessage> Client::takeChat(u32) { return {}; }
 
 PlayerStatus Client::status(u32 local) const {
-    return m_impl->combat.status(local);
+    PlayerStatus st = m_impl->combat.status(local);
+    if (local < m_impl->players.size())
+        if (const net::PlayerHome* h = m_impl->world.home(m_impl->players[local].id)) {
+            st.hasHome = true;
+            st.home = h->position;
+            st.homeIsBed = h->bed;
+        }
+    return st;
 }
+
+const world::MapStore& Client::map() const { return m_impl->world.map(); }
 
 std::span<const SoundEvent> Client::soundEvents() const { return m_impl->sounds.events(); }
 std::span<const Client::Ear> Client::ears() const { return m_impl->ears; }
