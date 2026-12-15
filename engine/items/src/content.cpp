@@ -1309,6 +1309,19 @@ std::vector<world::BlockId> unobtainableBlocks(const Content& content, const wor
         }
     }
     std::unordered_set<world::BlockId> skip(content.unobtainable.begin(), content.unobtainable.end());
+    // Blocks a hoe makes in the world ([till]) are reached without an item of
+    // their own: farmland is hoed from grass or dirt, and breaks back into dirt.
+    bool hoe = false;
+    for (usize i = 1; i < content.items.size() && !hoe; ++i)
+        hoe = have[i] && content.items.info(static_cast<ItemId>(i)).tool.type == ToolType::Hoe;
+    if (hoe) {
+        const std::unordered_set<world::BlockId> natural(content.natural.begin(), content.natural.end());
+        for (const auto& [from, to] : content.tilling) {
+            const ItemId fromItem = content.items.itemForBlock(from);
+            if (natural.contains(fam(from)) || (fromItem != kNoItem && have[fromItem]))
+                skip.insert(to);
+        }
+    }
     std::vector<world::BlockId> missing;
     for (usize i = 1; i < blocks.size(); ++i) {
         const auto id = static_cast<world::BlockId>(i);

@@ -179,6 +179,20 @@ TEST(Farming, EveryCropIsObtainable) {
         EXPECT_EQ(std::count(missing.begin(), missing.end(), g.block(s)), 0) << s;
 }
 
+// Farmland comes only from a hoe: no recipe makes it, it breaks into dirt,
+// and the obtainability check still finds it (through [till]).
+TEST(Farming, FarmlandOnlyFromHoeing) {
+    Game g;
+    const items::ItemId farmlandItem = g.content->items.itemForBlock(g.farmland());
+    for (const items::Recipe& rc : g.content->recipes.all())
+        EXPECT_NE(rc.output.item, farmlandItem) << "a recipe makes farmland";
+    EXPECT_EQ(g.content->dropFor(g.farmland()).item, g.item("dirt"));
+    EXPECT_EQ(g.content->tilledFrom(g.block("grass")), g.farmland());
+    EXPECT_EQ(g.content->tilledFrom(g.block("dirt")), g.farmland());
+    const auto missing = items::unobtainableBlocks(*g.content, g.r, game::blockFamily(g.r));
+    EXPECT_EQ(std::count(missing.begin(), missing.end(), g.farmland()), 0);
+}
+
 TEST(CropGrowth, StagesAdvanceOnFarmlandOnly) {
     Game g;
     const auto growth = game::makeCropGrowth(g.r);

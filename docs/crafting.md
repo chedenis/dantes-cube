@@ -136,7 +136,6 @@ passes.push_back(towns); // after nature: towns clear the air above their discs
 | flagstones | 2 stone + 2 sandstone -> 4 (workbench) |
 | cobbled_road | 2 cobblestone + 2 gravel -> 4 (workbench) |
 | dirt_path | 4 dirt + gravel -> 4 (hand) |
-| farmland | dirt + stick (hand) |
 | plaster | 2 sand + clay -> 2 (workbench) |
 | timber_frame | plaster + 2 sticks (workbench) |
 | timber_frame_cross | timber frame + stick (workbench) |
@@ -234,7 +233,8 @@ same: see [gameplay-plan.md](gameplay-plan.md), "Block hardness".
   the tool is gone. The hotbar shows a bar going from green to red. Wear is
   sent with the inventory and saved (`slot 3 iron_pickaxe 1 0 17`).
 * **Hoes** turn dirt, grass, dirt paths, snowy grass and podzol into farmland
-  (right click the top face, with air above). Each use wears the hoe.
+  (right click the top face, with air above). Each use wears the hoe. This is
+  the only way to get farmland: there is no recipe, and broken farmland drops dirt.
 * **Server check**: the server times hold-to-break too. Every command says
   whether attack is held (`PlayerCommand::attack`); a break is refused until
   attack has been held for 80% of the break time (less two ticks) since the
