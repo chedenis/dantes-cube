@@ -1968,7 +1968,7 @@ kind = material
 max_stack = 1
 tags = exploration
 
-[recipe paper]
+[recipe paper_from_plant_fiber]
 in = 3 plant_fiber
 out = 2 paper
 station = workbench
