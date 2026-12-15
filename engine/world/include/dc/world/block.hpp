@@ -35,6 +35,7 @@ enum class BlockShape : u8 {
     // Signs (dc/world/signs.hpp): never solid, text drawn on the `facing` side.
     Sign,     // standing: a board on a post; the text faces `facing`
     WallSign, // a board hung on the wall behind it, like a ladder; the text faces `facing`
+    Carpet,   // a 1/8 m layer on the floor; walked over, no orientation
 };
 
 // Horizontal orientation. Stairs ascend toward `facing`; a ladder's or a
