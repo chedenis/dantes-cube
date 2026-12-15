@@ -1792,6 +1792,7 @@ void Sim::Impl::unloadFarChunks(i32 radius) {
 }
 
 void registerTimeCommand(CommandRegistry& registry); // /time, defined with the day clock below
+void registerXpCommand(CommandRegistry& registry);   // /xp, defined below
 
 Sim::Sim(const world::BlockRegistry& registry, const SimConfig& config) : m_config(config) {
     std::unique_ptr<world::RegionStore> store;
@@ -1919,6 +1920,7 @@ Sim::Sim(const world::BlockRegistry& registry, const SimConfig& config) : m_conf
             setTimeOfDay(m_config.startTimeOfDay);
     }
     registerTimeCommand(commands());
+    registerXpCommand(commands());
     if (m_impl->store)
         save(); // write the metadata now so the folder is a valid world from the start
 }
@@ -2430,6 +2432,47 @@ std::vector<world::ChunkCoord> chunksInRadius(world::ChunkCoord centre, i32 radi
 } // namespace dc::sim
 
 namespace dc::sim {
+
+// /xp [add] <points> | /xp [add] <levels>L | /xp query: the sender's experience
+// (workstream I). Levels are added on top of the current total.
+void registerXpCommand(CommandRegistry& registry) {
+    registry.add({"xp", "/xp [add] <points> | /xp [add] <levels>L | /xp query", "Give yourself experience", true,
+                  {"experience"}},
+                 [](CommandContext& ctx) {
+                     const PlayerInfo* p = ctx.sim.player(ctx.sender);
+                     if (!p) {
+                         ctx.error("Only players have experience");
+                         return;
+                     }
+                     auto show = [&](const PlayerInfo& q) {
+                         const items::XpLevel l = items::xpLevelOf(q.xp);
+                         ctx.reply(std::format("Level {} ({} points)", l.level, q.xp));
+                     };
+                     std::span<const std::string_view> args = ctx.args;
+                     if (!args.empty() && args[0] == "add")
+                         args = args.subspan(1);
+                     if (args.empty() || args[0] == "query") {
+                         show(*p);
+                         return;
+                     }
+                     std::string_view n = args[0];
+                     const bool levels = !n.empty() && (n.back() == 'L' || n.back() == 'l');
+                     if (levels)
+                         n.remove_suffix(1);
+                     const std::optional<i32> v = parseInteger(n);
+                     if (!v || *v <= 0 || *v > 100000) {
+                         ctx.error("Usage: /xp [add] <points> | /xp [add] <levels>L");
+                         return;
+                     }
+                     u32 points = static_cast<u32>(*v);
+                     if (levels) {
+                         const u32 now = items::xpLevelOf(p->xp).level;
+                         points = items::xpForLevel(now + points) - items::xpForLevel(now);
+                     }
+                     ctx.sim.giveXp(ctx.sender, points);
+                     show(*ctx.sim.player(ctx.sender));
+                 });
+}
 
 // /time set <day|noon|night|midnight|dawn|dusk|ticks> | /time add <ticks> | /time query
 // (day/night, workstream G). Uses only the context's Sim, so it is safe in a

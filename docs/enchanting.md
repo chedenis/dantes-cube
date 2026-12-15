@@ -24,6 +24,7 @@ numbers, our own names (garnet = diamond, hellfire = netherite, azurite = lapis)
   * the grindstone, for the enchantments it strips.
 * Dying (without keepInventory) drops 7 points per level, at most 100, and the rest is lost.
 * Saved in players.dcp as `xp <points> <enchant seed>`.
+* `/xp [add] <points>`, `/xp [add] <levels>L` and `/xp query` (cheat) for testing.
 
 ## Enchantments
 

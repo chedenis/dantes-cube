@@ -387,8 +387,9 @@ struct World {
     u32 seq = 0;
     ivec3 at{0};
 
-    explicit World(std::filesystem::path saveDir = {}) : dir(std::move(saveDir)) {
+    explicit World(std::filesystem::path saveDir = {}, bool cheats = false) : dir(std::move(saveDir)) {
         sim::SimConfig c;
+        c.cheats = cheats;
         c.checkBreakTime = false;
         c.viewRadiusChunks = 2;
         c.generator.surfaceAmplitude = 0;
@@ -463,6 +464,21 @@ TEST(ExperienceSim, OrbsDriftToPlayersAndLevelThemUp) {
         if (e.kind == net::EntityKind::Player) {
             EXPECT_EQ(e.xpLevel, items::xpLevelOf(30).level);
         }
+}
+
+TEST(ExperienceSim, XpCommandNeedsCheatsAndAddsPointsOrLevels) {
+    World plain;
+    EXPECT_FALSE(plain.sim->runCommand(plain.p, "/xp 50").ok);
+    EXPECT_EQ(plain.me().xp, 0u);
+    World w({}, true);
+    EXPECT_TRUE(w.sim->runCommand(w.p, "/xp 50").ok);
+    EXPECT_EQ(w.me().xp, 50u);
+    EXPECT_TRUE(w.sim->runCommand(w.p, "/xp add 30L").ok);
+    EXPECT_EQ(items::xpLevelOf(w.me().xp).level, items::xpLevelOf(50).level + 30u);
+    const sim::CommandResult q = w.sim->runCommand(w.p, "/xp query");
+    ASSERT_FALSE(q.replies.empty());
+    EXPECT_NE(q.replies[0].find("Level"), std::string::npos);
+    EXPECT_FALSE(w.sim->runCommand(w.p, "/xp lots").ok);
 }
 
 TEST(ExperienceSim, MendRepairsBeforeTheBarFills) {
