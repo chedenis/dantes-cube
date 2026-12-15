@@ -147,6 +147,28 @@ void CombatView::updateLocal(u32 local, const items::ItemDesc* held, bool attack
     }
 }
 
+std::optional<EntityPick> nearestBoss(std::span<const creatures::SmoothedEntity> entities, vec3 position, f32 radius) {
+    static const std::optional<creatures::ArchetypeId> boss = creatures::defaultCatalog().find("hollow_king");
+    if (!boss)
+        return std::nullopt;
+    std::optional<EntityPick> best;
+    for (const creatures::SmoothedEntity& s : entities) {
+        const net::EntityState& e = s.state;
+        if (e.archetype != *boss || e.health == 0 || !targetable(e.kind))
+            continue;
+        const f32 d = glm::length(e.position - position);
+        if (d > radius || (best && best->distance <= d))
+            continue;
+        best = EntityPick{e.id, d, e.kind, e.archetype, e.health, e.maxHealth};
+    }
+    return best;
+}
+
+void CombatView::setBoss(u32 local, const std::optional<EntityPick>& boss) {
+    if (local < m_local.size())
+        m_local[local].boss = boss;
+}
+
 bool CombatView::updateEating(u32 local, const items::ItemDesc* held, bool eating, f32 dt) {
     if (local >= m_local.size())
         return false;
@@ -190,11 +212,11 @@ PlayerStatus CombatView::status(u32 local) const {
     s.hurt = l.hurt;
     s.attackReady = l.cooldownFull > 0.0f ? 1.0f - std::clamp(l.cooldown / l.cooldownFull, 0.0f, 1.0f) : 1.0f;
     s.draw = l.drawSeconds > 0.0f ? std::min(1.0f, l.drawSeconds / l.drawFull) : 0.0f;
-    if (l.target) {
-        s.targetArchetype = l.target->archetype;
-        s.targetKind = l.target->kind;
-        s.targetHealth = l.target->health;
-        s.targetMaxHealth = l.target->maxHealth;
+    if (const std::optional<EntityPick>& t = l.target ? l.target : l.boss) {
+        s.targetArchetype = t->archetype;
+        s.targetKind = t->kind;
+        s.targetHealth = t->health;
+        s.targetMaxHealth = t->maxHealth;
     }
     return s;
 }

@@ -154,6 +154,8 @@ std::string CombatHud::creatureName(u16 archetype) {
     const creatures::Catalog& c = creatures::defaultCatalog();
     if (archetype == creatures::kNoArchetype || archetype >= c.size())
         return {};
+    if (c.get(archetype).name == "hollow_king")
+        return "The Hollow King";
     return items::ItemRegistry::defaultDisplayName(c.get(archetype).name);
 }
 
@@ -302,7 +304,9 @@ void CombatHud::build(uvec2 fb, f32 dt, std::span<const client::PlayerStatus> st
             const f32 top = vpLo.y + 6.0f * u;
             appendText(out, {vpLo.x + std::floor((vpSize.x - textWidth(name, u)) * 0.5f), top}, name, u, nameColor);
             if (!villager && s.targetMaxHealth > 0) {
-                const vec2 size(80.0f * u, 4.0f * u);
+                // The boss gets a long bar (its health stays up all fight, crosshair or not).
+                const bool boss = s.targetMaxHealth >= 200;
+                const vec2 size(boss ? 200.0f * u : 80.0f * u, boss ? 6.0f * u : 4.0f * u);
                 bar(out, {vpLo.x + std::floor((vpSize.x - size.x) * 0.5f), top + 11.0f * u}, size, u,
                     static_cast<f32>(s.targetHealth) / static_cast<f32>(s.targetMaxHealth),
                     monster ? rgba(196, 30, 36) : rgba(120, 190, 90), rgba(40, 20, 24, 200));

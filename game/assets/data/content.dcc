@@ -3437,6 +3437,82 @@ stoneskin_potion + ash = splash_stoneskin_potion
 long_stoneskin_potion + ash = splash_long_stoneskin_potion
 strong_stoneskin_potion + ash = splash_strong_stoneskin_potion
 
+# ---------------------------------------------------------------------------
+# The bottom of hell (workstream M, Phase 4, docs/hell.md): hell fortresses,
+# their cinder knights, abyss stone (the unbreakable floor under the ninth
+# circle) and the Hollow King, the final boss, with his trophy crown.
+# ---------------------------------------------------------------------------
+
+[natural]
+blocks = hell_brick cracked_hell_brick hell_lantern
+
+[unobtainable]
+blocks = abyss_stone spawner_cinder_knight
+
+[drop spawner_cinder_knight]
+item = none
+
+[mining pickaxe]
+wood = hell_brick cracked_hell_brick hell_lantern spawner_cinder_knight
+
+# Hell bricks are baked hellrock, like any brick.
+[recipe hell_brick]
+in = hellrock
+out = hell_brick
+station = furnace
+
+[recipe hell_lantern]
+in = iron_ingot, brimstone
+out = hell_lantern
+station = workbench
+
+# What the Hollow King throws (only seen in flight; nobody holds one).
+[item fireball]
+kind = material
+display = Fireball
+
+[item hollow_crown]
+kind = material
+display = Crown of the Hollow King
+max_stack = 1
+tags = trophy
+
+[loot cinder_knight]
+drop = ash 1-2
+drop = hellfire_shard 1 20%
+drop = iron_ingot 1-2 30%
+
+[loot hollow_king]
+drop = hollow_crown 1
+drop = hellfire_shard 8-16
+drop = garnet 4-8
+drop = gold_ingot 6-12
+drop = hellfire_sword 1 50%
+drop = hellfire_chestplate 1 50%
+
+# The keep of a hell fortress.
+[loot fortress_chest]
+drop = hellfire_shard 1-4 55%
+drop = gold_ingot 3-8 60%
+drop = garnet 1-3 35%
+drop = iron_ingot 2-6 50%
+drop = obsidian 2-6 30%
+drop = arrow 8-16 40%
+drop = glowberry 2-5 35%
+drop = garnet_chestplate 1 8%
+drop = garnet_sword 1 8%
+drop = hellfire_pickaxe 1 4%
+
+# The towers at the ends of the bridges.
+[loot fortress_tower_chest]
+drop = hellfire_shard 1-3 45%
+drop = gold_ingot 2-6 55%
+drop = garnet 1-2 30%
+drop = brimstone 2-6 40%
+drop = arrow 6-12 40%
+drop = garnet_helmet 1 6%
+drop = garnet_boots 1 6%
+
 # The librarian (bookshelf workstation) sells enchanted books. Mend (mending)
 # is treasure: it never comes from the enchanting table, only from here.
 # Goods may carry enchantments: "-> 1 enchanted_book enchant <name> <level> ...".

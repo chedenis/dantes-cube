@@ -297,6 +297,11 @@
     "spawner_gloomling",
     "spawner_bone_knight",
     "spawner_ash_imp",
+    "hell_brick",
+    "cracked_hell_brick",
+    "abyss_stone",
+    "hell_lantern",
+    "spawner_cinder_knight",
     "paper",
     "book",
     "enchanted_book",
@@ -381,7 +386,9 @@
     "strong_stoneskin_potion",
     "splash_stoneskin_potion",
     "splash_long_stoneskin_potion",
-    "splash_strong_stoneskin_potion"
+    "splash_strong_stoneskin_potion",
+    "fireball",
+    "hollow_crown"
   ],
   "tint": {
     "grass_top": "grass",
@@ -642,7 +649,9 @@
     "strong_stoneskin_potion",
     "splash_stoneskin_potion",
     "splash_long_stoneskin_potion",
-    "splash_strong_stoneskin_potion"
+    "splash_strong_stoneskin_potion",
+    "fireball",
+    "hollow_crown"
   ],
   "translucent": [
     "water",
@@ -2015,6 +2024,46 @@
       "brewing_stand",
       "brewing_stand",
       "brewing_stand"
+    ],
+    "hell_brick": [
+      "hell_brick",
+      "hell_brick",
+      "hell_brick",
+      "hell_brick",
+      "hell_brick",
+      "hell_brick"
+    ],
+    "cracked_hell_brick": [
+      "cracked_hell_brick",
+      "cracked_hell_brick",
+      "cracked_hell_brick",
+      "cracked_hell_brick",
+      "cracked_hell_brick",
+      "cracked_hell_brick"
+    ],
+    "abyss_stone": [
+      "abyss_stone",
+      "abyss_stone",
+      "abyss_stone",
+      "abyss_stone",
+      "abyss_stone",
+      "abyss_stone"
+    ],
+    "hell_lantern": [
+      "hell_lantern",
+      "hell_lantern",
+      "hell_lantern",
+      "hell_lantern",
+      "hell_lantern",
+      "hell_lantern"
+    ],
+    "spawner_cinder_knight": [
+      "spawner_cinder_knight",
+      "spawner_cinder_knight",
+      "spawner_top",
+      "spawner_top",
+      "spawner_cinder_knight",
+      "spawner_cinder_knight"
     ]
   },
   "painted": [
@@ -2182,6 +2231,8 @@
     "strong_stoneskin_potion",
     "splash_stoneskin_potion",
     "splash_long_stoneskin_potion",
-    "splash_strong_stoneskin_potion"
+    "splash_strong_stoneskin_potion",
+    "fireball",
+    "hollow_crown"
   ]
 }
