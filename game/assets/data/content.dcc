@@ -3515,6 +3515,11 @@ drop = hellfire_chestplate 1 50%
 
 # The keep of a hell fortress.
 [loot fortress_chest]
+# Potions and enchanted books (integration pass; books get a random enchantment).
+drop = fire_resistance_potion 1 20%
+drop = strong_strength_potion 1 10%
+drop = strong_healing_potion 1 12%
+drop = enchanted_book 1 25%
 drop = hellfire_shard 1-4 55%
 drop = gold_ingot 3-8 60%
 drop = garnet 1-3 35%
@@ -3528,6 +3533,10 @@ drop = hellfire_pickaxe 1 4%
 
 # The towers at the ends of the bridges.
 [loot fortress_tower_chest]
+# Potions and enchanted books (integration pass; books get a random enchantment).
+drop = fire_resistance_potion 1 15%
+drop = long_strength_potion 1 8%
+drop = enchanted_book 1 15%
 drop = hellfire_shard 1-3 45%
 drop = gold_ingot 2-6 55%
 drop = garnet 1-2 30%

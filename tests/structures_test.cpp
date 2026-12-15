@@ -433,7 +433,7 @@ TEST(StructureLoot, EnchantedBooksInChestsCarryAnEnchantment) {
 TEST(StructureLoot, ChestsCanHoldPotionsAndBooks) {
     Game g;
     for (const char* name : {"dungeon_chest", "deep_dungeon_chest", "mineshaft_chest", "ruin_chest",
-                             "ruin_cellar_chest", "crypt_chest"}) {
+                             "ruin_cellar_chest", "crypt_chest", "fortress_chest", "fortress_tower_chest"}) {
         const items::LootTable* t = g.content->lootFor(name);
         ASSERT_NE(t, nullptr) << name;
         bool special = false;
