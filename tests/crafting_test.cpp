@@ -724,7 +724,10 @@ TEST(GameContent, ToolsAreCraftableAtAWorkbench) {
             EXPECT_GT(d.durability, 0) << name;
             const std::vector<items::RecipeId> rs = g.content->recipes.producing(id);
             ASSERT_EQ(rs.size(), 1u) << name;
-            EXPECT_EQ(g.content->recipes.get(rs[0]).station, "workbench") << name;
+            // Hellfire gear is a smithing upgrade of garnet gear (docs/enchanting.md).
+            EXPECT_EQ(g.content->recipes.get(rs[0]).station,
+                      std::string(tier) == "hellfire" ? "smithing_table" : "workbench")
+                << name;
         }
     EXPECT_NE(g.item("shears"), items::kNoItem);
     // Tier order: every better material harvests at least as much.
