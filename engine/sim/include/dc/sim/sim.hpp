@@ -22,6 +22,7 @@
 #include "dc/items/hunger.hpp"
 #include "dc/items/inventory.hpp"
 #include "dc/net/protocol.hpp"
+#include "dc/sim/boss.hpp"
 #include "dc/sim/commands.hpp"
 #include "dc/sim/growth.hpp"
 #include "dc/sim/structures.hpp"
@@ -66,6 +67,10 @@ struct SimConfig {
     // Monster spawner blocks and what they spawn (dc/sim/structures.hpp).
     std::vector<SpawnerRule> spawners;
     SpawnerParams spawner;
+    // The final boss (dc/sim/boss.hpp): its lair (set by the pass that carves
+    // it; empty = no boss) and how it fights.
+    std::optional<BossLair> bossLair;
+    BossParams boss;
     // Items, drops and recipes. Null = no inventories: any block may be placed
     // freely (tools and tests). Set = survival rules: breaking gives the drop,
     // placing spends the selected hotbar item, crafting needs inputs and station.
@@ -295,6 +300,10 @@ public:
         bool stuck = false;
     };
     std::vector<Projectile> projectiles() const;
+
+    // The final boss fight (dc/sim/boss.hpp). Its fireballs are also listed in
+    // projectiles() (owner kInvalidPlayer).
+    BossStatus bossStatus() const;
 
     // Writes dirty chunks, metadata, sign text, furnaces, campfires, chests,
     // brewing stands, kept creatures (pets, bred and fed animals:
