@@ -6,8 +6,11 @@
 //     a shake when hit and a pulse when low.
 //   * Armour above the hearts: one shield per 2 armour points (half shields
 //     too), only while wearing any (Minecraft-style).
+//   * Food above the hotbar's right end: ten bread rolls, 2 food points
+//     each, emptying from the left; they shiver at 6 points or less (too
+//     hungry to sprint).
 //   * A red flash at the screen edges when hurt.
-//   * Under the crosshair: the swing cooldown and the bow's draw.
+//   * Under the crosshair: the swing cooldown, the bow's draw, or eating.
 //   * Top centre: the name and health bar of the creature under the
 //     crosshair, Diablo style (monsters in red, villagers named only).
 
