@@ -23,11 +23,25 @@ Everything here runs on the server. Clients send requests on their
 * The hotbar is slots 1-9. Mouse wheel / shoulder buttons pick the slot, middle
   click / pad West picks the slot holding the block you look at. Right click
   places one of the selected item; you can only place what you carry.
-* **E** (pad **Y/North**) opens crafting: wheel or shoulders cycle recipes (the
-  log says which one is selected and whether you can make it), right click
-  crafts one, E or left click closes. The ImGui overlay also has a *Hotbar* and
-  a *Crafting* panel (click a recipe; click two slots to move or swap them);
-  they appear on screen once the renderer draws the ImGui overlay.
+* **E** (pad **Y/North**) opens the inventory with the **recipe book** beside
+  it (`game/client/recipe_book.hpp`, drawn by `inventory_ui.cpp`):
+  * A grid of what can be made. Ready recipes come first (green, with the
+    output count), then ones you have the inputs for but need a station in
+    reach (amber, with the station's icon in the corner), then the rest, dimmer
+    the less of the inputs you have, then furnace and smithing recipes (shown
+    for reference). Recipes for the same item are one tile (planks from any
+    log); it uses the variant you can make.
+  * Tabs: all, building, equipment (tools, weapons, armour), food, materials,
+    furnace. A search box (click it and type; any tab; Enter or Esc stops
+    typing, right click clears) and a **Craftable** filter.
+  * Under the grid: the chosen recipe's name, each input with have/need (green
+    or red), and what to do: "Click: make 4, Shift+click: make all (48)",
+    "Stand near a workbench to make this", or what is missing.
+  * Mouse: click a tile makes one, shift-click as many as the inputs allow,
+    wheel scrolls. Controller: RB into the book, stick / d-pad move on the
+    grid, A makes one, Y all, X the craftable filter, LT / RT switch tabs, LB
+    back to the inventory. Whether a station is in reach comes from
+    `Client::stationNear` (the server's own 4 m test on the client's world).
 * Some recipes need a station within 4 m: a **workbench** (from 4 planks) or a
   **furnace** (8 cobblestone at a workbench). Furnaces smelt in their own
   slots, see Furnaces below.
@@ -189,7 +203,7 @@ it smelts into and how long it burns.
   near or the chunk is loaded, and saves them with the world in
   `<world>/furnaces.dcf` (items by name). Breaking a furnace spills its slots
   on the ground. Smelting recipes cannot be crafted from the inventory; the
-  recipe list shows them dimmed with "smelt in a furnace".
+  recipe book's Furnace tab lists them with how to cook them.
 * Protocol: `InventoryOp::OpenContainer` / `CloseContainer`; while one is open,
   slot numbers from `net::kContainerSlotBase` (64) name its slots in the usual
   `MoveSlot`, `MoveCount` and `Drop` ops. The server sends

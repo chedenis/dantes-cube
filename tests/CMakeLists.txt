@@ -75,6 +75,7 @@ add_executable(dc_tests
     map_test.cpp
     playtest_fixes_test.cpp
     ${PROJECT_SOURCE_DIR}/game/client/inventory_ui.cpp
+    ${PROJECT_SOURCE_DIR}/game/client/recipe_book.cpp
     ${PROJECT_SOURCE_DIR}/game/client/sign_ui.cpp
     ${PROJECT_SOURCE_DIR}/game/client/chat_ui.cpp
     ${PROJECT_SOURCE_DIR}/game/client/progress_ui.cpp

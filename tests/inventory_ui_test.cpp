@@ -51,6 +51,8 @@ struct FakeAccess final : game::InventoryAccess {
         });
     }
     void requestTrade(u32, u16 offer, u8 times) override { calls.push_back({'t', offer, times}); }
+    bool workbenchNear = true;
+    bool stationNear(u32, world::BlockId) const override { return workbenchNear; }
     template <class F> void change(F&& f) {
         if (!apply)
             return;
@@ -126,6 +128,23 @@ struct Fixture {
 
 } // namespace
 
+// ---- Recipe book ---------------------------------------------------------------
+
+namespace {
+const game::RecipeEntry* findEntry(const std::vector<game::RecipeEntry>& book, items::ItemId item) {
+    for (const game::RecipeEntry& e : book)
+        if (e.output == item)
+            return &e;
+    return nullptr;
+}
+usize indexOf(const std::vector<game::RecipeEntry>& book, items::ItemId item) {
+    for (usize i = 0; i < book.size(); ++i)
+        if (book[i].output == item)
+            return i;
+    return book.size();
+}
+} // namespace
+
 TEST(InventoryUi, OpensClosesAndSwallowsInput) {
     Fixture f;
     f.access.selected = 4;
@@ -164,9 +183,24 @@ TEST(InventoryUi, NavigatesSlotsAndRecipesWithRepeat) {
         f.send(f.step({1.0f, 0.0f}), 0.1f);
     EXPECT_TRUE(f.ui.cursor(0).inRecipes);
     f.send(f.step({0.0f, 0.0f}));
-    f.tap({0.0f, -1.0f}); // down
-    EXPECT_EQ(f.ui.cursor(0).recipe, 1u);
-    f.tap({-1.0f, 0.0f});
+    // The held stick kept going along the book's first row (8 tiles a row).
+    auto at = [&] {
+        const auto& book = f.ui.recipeBook(0);
+        for (u32 i = 0; i < book.size(); ++i)
+            if (book[i].recipe == f.ui.cursor(0).recipe)
+                return i;
+        return ~0u;
+    };
+    const u32 start = at();
+    ASSERT_LT(start, 8u);
+    f.tap({0.0f, -1.0f}); // down a row
+    EXPECT_EQ(at(), start + 8);
+    f.tap({0.0f, 1.0f});
+    for (u32 i = 0; i < start; ++i)
+        f.tap({-1.0f, 0.0f});
+    EXPECT_EQ(at(), 0u);
+    EXPECT_TRUE(f.ui.cursor(0).inRecipes);
+    f.tap({-1.0f, 0.0f}); // left from the first column
     EXPECT_FALSE(f.ui.cursor(0).inRecipes);
     EXPECT_EQ(f.ui.cursor(0).slot, 35u);
 }
@@ -339,14 +373,25 @@ TEST(InventoryUi, MouseDropsCraftsAndKeepsTheGamepad) {
     EXPECT_EQ(f.last().b, 6u);
     EXPECT_EQ(f.access.inv.slots[0].count, 0);
     EXPECT_EQ(f.ui.cursor(0).heldSlot, -1);
-    // Recipes: click crafts one, shift-click as many as possible.
-    f.send(f.pointer(f.ui.recipeRowCentre(0, 0), Action::Break));
+    // Recipes: click crafts one, shift-click as many as possible. Logs make
+    // planks by hand, so planks are the first tile.
+    f.put(0, "oak_log", 3);
+    f.frame();
+    const game::RecipeEntry first = f.ui.recipeBook(0)[0];
+    EXPECT_EQ(first.output, f.item("oak_planks"));
+    EXPECT_EQ(first.state, game::RecipeState::Ready);
+    f.send(f.pointer(f.ui.recipeTileCentre(0, 0), Action::Break));
     EXPECT_EQ(f.last().op, 'c');
+    EXPECT_EQ(f.last().a, first.recipe);
     EXPECT_EQ(f.last().b, 1u);
-    f.send(f.pointer(f.ui.recipeRowCentre(0, 1), Action::Break, true));
+    f.send(f.pointer(f.ui.recipeTileCentre(0, 0), Action::Break, true));
     EXPECT_EQ(f.last().op, 'c');
-    EXPECT_EQ(f.last().a, 1u);
     EXPECT_EQ(f.last().b, 64u);
+    // A recipe short of inputs asks nothing of the server.
+    const usize calls = f.access.calls.size();
+    f.send(f.pointer(f.ui.recipeTileCentre(0, 30), Action::Break));
+    EXPECT_EQ(f.access.calls.size(), calls);
+    f.put(0, "", 0);
     // Hovering draws a name tag; a pad (no pointer) still navigates.
     f.put(4, "stick", 2);
     f.send(f.pointer(f.ui.slotCentre(0, 4)));
@@ -457,6 +502,38 @@ TEST(InventoryUi, RendersOnTheGpu) {
     f.tap({1.0f, 0.0f});
     f.tap({0.0f, 1.0f});
     shot("inventory_controller.png");
+    f.send(f.pad(Action::Crouch)); // put the half stack back
+    // Recipe book: hovering a ready recipe, one that needs a workbench nearby,
+    // one short of inputs (tools tab), a search, and the pad's frame in the book.
+    f.send(f.pointer(f.ui.recipeTileCentre(0, 0)));
+    f.send(f.pointer(f.ui.recipeTileCentre(0, 0) + vec2(1.0f)));
+    shot("book_ready.png");
+    f.access.workbenchNear = false;
+    f.frame();
+    const usize chest = indexOf(f.ui.recipeBook(0), f.item("chest"));
+    if (chest < 32) {
+        f.send(f.pointer(f.ui.recipeTileCentre(0, static_cast<u32>(chest))));
+        shot("book_station.png");
+    }
+    f.send(f.pointer(f.ui.recipeTabCentre(0, game::RecipeTab::Gear), Action::Break));
+    f.frame();
+    const usize pick = indexOf(f.ui.recipeBook(0), f.item("iron_pickaxe"));
+    if (pick < 32) {
+        f.send(f.pointer(f.ui.recipeTileCentre(0, static_cast<u32>(pick))));
+        shot("book_missing.png");
+    }
+    f.send(f.pointer(f.ui.searchBoxCentre(0), Action::Break));
+    platform::InputSnapshot typing = f.pointer(f.ui.searchBoxCentre(0));
+    f.ui.handleInput(0, typing, 0.016f, "plank");
+    f.send(f.pointer(f.ui.recipeTileCentre(0, 0)));
+    shot("book_search.png");
+    f.send(f.pointer(f.ui.searchBoxCentre(0), Action::Place)); // right click clears
+    f.send(f.press(Action::Pause));
+    f.send(f.press(Action::Pause));
+    f.send(f.pad(Action::Inventory));
+    f.send(f.pad(Action::NextItem));
+    f.tap({1.0f, 0.0f});
+    shot("book_controller.png");
     EXPECT_EQ(r->validationMessageCount(), 0u);
 }
 
@@ -767,4 +844,174 @@ TEST(ChestScreen, ControllerReachesTheChestAndBack) {
     f.send(f.pad(Action::Crouch));
     EXPECT_FALSE(f.ui.isOpen(0));
     EXPECT_EQ(f.last().op, 'x');
+}
+
+
+TEST(RecipeBook, GroupsSortsAndSaysWhatIsMissing) {
+    Fixture f;
+    items::Inventory inv;
+    const auto stationNear = [](world::BlockId) { return false; };
+    inv.add(f.content->items, {f.item("oak_planks"), 8, 0});
+    inv.add(f.content->items, {f.item("stick"), 1, 0});
+    const std::vector<game::RecipeEntry> all = game::buildRecipeBook(*f.content, inv, {}, stationNear);
+    // One entry per output: sticks come from any planks.
+    EXPECT_EQ(std::count_if(all.begin(), all.end(), [&](const auto& e) { return e.output == f.item("stick"); }), 1);
+    const game::RecipeEntry* stick = findEntry(all, f.item("stick"));
+    ASSERT_NE(stick, nullptr);
+    EXPECT_GT(stick->variants, 1u);
+    EXPECT_EQ(stick->state, game::RecipeState::Ready) << "the oak variant is the one shown";
+    EXPECT_EQ(f.content->recipes.get(stick->recipe).inputs[0].item, f.item("oak_planks"));
+    EXPECT_EQ(stick->times, 4u) << "2 planks a craft";
+    // A workbench is made by hand; a chest needs the workbench in reach.
+    const game::RecipeEntry* bench = findEntry(all, f.item("workbench"));
+    ASSERT_NE(bench, nullptr);
+    EXPECT_EQ(bench->state, game::RecipeState::Ready);
+    const game::RecipeEntry* chest = findEntry(all, f.item("chest"));
+    ASSERT_NE(chest, nullptr);
+    EXPECT_EQ(chest->state, game::RecipeState::NeedsStation);
+    // Ready first, then station-only, then missing (closest first), then the furnace's.
+    for (usize i = 1; i < all.size(); ++i) {
+        EXPECT_LE(static_cast<u32>(all[i - 1].state), static_cast<u32>(all[i].state)) << i;
+        if (all[i - 1].state == game::RecipeState::Missing && all[i].state == game::RecipeState::Missing) {
+            EXPECT_GE(all[i - 1].progress, all[i].progress) << i;
+        }
+    }
+    // With the workbench beside the player the chest is ready too.
+    const auto near = game::buildRecipeBook(*f.content, inv, {}, [](world::BlockId) { return true; });
+    EXPECT_EQ(findEntry(near, f.item("chest"))->state, game::RecipeState::Ready);
+    // The craftable filter keeps ready and station-only entries.
+    game::RecipeBookQuery q;
+    q.craftableOnly = true;
+    const auto can = game::buildRecipeBook(*f.content, inv, q, stationNear);
+    EXPECT_FALSE(can.empty());
+    for (const game::RecipeEntry& e : can)
+        EXPECT_TRUE(e.state == game::RecipeState::Ready || e.state == game::RecipeState::NeedsStation);
+    EXPECT_NE(findEntry(can, f.item("chest")), nullptr);
+    EXPECT_EQ(findEntry(can, f.item("iron_pickaxe")), nullptr);
+}
+
+TEST(RecipeBook, TabsAndSearch) {
+    Fixture f;
+    const items::Inventory inv;
+    const auto none = [](world::BlockId) { return false; };
+    auto tab = [&](game::RecipeTab t) {
+        game::RecipeBookQuery q;
+        q.tab = t;
+        return game::buildRecipeBook(*f.content, inv, q, none);
+    };
+    const auto gear = tab(game::RecipeTab::Gear), food = tab(game::RecipeTab::Food);
+    const auto building = tab(game::RecipeTab::Building), furnace = tab(game::RecipeTab::Furnace);
+    EXPECT_NE(findEntry(gear, f.item("iron_pickaxe")), nullptr);
+    EXPECT_NE(findEntry(gear, f.item("iron_sword")), nullptr);
+    EXPECT_EQ(findEntry(gear, f.item("oak_planks")), nullptr);
+    EXPECT_NE(findEntry(food, f.item("bread")), nullptr);
+    EXPECT_NE(findEntry(building, f.item("stone_bricks")), nullptr);
+    EXPECT_NE(findEntry(tab(game::RecipeTab::Materials), f.item("stick")), nullptr);
+    ASSERT_NE(findEntry(furnace, f.item("iron_ingot")), nullptr);
+    EXPECT_EQ(findEntry(furnace, f.item("iron_ingot"))->state, game::RecipeState::Elsewhere);
+    // Every recipe output shows up in some tab, and All has them all.
+    usize sum = 0;
+    for (u32 t = 1; t < game::kRecipeTabs; ++t)
+        sum += tab(static_cast<game::RecipeTab>(t)).size();
+    EXPECT_GE(sum, tab(game::RecipeTab::All).size());
+    // Search: case-insensitive, any tab.
+    game::RecipeBookQuery q;
+    q.tab = game::RecipeTab::Food;
+    q.search = "PICK";
+    const auto picks = game::buildRecipeBook(*f.content, inv, q, none);
+    EXPECT_NE(findEntry(picks, f.item("iron_pickaxe")), nullptr);
+    for (const game::RecipeEntry& e : picks)
+        EXPECT_TRUE(game::matchesSearch(f.content->items.info(e.output).displayName, "pick"));
+    EXPECT_TRUE(game::matchesSearch("Iron pickaxe", "  axe "));
+    EXPECT_FALSE(game::matchesSearch("Iron pickaxe", "sword"));
+}
+
+TEST(InventoryUi, RecipeBookWithTheMouse) {
+    Fixture f;
+    f.access.apply = &f.content->items;
+    f.put(0, "oak_planks", 4);
+    f.send(f.press(Action::Inventory));
+    f.frame();
+    // Tabs: clicking one shows only its recipes.
+    f.send(f.pointer(f.ui.recipeTabCentre(0, game::RecipeTab::Gear), Action::Break));
+    EXPECT_EQ(f.ui.recipeTab(0), game::RecipeTab::Gear);
+    EXPECT_EQ(findEntry(f.ui.recipeBook(0), f.item("oak_planks")), nullptr);
+    EXPECT_NE(findEntry(f.ui.recipeBook(0), f.item("wooden_pickaxe")), nullptr);
+    // The filter keeps what can be made now.
+    f.send(f.pointer(f.ui.recipeTabCentre(0, game::RecipeTab::All), Action::Break));
+    f.frame();
+    f.send(f.pointer(f.ui.craftableToggleCentre(0), Action::Break));
+    EXPECT_TRUE(f.ui.craftableOnly(0));
+    EXPECT_NE(findEntry(f.ui.recipeBook(0), f.item("stick")), nullptr);
+    EXPECT_EQ(findEntry(f.ui.recipeBook(0), f.item("iron_pickaxe")), nullptr);
+    f.send(f.pointer(f.ui.craftableToggleCentre(0), Action::Break));
+    EXPECT_FALSE(f.ui.craftableOnly(0));
+    // Search: click the box and type. E and Q are letters while typing.
+    f.send(f.pointer(f.ui.searchBoxCentre(0), Action::Break));
+    EXPECT_TRUE(f.ui.searching(0));
+    EXPECT_TRUE(f.ui.keyboardTyping());
+    platform::InputSnapshot e = f.pointer(f.ui.searchBoxCentre(0), Action::Inventory);
+    e.pressed[static_cast<usize>(Action::Drop)] = true;
+    f.ui.handleInput(0, e, 0.016f, "Ladqe\b\b");
+    EXPECT_TRUE(f.ui.isOpen(0)) << "E typed, not closing";
+    EXPECT_EQ(f.access.inv.slots[0].count, 4) << "Q typed, not dropping";
+    EXPECT_EQ(f.ui.searchText(0), "Lad");
+    ASSERT_FALSE(f.ui.recipeBook(0).empty());
+    for (const game::RecipeEntry& en : f.ui.recipeBook(0))
+        EXPECT_TRUE(game::matchesSearch(f.content->items.info(en.output).displayName, "lad"));
+    // Esc stops typing but keeps the screen open; the next Esc closes.
+    f.send(f.press(Action::Pause));
+    EXPECT_FALSE(f.ui.searching(0));
+    EXPECT_TRUE(f.ui.isOpen(0));
+    EXPECT_EQ(f.ui.searchText(0), "Lad");
+    // A tab click clears the search.
+    f.frame();
+    f.send(f.pointer(f.ui.recipeTabCentre(0, game::RecipeTab::Building), Action::Break));
+    EXPECT_TRUE(f.ui.searchText(0).empty());
+    f.send(f.press(Action::Pause));
+    EXPECT_FALSE(f.ui.isOpen(0));
+}
+
+TEST(InventoryUi, RecipeBookWithTheController) {
+    Fixture f;
+    f.access.apply = &f.content->items;
+    f.access.workbenchNear = false;
+    f.put(0, "oak_planks", 8);
+    f.send(f.pad(Action::Inventory));
+    f.send(f.pad(Action::NextItem)); // RB: into the book
+    ASSERT_TRUE(f.ui.cursor(0).inRecipes);
+    // The first tile is ready; A crafts it.
+    const std::vector<game::RecipeEntry> book = f.ui.recipeBook(0);
+    ASSERT_EQ(book[0].state, game::RecipeState::Ready);
+    f.send(f.pad(Action::Jump));
+    EXPECT_EQ(f.last().op, 'c');
+    EXPECT_EQ(f.last().a, book[0].recipe);
+    // Station-only and missing entries are not asked for.
+    const usize chest = indexOf(book, f.item("chest"));
+    ASSERT_LT(chest, book.size());
+    EXPECT_EQ(book[chest].state, game::RecipeState::NeedsStation);
+    for (usize i = 0; i < chest % 8; ++i)
+        f.tap({1.0f, 0.0f});
+    for (usize i = 0; i < chest / 8; ++i)
+        f.tap({0.0f, -1.0f});
+    ASSERT_EQ(f.ui.cursor(0).recipe, book[chest].recipe);
+    const usize calls = f.access.calls.size();
+    f.send(f.pad(Action::Jump));
+    EXPECT_EQ(f.access.calls.size(), calls);
+    // X: craftable only. LT / RT: tabs, wrapping.
+    f.send(f.pad(Action::PickBlock));
+    EXPECT_TRUE(f.ui.craftableOnly(0));
+    EXPECT_EQ(f.ui.cursor(0).recipe, book[chest].recipe) << "the chosen recipe stays chosen";
+    f.send(f.pad(Action::Place));
+    EXPECT_EQ(f.ui.recipeTab(0), game::RecipeTab::Building);
+    f.send(f.pad(Action::Break));
+    f.send(f.pad(Action::Break));
+    EXPECT_EQ(f.ui.recipeTab(0), game::RecipeTab::Furnace);
+    EXPECT_EQ(f.access.inv.slots[0].count, 8) << "the triggers switch tabs in the book, never throw";
+    // The book draws (tabs, tiles, details) without trouble at any size.
+    for (uvec2 fb : {uvec2(1600, 900), uvec2(640, 360), uvec2(3840, 2160)}) {
+        std::vector<render::UiQuad> q;
+        f.ui.build(fb, 0.016f, q);
+        EXPECT_GT(q.size(), 100u);
+    }
 }
