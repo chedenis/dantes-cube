@@ -3751,3 +3751,21 @@ offer = 7 jade -> 1 map uses 4
 offer = 5 jade -> 1 clock uses 4
 offer = 6 jade -> 1 spyglass uses 3
 offer = 1 jade -> 6 paper uses 12
+
+# ---------------------------------------------------------------------------
+# Integration pass: cake joins the farm (wheat), the hens (eggs) and the cane
+# (sugar). Eaten whole from the hand, like the pie; milk stays a drink (a
+# recipe would swallow the copper bucket).
+# ---------------------------------------------------------------------------
+
+[item cake]
+kind = consumable
+display = Cake
+tags = food
+food = 14 0.2
+eat_seconds = 2.4
+
+[recipe cake]
+in = 3 wheat, 2 sugar, 2 egg
+out = cake
+station = workbench

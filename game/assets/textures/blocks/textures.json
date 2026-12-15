@@ -409,7 +409,8 @@
     "melon_seeds",
     "pumpkin_seeds",
     "sugar",
-    "pumpkin_pie"
+    "pumpkin_pie",
+    "cake"
   ],
   "tint": {
     "grass_top": "grass",
@@ -687,7 +688,8 @@
     "melon_seeds",
     "pumpkin_seeds",
     "sugar",
-    "pumpkin_pie"
+    "pumpkin_pie",
+    "cake"
   ],
   "translucent": [
     "water",
