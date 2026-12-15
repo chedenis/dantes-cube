@@ -33,6 +33,7 @@ public:
         std::function<void(net::PlayerId)> inventoryChanged;
         std::function<net::EntityId()> allocateId;
         std::function<bool(ivec3)> solid; // unloaded chunks count as solid
+        std::function<void(vec3 at, u32 points)> dropXp; // experience orbs (kills)
     };
 
     Combat(const world::World& world, const SimConfig& config, creatures::CreatureSystem& creatures, Hooks hooks,
