@@ -8,7 +8,9 @@
 //   * Inventory screen (Inventory: E / pad Y): the 4 armour slots (head,
 //     chest, legs, feet) with the armour total, all 36 slots and the recipe
 //     book side by side; every split-screen player has their own screen.
-//     The recipe book (recipe_book.hpp) is a grid of what can be made, ready
+//     The recipe book (recipe_book.hpp) only has what can be made by hand;
+//     using a workbench (right click / LT on it) opens the same screen with
+//     its recipes too, titled with the station. It is a grid of what can be made, ready
 //     ones first (bright, with how many), then ones that only need a station
 //     in reach (amber, with the station's icon), then the rest (dim). Tabs on
 //     top (all, building, tools and combat, food, materials, furnace), a
@@ -61,6 +63,7 @@
 //     one of the selected hotbar item.
 //
 // Everything goes through InventoryAccess, so tests drive it without a client.
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -99,6 +102,8 @@ public:
     virtual void requestTrade(u32 /*local*/, u16 /*offer*/, u8 /*times*/) {}
     // Whether a crafting station block (a recipe's stationBlock) is in reach.
     virtual bool stationNear(u32 /*local*/, world::BlockId /*station*/) const { return true; }
+    // A crafting station the player just used (right click a workbench), once.
+    virtual std::optional<world::BlockId> takeStationUse(u32 /*local*/) { return std::nullopt; }
 };
 
 // InventoryAccess over a client::Client.
@@ -115,6 +120,7 @@ public:
     void requestEnchant(u32 local, u8 offer) override;
     void requestTrade(u32 local, u16 offer, u8 times) override;
     bool stationNear(u32 local, world::BlockId station) const override;
+    std::optional<world::BlockId> takeStationUse(u32 local) override;
 
 private:
     client::Client& m_client;
@@ -180,6 +186,8 @@ public:
     bool craftableOnly(u32 local) const { return m_players[local].craftableOnly; }
     const std::string& searchText(u32 local) const { return m_players[local].search; }
     bool searching(u32 local) const { return isOpen(local) && m_players[local].searchFocus; }
+    // The crafting station the open screen is for (a workbench), or kInvalidBlock.
+    world::BlockId station(u32 local) const { return isOpen(local) ? m_players[local].station : world::kInvalidBlock; }
 
     // UI scale (1 px of art = scale screen pixels) for a viewport size.
     static u32 scaleFor(uvec2 viewportPx);
@@ -230,6 +238,7 @@ private:
         bool searchFocus = false;
         f32 caret = 0.0f;
         items::ItemId bookItem = items::kNoItem; // the chosen entry's output: it stays chosen when the order changes
+        world::BlockId station = world::kInvalidBlock; // opened by using this station (workbench)
     };
     bool bookShown(const PlayerUi& p) const { return p.open && !p.furnace && !p.trader && p.chestRows == 0; }
     void refreshBook(u32 local, PlayerUi& p);

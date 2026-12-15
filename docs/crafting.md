@@ -24,15 +24,18 @@ Everything here runs on the server. Clients send requests on their
   click / pad West picks the slot holding the block you look at. Right click
   places one of the selected item; you can only place what you carry.
 * **E** (pad **Y/North**) opens the inventory with the **recipe book** beside
-  it (`game/client/recipe_book.hpp`, drawn by `inventory_ui.cpp`):
+  it (`game/client/recipe_book.hpp`, drawn by `inventory_ui.cpp`). The book
+  only lists what can be made where you are: E shows recipes made by hand;
+  using a **workbench** (right click / LT, crouch to place against it
+  instead; `Client::takeStationUse`) opens the same screen titled
+  "Workbench" with its recipes too. Furnace and smithing recipes stay in
+  those blocks' own screens.
   * A grid of what can be made. Ready recipes come first (green, with the
     output count), then ones you have the inputs for but need a station in
     reach (amber, with the station's icon in the corner), then the rest, dimmer
-    the less of the inputs you have, then furnace and smithing recipes (shown
-    for reference). Recipes for the same item are one tile (planks from any
+    the less of the inputs you have. Recipes for the same item are one tile (planks from any
     log); it uses the variant you can make.
-  * Tabs: all, building, equipment (tools, weapons, armour), food, materials,
-    furnace. A search box (click it and type; any tab; Enter or Esc stops
+  * Tabs: all, building, equipment (tools, weapons, armour), food, materials. A search box (click it and type; any tab; Enter or Esc stops
     typing, right click clears) and a **Craftable** filter.
   * Under the grid: the chosen recipe's name, each input with have/need (green
     or red), and what to do: "Click: make 4, Shift+click: make all (48)",
@@ -203,7 +206,7 @@ it smelts into and how long it burns.
   near or the chunk is loaded, and saves them with the world in
   `<world>/furnaces.dcf` (items by name). Breaking a furnace spills its slots
   on the ground. Smelting recipes cannot be crafted from the inventory; the
-  recipe book's Furnace tab lists them with how to cook them.
+  furnace's own screen shows what it does with an item.
 * Protocol: `InventoryOp::OpenContainer` / `CloseContainer`; while one is open,
   slot numbers from `net::kContainerSlotBase` (64) name its slots in the usual
   `MoveSlot`, `MoveCount` and `Drop` ops. The server sends

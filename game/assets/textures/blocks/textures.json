@@ -179,6 +179,8 @@
     "fruit_stem_3",
     "cartography_table_top",
     "cartography_table_side",
+    "workbench_top",
+    "workbench_side",
     "stone_v1",
     "stone_v2",
     "dirt_v1",
@@ -2206,6 +2208,14 @@
       "oak_planks",
       "cartography_table_side",
       "cartography_table_side"
+    ],
+    "workbench": [
+      "workbench_side",
+      "workbench_side",
+      "workbench_top",
+      "oak_planks",
+      "workbench_side",
+      "workbench_side"
     ]
   },
   "painted": [

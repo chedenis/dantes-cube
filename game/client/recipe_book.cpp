@@ -13,14 +13,11 @@ const char* recipeTabName(RecipeTab tab) {
     case RecipeTab::Gear: return "Equipment";
     case RecipeTab::Food: return "Food";
     case RecipeTab::Materials: return "Materials";
-    case RecipeTab::Furnace: return "Furnace";
     default: return "";
     }
 }
 
 RecipeTab recipeTabOf(const items::Content& content, const items::Recipe& recipe) {
-    if (recipe.smelting)
-        return RecipeTab::Furnace;
     if (!content.items.valid(recipe.output.item))
         return RecipeTab::Materials;
     const items::ItemDesc& d = content.items.info(recipe.output.item);
@@ -66,6 +63,12 @@ f32 progressOf(const items::Inventory& inv, const std::vector<Need>& needs) {
 u32 rank(RecipeState s) { return static_cast<u32>(s); }
 
 } // namespace
+
+bool recipeMadeAt(const items::Recipe& recipe, world::BlockId station) {
+    if (recipe.smelting || recipe.smithing)
+        return false;
+    return recipe.stationBlock == world::kInvalidBlock || recipe.stationBlock == station;
+}
 
 u32 craftableTimes(const items::Inventory& inv, const items::Recipe& recipe, u32 cap) {
     u32 times = cap;
@@ -123,7 +126,7 @@ std::vector<RecipeEntry> buildRecipeBook(const items::Content& content, const it
     const auto& all = content.recipes.all();
     for (usize i = 0; i < all.size(); ++i) {
         const items::Recipe& r = all[i];
-        if (!content.items.valid(r.output.item))
+        if (!content.items.valid(r.output.item) || !recipeMadeAt(r, query.station))
             continue;
         if (searching) {
             if (!matchesSearch(content.items.info(r.output.item).displayName, query.search))
@@ -139,9 +142,7 @@ std::vector<RecipeEntry> buildRecipeBook(const items::Content& content, const it
         e.progress = progressOf(inv, needsOf(r));
         if (query.craftableOnly && e.state != RecipeState::Ready && e.state != RecipeState::NeedsStation)
             continue;
-        // Furnace recipes stay apart from crafting ones that make the same item.
-        const items::ItemId key = r.smelting ? static_cast<items::ItemId>(r.output.item | 0x8000u) : r.output.item;
-        auto [it, fresh] = byOutput.try_emplace(key, out.size());
+        auto [it, fresh] = byOutput.try_emplace(r.output.item, out.size());
         if (fresh) {
             out.push_back(e);
             continue;

@@ -3,15 +3,17 @@
 // order, and what the player still needs for each. Pure (no drawing), so the
 // inventory screen, tests and benchmarks share it.
 //
+//   * Only recipes the player can make where they are: by hand in the
+//     inventory, by hand or at the station at a station (right click a
+//     workbench). Furnace and smithing recipes live in those blocks' screens.
 //   * Tabs sort recipes by what they make: building blocks, tools and combat
-//     gear, food, materials, and what a furnace makes (shown for reference;
-//     the furnace does the cooking).
+//     gear, food, materials.
 //   * Recipes that make the same item are one entry (planks from any log,
 //     sticks from any planks): the entry shows the variant the player can
 //     make now, else the one they are closest to.
 //   * Order: ready to craft, then "has everything but needs a workbench
-//     nearby", then the rest by how much of the inputs the player has, then
-//     furnace and smithing-table recipes. Content order breaks ties, so the
+//     nearby", then the rest by how much of the inputs the player has.
+//     Content order breaks ties, so the
 //     list does not jump around while nothing changes.
 //   * "Craftable only" keeps the first two groups. A search matches the item's
 //     name (any tab), case-insensitively.
@@ -26,10 +28,10 @@
 
 namespace dc::game {
 
-enum class RecipeTab : u8 { All, Building, Gear, Food, Materials, Furnace, Count };
+enum class RecipeTab : u8 { All, Building, Gear, Food, Materials, Count };
 inline constexpr u32 kRecipeTabs = static_cast<u32>(RecipeTab::Count);
 const char* recipeTabName(RecipeTab tab);
-// The tab a recipe belongs to (never All).
+// The tab a recipe belongs to (never All; furnace recipes say Materials).
 RecipeTab recipeTabOf(const items::Content& content, const items::Recipe& recipe);
 
 enum class RecipeState : u8 {
@@ -52,7 +54,12 @@ struct RecipeBookQuery {
     RecipeTab tab = RecipeTab::All;
     bool craftableOnly = false;
     std::string_view search; // empty = everything; otherwise any tab
+    // The station the player is using (a workbench), or kInvalidBlock in the
+    // inventory: recipes for other stations are left out.
+    world::BlockId station = world::kInvalidBlock;
 };
+// Whether the book shows `recipe` at `station` (kInvalidBlock = by hand).
+bool recipeMadeAt(const items::Recipe& recipe, world::BlockId station);
 
 // Whether a station block (a recipe's stationBlock) is in reach.
 using StationTest = std::function<bool(world::BlockId)>;

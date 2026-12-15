@@ -53,6 +53,12 @@ struct FakeAccess final : game::InventoryAccess {
     void requestTrade(u32, u16 offer, u8 times) override { calls.push_back({'t', offer, times}); }
     bool workbenchNear = true;
     bool stationNear(u32, world::BlockId) const override { return workbenchNear; }
+    std::optional<world::BlockId> stationUse; // the next takeStationUse
+    std::optional<world::BlockId> takeStationUse(u32) override {
+        std::optional<world::BlockId> b = stationUse;
+        stationUse.reset();
+        return b;
+    }
     template <class F> void change(F&& f) {
         if (!apply)
             return;
@@ -74,6 +80,7 @@ struct Fixture {
 
     Fixture() { access.inv.slots.resize(items::kTotalSlots); }
     items::ItemId item(const char* n) const { return content->items.find(n).value_or(items::kNoItem); }
+    world::BlockId workbench() const { return content->items.info(item("workbench")).block; }
     void put(u32 slot, const char* n, u16 count) { access.inv.slots[slot] = {item(n), count, 0}; }
 
     platform::InputSnapshot press(Action a) {
@@ -507,6 +514,14 @@ TEST(InventoryUi, RendersOnTheGpu) {
     // one short of inputs (tools tab), a search, and the pad's frame in the book.
     f.send(f.pointer(f.ui.recipeTileCentre(0, 0)));
     f.send(f.pointer(f.ui.recipeTileCentre(0, 0) + vec2(1.0f)));
+    shot("book_hand.png"); // E: by hand only
+    // Right click a workbench: its recipes too.
+    f.send(f.press(Action::Pause));
+    f.access.stationUse = f.workbench();
+    f.send(f.pointer(f.ui.slotCentre(0, 0)));
+    f.frame();
+    f.send(f.pointer(f.ui.recipeTileCentre(0, 0)));
+    f.send(f.pointer(f.ui.recipeTileCentre(0, 0) + vec2(1.0f)));
     shot("book_ready.png");
     f.access.workbenchNear = false;
     f.frame();
@@ -530,8 +545,10 @@ TEST(InventoryUi, RendersOnTheGpu) {
     f.send(f.pointer(f.ui.searchBoxCentre(0), Action::Place)); // right click clears
     f.send(f.press(Action::Pause));
     f.send(f.press(Action::Pause));
-    f.send(f.pad(Action::Inventory));
-    f.send(f.pad(Action::NextItem));
+    f.access.workbenchNear = true;
+    f.access.stationUse = f.workbench();
+    f.send(f.step(vec2(0.0f)));
+    f.send(f.pad(Action::Place)); // RT: next tab
     f.tap({1.0f, 0.0f});
     shot("book_controller.png");
     EXPECT_EQ(r->validationMessageCount(), 0u);
@@ -853,7 +870,19 @@ TEST(RecipeBook, GroupsSortsAndSaysWhatIsMissing) {
     const auto stationNear = [](world::BlockId) { return false; };
     inv.add(f.content->items, {f.item("oak_planks"), 8, 0});
     inv.add(f.content->items, {f.item("stick"), 1, 0});
-    const std::vector<game::RecipeEntry> all = game::buildRecipeBook(*f.content, inv, {}, stationNear);
+    game::RecipeBookQuery atBench;
+    atBench.station = f.workbench();
+    // By hand: only hand recipes (sticks, the workbench), never the chest or the furnace's.
+    const std::vector<game::RecipeEntry> hand = game::buildRecipeBook(*f.content, inv, {}, stationNear);
+    EXPECT_NE(findEntry(hand, f.item("stick")), nullptr);
+    EXPECT_NE(findEntry(hand, f.item("workbench")), nullptr);
+    EXPECT_EQ(findEntry(hand, f.item("chest")), nullptr);
+    EXPECT_EQ(findEntry(hand, f.item("iron_ingot")), nullptr);
+    for (const game::RecipeEntry& e : hand)
+        EXPECT_EQ(f.content->recipes.get(e.recipe).stationBlock, world::kInvalidBlock);
+    // At a workbench: its recipes and the hand ones.
+    const std::vector<game::RecipeEntry> all = game::buildRecipeBook(*f.content, inv, atBench, stationNear);
+    EXPECT_EQ(findEntry(all, f.item("iron_ingot")), nullptr) << "smelting stays in the furnace";
     // One entry per output: sticks come from any planks.
     EXPECT_EQ(std::count_if(all.begin(), all.end(), [&](const auto& e) { return e.output == f.item("stick"); }), 1);
     const game::RecipeEntry* stick = findEntry(all, f.item("stick"));
@@ -869,7 +898,7 @@ TEST(RecipeBook, GroupsSortsAndSaysWhatIsMissing) {
     const game::RecipeEntry* chest = findEntry(all, f.item("chest"));
     ASSERT_NE(chest, nullptr);
     EXPECT_EQ(chest->state, game::RecipeState::NeedsStation);
-    // Ready first, then station-only, then missing (closest first), then the furnace's.
+    // Ready first, then station-only, then missing (closest first).
     for (usize i = 1; i < all.size(); ++i) {
         EXPECT_LE(static_cast<u32>(all[i - 1].state), static_cast<u32>(all[i].state)) << i;
         if (all[i - 1].state == game::RecipeState::Missing && all[i].state == game::RecipeState::Missing) {
@@ -877,10 +906,10 @@ TEST(RecipeBook, GroupsSortsAndSaysWhatIsMissing) {
         }
     }
     // With the workbench beside the player the chest is ready too.
-    const auto near = game::buildRecipeBook(*f.content, inv, {}, [](world::BlockId) { return true; });
+    const auto near = game::buildRecipeBook(*f.content, inv, atBench, [](world::BlockId) { return true; });
     EXPECT_EQ(findEntry(near, f.item("chest"))->state, game::RecipeState::Ready);
     // The craftable filter keeps ready and station-only entries.
-    game::RecipeBookQuery q;
+    game::RecipeBookQuery q = atBench;
     q.craftableOnly = true;
     const auto can = game::buildRecipeBook(*f.content, inv, q, stationNear);
     EXPECT_FALSE(can.empty());
@@ -897,18 +926,17 @@ TEST(RecipeBook, TabsAndSearch) {
     auto tab = [&](game::RecipeTab t) {
         game::RecipeBookQuery q;
         q.tab = t;
+        q.station = f.workbench();
         return game::buildRecipeBook(*f.content, inv, q, none);
     };
     const auto gear = tab(game::RecipeTab::Gear), food = tab(game::RecipeTab::Food);
-    const auto building = tab(game::RecipeTab::Building), furnace = tab(game::RecipeTab::Furnace);
+    const auto building = tab(game::RecipeTab::Building);
     EXPECT_NE(findEntry(gear, f.item("iron_pickaxe")), nullptr);
     EXPECT_NE(findEntry(gear, f.item("iron_sword")), nullptr);
     EXPECT_EQ(findEntry(gear, f.item("oak_planks")), nullptr);
     EXPECT_NE(findEntry(food, f.item("bread")), nullptr);
     EXPECT_NE(findEntry(building, f.item("stone_bricks")), nullptr);
     EXPECT_NE(findEntry(tab(game::RecipeTab::Materials), f.item("stick")), nullptr);
-    ASSERT_NE(findEntry(furnace, f.item("iron_ingot")), nullptr);
-    EXPECT_EQ(findEntry(furnace, f.item("iron_ingot"))->state, game::RecipeState::Elsewhere);
     // Every recipe output shows up in some tab, and All has them all.
     usize sum = 0;
     for (u32 t = 1; t < game::kRecipeTabs; ++t)
@@ -917,6 +945,7 @@ TEST(RecipeBook, TabsAndSearch) {
     // Search: case-insensitive, any tab.
     game::RecipeBookQuery q;
     q.tab = game::RecipeTab::Food;
+    q.station = f.workbench();
     q.search = "PICK";
     const auto picks = game::buildRecipeBook(*f.content, inv, q, none);
     EXPECT_NE(findEntry(picks, f.item("iron_pickaxe")), nullptr);
@@ -930,7 +959,11 @@ TEST(InventoryUi, RecipeBookWithTheMouse) {
     Fixture f;
     f.access.apply = &f.content->items;
     f.put(0, "oak_planks", 4);
-    f.send(f.press(Action::Inventory));
+    // Using a workbench opens the screen on its recipes, titled with it.
+    f.access.stationUse = f.workbench();
+    f.send(f.pointer({5.0f, 5.0f}));
+    ASSERT_TRUE(f.ui.isOpen(0));
+    EXPECT_EQ(f.ui.station(0), f.workbench());
     f.frame();
     // Tabs: clicking one shows only its recipes.
     f.send(f.pointer(f.ui.recipeTabCentre(0, game::RecipeTab::Gear), Action::Break));
@@ -977,8 +1010,17 @@ TEST(InventoryUi, RecipeBookWithTheController) {
     f.access.apply = &f.content->items;
     f.access.workbenchNear = false;
     f.put(0, "oak_planks", 8);
+    // E / Y: by hand only.
     f.send(f.pad(Action::Inventory));
-    f.send(f.pad(Action::NextItem)); // RB: into the book
+    EXPECT_EQ(f.ui.station(0), world::kInvalidBlock);
+    EXPECT_EQ(findEntry(f.ui.recipeBook(0), f.item("chest")), nullptr);
+    f.send(f.pad(Action::Crouch)); // B closes
+    ASSERT_FALSE(f.ui.isOpen(0));
+    // LT on a workbench: its recipes, starting in the book.
+    f.access.stationUse = f.workbench();
+    f.send(f.step(vec2(0.0f)));
+    ASSERT_TRUE(f.ui.isOpen(0));
+    f.send(f.step(vec2(0.0f)));
     ASSERT_TRUE(f.ui.cursor(0).inRecipes);
     // The first tile is ready; A crafts it.
     const std::vector<game::RecipeEntry> book = f.ui.recipeBook(0);
@@ -1006,7 +1048,7 @@ TEST(InventoryUi, RecipeBookWithTheController) {
     EXPECT_EQ(f.ui.recipeTab(0), game::RecipeTab::Building);
     f.send(f.pad(Action::Break));
     f.send(f.pad(Action::Break));
-    EXPECT_EQ(f.ui.recipeTab(0), game::RecipeTab::Furnace);
+    EXPECT_EQ(f.ui.recipeTab(0), game::RecipeTab::Materials);
     EXPECT_EQ(f.access.inv.slots[0].count, 8) << "the triggers switch tabs in the book, never throw";
     // The book draws (tabs, tiles, details) without trouble at any size.
     for (uvec2 fb : {uvec2(1600, 900), uvec2(640, 360), uvec2(3840, 2160)}) {

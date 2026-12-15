@@ -311,9 +311,9 @@ Layout layoutFor(uvec2 fb, const render::Viewport& v, u32 chestRows = 0, bool bo
     L.visible = std::max(1u, static_cast<u32>(L.gridH / L.rowH));
     if (L.book) {
         L.bookLo = vec2(L.listLo.x, L.panelLo.y + L.pad);
-        L.tabW = 20.0f * u;
+        L.tabW = 17.0f * u;
         L.tabH = 16.0f * u;
-        L.tabStep = 22.0f * u;
+        L.tabStep = 19.0f * u;
         L.toggleSize = vec2(48.0f * u, 12.0f * u);
         L.searchLo = L.bookLo + vec2(0.0f, L.tabH + 2.0f * u);
         L.searchSize = vec2(L.listW - L.toggleSize.x - 2.0f * u, 12.0f * u);
@@ -354,6 +354,7 @@ void ClientInventoryAccess::requestTrade(u32 local, u16 offer, u8 times) { m_cli
 bool ClientInventoryAccess::stationNear(u32 local, world::BlockId station) const {
     return m_client.stationNear(local, station);
 }
+std::optional<world::BlockId> ClientInventoryAccess::takeStationUse(u32 local) { return m_client.takeStationUse(local); }
 
 // ---- Drawing helpers ----------------------------------------------------------
 
@@ -610,6 +611,7 @@ void InventoryUi::refreshBook(u32 local, PlayerUi& p) {
     q.tab = p.tab;
     q.craftableOnly = p.craftableOnly;
     q.search = p.search;
+    q.station = p.station;
     p.book = buildRecipeBook(m_content, inv, q, [&](world::BlockId b) { return m_access.stationNear(local, b); });
     if (p.bookItem != items::kNoItem) {
         for (u32 i = 0; i < p.book.size(); ++i)
@@ -1312,8 +1314,12 @@ void InventoryUi::handleInput(u32 local, platform::InputSnapshot& in, f32 dt, st
         const bool openFurnace = furnaceUp && m_access.inventory(local);
         const bool openTrader = traderUp && m_access.inventory(local);
         const bool openChest = chestUp && m_access.inventory(local);
-        if ((in.wasPressed(Action::Inventory) || openFurnace || openTrader || openChest) && m_access.inventory(local)) {
+        const std::optional<world::BlockId> usedStation = m_access.takeStationUse(local);
+        if ((in.wasPressed(Action::Inventory) || openFurnace || openTrader || openChest || usedStation) &&
+            m_access.inventory(local)) {
             p.open = true;
+            p.station = !openFurnace && !openTrader && !openChest && usedStation ? *usedStation : world::kInvalidBlock;
+            p.bookItem = items::kNoItem;
             p.furnace = openFurnace;
             p.pane = openFurnace ? container->kind : net::ContainerKind::None;
             p.furnaceSlot = p.pane == net::ContainerKind::BrewingStand ? items::kBrewIngredient : 0u;
@@ -1330,7 +1336,7 @@ void InventoryUi::handleInput(u32 local, platform::InputSnapshot& in, f32 dt, st
             p.heldDir = ivec2(0);
             p.row = kRows - 1; // start on the selected hotbar slot
             p.col = std::min(m_access.selectedSlot(local), kHotbar - 1);
-            p.inRecipes = openTrader; // the offers are what the player came for
+            p.inRecipes = openTrader || p.station != world::kInvalidBlock; // what the player came for
             p.inArmor = false;
             in.pressed[static_cast<usize>(Action::Inventory)] = false;
         } else if (in.wasPressed(Action::Drop)) {
@@ -1830,14 +1836,25 @@ void InventoryUi::build(uvec2 fb, f32 dt, std::vector<UiQuad>& out) {
                     frame(out, lo, hi, u, rgba(150, 120, 170));
                 }
                 static constexpr const char* kTabIcons[kRecipeTabs][2] = {
-                    {"workbench", "oak_planks"}, {"stone_bricks", "cobblestone"}, {"iron_pickaxe", "wooden_pickaxe"},
-                    {"bread", "apple"},          {"stick", "coal"},               {"furnace", "iron_ingot"}};
+                    {"oak_planks", "stick"}, {"stone_bricks", "cobblestone"}, {"iron_pickaxe", "wooden_pickaxe"},
+                    {"bread", "apple"},      {"stick", "coal"}};
                 items::ItemId icon = m_content.items.find(kTabIcons[k][0]).value_or(items::kNoItem);
                 if (icon == items::kNoItem)
                     icon = m_content.items.find(kTabIcons[k][1]).value_or(items::kNoItem);
                 if (icon != items::kNoItem)
                     appendItemIcon(out, m_content, m_registry, icon, lo + vec2(L.tabW, L.tabH) * 0.5f, L.tabH - 5.0f * u,
                                    on || over ? 1.0f : 0.7f);
+            }
+            // Where the recipes are made: by hand, or the station's name.
+            {
+                std::string where = "By hand";
+                if (p.station != world::kInvalidBlock)
+                    if (const auto it = m_content.items.itemForBlock(p.station); m_content.items.valid(it))
+                        where = displayName(m_content, it);
+                const f32 x0 = L.tabLo(kRecipeTabs).x, room = L.listLo.x + L.listW - x0;
+                const f32 ts = textWidth(where, u) <= room ? u : L.hintScale;
+                appendText(out, vec2(L.listLo.x + L.listW - textWidth(where, ts), L.bookLo.y + std::floor((L.tabH - 8.0f * ts) * 0.5f)),
+                           where, ts, kTitle);
             }
             // Search box: the typed text, or the tab's name as a dim hint.
             {
@@ -2000,6 +2017,9 @@ void InventoryUi::build(uvec2 fb, f32 dt, std::vector<UiQuad>& out) {
             } else if (recipes > 0) {
                 appendText(out, L.detailsLo, mouse ? "Point at a recipe to see what it needs"
                                                    : "RB: recipes", L.hintScale, kTextDim);
+                if (p.station == world::kInvalidBlock)
+                    appendText(out, L.detailsLo + vec2(0.0f, 20.0f * u), "Use a workbench for more recipes",
+                               L.hintScale, kTextDim);
                 appendText(out, L.detailsLo + vec2(0.0f, 10.0f * u),
                            std::format("{} ready to make", std::count_if(p.book.begin(), p.book.end(), [](const RecipeEntry& e) {
                                return e.state == RecipeState::Ready;
@@ -2141,12 +2161,7 @@ void InventoryUi::build(uvec2 fb, f32 dt, std::vector<UiQuad>& out) {
                 const net::TradeOfferState& o = trader->offers[p.recipeRow];
                 const auto [soldOut, afford] = offerState(p.recipeRow);
                 tip = soldOut ? "Sold out" : (afford ? "Buy " : "") + displayName(m_content, o.result.item);
-            } else if (!p.trader && p.hover == Hover::Recipe && p.recipeRow < p.book.size()) {
-                const RecipeEntry& e = p.book[p.recipeRow];
-                tip = displayName(m_content, e.output);
-                if (e.state == RecipeState::Ready)
-                    tip = "Make " + tip;
-            }
+            } // recipes: the details under the grid name them (a tag would hide the tiles around)
             if (!tip.empty()) {
                 const vec2 lo = p.pointer + vec2(10.0f * u, -14.0f * u);
                 const vec2 hi = lo + vec2(textWidth(tip, u) + 4.0f * u, 12.0f * u);
