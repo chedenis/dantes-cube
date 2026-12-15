@@ -62,6 +62,8 @@ struct PlayerStatus {
     f32 hurt = 0.0f;        // 1 right after losing health, fading to 0 (screen flash, heart shake)
     f32 attackReady = 1.0f; // 0 just after a swing .. 1 ready (predicted locally)
     f32 draw = 0.0f;        // bow draw 0..1 (0 = not drawing)
+    u16 xpLevel = 0;        // experience level and progress to the next, 0..255 (EntityState)
+    u8 xpBar = 0;
     // The creature under the crosshair (within weapon reach + a little), for
     // the Diablo-style name and health bar; archetype 0 = none.
     u16 targetArchetype = 0;
