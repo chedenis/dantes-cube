@@ -12,6 +12,7 @@ dc_add_module(world
         src/light.cpp
         src/signs.cpp
         src/day_cycle.cpp
+        src/map.cpp
         src/rules.cpp
     DEPS
         core

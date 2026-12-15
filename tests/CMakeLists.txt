@@ -58,10 +58,13 @@ add_executable(dc_tests
     sound_names_test.cpp
     signs_test.cpp
     rules_test.cpp
+    commands_test.cpp
     audio_test.cpp
     sfx_test.cpp
+    map_test.cpp
     ${PROJECT_SOURCE_DIR}/game/client/inventory_ui.cpp
     ${PROJECT_SOURCE_DIR}/game/client/sign_ui.cpp
+    ${PROJECT_SOURCE_DIR}/game/client/chat_ui.cpp
     ${PROJECT_SOURCE_DIR}/game/client/menu_ui.cpp
     ${PROJECT_SOURCE_DIR}/game/client/sound_events.cpp
     ${PROJECT_SOURCE_DIR}/game/client/menus.cpp

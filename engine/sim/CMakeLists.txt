@@ -9,6 +9,7 @@ dc_add_module(sim
         src/combat.cpp
         src/server.cpp
         src/commands.cpp
+        src/builtin_commands.cpp
     DEPS
         core
         world
