@@ -184,6 +184,7 @@ f32 scoreOf(const ThinkContext& c, const Motion& m, const Brain& b, const Vitals
     case Behaviour::Mate: s = c.cues && c.cues->hasMate ? 1.9f : 0.0f; break;
     case Behaviour::Sit: s = c.cues && c.cues->sitting ? 2.5f : 0.0f; break;
     case Behaviour::Guard: s = c.cues && c.cues->hasGuard ? 2.2f : 0.0f; break;
+    case Behaviour::Sleep: break; // TODO(K): villagers sleep at night
     case Behaviour::Count: break;
     }
     if (s <= 0.0f)
@@ -340,6 +341,7 @@ bool think(const ThinkContext& c, Motion& m, Brain& b, Vitals& v) {
     case Behaviour::Sit:
         b.behaviourTime = 1.0f;
         break;
+    case Behaviour::Sleep:
     case Behaviour::Count:
         break;
     }

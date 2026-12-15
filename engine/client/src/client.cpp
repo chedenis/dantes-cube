@@ -1332,3 +1332,11 @@ std::span<const Client::Ear> Client::ears() const { return m_impl->ears; }
 u32 Client::localPlayerCount() const { return static_cast<u32>(m_impl->players.size()); }
 
 } // namespace dc::client
+
+namespace dc::client {
+
+// TODO(K): stubs until the trading implementation lands.
+void Client::requestOpenTrade(u32, net::EntityId) {}
+void Client::requestTrade(u32, u16, u8) {}
+
+} // namespace dc::client

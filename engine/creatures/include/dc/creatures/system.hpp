@@ -127,6 +127,11 @@ struct CreatureInfo {
     SpawnCategory category = SpawnCategory::None;
     vec3 goal{0.0f};
     bool hasPath = false;
+    // Settlement creatures (villagers, guardians, plaza chickens): their home
+    // (a villager's front door) and the settlement centre it belongs to.
+    bool hasHome = false;
+    vec3 home{0.0f};
+    ivec3 settlement{0};
     u64 ownerKey = 0;        // 0 = wild
     f32 ageSeconds = 0.0f;   // since birth; grown once it reaches Husbandry::growSeconds
     bool persistent = false; // kept and saved (tamed, bred or fed by a player)
