@@ -61,6 +61,6 @@ Picture: `creature_gallery --farm` writes `farm.png` and `pets.png`.
 
 ## Later
 
-- Food values for eggs and milk (milk clears effects) once food and potions land.
+- Milk clears status effects once potions land (milk is already drinkable; eggs fry into fried_egg).
 - Pet commands beyond sit, leads, name tags, pet beds.
 - New animal models through the Tripo pipeline (as for townsfolk figures).

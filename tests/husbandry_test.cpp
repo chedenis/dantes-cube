@@ -387,3 +387,13 @@ TEST(HusbandrySim, OwnerKeysAreStableAndDistinct) {
     EXPECT_NE(sim::Husbandry::ownerKey("ches"), sim::Husbandry::ownerKey("dana"));
     EXPECT_NE(sim::Husbandry::ownerKey(""), 0u);
 }
+
+TEST(HusbandrySim, MilkIsDrinkableAndEggsFry) {
+    Farm f;
+    const items::ItemDesc& milk = f.content->items.info(f.item("milk_bucket"));
+    EXPECT_GT(milk.food.points, 0);
+    EXPECT_TRUE(milk.food.alwaysEdible);
+    EXPECT_EQ(milk.food.leftover, f.item("copper_bucket"));
+    EXPECT_EQ(f.content->items.info(f.item("egg")).food.points, 0) << "raw eggs are an ingredient";
+    EXPECT_GT(f.content->items.info(f.item("fried_egg")).food.points, 0);
+}
