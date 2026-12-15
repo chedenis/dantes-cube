@@ -36,7 +36,7 @@ inline constexpr usize kTownStyleCount = 5;
 
 enum class TownSize : u8 { Hamlet, Village, Town };
 
-enum class PoiKind : u8 { Well, Market, Door, Church, Bench, Lantern };
+enum class PoiKind : u8 { Well, Market, Door, Church, Bench, Lantern, Bed };
 
 struct TownPoi {
     ivec3 pos{0}; // air voxel to stand in

@@ -588,7 +588,8 @@ ArchetypeDesc villager() {
     a.thinkHz = 2.0f;
     a.wanderRadius = 12.0f;
     a.behaviours = weights({{Behaviour::Idle, 0.6f}, {Behaviour::Wander, 0.5f}, {Behaviour::Visit, 1.0f},
-                            {Behaviour::Socialize, 0.8f}, {Behaviour::GoHome, 1.0f}, {Behaviour::Escape, 1.0f}});
+                            {Behaviour::Socialize, 0.8f}, {Behaviour::GoHome, 1.0f}, {Behaviour::Escape, 1.0f},
+                            {Behaviour::Sleep, 1.0f}});
     SpawnRule r;
     r.category = SpawnCategory::Settlement;
     a.spawns = {r};
@@ -615,6 +616,61 @@ ArchetypeDesc villager() {
                         {rgba(0xf2, 0xcd, 0xb2), rgba(0xec, 0xe6, 0xda), rgba(0x2c, 0x2f, 0x3d)},  // apothecary
                         {rgba(0xea, 0xb9, 0x96), rgba(0x6e, 0x73, 0x78), rgba(0x3a, 0x3b, 0x40)}}; // mayor
     // Append only: variant i is townsfolk i (game/assets/models/townsfolk).
+    return a;
+}
+
+// ---- Town guardian (workstream K) -------------------------------------------
+
+// Moss guardian: a big, gentle mossy stone keeper, one per town. It strolls the
+// plaza with a flower on its head and pounds any monster that comes into town.
+// Players and villagers are never its business (players cannot hit it either).
+ArchetypeDesc mossGuardian() {
+    ArchetypeDesc a;
+    a.name = "moss_guardian";
+    a.kind = net::EntityKind::Npc;
+    a.locomotion = Locomotion::Walker;
+    a.temperament = Temperament::Guardian;
+    a.halfWidth = 0.45f;
+    a.height = 2.3f;
+    a.bodyRadius = 0.7f;
+    a.walkSpeed = 1.0f;
+    a.runSpeed = 2.8f;
+    a.jumpVelocity = 8.6f;
+    a.turnRate = 4.0f;
+    a.maxHealth = 100;
+    a.thinkHz = 3.0f;
+    a.wanderRadius = 10.0f;
+    a.senseRadius = 20.0f;
+    a.attackReach = 2.2f;
+    a.attackDamage = 12;
+    a.attackCooldown = 1.4f;
+    a.attackKnockback = 7.0f;
+    a.knockbackResistance = 1.0f;
+    a.behaviours = weights({{Behaviour::Idle, 0.8f}, {Behaviour::Wander, 0.6f}, {Behaviour::Visit, 0.5f},
+                            {Behaviour::GoHome, 1.0f}, {Behaviour::Hunt, 1.5f}, {Behaviour::Attack, 2.0f},
+                            {Behaviour::Escape, 1.0f}});
+    SpawnRule r;
+    r.category = SpawnCategory::Settlement;
+    a.spawns = {r};
+    const vec3 head(0.0f, 1.9f, -0.05f);
+    const u32 moss = rgba(110, 160, 80), petal = rgba(250, 210, 90), eye = rgba(255, 220, 140);
+    a.model = ModelBuilder{}
+                  .slot({-0.5f, 0.85f, -0.34f}, {0.5f, 1.95f, 0.34f}, 1)                     // stone torso
+                  .slot({-0.52f, 1.75f, -0.36f}, {0.52f, 1.98f, 0.36f}, 2)                   // moss mantle
+                  .slot({-0.3f, 1.9f, -0.32f}, {0.3f, 2.3f, 0.2f}, 1, Bone::Head, head)       // head
+                  .slot({-0.31f, 2.22f, -0.33f}, {0.31f, 2.32f, 0.21f}, 2, Bone::Head, head)  // mossy cap
+                  .eyes(2.12f, -0.325f, 0.24f, 0.08f, Bone::Head, head, eye, 0.8f)
+                  .box({-0.06f, 2.32f, -0.08f}, {0.06f, 2.42f, 0.04f}, moss, Bone::Head, head)  // flower stem
+                  .box({-0.1f, 2.42f, -0.12f}, {0.1f, 2.48f, 0.08f}, petal, Bone::Head, head)   // flower
+                  .slot({-0.78f, 0.5f, -0.2f}, {-0.5f, 1.9f, 0.2f}, 1, Bone::ArmLeft, {-0.64f, 1.8f, 0.0f})
+                  .slot({0.5f, 0.5f, -0.2f}, {0.78f, 1.9f, 0.2f}, 1, Bone::ArmRight, {0.64f, 1.8f, 0.0f})
+                  .slot({-0.4f, 0.0f, -0.22f}, {-0.08f, 0.85f, 0.22f}, 3, Bone::LegFrontLeft, {-0.24f, 0.85f, 0.0f})
+                  .slot({0.08f, 0.0f, -0.22f}, {0.4f, 0.85f, 0.22f}, 3, Bone::LegFrontRight, {0.24f, 0.85f, 0.0f})
+                  .build();
+    // Stone, moss, legs: grey granite in most towns, sandstone and slate looks for variety.
+    a.model.palettes = {{rgba(150, 150, 140), moss, rgba(120, 118, 110)},
+                        {rgba(206, 184, 140), rgba(140, 170, 90), rgba(176, 152, 110)},
+                        {rgba(96, 102, 112), rgba(90, 140, 96), rgba(78, 82, 92)}};
     return a;
 }
 
@@ -1251,6 +1307,7 @@ void registerDefaultCreatures(Catalog& c) {
     c.add(cow());
     c.add(fox());
     c.add(cat());
+    c.add(mossGuardian()); // town guardian (trading thread)
     c.add(cinderKnight()); // hell fortresses (workstream M, Phase 4)
     c.add(hollowKing());   // the final boss
 }

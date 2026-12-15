@@ -484,7 +484,7 @@ TEST(Protocol, InventoryFieldsRoundTrip) {
     // A bad op is rejected rather than misread.
     std::vector<std::byte> bytes = net::encodeMessage(cmds);
     const usize opAt = bytes.size() - 18; // op, recipe(2), times, from, to, container(12)
-    bytes[opAt] = std::byte{9};
+    bytes[opAt] = std::byte{10};
     EXPECT_FALSE(net::decodeMessage(bytes));
 }
 

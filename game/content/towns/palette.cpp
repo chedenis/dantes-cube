@@ -71,6 +71,9 @@ TownPalette makeTownPalette(const BlockRegistry& reg, TownStyle style) {
     setAll(p, Role::Barrel, R.pick({"barrel"}, oakLog));
     setAll(p, Role::Crate, R.pick({"crate"}, oakPlanks));
     setAll(p, Role::Hay, R.pick({"hay_bale"}, kInvalidBlock));
+    setAll(p, Role::Furnace, R.pick({"furnace"}, kInvalidBlock));
+    setAll(p, Role::Workbench, R.pick({"workbench"}, kInvalidBlock));
+    setAll(p, Role::Campfire, R.pick({"campfire"}, kInvalidBlock));
     setAll(p, Role::Window, R.pick({"glass"}, world::kAir));
     setAll(p, Role::Bars, R.pick({"iron_bars"}, world::kAir));
     setAll(p, Role::Bell, R.pick({"bell"}, kInvalidBlock));

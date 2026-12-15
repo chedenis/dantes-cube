@@ -575,6 +575,22 @@ struct Sim::Impl {
     void dropFurnace(ivec3 voxel);
     void tickFurnaces(f32 dt);
     void containerUpdates(std::vector<net::ContainerSnapshot>& out);
+
+    // Trading (dc/items/trading.hpp): one trader per villager anyone has
+    // opened, and the villager each player is trading with.
+    std::unordered_map<net::EntityId, items::TraderState> traders;
+    std::unordered_map<net::PlayerId, net::EntityId> trading;
+    struct VillagerView {
+        creatures::CreatureInfo info;
+        vec3 min{0.0f};
+        vec3 max{0.0f};
+    };
+    std::optional<VillagerView> villager(net::EntityId id) const;
+    bool canTradeWith(const PlayerInfo& p, const VillagerView& v) const;
+    items::ProfessionId professionFor(const VillagerView& v) const;
+    bool openTrade(PlayerInfo& p, net::EntityId entity);
+    bool tradeWith(PlayerInfo& p, u16 offer, u32 times);
+    void tickTraders(f32 dt);
     // Same rule for shaped collision (slabs, stairs, fences, ladders).
     world::VoxelCollision collision(ivec3 v) const {
         if (!world.hasChunk(world::chunkOf(v))) {
@@ -735,11 +751,18 @@ bool Sim::Impl::applyInventory(PlayerInfo& p, const net::InventoryRequest& req) 
     switch (req.op) {
     case net::InventoryOp::None:
         return false;
+    case net::InventoryOp::Enchant:
+        return false; // TODO(I): enchanting table
     case net::InventoryOp::OpenContainer:
         return openContainer(p, req.container);
     case net::InventoryOp::CloseContainer:
         p.containerOpen = false;
+        trading.erase(p.id);
         return false;
+    case net::InventoryOp::OpenTrade:
+        return openTrade(p, req.entity);
+    case net::InventoryOp::Trade:
+        return tradeWith(p, req.recipe, std::max<u32>(1, req.times));
     case net::InventoryOp::MoveSlot:
         if (req.from >= net::kContainerSlotBase || req.to >= net::kContainerSlotBase)
             return containerMove(p, req.from, req.to, 0);
@@ -804,6 +827,7 @@ bool Sim::Impl::openContainer(PlayerInfo& p, ivec3 voxel) {
             chests.try_emplace(half);
     else
         return false;
+    trading.erase(p.id);
     p.containerOpen = true;
     p.container = voxel;
     return false; // the inventory itself did not change
@@ -1095,7 +1119,28 @@ void Sim::Impl::containerUpdates(std::vector<net::ContainerSnapshot>& out) {
             p.containerOpen = false;
         net::ContainerSnapshot snap;
         snap.player = p.id;
-        if (p.containerOpen && storage) {
+        if (auto t = trading.find(p.id); t != trading.end()) {
+            const std::optional<VillagerView> v = villager(t->second);
+            auto tr = traders.find(t->second);
+            if (!v || tr == traders.end() || !canTradeWith(p, *v)) {
+                trading.erase(t);
+            } else {
+                const items::TraderState& trader = tr->second;
+                snap.kind = net::ContainerKind::Trader;
+                snap.entity = t->second;
+                snap.profession = trader.profession;
+                const auto wire = [](const items::ItemStack& st) {
+                    return net::SlotState{st.item, st.count, st.instance, st.wear};
+                };
+                const items::Profession& prof = config->content->professions[trader.profession];
+                for (usize i = 0; i < prof.offers.size(); ++i) {
+                    const items::TradeOffer& o = prof.offers[i];
+                    snap.offers.push_back({wire(o.cost), wire(o.cost2), wire(o.result),
+                                           i < trader.uses.size() ? trader.uses[i] : u8{0}, o.maxUses});
+                }
+            }
+        }
+        if (p.containerOpen && storage && snap.kind == net::ContainerKind::None) {
             snap.kind = net::ContainerKind::Chest;
             snap.voxel = p.container;
             for (const ivec3& half : storageHalves(p.container)) {
@@ -1103,7 +1148,7 @@ void Sim::Impl::containerUpdates(std::vector<net::ContainerSnapshot>& out) {
                 for (const items::ItemStack& st : slots)
                     snap.slots.push_back({st.item, st.count, st.instance, st.wear});
             }
-        } else if (p.containerOpen) {
+        } else if (p.containerOpen && snap.kind == net::ContainerKind::None) {
             const items::FurnaceState& f = furnaces.at(p.container);
             snap.kind = net::ContainerKind::Furnace;
             snap.voxel = p.container;
@@ -1119,6 +1164,113 @@ void Sim::Impl::containerUpdates(std::vector<net::ContainerSnapshot>& out) {
             continue;
         it->second = snap;
         out.push_back(snap);
+    }
+}
+
+// ---- Trading ----------------------------------------------------------------
+
+std::optional<Sim::Impl::VillagerView> Sim::Impl::villager(net::EntityId id) const {
+    std::optional<creatures::CreatureInfo> info = creatureSystem->info(id);
+    if (!info || info->state.health == 0)
+        return std::nullopt;
+    const creatures::ArchetypeDesc& a = creatureSystem->catalog().get(info->state.archetype);
+    if (a.temperament != creatures::Temperament::Villager)
+        return std::nullopt;
+    VillagerView v;
+    v.min = info->state.position - vec3(a.halfWidth, 0.0f, a.halfWidth);
+    v.max = info->state.position + vec3(a.halfWidth, a.height, a.halfWidth);
+    v.info = std::move(*info);
+    return v;
+}
+
+// Awake and within reach of the player's eye.
+bool Sim::Impl::canTradeWith(const PlayerInfo& p, const VillagerView& v) const {
+    if (v.info.behaviour == creatures::Behaviour::Sleep)
+        return false;
+    const vec3 eye = eyeOf(p);
+    return glm::distance(eye, glm::clamp(eye, v.min, v.max)) <= config->maxReach + 0.5f;
+}
+
+// The workstation nearest the villager's front door (or where it stands) picks
+// its profession; with none in range it is a peddler (the profession without a
+// workstation), or failing that one picked from its home.
+items::ProfessionId Sim::Impl::professionFor(const VillagerView& v) const {
+    const items::Content& content = *config->content;
+    if (content.professions.empty())
+        return items::kNoProfession;
+    const vec3 from = v.info.hasHome ? v.info.home : v.info.state.position;
+    const ivec3 c = world::voxelAt(from);
+    constexpr i32 kReach = 5;
+    items::ProfessionId best = items::kNoProfession;
+    i32 bestDist = std::numeric_limits<i32>::max();
+    for (i32 dy = -2; dy <= 3; ++dy)
+        for (i32 dz = -kReach; dz <= kReach; ++dz)
+            for (i32 dx = -kReach; dx <= kReach; ++dx) {
+                const ivec3 at = c + ivec3(dx, dy, dz);
+                if (!world.hasChunk(world::chunkOf(at)))
+                    continue;
+                const world::BlockId b = world.getBlock(at);
+                if (b == world::kAir)
+                    continue;
+                const items::ProfessionId prof = items::professionForWorkstation(content, b);
+                const i32 d = dx * dx + dy * dy + dz * dz;
+                if (prof != items::kNoProfession && d < bestDist) {
+                    best = prof;
+                    bestDist = d;
+                }
+            }
+    if (best != items::kNoProfession)
+        return best;
+    if (const items::ProfessionId fallback = items::fallbackProfession(content); fallback != items::kNoProfession)
+        return fallback;
+    const u64 h = hashIvec3(c.x, c.y, c.z);
+    return static_cast<items::ProfessionId>(h % content.professions.size());
+}
+
+bool Sim::Impl::openTrade(PlayerInfo& p, net::EntityId entity) {
+    const std::optional<VillagerView> v = villager(entity);
+    if (!v)
+        return false;
+    if (!canTradeWith(p, *v))
+        return false;
+    auto it = traders.find(entity);
+    if (it == traders.end()) {
+        const items::ProfessionId prof = professionFor(*v);
+        if (prof == items::kNoProfession)
+            return false; // no trades in this content
+        it = traders.emplace(entity, items::makeTrader(*config->content, prof)).first;
+    }
+    p.containerOpen = false;
+    trading[p.id] = entity;
+    return false; // the inventory itself did not change
+}
+
+bool Sim::Impl::tradeWith(PlayerInfo& p, u16 offer, u32 times) {
+    auto t = trading.find(p.id);
+    if (t == trading.end())
+        return false;
+    const std::optional<VillagerView> v = villager(t->second);
+    auto tr = traders.find(t->second);
+    if (!v || tr == traders.end() || !canTradeWith(p, *v))
+        return false;
+    u32 made = 0;
+    while (made < std::min<u32>(times, 64) && items::trade(*config->content, p.inventory, tr->second, offer))
+        ++made;
+    return made > 0;
+}
+
+// Restocks sold-out offers and forgets villagers that are gone.
+void Sim::Impl::tickTraders(f32 dt) {
+    if (!config->content)
+        return;
+    const bool sweep = tick % 30 == 0;
+    for (auto it = traders.begin(); it != traders.end();) {
+        if (sweep && !creatureSystem->info(it->first)) {
+            it = traders.erase(it);
+            continue;
+        }
+        items::tickTrader(it->second, dt, config->tradeRestockSeconds);
+        ++it;
     }
 }
 
@@ -1853,6 +2005,7 @@ void Sim::removePlayer(net::PlayerId id) {
     m_impl->mining.erase(id);
     m_impl->containerSent.erase(id);
     m_impl->peacefulRegen.erase(id);
+    m_impl->trading.erase(id);
     std::erase(m_impl->inventoryDirty, id);
 }
 
@@ -1864,6 +2017,20 @@ u32 Sim::give(net::PlayerId id, items::ItemStack stack) {
     if (left != stack.count)
         m_impl->markInventory(id);
     return left;
+}
+
+void Sim::giveXp(net::PlayerId id, u32 points) {
+    if (PlayerInfo* p = m_impl->findPlayer(id))
+        p->xp += points; // TODO(I): Mend repairs first
+}
+
+void Sim::dropXp(vec3 position, u32 points) {
+    (void)position;
+    (void)points; // TODO(I): orbs
+}
+
+std::vector<Sim::XpOrb> Sim::xpOrbs() const {
+    return {}; // TODO(I)
 }
 
 const items::FurnaceState* Sim::furnace(ivec3 voxel) const {
@@ -2065,6 +2232,7 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
     s.boss->appendStates(r.entities);
     s.tickFurnaces(dt);
     s.tickCampfires(dt);
+    s.tickTraders(dt);
 
     if (s.tick % 64 == 0)
         s.sweepChests();
@@ -2403,6 +2571,11 @@ void Sim::setTimeOfDay(f32 timeOfDay) {
     const u32 now = m_impl->dayClock % len;
     const auto target = static_cast<u32>(std::lround(world::wrapTimeOfDay(timeOfDay) * static_cast<f32>(len))) % len;
     m_impl->dayClock += target >= now ? target - now : len - now + target;
+}
+
+const items::TraderState* Sim::trader(net::EntityId entity) const {
+    auto it = m_impl->traders.find(entity);
+    return it == m_impl->traders.end() ? nullptr : &it->second;
 }
 
 } // namespace dc::sim
