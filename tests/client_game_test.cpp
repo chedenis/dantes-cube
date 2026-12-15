@@ -66,9 +66,11 @@ struct Game {
     std::vector<platform::InputSnapshot> inputs;
 
     world::BlockId sign = world::kInvalidBlock;
+    std::shared_ptr<const items::Content> content;
 
     explicit Game(u32 players, std::filesystem::path avatar = {}, bool thirdPerson = false,
-                  std::filesystem::path figures = {}, bool withSign = false) {
+                  std::filesystem::path figures = {}, bool withSign = false,
+                  std::string_view contentText = {}) {
         if (withSign) { // last in the registry, so the last hotbar entry
             world::BlockDesc d = world::BlockDesc::uniform("test_sign", "stone");
             d.shape = world::BlockShape::Sign;
@@ -80,6 +82,12 @@ struct Game {
         sc.sim.generator.surfaceAmplitude = 0;
         sc.sim.generator.caveDensity = 0.0f;
         sc.sim.spawnCreatures = false; // tests spawn the creatures they need
+        if (!contentText.empty()) {
+            auto c = std::make_shared<items::Content>();
+            EXPECT_TRUE(items::loadContent(contentText, registry, *c).ok());
+            content = c;
+            sc.sim.content = content;
+        }
         server = std::make_unique<sim::Server>(registry, sc, network.createServer());
         client::ClientConfig cc;
         cc.localPlayerNames.clear();
@@ -89,7 +97,7 @@ struct Game {
         cc.startInThirdPerson = thirdPerson;
         cc.figureModels = figures;
         client = std::make_unique<client::Client>(
-            client::ClientDeps{&registry, &renderer, &jobs, network.connectClient()}, cc);
+            client::ClientDeps{&registry, &renderer, &jobs, network.connectClient(), content.get()}, cc);
         inputs.resize(players);
         for (auto& in : inputs) {
             in.connected = true;
@@ -286,6 +294,33 @@ TEST(ClientGame, StationNearLooksAroundTheEyeInTheClientWorld) {
     EXPECT_FALSE(g.client->stationNear(0, ground, 0.5f)) << "out of a short reach";
     EXPECT_FALSE(g.client->stationNear(0, world::kInvalidBlock));
     EXPECT_FALSE(g.client->stationNear(3, ground)) << "no such local player";
+}
+
+TEST(ClientGame, UsingACraftingStationOpensItsRecipes) {
+    // Whatever the flat ground is made of is a "workbench" here.
+    Game g(1, {}, false, {}, false,
+           "[recipe a]\nin = dirt\nout = sand\nstation = grass\n"
+           "[recipe b]\nin = dirt\nout = grass\nstation = sand\n");
+    g.run(120);
+    g.inputs[0].look = {0.0f, -1.2f};
+    auto views = g.run(2);
+    ASSERT_TRUE(views[0].hasHighlight);
+    const ivec3 target = views[0].highlightVoxel;
+    const world::BlockId ground = g.server->sim().world().getBlock(target);
+    EXPECT_FALSE(g.client->takeStationUse(0));
+    g.press(0, platform::Action::Place);
+    g.run(2);
+    const std::optional<world::BlockId> used = g.client->takeStationUse(0);
+    ASSERT_TRUE(used);
+    EXPECT_EQ(*used, ground);
+    EXPECT_FALSE(g.client->takeStationUse(0)) << "once";
+    EXPECT_EQ(g.server->sim().world().getBlock(target + ivec3(0, 1, 0)), world::kAir) << "nothing placed on it";
+    // Crouching places against it instead of opening it.
+    g.inputs[0].down.set(static_cast<usize>(platform::Action::Crouch));
+    g.press(0, platform::Action::Place);
+    g.run(2);
+    EXPECT_FALSE(g.client->takeStationUse(0));
+    EXPECT_FALSE(g.client->takeStationUse(5));
 }
 
 TEST(ClientGame, DrawsCreaturesButNotLocalPlayers) {

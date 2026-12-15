@@ -135,6 +135,7 @@ struct LocalPlayer {
     bool eating = false;    // use held on food (PlayerCommand::use; the server eats)
     bool aimsAtCreature = false; // a creature within reach under the crosshair (right click uses it)
     std::optional<SignEdit> signEdit;           // waiting for the game's editor (takeSignEdit)
+    std::optional<world::BlockId> stationUse;   // a workbench was used (takeStationUse)
     std::deque<net::SignEditRequest> signOps;   // text to send, one per command
     std::deque<std::string> chatOut;            // typed lines to send, one per command
     std::vector<net::ChatMessage> chatIn;       // received, waiting for takeChat
@@ -936,6 +937,16 @@ void Client::Impl::handleSurvivalClicks(LocalPlayer& p) {
             p.inventoryOps.push_back(open);
             return;
         }
+        // Using a crafting station (the workbench) opens its recipes.
+        if (deps.content && !in.isDown(platform::Action::Crouch)) {
+            const world::BlockId family = deps.content->familyOf(hit.id);
+            for (const items::Recipe& r : deps.content->recipes.all())
+                if (r.stationBlock == family && !r.smelting && !r.smithing) {
+                    p.stationUse = family;
+                    swings.start(p.id, true);
+                    return;
+                }
+        }
         const items::ItemStack stack = heldStack(p);
         // A full bucket pours its source in front of the clicked face (the
         // server sends the new fluid back).
@@ -1427,6 +1438,14 @@ void Client::requestCloseContainer(u32 local) {
     net::InventoryRequest close;
     close.op = net::InventoryOp::CloseContainer;
     m_impl->players[local].inventoryOps.push_back(close);
+}
+
+std::optional<world::BlockId> Client::takeStationUse(u32 local) {
+    if (local >= m_impl->players.size())
+        return std::nullopt;
+    std::optional<world::BlockId> b = m_impl->players[local].stationUse;
+    m_impl->players[local].stationUse.reset();
+    return b;
 }
 
 std::optional<SignEdit> Client::takeSignEdit(u32 local) {

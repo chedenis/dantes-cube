@@ -170,6 +170,12 @@ public:
     // the same test the server makes before a craft. For the recipe book's
     // "needs a workbench nearby" hint; the server still decides.
     bool stationNear(u32 local, world::BlockId station, f32 reach = 4.0f) const;
+    // When a local player uses (Place, not crouching) a crafting station, a
+    // block that some recipe names as its station other than the furnace and
+    // smithing table (those open containers), e.g. the workbench: returns the
+    // station's family block once, so the game can open the inventory on that
+    // station's recipes. Nothing is placed against it.
+    std::optional<world::BlockId> takeStationUse(u32 local);
 
     // Containers (furnaces, stations). Using (Action::Place) one opens it; slot
     // numbers from net::kContainerSlotBase up in requestMoveSlot and
