@@ -8,6 +8,7 @@
 #include "crop_blocks.hpp"
 #include "food_blocks.hpp"
 #include "enchanting_blocks.hpp"
+#include "trading_blocks.hpp"
 #include "husbandry_blocks.hpp"
 #include "ore_blocks.hpp"
 #include "sapling_blocks.hpp"
@@ -39,7 +40,8 @@ struct GameBlocks {
     StructureBlocks structures;        // monster spawners
     EnchantingBlocks enchanting;       // enchanting table, bookshelf, anvil, grindstone, smithing table (newest: last)
     BrewingBlocks brewing;             // brewing stand (potions)
-    HellBlocks hell;                   // hell fortresses and the boss lair (newest: last)
+    HellBlocks hell;                   // hell fortresses and the boss lair
+    TradingBlocks trading;             // cartography table (newest: last)
 };
 
 GameBlocks registerGameBlocks(world::BlockRegistry& registry);

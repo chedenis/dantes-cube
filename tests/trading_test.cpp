@@ -356,7 +356,7 @@ TEST(TradingSim, OnlyVillagersInReachTrade) {
 
 TEST(TradingTowns, HousesHaveWorkstationsAndBeds) {
     using namespace game::towns;
-    std::array<u32, 6> trades{}; // hay, furnace, workbench, campfire, bookshelf, brewing stand
+    std::array<u32, 7> trades{}; // hay, furnace, workbench, campfire, bookshelf, brewing stand, cartography
     u32 none = 0;
     for (u64 seed = 0; seed < 200; ++seed) {
         HouseSpec spec;
@@ -366,13 +366,14 @@ TEST(TradingTowns, HousesHaveWorkstationsAndBeds) {
         for (const Cell& c : t.structure.cells) {
             const Role r = c.role;
             found += r == Role::Hay || r == Role::Furnace || r == Role::Workbench || r == Role::Campfire ||
-                     r == Role::Bookshelf || r == Role::BrewingStand;
+                     r == Role::Bookshelf || r == Role::BrewingStand || r == Role::CartographyTable;
             trades[0] += r == Role::Hay;
             trades[1] += r == Role::Furnace;
             trades[2] += r == Role::Workbench;
             trades[3] += r == Role::Campfire;
             trades[4] += r == Role::Bookshelf;
             trades[5] += r == Role::BrewingStand;
+            trades[6] += r == Role::CartographyTable;
         }
         EXPECT_LE(found, 1u) << "one trade per house";
         none += found == 0;
@@ -435,4 +436,15 @@ TEST(TradingContent, AlchemistSellsPotionsAtABrewingStand) {
     EXPECT_EQ(items::professionForWorkstation(c, *g.r.find("brewing_stand")), alchemist);
     EXPECT_EQ(c.professions[alchemist].offers.size(), 9u) << "no offer skipped for a missing item";
     EXPECT_NE(g.offerFor(alchemist, "healing_potion"), 0xFFFF);
+}
+
+TEST(TradingContent, CartographerSellsMapsAtACartographyTable) {
+    Game g;
+    const items::Content& c = *g.content;
+    const items::ProfessionId cartographer = g.profession("cartographer");
+    ASSERT_NE(cartographer, items::kNoProfession);
+    EXPECT_EQ(items::professionForWorkstation(c, g.b.trading.cartographyTable), cartographer);
+    EXPECT_EQ(c.professions[cartographer].offers.size(), 7u) << "no offer skipped for a missing item";
+    EXPECT_NE(g.offerFor(cartographer, "map"), 0xFFFF);
+    EXPECT_NE(g.offerFor(cartographer, "compass"), 0xFFFF);
 }

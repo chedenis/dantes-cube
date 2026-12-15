@@ -21,6 +21,7 @@ add_library(dc_game_content STATIC
     structure_blocks.cpp
     brewing_blocks.cpp
     hell_blocks.cpp
+    trading_blocks.cpp
     nature_features.cpp
     item_content.cpp)
 add_library(dc::game_content ALIAS dc_game_content)

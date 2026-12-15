@@ -168,6 +168,8 @@
     "smithing_table_top",
     "smithing_table_side",
     "brewing_stand",
+    "cartography_table_top",
+    "cartography_table_side",
     "stone_v1",
     "stone_v2",
     "dirt_v1",
@@ -2072,6 +2074,14 @@
       "spawner_top",
       "spawner_cinder_knight",
       "spawner_cinder_knight"
+    ],
+    "cartography_table": [
+      "cartography_table_side",
+      "cartography_table_side",
+      "cartography_table_top",
+      "oak_planks",
+      "cartography_table_side",
+      "cartography_table_side"
     ]
   },
   "painted": [
