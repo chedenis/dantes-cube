@@ -63,6 +63,8 @@ struct PlayerStatus {
     f32 hurt = 0.0f;        // 1 right after losing health, fading to 0 (screen flash, heart shake)
     f32 attackReady = 1.0f; // 0 just after a swing .. 1 ready (predicted locally)
     f32 draw = 0.0f;        // bow draw 0..1 (0 = not drawing)
+    u16 xpLevel = 0;        // experience level and progress to the next, 0..255 (EntityState)
+    u8 xpBar = 0;
     // Status effects with levels and whole seconds left (server copy), and
     // the shield: worn (offhand item id, 0 = none) and raised now.
     std::vector<net::EffectInfo> effects;
@@ -159,13 +161,17 @@ public:
     // Throws `count` items from `slot` in front of the player.
     void requestDrop(u32 local, u8 slot, u8 count = 1);
 
-    // Containers (furnaces). Using (Action::Place) a furnace opens it; slot
+    // Containers (furnaces, stations). Using (Action::Place) one opens it; slot
     // numbers from net::kContainerSlotBase up in requestMoveSlot and
     // requestDrop name its slots. container() is the server's latest copy,
     // null while none is open.
     const net::ContainerSnapshot* container(u32 local) const;
     void requestOpenContainer(u32 local, ivec3 voxel);
     void requestCloseContainer(u32 local);
+    // Enchanting table: takes offer 0..2 of the open table (InventoryOp::Enchant).
+    // Stations (anvil, grindstone, smithing table) need nothing more: their
+    // output is taken with requestMoveSlot from kContainerSlotBase + 2.
+    void requestEnchant(u32 local, u8 offer);
 
     // Trading. Using (Action::Place) a villager opens its trade screen: then
     // container() has kind Trader with its offers. requestTrade buys offer
