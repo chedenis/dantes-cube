@@ -7,6 +7,7 @@
 #include "crop_blocks.hpp"
 #include "food_blocks.hpp"
 #include "enchanting_blocks.hpp"
+#include "husbandry_blocks.hpp"
 #include "ore_blocks.hpp"
 #include "sapling_blocks.hpp"
 #include "shaped_blocks.hpp"
@@ -29,6 +30,7 @@ struct GameBlocks {
     SignBlocks signs;                  // oak/pine/birch/blackwood signs (after everything: ids stay put)
     CropBlocks crops;                  // farm crops, a block per growth stage
     FoodBlocks food;                   // campfire (newest: ids stay put)
+    HusbandryBlocks husbandry;         // wool colours (after everything: ids stay put)
     EnchantingBlocks enchanting;       // enchanting table, bookshelf, anvil, grindstone, smithing table
 };
 

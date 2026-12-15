@@ -12,6 +12,8 @@ dc_add_module(items
         src/tools.cpp
         src/armor.cpp
         src/enchant.cpp
+        src/effects.cpp
+        src/brewing.cpp
     DEPS
         core
         world)

@@ -2068,6 +2068,162 @@ in = 3 stick, charcoal, 3 birch_log
 out = campfire
 station = workbench
 
+# ---------------------------------------------------------------------------
+# Animal husbandry (docs/husbandry.md, workstream J): eggs, milk, dyes and the
+# wool colours. Breeding food, shearing, milking and laying are creature data
+# (engine/creatures/src/roster.cpp); items go last so older ids never move.
+# Sheep shear into the cloth blocks; a dye used on a sheep colours its wool.
+# ---------------------------------------------------------------------------
+
+[item egg]
+kind = material
+max_stack = 16
+tags = food_ingredient
+
+# Using an empty copper bucket on a grown cow fills it. Drinking it gives the
+# bucket back (and, once potions land, clears status effects).
+[item milk_bucket]
+kind = consumable
+display = Milk bucket
+max_stack = 1
+tags = food
+food = 1 0.1
+eat_seconds = 1.6
+always_edible = true
+leftover = copper_bucket
+
+[item white_dye]
+kind = material
+display = White dye
+tags = dye
+
+[item red_dye]
+kind = material
+display = Red dye
+tags = dye
+
+[item yellow_dye]
+kind = material
+display = Yellow dye
+tags = dye
+
+[item pink_dye]
+kind = material
+display = Pink dye
+tags = dye
+
+[item purple_dye]
+kind = material
+display = Purple dye
+tags = dye
+
+[item green_dye]
+kind = material
+display = Green dye
+tags = dye
+
+[item black_dye]
+kind = material
+display = Black dye
+tags = dye
+
+# Eggs fry on a campfire or in a furnace.
+[item fried_egg]
+kind = consumable
+display = Fried egg
+tags = food
+food = 4 0.6
+
+[recipe fried_egg]
+in = egg
+out = fried_egg
+station = furnace
+
+# Dyes from flowers (by hand), bone, coal and cactus.
+[recipe red_dye]
+in = flower_red
+out = 2 red_dye
+
+[recipe yellow_dye]
+in = flower_gold
+out = 2 yellow_dye
+
+[recipe blue_dye_from_cornflower]
+in = cornflower
+out = blue_dye
+
+[recipe pink_dye]
+in = pink_petals
+out = pink_dye
+
+[recipe purple_dye]
+in = allium
+out = 2 purple_dye
+
+[recipe purple_dye_from_mixing]
+in = red_dye, blue_dye
+out = 2 purple_dye
+
+[recipe pink_dye_from_mixing]
+in = red_dye, white_dye
+out = 2 pink_dye
+
+[recipe white_dye]
+in = bone
+out = 3 white_dye
+
+[recipe black_dye]
+in = coal
+out = 2 black_dye
+
+[recipe green_dye]
+in = cactus
+out = green_dye
+station = furnace
+
+# Any cloth takes any dye at a workbench.
+[recipe cloth_red_from_dye]
+in = cloth_white, red_dye
+out = cloth_red
+station = workbench
+
+[recipe cloth_yellow]
+in = cloth_white, yellow_dye
+out = cloth_yellow
+station = workbench
+
+[recipe cloth_pink]
+in = cloth_white, pink_dye
+out = cloth_pink
+station = workbench
+
+[recipe cloth_purple]
+in = cloth_white, purple_dye
+out = cloth_purple
+station = workbench
+
+[recipe cloth_green]
+in = cloth_white, green_dye
+out = cloth_green
+station = workbench
+
+[recipe cloth_black]
+in = cloth_white, black_dye
+out = cloth_black
+station = workbench
+
+[recipe cloth_white_from_dye]
+in = cloth_black, white_dye
+out = cloth_white
+station = workbench
+
+# What the new farm animals drop when killed.
+[loot sheep]
+drop = cloth_white 1
+
+[loot cow]
+drop = leather 0-2
+
 # ---- Experience, enchanting, anvils, smithing (workstream I, docs/enchanting.md) ----
 # Stations and the items they use. The table spends azurite.
 [enchanting]

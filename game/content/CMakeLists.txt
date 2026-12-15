@@ -16,6 +16,7 @@ add_library(dc_game_content STATIC
     crop_blocks.cpp
     food_blocks.cpp
     enchanting_blocks.cpp
+    husbandry_blocks.cpp
     nature_features.cpp
     item_content.cpp)
 add_library(dc::game_content ALIAS dc_game_content)

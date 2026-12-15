@@ -171,6 +171,9 @@ std::string_view soundName(const client::SoundEvent& e, const BlockMaterials& ma
     case K::ContainerOpen: out.append("container.open"); break;
     case K::ContainerClose: out.append("container.close"); break;
     case K::ToolBreak: out.append("tool.break"); break;
+    case K::Drink: out.append("potion.drink"); break;
+    case K::PotionSplash: out.append("potion.splash"); break;
+    case K::ShieldBlock: out.append("shield.block"); break;
     }
     return out;
 }
@@ -183,6 +186,7 @@ bool ownBodySound(const client::SoundEvent& e) {
     case K::PlayerHurt:
     case K::PlayerDeath:
     case K::Eat:
+    case K::Drink:
     case K::ItemPickup:
     case K::ItemDrop:
     case K::ToolBreak:

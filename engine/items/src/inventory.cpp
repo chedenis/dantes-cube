@@ -25,11 +25,15 @@ auto storage(A& slots) {
 }
 
 // Whether `s` may sit in slot `index`: anything in storage, only a matching
-// piece (or nothing) in an armour slot.
+// piece (or nothing) in an armour slot, only a shield in the offhand slot.
 bool fits(const ItemRegistry& items, u32 index, const ItemStack& s) {
-    if (!isArmorSlot(index) || s.empty())
+    if (!isWornSlot(index) || s.empty())
         return true;
-    return items.valid(s.item) && armorSlot(items.info(s.item).armor.slot) == index;
+    if (!items.valid(s.item))
+        return false;
+    if (index == kOffhandSlot)
+        return items.info(s.item).isShield();
+    return armorSlot(items.info(s.item).armor.slot) == index;
 }
 
 } // namespace
@@ -88,7 +92,7 @@ u32 Inventory::count(ItemId item) const {
 bool Inventory::remove(ItemId item, u32 amount) {
     if (item == kNoItem || count(item) < amount)
         return false;
-    for (auto it = m_slots.rbegin() + kArmorSlots; it != m_slots.rend() && amount > 0; ++it) {
+    for (auto it = m_slots.rbegin() + (kTotalSlots - kInventorySlots); it != m_slots.rend() && amount > 0; ++it) {
         if (it->item != item)
             continue;
         const u32 n = std::min<u32>(amount, it->count);
@@ -161,7 +165,8 @@ bool Inventory::moveCount(const ItemRegistry& items, u32 from, u32 to, u32 count
 bool Inventory::equip(const ItemRegistry& items, u32 from) {
     if (from >= kTotalSlots || m_slots[from].empty() || !items.valid(m_slots[from].item))
         return false;
-    const u32 to = armorSlot(items.info(m_slots[from].item).armor.slot);
+    const ItemDesc& d = items.info(m_slots[from].item);
+    const u32 to = d.isShield() ? kOffhandSlot : armorSlot(d.armor.slot);
     if (to >= kTotalSlots)
         return false;
     if (to != from)

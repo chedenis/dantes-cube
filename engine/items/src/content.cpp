@@ -152,6 +152,7 @@ std::optional<ItemKind> parseKind(std::string_view s) {
     if (s == "weapon") return ItemKind::Weapon;
     if (s == "armor") return ItemKind::Armor;
     if (s == "consumable") return ItemKind::Consumable;
+    if (s == "shield") return ItemKind::Shield;
     return std::nullopt;
 }
 
@@ -178,7 +179,7 @@ std::optional<i32> parseTier(std::string_view s) {
 }
 
 struct Section {
-    enum class Kind { None, Item, Drop, Natural, Unobtainable, Recipe, Loot, Mining, Till, Fuel, Storage, Beds, Buckets, Enchanting } kind = Kind::None;
+    enum class Kind { None, Item, Drop, Natural, Unobtainable, Recipe, Loot, Mining, Till, Fuel, Storage, Beds, Buckets, Brew, Brewing, Enchanting } kind = Kind::None;
     std::string name;
     usize line = 0;
     std::vector<std::pair<std::string, std::string>> keys;
@@ -250,6 +251,8 @@ public:
                     : kind == "mining" ? K::Mining
                     : kind == "till" ? K::Till
                     : kind == "fuel" ? K::Fuel
+                    : kind == "brew" ? K::Brew
+                    : kind == "brewing" ? K::Brewing
                     : kind == "storage" ? K::Storage
                     : kind == "beds" ? K::Beds
                     : kind == "buckets" ? K::Buckets
@@ -286,6 +289,10 @@ public:
                 fuel(s);
             else if (s.kind == Section::Kind::Enchanting)
                 enchantingItems(s);
+            else if (s.kind == Section::Kind::Brew)
+                brew(s);
+            else if (s.kind == Section::Kind::Brewing)
+                brewing(s);
             else if (s.kind == Section::Kind::Buckets)
                 buckets(s);
             else
@@ -346,6 +353,8 @@ private:
         case K::Loot:
         case K::Recipe:
         case K::Fuel:
+        case K::Brew:
+        case K::Brewing: m_deferred.push_back(s); break;
         case K::Buckets: m_deferred.push_back(s); break;
         case K::Enchanting:
             enchantingBlocks(s);
@@ -536,6 +545,64 @@ private:
                     return;
                 }
                 d.durability = static_cast<u16>(*n);
+            } else if (k == "effect") {
+                // effect = <name> <amplifier> <seconds> [chance%]
+                const std::vector<std::string_view> w = words(v);
+                EffectGrant g;
+                auto type = w.empty() ? std::nullopt : effectFromName(w[0]);
+                auto amp = w.size() >= 2 ? parseCount(w[1]) : std::nullopt;
+                auto secs = w.size() >= 3 ? parseFloat(w[2]) : std::optional<f32>(0.0f);
+                if (!type || (w.size() >= 2 && (!amp || *amp > 255)) || !secs || *secs < 0.0f || w.size() > 4 ||
+                    (!isInstant(*type) && !(*secs > 0.0f))) {
+                    error(s.line, "bad effect '" + v + "' (name amplifier seconds [chance%])");
+                    return;
+                }
+                g.type = *type;
+                g.amplifier = static_cast<u8>(amp.value_or(0));
+                g.seconds = isInstant(*type) ? 0.0f : *secs;
+                if (w.size() == 4) {
+                    auto pct = w[3].ends_with('%') ? parseFloat(w[3].substr(0, w[3].size() - 1)) : std::nullopt;
+                    if (!pct || *pct < 0.0f || *pct > 100.0f) {
+                        error(s.line, "bad effect chance '" + std::string(w[3]) + "'");
+                        return;
+                    }
+                    g.chance = *pct / 100.0f;
+                }
+                d.effects.push_back(g);
+            } else if (k == "drink") {
+                auto f = parseFloat(v);
+                if (!f || !(*f > 0.0f)) {
+                    error(s.line, "bad drink seconds '" + v + "'");
+                    return;
+                }
+                d.drink.seconds = *f;
+            } else if (k == "splash" || k == "clears_effects") {
+                if (v != "true" && v != "false") {
+                    error(s.line, "bad " + k + " '" + v + "' (true or false)");
+                    return;
+                }
+                (k == "splash" ? d.drink.splash : d.drink.clearsEffects) = v == "true";
+            } else if (k == "empty") {
+                auto e = m_out.items.find(v); // the empty container is defined before the drink
+                if (!e || *e == kNoItem) {
+                    warn(s.line, "unknown empty item '" + v + "' (define it before the drink)");
+                } else {
+                    d.drink.leftover = *e;
+                }
+            } else if (k == "shield") {
+                // shield = <raise seconds> [arc degrees] [disable seconds]
+                const std::vector<std::string_view> w = words(v);
+                std::optional<f32> f[3] = {std::nullopt, 180.0f, 5.0f};
+                for (usize i = 0; i < w.size() && i < 3; ++i)
+                    f[i] = parseFloat(w[i]);
+                if (w.empty() || w.size() > 3 || !f[0] || !(*f[0] > 0.0f) || !f[1] || *f[1] <= 0.0f || *f[1] > 360.0f ||
+                    !f[2] || *f[2] < 0.0f) {
+                    error(s.line, "bad shield '" + v + "' (raise seconds [arc] [disable seconds])");
+                    return;
+                }
+                d.shield.raiseSeconds = *f[0];
+                d.shield.arc = *f[1];
+                d.shield.disableSeconds = *f[2];
             } else if (k == "block") {
                 // Planted or placed as this block (seeds plant their crop).
                 if (auto b = block(v, s.line))
@@ -784,6 +851,55 @@ private:
         }
     }
 
+    // [brew]  water_bottle + brimstone_dust = murky_potion
+    void brew(const Section& s) {
+        for (const auto& [k, v] : s.keys) {
+            const std::vector<std::string_view> parts = split(k, '+');
+            if (parts.size() != 2 || words(v).size() != 1) {
+                error(s.line, "bad brew '" + k + " = " + v + "' (base + ingredient = result)");
+                continue;
+            }
+            auto base = m_out.items.find(trim(parts[0]));
+            auto ing = m_out.items.find(trim(parts[1]));
+            auto res = m_out.items.find(v);
+            if (!base || !ing || !res || *base == kNoItem || *ing == kNoItem || *res == kNoItem) {
+                warn(s.line, "unknown item in brew '" + k + " = " + v + "'");
+                continue;
+            }
+            if (m_out.brewFor(*base, *ing)) {
+                error(s.line, "duplicate brew '" + k + "'");
+                continue;
+            }
+            m_out.brewing.push_back({*base, *ing, *res});
+        }
+    }
+
+    // [brewing]  stand = brewing_stand   fuel = brimstone_dust 20
+    void brewing(const Section& s) {
+        for (const auto& [k, v] : s.keys) {
+            if (k == "stand") {
+                if (auto b = block(v, s.line))
+                    m_out.brewingStandBlock = m_out.familyOf(*b);
+            } else if (k == "fuel") {
+                const std::vector<std::string_view> w = words(v);
+                auto item = w.empty() ? std::nullopt : m_out.items.find(w[0]);
+                auto n = w.size() == 2 ? parseCount(w[1]) : std::optional<u32>(20u);
+                if (!n || *n == 0 || *n > 0xFFFF || w.size() > 2) {
+                    error(s.line, "bad brewing fuel '" + v + "' (item [brews])");
+                    continue;
+                }
+                if (!item || *item == kNoItem) {
+                    warn(s.line, "unknown item '" + v + "'");
+                    continue;
+                }
+                m_out.brewingFuel = *item;
+                m_out.brewsPerFuel = static_cast<u16>(*n);
+            } else {
+                error(s.line, "unknown brewing key '" + k + "'");
+            }
+        }
+    }
+
     void recipe(const Section& s) {
         Recipe r;
         r.name = s.name;
@@ -890,6 +1006,12 @@ u64 contentHash(const Content& c) {
             h = hashCombine(h, (u64{static_cast<u8>(d.armor.slot)} << 32) | (u64{d.armor.defense} << 16) |
                                    (u64{d.armor.toughness} << 8) |
                                    static_cast<u64>(d.armor.fireProtection * 100.0f));
+        for (const EffectGrant& g : d.effects)
+            h = hashCombine(h, (u64{static_cast<u8>(g.type)} << 40) | (u64{g.amplifier} << 32) |
+                                   (static_cast<u64>(g.seconds * 10.0f) << 8) | static_cast<u64>(g.chance * 100.0f));
+        if (d.isDrinkable() || d.isSplash() || d.isShield())
+            h = hashCombine(h, (u64{d.drink.leftover} << 32) | (u64{d.drink.splash} << 24) |
+                                   (u64{d.drink.clearsEffects} << 16) | static_cast<u64>(d.shield.raiseSeconds * 100.0f));
         if (d.isFood())
             h = hashCombine(h, (u64{d.food.points} << 48) | (u64{d.food.leftover} << 32) |
                                    (u64{d.food.alwaysEdible} << 31) |

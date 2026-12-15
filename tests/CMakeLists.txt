@@ -36,6 +36,7 @@ add_executable(dc_tests
     mesh_scheduler_test.cpp
     fluid_test.cpp
     creatures_test.cpp
+    husbandry_test.cpp
     items_test.cpp
     crafting_test.cpp
     furnace_test.cpp
@@ -61,6 +62,7 @@ add_executable(dc_tests
     commands_test.cpp
     audio_test.cpp
     sfx_test.cpp
+    effects_test.cpp
     map_test.cpp
     ${PROJECT_SOURCE_DIR}/game/client/inventory_ui.cpp
     ${PROJECT_SOURCE_DIR}/game/client/sign_ui.cpp

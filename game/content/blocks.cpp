@@ -18,8 +18,9 @@ GameBlocks registerGameBlocks(world::BlockRegistry& registry) {
     b.saplings = registerSaplingBlocks(registry); // newest blocks go at the end
     b.signs = registerSignBlocks(registry);      // no new layers; after older blocks so saved ids keep their meaning
     b.crops = registerCropBlocks(registry);       // after the signs: saved ids keep their meaning
-    b.food = registerFoodBlocks(registry);       // campfire
-    b.enchanting = registerEnchantingBlocks(registry); // last: newest blocks go at the end
+    b.food = registerFoodBlocks(registry);       // campfire; newest blocks go at the end
+    b.husbandry = registerHusbandryBlocks(registry); // wool colours (docs/husbandry.md); newest go at the end
+    b.enchanting = registerEnchantingBlocks(registry); // enchanting table, anvil...; newest go at the end
     return b;
 }
 
