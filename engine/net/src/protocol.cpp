@@ -356,6 +356,10 @@ void write(Writer& w, const EntityState& e) {
         w.u8v(e.food);
         w.u8v(e.mode);
     }
+    if (e.kind == EntityKind::Creature || e.kind == EntityKind::Npc || e.kind == EntityKind::Monster) {
+        w.u8v(e.growth);
+        w.u8v(e.creatureFlags);
+    }
 }
 constexpr usize kEntityStateBytes = 4 + 1 + 4 + 12 + 12 + 4 + 4 + 1 + 2 + 1 + 1 + 2 + 2 + 1 + 2 + 2;
 void read(Reader& r, EntityState& e) {
@@ -386,6 +390,10 @@ void read(Reader& r, EntityState& e) {
         e.mode = r.u8v();
         if (e.mode > 2)
             r.fail();
+    }
+    if (e.kind == EntityKind::Creature || e.kind == EntityKind::Npc || e.kind == EntityKind::Monster) {
+        e.growth = r.u8v();
+        e.creatureFlags = r.u8v();
     }
 }
 
@@ -590,6 +598,15 @@ void writeBody(Writer& w, const ServerUpdate& m) {
     writeVec(w, m.chat);
     w.u32v(m.dayClock);
     w.u32v(m.dayLength);
+    w.count(m.homes.size());
+    for (const PlayerHome& h : m.homes) {
+        w.u32v(h.player);
+        w.ivec3v(h.position);
+        w.boolv(h.bed);
+    }
+    w.count(m.mapTiles.size());
+    for (const world::MapTile& t : m.mapTiles)
+        w.bytes(world::encodeMapTile(t));
     writeVec(w, m.progress);
 }
 bool readBody(Reader& r, ServerUpdate& m) {
@@ -616,6 +633,22 @@ bool readBody(Reader& r, ServerUpdate& m) {
     readVec(r, m.chat, kChatMessageBytes);
     m.dayClock = r.u32v();
     m.dayLength = r.u32v();
+    m.homes.resize(r.count(4 + 12 + 1));
+    for (PlayerHome& h : m.homes) {
+        h.player = r.u32v();
+        h.position = r.ivec3v();
+        h.bed = r.boolv();
+    }
+    m.mapTiles.resize(r.count(4 + 18));
+    for (world::MapTile& t : m.mapTiles) {
+        const std::vector<std::byte> data = r.bytes();
+        if (!r.ok())
+            return false;
+        std::optional<world::MapTile> tile = world::decodeMapTile(data);
+        if (!tile)
+            return false;
+        t = *tile;
+    }
     readVec(r, m.progress, kProgressSnapshotBytes);
     return r.ok();
 }
