@@ -297,8 +297,9 @@ public:
     std::vector<Projectile> projectiles() const;
 
     // Writes dirty chunks, metadata, sign text, furnaces, campfires, chests,
-    // brewing stands and players (inventory, position, hunger, bed, effects;
-    // keyed by name, restored by addPlayer) to config.saveDir.
+    // brewing stands, kept creatures (pets, bred and fed animals:
+    // creatures::SavedCreature) and players (inventory, position, hunger, bed,
+    // effects; keyed by name, restored by addPlayer) to config.saveDir.
     bool save();
 
 private:

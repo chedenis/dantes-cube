@@ -360,6 +360,10 @@ void write(Writer& w, const EntityState& e) {
         w.u16v(e.shield);
         w.u8v(e.blocking ? 1u : 0u);
     }
+    if (e.kind == EntityKind::Creature || e.kind == EntityKind::Npc || e.kind == EntityKind::Monster) {
+        w.u8v(e.growth);
+        w.u8v(e.creatureFlags);
+    }
 }
 constexpr usize kEntityStateBytes = 4 + 1 + 4 + 12 + 12 + 4 + 4 + 1 + 2 + 1 + 1 + 2 + 2 + 1 + 2 + 2 + 4;
 void read(Reader& r, EntityState& e) {
@@ -393,6 +397,10 @@ void read(Reader& r, EntityState& e) {
         if (blocking > 1)
             r.fail();
         e.blocking = blocking != 0;
+    }
+    if (e.kind == EntityKind::Creature || e.kind == EntityKind::Npc || e.kind == EntityKind::Monster) {
+        e.growth = r.u8v();
+        e.creatureFlags = r.u8v();
     }
 }
 
