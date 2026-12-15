@@ -231,6 +231,18 @@ void CombatHud::build(uvec2 fb, f32 dt, std::span<const client::PlayerStatus> st
             }
         }
 
+        // Experience: a thin green bar under the hotbar (progress to the next
+        // level) and the level beside its left end, once there is any.
+        if (s.xpLevel > 0 || s.xpBar > 0) {
+            const vec2 lo = barLo + vec2(0.0f, 21.0f * u);
+            bar(out, lo, vec2(barW, 2.0f * u), u, static_cast<f32>(s.xpBar) / 255.0f, rgba(128, 226, 70),
+                rgba(30, 40, 26, 170));
+            if (s.xpLevel > 0) {
+                const std::string level = std::to_string(s.xpLevel);
+                appendText(out, barLo + vec2(-textWidth(level, u) - 4.0f * u, 6.0f * u), level, u, rgba(150, 240, 90));
+            }
+        }
+
         // Armour: a row of shields over the hearts.
         if (i < armorPoints.size() && armorPoints[i] > 0) {
             const u32 points = std::min<u32>(armorPoints[i], static_cast<u32>(items::kMaxArmorPoints));

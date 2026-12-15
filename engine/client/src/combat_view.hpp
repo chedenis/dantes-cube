@@ -75,6 +75,8 @@ private:
         u16 shield = 0;        // offhand item (EntityState::shield)
         bool blocking = false;
         std::vector<net::EffectInfo> effects; // latest EffectsSnapshot
+        u16 xpLevel = 0;
+        u8 xpBar = 0;
         f32 eatSeconds = 0.0f;   // eating the held food (predicted)
         f32 eatFull = 1.6f;
         f32 hurt = 0.0f;

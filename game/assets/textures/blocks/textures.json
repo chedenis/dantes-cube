@@ -158,6 +158,15 @@
     "cloth_purple",
     "cloth_green",
     "cloth_black",
+    "enchanting_table_top",
+    "enchanting_table_side",
+    "bookshelf",
+    "anvil_top",
+    "anvil_side",
+    "grindstone_top",
+    "grindstone_side",
+    "smithing_table_top",
+    "smithing_table_side",
     "brewing_stand",
     "stone_v1",
     "stone_v2",
@@ -288,6 +297,9 @@
     "spawner_gloomling",
     "spawner_bone_knight",
     "spawner_ash_imp",
+    "paper",
+    "book",
+    "enchanted_book",
     "glass_bottle",
     "water_bottle",
     "murky_potion",
@@ -545,6 +557,9 @@
     "fried_egg",
     "water_bucket",
     "lava_bucket",
+    "paper",
+    "book",
+    "enchanted_book",
     "brewing_stand",
     "glass_bottle",
     "water_bottle",
@@ -1952,6 +1967,46 @@
       "spawner_top",
       "spawner_ash_imp",
       "spawner_ash_imp"
+    ],
+    "enchanting_table": [
+      "enchanting_table_side",
+      "enchanting_table_side",
+      "enchanting_table_top",
+      "obsidian",
+      "enchanting_table_side",
+      "enchanting_table_side"
+    ],
+    "bookshelf": [
+      "bookshelf",
+      "bookshelf",
+      "oak_planks",
+      "oak_planks",
+      "bookshelf",
+      "bookshelf"
+    ],
+    "anvil": [
+      "anvil_side",
+      "anvil_side",
+      "anvil_top",
+      "anvil_side",
+      "anvil_side",
+      "anvil_side"
+    ],
+    "grindstone": [
+      "grindstone_side",
+      "grindstone_side",
+      "grindstone_top",
+      "oak_planks",
+      "grindstone_side",
+      "grindstone_side"
+    ],
+    "smithing_table": [
+      "smithing_table_side",
+      "smithing_table_side",
+      "smithing_table_top",
+      "oak_planks",
+      "smithing_table_side",
+      "smithing_table_side"
     ],
     "brewing_stand": [
       "brewing_stand",

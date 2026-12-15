@@ -42,6 +42,8 @@ add_executable(dc_tests
     furnace_test.cpp
     trading_test.cpp
     food_test.cpp
+    enchanting_test.cpp
+    enchanting_ui_test.cpp
     storage_test.cpp
     structures_test.cpp
     combat_test.cpp

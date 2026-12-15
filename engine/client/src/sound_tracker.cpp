@@ -322,7 +322,7 @@ void SoundTracker::vanished(const Tracked& t) {
     e.position = s.position;
     e.entity = s.kind;
     e.archetype = s.archetype;
-    if (s.kind == net::EntityKind::Item) {
+    if (s.kind == net::EntityKind::Item || s.kind == net::EntityKind::XpOrb) {
         const u32 local = nearestLocal(s.position, kPickupDistance);
         if (local == kNoLocalPlayer)
             return;

@@ -80,7 +80,7 @@ void CombatView::setLocalPlayers(std::span<const net::PlayerId> ids) {
 
 void CombatView::observe(const net::ServerUpdate& u) {
     for (const net::EntityState& e : u.entities) {
-        if (e.kind == net::EntityKind::Item || e.kind == net::EntityKind::Projectile)
+        if (e.kind == net::EntityKind::Item || e.kind == net::EntityKind::Projectile || e.kind == net::EntityKind::XpOrb)
             continue;
         Local* local = nullptr;
         if (e.kind == net::EntityKind::Player)
@@ -99,6 +99,8 @@ void CombatView::observe(const net::ServerUpdate& u) {
             local->food = e.food;
             local->shield = e.shield;
             local->blocking = e.blocking;
+            local->xpLevel = e.xpLevel;
+            local->xpBar = e.xpBar;
             continue;
         }
         if (e.health >= before)
@@ -182,6 +184,8 @@ PlayerStatus CombatView::status(u32 local) const {
     s.effects = l.effects;
     s.shield = l.shield;
     s.blocking = l.blocking;
+    s.xpLevel = l.xpLevel;
+    s.xpBar = l.xpBar;
     s.eating = l.eatSeconds > 0.0f ? std::min(1.0f, l.eatSeconds / l.eatFull) : 0.0f;
     s.hurt = l.hurt;
     s.attackReady = l.cooldownFull > 0.0f ? 1.0f - std::clamp(l.cooldown / l.cooldownFull, 0.0f, 1.0f) : 1.0f;

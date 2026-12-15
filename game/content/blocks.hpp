@@ -7,6 +7,7 @@
 #include "crafting_blocks.hpp"
 #include "crop_blocks.hpp"
 #include "food_blocks.hpp"
+#include "enchanting_blocks.hpp"
 #include "husbandry_blocks.hpp"
 #include "ore_blocks.hpp"
 #include "sapling_blocks.hpp"
@@ -35,6 +36,7 @@ struct GameBlocks {
     HusbandryBlocks husbandry;         // wool colours
     StorageBlocks storage;             // chest, beds, carpets, paintings
     StructureBlocks structures;        // monster spawners
+    EnchantingBlocks enchanting;       // enchanting table, bookshelf, anvil, grindstone, smithing table (newest: last)
     BrewingBlocks brewing;             // brewing stand (potions; newest: last)
 };
 

@@ -869,13 +869,16 @@ void Client::Impl::handleSurvivalClicks(LocalPlayer& p) {
                 return;
             }
         }
-        // Using a furnace, chest or barrel opens it; using a bed lies down in
+        // Using a furnace, chest, barrel or station (enchanting table, anvil,
+        // grindstone, smithing table) opens it; using a bed lies down in
         // it (crouch to place a block against any of them instead).
         if (deps.content && deps.content->isBed(hit.id) && !in.isDown(platform::Action::Crouch)) {
             p.edits.push_back({net::EditKind::Place, hit.block, hit.normal, world::kAir});
             return;
         }
-        if (deps.content && (deps.content->isFurnace(hit.id) || deps.content->isStorage(hit.id)) &&
+        if (deps.content && (deps.content->isFurnace(hit.id) || deps.content->isStorage(hit.id) ||
+                             deps.content->isEnchantingTable(hit.id) || deps.content->isAnvil(hit.id) ||
+                             deps.content->isGrindstone(hit.id) || deps.content->isSmithingTable(hit.id)) &&
             !in.isDown(platform::Action::Crouch)) {
             net::InventoryRequest open;
             open.op = net::InventoryOp::OpenContainer;

@@ -22,6 +22,7 @@ GameBlocks registerGameBlocks(world::BlockRegistry& registry) {
     b.husbandry = registerHusbandryBlocks(registry); // wool colours (docs/husbandry.md)
     b.storage = registerStorageBlocks(registry); // after the wool
     b.structures = registerStructureBlocks(registry);
+    b.enchanting = registerEnchantingBlocks(registry); // enchanting table, anvil...; newest blocks go at the end
     b.brewing = registerBrewingBlocks(registry);  // last: newest blocks go at the end
     return b;
 }
