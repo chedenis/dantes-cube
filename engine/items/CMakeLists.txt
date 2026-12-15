@@ -11,8 +11,10 @@ dc_add_module(items
         src/player_save.cpp
         src/tools.cpp
         src/armor.cpp
+        src/enchant.cpp
         src/effects.cpp
         src/brewing.cpp
+        src/trading.cpp
     DEPS
         core
         world)

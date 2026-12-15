@@ -12,6 +12,7 @@
 
 #include "dc/core/types.hpp"
 #include "dc/items/item.hpp"
+#include "dc/items/trading.hpp"
 #include "dc/world/block.hpp"
 
 namespace dc::items {
@@ -30,6 +31,14 @@ struct Recipe {
     // (dc/items/furnace.hpp), never crafted straight from the inventory.
     // The input is a single item.
     bool smelting = false;
+    // station = the smithing table ([enchanting] smithing = ...): the first
+    // input is the base gear (count 1), the second the addition; the output
+    // keeps the base's enchantments and wear (dc/items/enchant.hpp). Never
+    // crafted straight from the inventory.
+    bool smithing = false;
+    // Experience points per output item, given when a furnace's output is
+    // taken ("xp = 0.7"; fractions add up per player).
+    f32 xp = 0.0f;
 };
 
 class RecipeBook {
@@ -66,15 +75,24 @@ struct LootDrop {
 struct LootTable {
     std::string creature; // archetype name (dc/creatures/catalog.hpp)
     std::vector<LootDrop> drops;
+    // Experience for the kill ("xp = 1-3"); xpMax < 0 = the default by kind
+    // (monsters 5, animals 1-3, villagers none).
+    i16 xpMin = 0;
+    i16 xpMax = -1;
 };
 
 // Extra rules for what a block gives when broken, from its [drop <block>]
 // section: "chance = stick 1 20%" rolls on top of the fixed `item` drop (each
 // entry on its own, like loot), and "keep = shears" makes that tool give the
 // block itself instead, with no chance rolls (shears keep leaves whole).
+// "xp = 0-2" gives experience when the block is harvested (not with Gentle),
+// and marks it as an ore for Bounty (more of its fixed drop).
 struct BlockDropRule {
     std::vector<LootDrop> chance;
     ToolType keepWith = ToolType::None;
+    u16 xpMin = 0;
+    u16 xpMax = 0;
+    bool givesXp() const { return xpMax > 0; }
 };
 
 // One brewing step ([brew] section: "water_bottle + glowberry = night_vision_potion"):
@@ -127,8 +145,24 @@ struct Content {
     ItemId emptyBucket = kNoItem;
     ItemId waterBucket = kNoItem;
     ItemId lavaBucket = kNoItem;
+    // Villager professions and their trades ([profession <name>] sections,
+    // dc/items/trading.hpp), in file order: ProfessionId indexes this.
+    std::vector<Profession> professions;
     // The "campfire" block (dc/items/campfire.hpp), or kInvalidBlock.
     world::BlockId campfireBlock = world::kInvalidBlock;
+    // Workstream I stations and items, from the [enchanting] section
+    // ("table = enchanting_table", "fuel = azurite", "bookshelf = bookshelf",
+    // "anvil = anvil", "grindstone = grindstone", "smithing = smithing_table",
+    // "book = book", "enchanted_book = enchanted_book"); kInvalidBlock /
+    // kNoItem when missing.
+    world::BlockId enchantingTableBlock = world::kInvalidBlock;
+    world::BlockId bookshelfBlock = world::kInvalidBlock;
+    world::BlockId anvilBlock = world::kInvalidBlock;
+    world::BlockId grindstoneBlock = world::kInvalidBlock;
+    world::BlockId smithingBlock = world::kInvalidBlock;
+    ItemId enchantFuel = kNoItem;   // spent by the enchanting table (azurite)
+    ItemId book = kNoItem;          // enchantable into enchantedBook
+    ItemId enchantedBook = kNoItem;
     // Brewing (dc/items/brewing.hpp): recipes from the [brew] section, the
     // "brewing_stand" block, and its fuel ([brewing] section, "fuel =
     // brimstone_dust 20": one item powers 20 brews).
@@ -166,6 +200,14 @@ struct Content {
         return campfireBlock != world::kInvalidBlock && familyOf(b) == campfireBlock;
     }
 
+    bool isEnchantingTable(world::BlockId b) const { return isStation(b, enchantingTableBlock); }
+    bool isBookshelf(world::BlockId b) const { return isStation(b, bookshelfBlock); }
+    bool isAnvil(world::BlockId b) const { return isStation(b, anvilBlock); }
+    bool isGrindstone(world::BlockId b) const { return isStation(b, grindstoneBlock); }
+    bool isSmithingTable(world::BlockId b) const { return isStation(b, smithingBlock); }
+    bool isStation(world::BlockId b, world::BlockId station) const {
+        return station != world::kInvalidBlock && familyOf(b) == station;
+    }
     bool isBrewingStand(world::BlockId b) const {
         return brewingStandBlock != world::kInvalidBlock && familyOf(b) == brewingStandBlock;
     }
@@ -223,7 +265,7 @@ struct ContentLoadResult {
 // Registers one Block item per registered block whose family is itself (air
 // and variants are skipped), then applies the text: [item], [drop],
 // [natural], [unobtainable], [recipe], [fuel], [brew], [brewing], [storage],
-// [beds], [buckets] and [exploration] sections. Item keys for this workstream:
+// [beds], [buckets], [exploration] and [profession] sections. Item keys for this workstream:
 // "effect = <name> <amplifier> <seconds> [chance%]" (repeatable), "drink =
 // <seconds>", "splash = true", "clears_effects = true", "empty = <item>" (what
 // a drink leaves), "shield = <raise seconds> [arc] [disable seconds]".

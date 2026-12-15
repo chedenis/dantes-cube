@@ -31,6 +31,7 @@ creatures::PoiKind toCreaturePoi(PoiKind kind) {
     case PoiKind::Church: return creatures::PoiKind::Church;
     case PoiKind::Bench: return creatures::PoiKind::Bench;
     case PoiKind::Lantern: return creatures::PoiKind::Lantern;
+    case PoiKind::Bed: return creatures::PoiKind::Bed;
     }
     return creatures::PoiKind::Other;
 }

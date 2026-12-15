@@ -196,7 +196,7 @@ TEST(Furnace, ContainersOnTheWire) {
     c.slots = {{4, 5, 0, 0}, {}, {6, 7, 0, 0}};
     c.burn = 200;
     c.cook = 17;
-    u.containers = {c, net::ContainerSnapshot{3, net::ContainerKind::None, {}, {}, 0, 0}};
+    u.containers = {c, net::ContainerSnapshot{3, net::ContainerKind::None, {}, {}, 0, 0, net::kInvalidEntity, 0, {}}};
     const auto bytes = net::encodeMessage(u);
     const auto back = net::decodeMessage(bytes);
     ASSERT_TRUE(back);

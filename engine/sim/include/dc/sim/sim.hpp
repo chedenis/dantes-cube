@@ -3,6 +3,7 @@
 // Owns the world, players and entities; validates every edit. Has no
 // graphics or window code, so it runs headless as a dedicated server.
 
+#include <array>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -17,11 +18,14 @@
 #include "dc/items/brewing.hpp"
 #include "dc/items/campfire.hpp"
 #include "dc/items/content.hpp"
+#include "dc/items/enchant.hpp"
 #include "dc/items/effects.hpp"
 #include "dc/items/furnace.hpp"
 #include "dc/items/hunger.hpp"
 #include "dc/items/inventory.hpp"
+#include "dc/items/trading.hpp"
 #include "dc/net/protocol.hpp"
+#include "dc/sim/boss.hpp"
 #include "dc/sim/commands.hpp"
 #include "dc/sim/growth.hpp"
 #include "dc/sim/structures.hpp"
@@ -66,6 +70,10 @@ struct SimConfig {
     // Monster spawner blocks and what they spawn (dc/sim/structures.hpp).
     std::vector<SpawnerRule> spawners;
     SpawnerParams spawner;
+    // The final boss (dc/sim/boss.hpp): its lair (set by the pass that carves
+    // it; empty = no boss) and how it fights.
+    std::optional<BossLair> bossLair;
+    BossParams boss;
     // Items, drops and recipes. Null = no inventories: any block may be placed
     // freely (tools and tests). Set = survival rules: breaking gives the drop,
     // placing spends the selected hotbar item, crafting needs inputs and station.
@@ -81,6 +89,9 @@ struct SimConfig {
     // Furnaces: seconds per smelt (fuel values count smelts). A furnace keeps
     // burning while its chunk is unloaded; players open one within maxReach.
     f32 smeltSeconds = 10.0f;
+    // Trading (dc/items/trading.hpp): a villager restocks its sold-out offers
+    // this long after its last restock. Players trade within maxReach.
+    f32 tradeRestockSeconds = 600.0f;
     // Campfires cook one raw food per spot in this many seconds, with no fuel.
     f32 campfireCookSeconds = 30.0f;
     // Brewing stands (dc/items/brewing.hpp): seconds per brew.
@@ -120,6 +131,10 @@ struct SimConfig {
     world::Difficulty difficulty = world::Difficulty::Normal;
     world::GameRules rules;
     bool cheats = false;                // players may run cheat commands (/give, /tp, /gamerule ...)
+    // Experience (dc/items/enchant.hpp). Orbs drift towards players within
+    // xpAttractRadius and are collected within itemPickupRadius.
+    f32 xpAttractRadius = 7.0f;         // metres
+    f32 xpOrbLifetimeSeconds = 300.0f;
 };
 
 struct TickResult {
@@ -162,6 +177,11 @@ struct PlayerInfo {
     // food (or drink) has been eaten (0 = not eating).
     items::HungerState hunger;
     f32 eatSeconds = 0.0f;
+    // Experience points (items::xpLevelOf gives the level) and the seed that
+    // fixes enchanting table offers until this player enchants something.
+    u32 xp = 0;
+    u32 enchantSeed = 0;
+    f32 xpCarry = 0.0f;           // fractional smelting XP not given yet
     // Status effects (dc/items/effects.hpp); kept through saves, cleared on death.
     items::EffectState effects;
     // Shield: seconds it has been held up (0 = lowered; it blocks once past
@@ -170,9 +190,13 @@ struct PlayerInfo {
     f32 shieldDisabledSeconds = 0.0f;
     items::Inventory inventory;   // empty unless SimConfig::content is set
     u8 selectedSlot = 0;          // hotbar slot from the latest command
-    // The container (furnace, chest, barrel) this player has open, if any.
+    // The container (furnace, chest) or station (enchanting table, anvil,
+    // grindstone, smithing table) this player has open, if any. Station
+    // inputs live with the player while it is open and go back to the
+    // inventory (or the ground) when it closes, like Minecraft.
     bool containerOpen = false;
     ivec3 container{0};
+    std::array<items::ItemStack, 3> station{}; // open station's slots (items::kStationSlots)
     // Spawn point: the bed this player last slept in (saved with the player).
     // A player who dies respawns beside it while it is still a bed, else at
     // the world spawn (and the bed is forgotten).
@@ -201,8 +225,23 @@ public:
     // commands). Returns how many did not fit. Needs SimConfig::content.
     u32 give(net::PlayerId player, items::ItemStack stack);
 
+    // Experience: adds points straight to a player (commands, tests) or drops
+    // orbs worth `points` at `position` that drift to nearby players. A
+    // player's worn or held gear with Mend takes the points as repairs first.
+    void giveXp(net::PlayerId player, u32 points);
+    void dropXp(vec3 position, u32 points);
+    struct XpOrb {
+        net::EntityId entity = net::kInvalidEntity;
+        vec3 position{0.0f};
+        u16 points = 0;
+    };
+    std::vector<XpOrb> xpOrbs() const;
+
     // The furnace at `voxel`, or null (no furnace block there, or never used).
     const items::FurnaceState* furnace(ivec3 voxel) const;
+    // The trades of villager `entity`, or null (not a villager, or nobody
+    // has traded with it yet). Kept while the villager lives.
+    const items::TraderState* trader(net::EntityId entity) const;
     // The campfire at `voxel`, or null (no campfire there, or nothing ever cooked on it).
     const items::CampfireState* campfire(ivec3 voxel) const;
     // The brewing stand at `voxel`, or null (none there, or never used).
@@ -295,6 +334,10 @@ public:
         bool stuck = false;
     };
     std::vector<Projectile> projectiles() const;
+
+    // The final boss fight (dc/sim/boss.hpp). Its fireballs are also listed in
+    // projectiles() (owner kInvalidPlayer).
+    BossStatus bossStatus() const;
 
     // Writes dirty chunks, metadata, sign text, furnaces, campfires, chests,
     // brewing stands, kept creatures (pets, bred and fed animals:
