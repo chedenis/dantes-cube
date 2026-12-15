@@ -11,6 +11,8 @@ dc_add_module(items
         src/player_save.cpp
         src/tools.cpp
         src/armor.cpp
+        src/effects.cpp
+        src/brewing.cpp
         src/progress.cpp
     DEPS
         core

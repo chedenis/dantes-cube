@@ -72,6 +72,7 @@ ServerUpdate Replicator::buildUpdate(ConnectionId client, const ReplicationInput
 
     u.inventories.assign(in.inventories.begin(), in.inventories.end());
     u.containers.assign(in.containers.begin(), in.containers.end());
+    u.effects.assign(in.effects.begin(), in.effects.end());
     u.chat.assign(in.chat.begin(), in.chat.end());
     u.progress.assign(in.progress.begin(), in.progress.end());
 

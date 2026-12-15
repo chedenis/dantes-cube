@@ -69,6 +69,7 @@
 #include "settings.hpp"
 #include "settlements.hpp"
 #include "sound_events.hpp"
+#include "structures.hpp"
 #include "town_ground.hpp"
 #include "towns.hpp"
 #include "worlds.hpp"
@@ -316,18 +317,26 @@ std::unique_ptr<Session> startSession(const SessionPlan& plan, const world::Bloc
         sc.sim.viewRadiusChunks = static_cast<i32>(plan.renderDistance);
         sc.sim.growth = game::makeGameGrowth(blocks); // saplings grow into trees, crops ripen
         // Nature first (keeping off town ground), then towns; their villagers live there.
+        // Then structures: dungeons, mineshafts, ruins, catacombs behind the crypt gates.
         std::shared_ptr<game::TownPass> towns;
         if (o.towns)
             towns = std::make_shared<game::TownPass>(blocks);
+        std::shared_ptr<game::StructurePass> structures;
+        if (o.structures)
+            structures = std::make_shared<game::StructurePass>(blocks, towns);
         if (o.nature)
-            sc.sim.featurePasses.push_back(
-                game::makeNatureFeatures(blocks, towns ? game::townReservedGround(towns) : game::ReservedGround{}));
+            sc.sim.featurePasses.push_back(game::makeNatureFeatures(blocks, game::worldReservedGround(towns, structures)));
         if (towns) {
             sc.sim.featurePasses.push_back(towns);
             sc.sim.generatedSigns = game::townSignSource(towns);
             if (o.creatures)
                 sc.sim.settlements = game::makeTownSettlements(towns, blocks, sc.sim.seed, sc.sim.generator);
         }
+        if (structures) {
+            sc.sim.featurePasses.push_back(structures);
+            sc.sim.generatedChests = game::structureChestSource(structures);
+        }
+        sc.sim.spawners = game::spawnerRules(blocks);
         if (plan.save)
             sc.sim.saveDir = plan.worldDir;
         if (plan.host) {

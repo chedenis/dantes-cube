@@ -116,7 +116,9 @@ TEST(CombatContent, LootNamesRealCreatures) {
     ASSERT_FALSE(g.content->loot.empty());
     const creatures::Catalog& c = creatures::defaultCatalog();
     for (const items::LootTable& t : g.content->loot) {
-        EXPECT_TRUE(c.find(t.creature).has_value()) << t.creature;
+        // Tables named *_chest fill structure chests (docs/structures.md), not creatures.
+        const bool chest = t.creature.ends_with("_chest");
+        EXPECT_TRUE(chest || c.find(t.creature).has_value()) << t.creature;
         EXPECT_FALSE(t.drops.empty()) << t.creature;
     }
     const items::LootTable* chicken = g.content->lootFor("chicken");

@@ -195,6 +195,7 @@ void Server::Impl::replicate(const TickResult& result) {
     std::vector<net::CommandAck> acks;
     std::vector<net::InventorySnapshot> inventories;
     std::vector<net::ContainerSnapshot> containers;
+    std::vector<net::EffectsSnapshot> effects;
     std::vector<net::ChatMessage> chat;
     std::vector<net::ProgressSnapshot> progress;
     for (const net::ChatMessage& m : result.chat) // the console sees everything said
@@ -233,6 +234,10 @@ void Server::Impl::replicate(const TickResult& result) {
         for (const net::ContainerSnapshot& c : result.containers)
             if (std::find(conn.players.begin(), conn.players.end(), c.player) != conn.players.end())
                 containers.push_back(c);
+        effects.clear();
+        for (const net::EffectsSnapshot& e : result.effects)
+            if (std::find(conn.players.begin(), conn.players.end(), e.player) != conn.players.end())
+                effects.push_back(e);
 
         chat.clear();
         for (const net::ChatMessage& m : result.chat)
@@ -253,6 +258,7 @@ void Server::Impl::replicate(const TickResult& result) {
         in.acks = acks;
         in.inventories = inventories;
         in.containers = containers;
+        in.effects = effects;
         in.signs = &sim.signs();
         in.signEdits = result.signs;
         in.chat = chat;
@@ -262,7 +268,7 @@ void Server::Impl::replicate(const TickResult& result) {
         net::ServerUpdate full = replicator.buildUpdate(connection, in);
 
         if (!full.chunks.empty() || !full.unloadChunks.empty() || !full.edits.empty() ||
-            !full.despawned.empty() || !full.inventories.empty() || !full.containers.empty() ||
+            !full.despawned.empty() || !full.inventories.empty() || !full.containers.empty() || !full.effects.empty() ||
             !full.signs.empty() || !full.chat.empty() || !full.progress.empty()) {
             net::ServerUpdate ordered;
             ordered.tick = full.tick;
@@ -272,6 +278,7 @@ void Server::Impl::replicate(const TickResult& result) {
             ordered.despawned = std::move(full.despawned);
             ordered.inventories = std::move(full.inventories);
             ordered.containers = std::move(full.containers);
+            ordered.effects = std::move(full.effects);
             ordered.signs = std::move(full.signs);
             ordered.chat = std::move(full.chat);
             ordered.progress = std::move(full.progress);
