@@ -8,6 +8,7 @@
 #include "dc/net/transport.hpp"
 
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace dc::test {
@@ -25,6 +26,9 @@ public:
     const std::vector<net::PlayerId>& players() const { return m_players; }
     net::ClientWorld& world() { return m_world; }
     net::Transport& transport() { return *m_transport; }
+    // Chat the server sent this client, in order; say() goes with the next tick (player 0).
+    const std::vector<net::ChatMessage>& chat() const { return m_chat; }
+    void say(std::string line) { m_say = std::move(line); }
 
     // Handles everything that arrived.
     void pump() {
@@ -40,8 +44,10 @@ public:
             } else if (auto msg = net::decodeMessage(e.payload)) {
                 if (auto* w = std::get_if<net::ServerWelcome>(&*msg))
                     m_players = w->players;
-                else if (auto* u = std::get_if<net::ServerUpdate>(&*msg))
+                else if (auto* u = std::get_if<net::ServerUpdate>(&*msg)) {
                     m_world.apply(*u);
+                    m_chat.insert(m_chat.end(), u->chat.begin(), u->chat.end());
+                }
                 else if (auto* d = std::get_if<net::Disconnect>(&*msg)) {
                     m_reason = d->reason;
                     m_disconnected = true;
@@ -67,6 +73,7 @@ public:
                 c.inventory = inventory;
                 c.selectedSlot = selectedSlot;
                 c.sign = sign;
+                c.chat = std::exchange(m_say, {});
             }
             m_unacked.push_back(c);
         }
@@ -92,6 +99,8 @@ private:
     std::vector<net::PlayerId> m_players;
     std::vector<net::PlayerCommand> m_unacked;
     std::vector<net::TransportEvent> m_events;
+    std::vector<net::ChatMessage> m_chat;
+    std::string m_say;
     u32 m_sequence = 0;
     bool m_disconnected = false;
     std::string m_reason;
