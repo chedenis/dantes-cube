@@ -118,7 +118,7 @@ wood = stone_stairs stone_slab cobblestone_stairs cobblestone_slab stone_bricks_
 wood = coral_block_red coral_block_yellow coral_block_blue coral_block_pink
 wood = furnace iron_bars lantern soul_lantern bell copper_lantern
 wood = enchanting_table anvil grindstone
-hand = plaster glass glass_pane
+hand = plaster glass
 stone = iron_ore copper_ore azurite_ore
 iron = gold_ore garnet_ore jade_ore
 garnet = obsidian hellfire_ore
@@ -130,7 +130,7 @@ hand = dirt grass sand gravel clay dirt_path farmland snow snowy_grass podzol mu
 hand = oak_log pine_log blackwood_log birch_log jungle_log acacia_log dark_oak_log cherry_log
 hand = oak_planks pine_planks blackwood_planks birch_planks jungle_planks acacia_planks dark_oak_planks cherry_planks
 hand = oak_stairs oak_slab oak_fence pine_stairs pine_slab pine_fence blackwood_stairs blackwood_slab blackwood_fence
-hand = stained_planks wood_shingles timber_frame timber_frame_cross workbench barrel crate ladder door trapdoor
+hand = stained_planks wood_shingles timber_frame timber_frame_cross workbench barrel crate ladder
 hand = bamboo cactus
 hand = oak_sign pine_sign birch_sign blackwood_sign
 hand = campfire
@@ -144,7 +144,7 @@ hand = hay_bale thatch
 # hand) and roll their chance drops (see [drop oak_leaves]); shears are
 # quicker and keep the leaves whole. Cloth comes off faster.
 hand = oak_leaves pine_needles birch_leaves jungle_leaves acacia_leaves dark_oak_leaves cherry_leaves
-hand = cloth_red cloth_blue cloth_white banner
+hand = cloth_red cloth_blue cloth_white
 
 # What a hoe makes of a block (used on its top face, air above).
 [till]
@@ -551,21 +551,6 @@ in = cloth_white, pine_needles
 out = cloth_blue
 station = workbench
 
-[recipe banner]
-in = 6 cloth_red, stick
-out = banner
-station = workbench
-
-[recipe door]
-in = 6 oak_planks
-out = 3 door
-station = workbench
-
-[recipe trapdoor]
-in = 6 oak_planks
-out = 2 trapdoor
-station = workbench
-
 [recipe iron_bars]
 in = 6 iron_ingot
 out = 16 iron_bars
@@ -584,11 +569,6 @@ station = workbench
 [recipe bell]
 in = 4 gold_ingot
 out = bell
-station = workbench
-
-[recipe glass_pane]
-in = 6 glass
-out = 16 glass_pane
 station = workbench
 
 [recipe garnet]
@@ -1620,9 +1600,11 @@ station = smithing_table
 
 [loot chicken]
 drop = feather 1-2
+drop = raw_chicken 1
 
 [loot duck]
 drop = feather 0-2
+drop = raw_duck 1
 
 [loot gloomling]
 drop = coal 0-2
@@ -1642,9 +1624,11 @@ drop = imp_tear 1 35%
 
 [loot fawn]
 drop = leather 0-2
+drop = raw_venison 1-3
 
 [loot rabbit]
 drop = rabbit_hide 0-1
+drop = raw_rabbit 1
 
 # Night monsters (day/night): shades leave a little coal-dark dust and bones,
 # bramble hounds shed fibre (bow strings) and sticks.
@@ -1943,19 +1927,8 @@ food = 4 1.2
 always_edible = true
 effect = regeneration 1 5
 
-# Meat from animal loot. A second [loot <creature>] section adds to the first.
-[loot chicken]
-drop = raw_chicken 1
-
-[loot duck]
-drop = raw_duck 1
-
-[loot fawn]
-drop = raw_venison 1-3
-
-[loot rabbit]
-drop = raw_rabbit 0-1
-
+# Meat from animal loot (the land animals' meat is in their [loot] sections
+# with the hides and feathers, above).
 [loot minnow]
 drop = raw_fish 1
 
@@ -2238,9 +2211,11 @@ station = workbench
 # What the new farm animals drop when killed.
 [loot sheep]
 drop = cloth_white 1
+drop = raw_mutton 1-2
 
 [loot cow]
 drop = leather 0-2
+drop = raw_beef 1-3
 
 # ---------------------------------------------------------------------------
 # Storage and furniture (workstream E): chests, barrels, beds, buckets,
@@ -2515,7 +2490,7 @@ workstation = workbench
 offer = 16 oak_log -> 1 jade uses 16
 offer = 32 stick -> 1 jade uses 16
 offer = 1 jade -> 6 ladder
-offer = 1 jade -> 1 door
+offer = 1 jade -> 4 oak_fence
 offer = 1 jade -> 3 oak_sign
 offer = 2 jade -> 1 chest
 offer = 1 jade -> 4 oak_fence
@@ -3782,3 +3757,44 @@ offer = 7 jade -> 1 map uses 4
 offer = 5 jade -> 1 clock uses 4
 offer = 6 jade -> 1 spyglass uses 3
 offer = 1 jade -> 6 paper uses 12
+
+# ---------------------------------------------------------------------------
+# Playtest fixes (2026-12-15): cows and sheep give meat like Minecraft's
+# (beef 1-3, mutton 1-2, in their [loot] sections), with Minecraft's food
+# values. Cook them in a furnace or on a campfire. Items go last so older
+# item ids never move.
+# ---------------------------------------------------------------------------
+
+[item raw_beef]
+kind = consumable
+display = Raw beef
+tags = food meat raw
+food = 3 0.3
+
+[item steak]
+kind = consumable
+display = Steak
+tags = food meat
+food = 8 0.8
+
+[item raw_mutton]
+kind = consumable
+display = Raw mutton
+tags = food meat raw
+food = 2 0.3
+
+[item cooked_mutton]
+kind = consumable
+display = Cooked mutton
+tags = food meat
+food = 6 0.8
+
+[recipe steak]
+in = raw_beef
+out = steak
+station = furnace
+
+[recipe cooked_mutton]
+in = raw_mutton
+out = cooked_mutton
+station = furnace

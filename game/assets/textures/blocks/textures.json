@@ -410,7 +410,11 @@
     "pumpkin_seeds",
     "sugar",
     "pumpkin_pie",
-    "cake"
+    "cake",
+    "raw_beef",
+    "steak",
+    "raw_mutton",
+    "cooked_mutton"
   ],
   "tint": {
     "grass_top": "grass",
@@ -689,7 +693,11 @@
     "pumpkin_seeds",
     "sugar",
     "pumpkin_pie",
-    "cake"
+    "cake",
+    "raw_beef",
+    "steak",
+    "raw_mutton",
+    "cooked_mutton"
   ],
   "translucent": [
     "water",

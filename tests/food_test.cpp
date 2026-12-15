@@ -154,7 +154,7 @@ TEST(FoodContent, BadFoodLinesAreErrors) {
 
 TEST(FoodContent, EveryRawFoodCooksInAFurnaceAndOnACampfire) {
     Game g;
-    for (const char* raw : {"raw_venison", "raw_rabbit", "raw_chicken", "raw_duck", "raw_fish", "raw_crab"}) {
+    for (const char* raw : {"raw_venison", "raw_rabbit", "raw_chicken", "raw_duck", "raw_fish", "raw_crab", "raw_beef", "raw_mutton"}) {
         const items::RecipeId id = items::campfireRecipeFor(*g.content, g.item(raw));
         ASSERT_NE(id, items::kNoRecipe) << raw;
         EXPECT_TRUE(g.content->recipes.get(id).smelting) << raw;
@@ -189,6 +189,20 @@ TEST(FoodContent, AnimalsDropMeat) {
     EXPECT_TRUE(drops("minnow", "raw_fish"));
     EXPECT_TRUE(drops("reef_fish", "raw_fish"));
     EXPECT_TRUE(drops("crab", "raw_crab"));
+    EXPECT_TRUE(drops("cow", "raw_beef")); // playtest: farm animals gave no meat
+    EXPECT_TRUE(drops("cow", "leather"));
+    EXPECT_TRUE(drops("sheep", "raw_mutton"));
+    EXPECT_TRUE(drops("sheep", "cloth_white"));
+    // Rabbits always drop meat (was 0-1, so under half the time).
+    for (const items::LootTable& t : g.content->loot) {
+        if (t.creature != "rabbit")
+            continue;
+        for (const items::LootDrop& d : t.drops) {
+            if (d.item == g.item("raw_rabbit")) {
+                EXPECT_GE(d.min, 1u);
+            }
+        }
+    }
     u32 chickens = 0;
     for (const items::LootTable& t : g.content->loot)
         chickens += t.creature == "chicken" ? 1u : 0u;

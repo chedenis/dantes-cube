@@ -398,17 +398,46 @@ std::optional<Plan> planCatacomb(const Impl& im, const worldgen::Generator& g, c
     Plan p;
     p.info.kind = StructureKind::Catacomb;
     p.info.origin = gate;
-    // Corridor straight on from the gate: 3 wide, 3 high, crypt walls with bones in them.
+    // Corridor on from the gate: 3 wide, 3 high, crypt walls with bones in them.
+    // Straight ahead the hall would sit under the town's plaza, where players
+    // spawn and dig straight down (playtest 2026-12-15: the shaft from spawn
+    // fell into the hall beside its spawner). So when the straight hall would
+    // come within kPlazaClear metres of the town centre, the corridor turns
+    // left or right after a few metres and the hall lies off to the side.
+    constexpr i32 kPlazaClear = 24;
     const i32 len = 10;
-    const ivec3 c0 = gate + d, c1 = gate + d * len;
+    auto flatDist = [&](ivec3 a) { return glm::length(vec2(static_cast<f32>(a.x - t.centre.x), static_cast<f32>(a.z - t.centre.z))); };
+    ivec3 turnAt = gate + d * len, dir = d; // where the corridor ends (or turns) and which way the hall lies
+    i32 legLen = 0;
+    if (flatDist(gate + d * (len + 5)) < static_cast<f32>(kPlazaClear)) {
+        const i32 side = ((g.hashAt(gate, kSaltCatacomb) >> 61) & 1u) != 0 ? 1 : -1;
+        turnAt = gate + d * 5;
+        dir = lat * side;
+        legLen = 16;
+    }
+    const ivec3 c0 = gate + d, c1 = turnAt;
+    const ivec3 l0 = turnAt + dir, l1 = turnAt + dir * legLen;
+    const ivec3 dirLat = lateralOf(dir);
     p.add(c0 - lat * 2 + ivec3(0, -2, 0), c1 + lat * 2 + ivec3(0, 2, 0), im.crypt);
+    if (legLen > 0) {
+        p.add(l0 - dirLat * 2 + ivec3(0, -2, 0), l1 + dirLat * 2 + ivec3(0, 2, 0), im.crypt);
+        p.add(c1 - lat * 2 + ivec3(0, -2, 0), c1 + d * 2 + lat * 2 + ivec3(0, 2, 0), im.crypt); // the elbow's outer wall
+    }
     p.add(c0 - lat + ivec3(0, -2, 0), c1 + lat + ivec3(0, -2, 0), im.cryptFloor);
+    if (legLen > 0)
+        p.add(l0 - dirLat + ivec3(0, -2, 0), l1 + dirLat + ivec3(0, -2, 0), im.cryptFloor);
     p.add(c0 - lat + ivec3(0, -1, 0), c1 + lat + ivec3(0, 1, 0), im.air);
+    if (legLen > 0)
+        p.add(l0 - dirLat + ivec3(0, -1, 0), l1 + dirLat + ivec3(0, 1, 0), im.air);
+    const ivec3 hallDoor = legLen > 0 ? l1 : c1; // last corridor cell: the hall's wall goes through it
     // Burial hall: 9 x 9, 4 high, with a bone knight spawner in the middle.
-    const ivec3 hc = gate + d * (len + 5);
+    const ivec3 hc = hallDoor + dir * 5;
     p.add(hc + ivec3(-5, -2, -5), hc + ivec3(5, 3, 5), im.crypt);
     p.add(hc + ivec3(-4, -2, -4), hc + ivec3(4, -2, 4), im.cryptFloor);
     p.add(hc + ivec3(-4, -1, -4), hc + ivec3(4, 2, 4), im.air);
+    // The doorway from the corridor through the hall's wall (it used to be walled up).
+    const ivec3 doorLat = lateralOf(dir);
+    p.add(hallDoor - doorLat + ivec3(0, -1, 0), hallDoor + doorLat + ivec3(0, 1, 0), im.air);
     for (i32 sx : {-2, 2}) // pillars
         for (i32 sz : {-2, 2})
             p.add(hc + ivec3(sx, -1, sz), hc + ivec3(sx, 2, sz), im.crypt);
@@ -419,7 +448,7 @@ std::optional<Plan> planCatacomb(const Impl& im, const worldgen::Generator& g, c
     if (im.chest.a != kInvalidBlock) {
         // Two chests at the far end, in the corners beside the back wall.
         for (i32 side : {-1, 1}) {
-            const ivec3 at = hc + d * 4 + lat * (3 * side) + ivec3(0, -1, 0);
+            const ivec3 at = hc + dir * 4 + doorLat * (3 * side) + ivec3(0, -1, 0);
             if (side > 0 && !rng.chance(0.6f))
                 continue;
             p.place(at, im.chest);

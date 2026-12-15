@@ -231,6 +231,60 @@ def haunch(cooked):
     return cv
 
 
+def tbone(cooked):
+    """Beef: a broad T-bone steak, the bone's T across one side, fat on the rim."""
+    cv = Canvas()
+    meat, fat = ("food_seared", "food_roast") if cooked else ("food_raw_red", "food_fat")
+    m = ellipse(cv, 16, 16.5, 13.5, 10.5, meat, rot=12, dome=0.4)
+    for (x, y) in m:  # fat rim on the lower-right edge
+        dx, dy = x + 0.5 - 16, y + 0.5 - 16.5
+        if (dx / 13.5) ** 2 + (dy / 10.5) ** 2 > 0.72 and dx + dy > 2:
+            recolour(cv, [(x, y)], fat, 0)
+    # the T: a stem down the middle and a bar along the top
+    capsule(cv, 14, 9, 13, 23, 1.3, "bone", rim=False)
+    capsule(cv, 8, 10.5, 21, 8, 1.2, "bone", rim=False)
+    if cooked:  # grill marks, cut short by the bone
+        for k in range(-2, 3):
+            for t in range(-11, 12):
+                x, y = 19 + k * 5 + t // 3, 16 + t
+                if (x, y) in m and cv.get(x, y)[0] == meat:
+                    cv.set(x, y, meat, 0)
+    else:  # marbling either side of the bone
+        for (x0, y0, dx, dy, n) in ((19, 13, 1, 1, 4), (22, 19, 1, -1, 3), (6, 18, 1, 0, 3), (9, 21, 1, 0, 2)):
+            for i in range(n):
+                x, y = x0 + dx * i, y0 + dy * (i // 2 if dx else i)
+                if (x, y) in m and cv.get(x, y)[0] == meat:
+                    cv.set(x, y, "food_fat", 3)
+    return cv
+
+
+def chop(cooked):
+    """Mutton: a rib chop, a round eye of meat in a thick fat collar on a long rib bone."""
+    cv = Canvas()
+    meat = "food_roast" if cooked else "food_raw_dark"
+    fat = "food_crumb" if cooked else "food_fat"
+    capsule(cv, 17, 14, 27, 4, 1.6, "bone")  # the rib
+    ellipse(cv, 26.5, 4.5, 2.2, 2.2, "bone", dome=0.8)
+    ellipse(cv, 13, 19, 11, 9, fat, rot=-30, dome=0.6)
+    m = ellipse(cv, 12, 20, 7.5, 6, meat, rot=-30, dome=0.8)
+    if cooked:
+        for (x, y) in m:  # browned crust toward the shadow
+            if x + y > 36:
+                darken(cv, x, y)
+        for (x, y) in ((8, 17), (9, 17), (8, 18)):
+            if (x, y) in m:
+                cv.set(x, y, meat, 5)
+    else:
+        for (x, y) in ((8, 17), (9, 17), (8, 18)):
+            if (x, y) in m:
+                cv.set(x, y, meat, 5)
+        for i in range(4):  # a vein of fat through the eye
+            x, y = 10 + i, 22 - i // 2
+            if (x, y) in m:
+                cv.set(x, y, "food_fat", 3)
+    return cv
+
+
 def chicken(cooked):
     """Whole bird, drumsticks up."""
     cv = Canvas()
@@ -579,6 +633,10 @@ ICONS = {
     "harvest_stew": stew,
     "baked_potato": baked_potato,
     "gilded_apple": gilded_apple,
+    "raw_beef": lambda: tbone(False),
+    "steak": lambda: tbone(True),
+    "raw_mutton": lambda: chop(False),
+    "cooked_mutton": lambda: chop(True),
 }
 BLOCK_LAYERS = {"campfire_side": campfire_side, "campfire_top": campfire_top}
 

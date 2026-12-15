@@ -73,6 +73,7 @@ add_executable(dc_tests
     effects_test.cpp
     potions_sim_test.cpp
     map_test.cpp
+    playtest_fixes_test.cpp
     ${PROJECT_SOURCE_DIR}/game/client/inventory_ui.cpp
     ${PROJECT_SOURCE_DIR}/game/client/sign_ui.cpp
     ${PROJECT_SOURCE_DIR}/game/client/chat_ui.cpp
