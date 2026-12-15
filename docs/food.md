@@ -96,6 +96,7 @@ with the food items at the end of the file.
   s up to 3 tall. Breaking a piece, or the water drying up or being filled in,
   pops it and everything above it. 1 cane makes 1 `sugar` by hand.
 * **Pumpkin pie** = pumpkin + sugar at a workbench (food 8, 0.3).
+* **Cake** = 3 wheat + 2 sugar + 2 eggs at a workbench (food 14, 0.2, eaten whole in 2.4 s). No milk: a recipe would use up the copper bucket.
 * **In the world** (`NatureFeatures::foodPlant`): on columns the biome tables
   left bare, sugar cane (1-3 tall) by water at the soil's level, and in one
   16x16 cell in 12 a patch (radius 3) of melons (jungle) or pumpkins (meadow,

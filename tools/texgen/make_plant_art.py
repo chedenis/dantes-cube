@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Pixel art for the food plants (docs/food.md, "Melons, pumpkins and sugar
 cane"): the sugar cane, melon and pumpkin blocks, the shared melon / pumpkin
-stem stages, and item icons for bone meal, melon slices, seeds, sugar and
+stem stages, and item icons for bone meal, melon slices, seeds, sugar, cake and
 pumpkin pie.
 
 Same rules as make_food_art.py (whose canvas and shading helpers this uses):
@@ -338,6 +338,28 @@ def pumpkin_pie():
     return cv
 
 
+def cake():
+    """A round frosted cake at an angle: sponge sides, white icing dripping over, a berry on top."""
+    cv = Canvas()
+    for y in range(15, 27):  # the sponge side
+        for x in range(4, 29):
+            dx = (x - 16) / 12.5
+            if dx * dx < 1:
+                cv.set(x, y, "food_crumb", 1 if x > 22 else 2 if x > 16 else 3)
+    for x in range(5, 28):  # a jam layer through the middle
+        dx = (x - 16) / 12.5
+        if dx * dx < 1:
+            cv.set(x, 21, "plant_melon_flesh", 2 if x > 16 else 3)
+    ellipse(cv, 16, 26, 12.5, 3.5, "food_crumb", dome=0.2, clip=lambda x, y: y >= 26)  # rounded base
+    ellipse(cv, 16, 15, 12.5, 6.5, "plant_sugar", dome=0.4, bias=0.2)  # the iced top
+    for x, d in ((6, 3), (9, 2), (12, 4), (15, 2), (19, 3), (22, 2), (25, 3)):  # drips down the side
+        for y in range(19, 19 + d):
+            cv.set(x, y, "plant_sugar", 2 if x > 16 else 3)
+    ellipse(cv, 16, 12, 2.6, 2.4, "plant_melon_flesh", dome=0.8)  # a berry on top
+    cv.set(15, 11, "plant_melon_flesh", 5)
+    return cv
+
+
 BLOCK_LAYERS = {
     "sugar_cane": sugar_cane,
     "melon_side": melon_side,
@@ -356,6 +378,7 @@ ICONS = {
     "pumpkin_seeds": pumpkin_seeds,
     "sugar": sugar,
     "pumpkin_pie": pumpkin_pie,
+    "cake": cake,
 }
 CUTOUT = ["sugar_cane", "fruit_stem", "fruit_stem_1", "fruit_stem_2", "fruit_stem_3"] + list(ICONS)
 
