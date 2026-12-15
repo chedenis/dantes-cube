@@ -3733,3 +3733,21 @@ out = sugar
 in = pumpkin, sugar
 out = pumpkin_pie
 station = workbench
+
+# ---------------------------------------------------------------------------
+# Integration pass: cake joins the farm (wheat), the hens (eggs) and the cane
+# (sugar). Eaten whole from the hand, like the pie; milk stays a drink (a
+# recipe would swallow the copper bucket).
+# ---------------------------------------------------------------------------
+
+[item cake]
+kind = consumable
+display = Cake
+tags = food
+food = 14 0.2
+eat_seconds = 2.4
+
+[recipe cake]
+in = 3 wheat, 2 sugar, 2 egg
+out = cake
+station = workbench
