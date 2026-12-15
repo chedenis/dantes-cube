@@ -37,6 +37,20 @@ TEST(Sim, TicksAndTracksPlayers) {
     EXPECT_EQ(sim.player(p), nullptr);
 }
 
+TEST(Sim, NoBossWithoutALair) {
+    world::BlockRegistry r;
+    world::registerCoreBlocks(r);
+    SimConfig config;
+    EXPECT_FALSE(config.bossLair.has_value());
+    EXPECT_EQ(config.boss.creature, "hollow_king");
+    Sim sim(r, config);
+    sim.tick({});
+    const BossStatus s = sim.bossStatus();
+    EXPECT_FALSE(s.configured);
+    EXPECT_FALSE(s.defeated);
+    EXPECT_EQ(s.entity, net::kInvalidEntity);
+}
+
 TEST(Server, RunsFixedTicks) {
     world::BlockRegistry r;
     world::registerCoreBlocks(r);

@@ -42,6 +42,8 @@ add_executable(dc_tests
     furnace_test.cpp
     trading_test.cpp
     food_test.cpp
+    storage_test.cpp
+    structures_test.cpp
     combat_test.cpp
     armour_test.cpp
     shore_test.cpp
@@ -78,7 +80,7 @@ target_link_libraries(dc_tests PRIVATE
     dc::core dc::platform dc::world dc::items dc::meshing dc::worldgen dc::net dc::creatures dc::sim dc::assets dc::audio dc::render dc::tools dc::client
     dc::game_agent
     dc_camera_sandbox_lib
-    dc::game_towns dc::game_content
+    dc::game_towns dc::game_structures dc::game_content
     GTest::gtest)
 # White-box tests of dc::platform's input router and the renderer (allocator,
 # culling maths, Vulkan offscreen) see the modules' private src/ headers.
