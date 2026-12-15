@@ -2435,6 +2435,70 @@ drop = garnet_helmet 1 6%
 drop = iron_mace 1 10%
 drop = garnet_sword 1 6%
 
+# Trading (workstream K, docs/trading.md): villagers buy and sell for jade.
+# A villager's profession is the workstation block nearest its front door
+# (towns put one in every house); villagers with none nearby are peddlers.
+# offer = <price> [+ <second price>] -> <goods> [uses N]   (stacks: "count item")
+# Each offer sells out after `uses` trades (default 12) until the villager
+# restocks. Offers naming items this build lacks are skipped with a warning.
+# ---------------------------------------------------------------------------
+
+[profession farmer]
+title = Farmer
+workstation = hay_bale
+offer = 20 wheat -> 1 jade uses 16
+offer = 22 carrot -> 1 jade uses 16
+offer = 26 potato -> 1 jade uses 16
+offer = 1 jade -> 6 bread uses 16
+offer = 1 jade -> 4 apple uses 16
+offer = 1 jade -> 8 wheat_seeds
+offer = 2 jade -> 4 glowberry
+
+[profession smith]
+title = Smith
+workstation = furnace
+offer = 15 coal -> 1 jade uses 16
+offer = 4 iron_ingot -> 1 jade
+offer = 3 jade -> 1 iron_pickaxe uses 3
+offer = 3 jade -> 1 iron_axe uses 3
+offer = 4 jade -> 1 iron_sword uses 3
+offer = 5 jade -> 1 iron_helmet uses 3
+offer = 9 jade -> 1 iron_chestplate uses 3
+offer = 7 jade -> 1 iron_leggings uses 3
+offer = 4 jade -> 1 iron_boots uses 3
+offer = 8 jade + 1 garnet -> 1 garnet_pickaxe uses 2
+
+[profession carpenter]
+title = Carpenter
+workstation = workbench
+offer = 16 oak_log -> 1 jade uses 16
+offer = 32 stick -> 1 jade uses 16
+offer = 1 jade -> 6 ladder
+offer = 1 jade -> 1 door
+offer = 1 jade -> 3 oak_sign
+offer = 2 jade -> 1 chest
+offer = 1 jade -> 4 oak_fence
+
+[profession cook]
+title = Cook
+workstation = campfire
+offer = 14 raw_chicken -> 1 jade uses 16
+offer = 10 raw_fish -> 1 jade uses 16
+offer = 1 jade -> 5 roast_chicken
+offer = 1 jade -> 4 baked_potato
+offer = 1 jade -> 1 harvest_stew
+offer = 8 jade -> 1 gilded_apple uses 3
+
+[profession peddler]
+title = Peddler
+offer = 24 feather -> 1 jade
+offer = 6 leather -> 1 jade
+offer = 1 jade -> 16 torch uses 16
+offer = 1 jade -> 16 arrow
+offer = 3 jade -> 1 hunting_bow uses 3
+offer = 2 jade -> 1 lantern
+offer = 1 jade -> 4 glass
+
 # ---- Experience, enchanting, anvils, smithing (workstream I, docs/enchanting.md) ----
 # Stations and the items they use. The table spends azurite.
 [enchanting]
