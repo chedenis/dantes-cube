@@ -7,7 +7,8 @@
   violet with faint seams, so it reads as "nothing below this".
 * hell_lantern: an iron cage around a flame (emits light), in fortresses and
   around the lair.
-* spawner_cinder_knight: the spawner cage with an ember swirl.
+* spawner_cinder_knight: the spawner cage, bars without the cross band, with a
+  yellow flame swirl (the ash imp cage is ember red; they used to be identical).
 
 Same machinery as make_structure_art.py (make_storage_art.py): 32px pixel art
 on the shared palette in blocks/ and a 128px painted version in painted/.
@@ -111,7 +112,7 @@ TEXTURES = {
     "cracked_hell_brick": hell_brick_fn(True),
     "abyss_stone": abyss,
     "hell_lantern": lantern,
-    "spawner_cinder_knight": lambda p: cage.frame(p) or cage.bars(p, False) or cage.swirl(p, "ember"),
+    "spawner_cinder_knight": lambda p: cage.frame(p) or cage.bars(p, True) or cage.swirl(p, "flame"),
 }
 
 
