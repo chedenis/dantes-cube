@@ -201,7 +201,7 @@ paintings of the object on plain white (originals in the project files,
 border, the object is centred with a small margin and resized with
 premultiplied alpha to a clean 0/255 cutout whose see-through texels carry the
 nearest object colour (no white fringe in mipmaps). The stick is thickened for
-the 32px icon so it stays readable.
+the 32px icon so it stays readable. The tools (wooden to hellfire pickaxe, shovel, axe and hoe, plus shears) and weapons (swords, war axes, clubs, mace, bow, arrow, feather) have painted icons too, drawn diagonally with the handle bottom-left; all of them are thickened at 32px. The other items (armour, food, potions and so on) still have their generated placeholders.
 
 The painted block layers are not in the default build (the 32px icons are). To play with them, build a texture folder
 and point the build at it (`DC_BLOCK_TEXTURE_SRC`, PR 28):

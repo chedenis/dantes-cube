@@ -34,13 +34,26 @@ PAINTED = os.path.join(ASSETS, "painted")
 BLOCKS = os.path.join(ASSETS, "blocks")
 
 ICONS = ["stick", "coal", "iron_ingot", "gold_ingot", "garnet", "hellfire_shard", "plant_fiber"]
-THIN = {"stick"}  # thickened for the small repo-set icon so it stays readable at 32px
+# tools and weapons (2026-12-15): handles and blades are thin, so all are thickened at 32px
+GEAR = [
+    "arrow", "bone_club", "feather", "garnet_axe", "garnet_hoe", "garnet_pickaxe",
+    "garnet_shovel", "golden_axe", "golden_hoe", "golden_pickaxe", "golden_shovel", "hellfire_axe",
+    "hellfire_hoe", "hellfire_pickaxe", "hellfire_shovel", "hellfire_sword", "hellfire_war_axe", "hunting_bow",
+    "iron_axe", "iron_hoe", "iron_mace", "iron_pickaxe", "iron_shovel", "iron_sword",
+    "iron_war_axe", "shears", "stone_axe", "stone_hoe", "stone_pickaxe", "stone_shovel",
+    "stone_sword", "stone_war_axe", "wooden_axe", "wooden_club", "wooden_hoe", "wooden_pickaxe",
+    "wooden_shovel", "wooden_sword",
+]
+ICONS += GEAR
+THIN = {"stick"} | set(GEAR)  # thickened for the small repo-set icon so it stays readable at 32px
+HOLES = {"hunting_bow"}  # background also shows through enclosed gaps (between bow and string)
 MARGIN = 0.06  # of the side, on each edge
 BG_TOLERANCE = 34  # max channel distance from the sampled background colour
 
 
-def background_mask(img):
-    """255 where the pixel is background reachable from the border."""
+def background_mask(img, holes=False):
+    """255 where the pixel is background reachable from the border (with
+    `holes`, every background-coloured pixel, for enclosed gaps)."""
     w, h = img.size
     px = img.load()
     corners = [px[0, 0], px[w - 1, 0], px[0, h - 1], px[w - 1, h - 1]]
@@ -58,6 +71,8 @@ def background_mask(img):
     def is_bg(c):
         return max(abs(c[0] - bg[0]), abs(c[1] - bg[1]), abs(c[2] - bg[2])) <= BG_TOLERANCE
 
+    if holes:
+        q.extend((x, y) for y in range(h) for x in range(w) if is_bg(px[x, y]))
     while q:
         x, y = q.popleft()
         if m[x, y] or not is_bg(px[x, y]):
@@ -74,9 +89,9 @@ def background_mask(img):
     return mask
 
 
-def cut_out(src_path):
+def cut_out(src_path, holes=False):
     img = Image.open(src_path).convert("RGB")
-    bg = background_mask(img)
+    bg = background_mask(img, holes)
     obj = ImageChops.invert(bg)
     # Close small holes and specks, then erode a little to lose the pale fringe.
     obj = obj.filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.MinFilter(5))
@@ -170,7 +185,7 @@ def main():
         repo_size = int(json.load(f)["size"])
     stems = args.only or ICONS
     for stem in stems:
-        cut = cut_out(os.path.join(args.src, stem + ".png"))
+        cut = cut_out(os.path.join(args.src, stem + ".png"), stem in HOLES)
         resize_premultiplied(cut, args.size).save(os.path.join(PAINTED, stem + ".png"), optimize=True)
         small = thicken(cut, repo_size) if stem in THIN else cut
         resize_premultiplied(small, repo_size).save(os.path.join(BLOCKS, stem + ".png"), optimize=True)
