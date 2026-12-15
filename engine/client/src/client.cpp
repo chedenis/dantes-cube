@@ -133,6 +133,7 @@ struct LocalPlayer {
     bool drawing = false;   // right click held with a bow (PlayerCommand::use)
     bool loosed = false;    // let go since the last command: the next one must say so
     bool eating = false;    // use held on food (PlayerCommand::use; the server eats)
+    bool aimsAtCreature = false; // a creature within reach under the crosshair (right click uses it)
     std::optional<SignEdit> signEdit;           // waiting for the game's editor (takeSignEdit)
     std::deque<net::SignEditRequest> signOps;   // text to send, one per command
     std::deque<std::string> chatOut;            // typed lines to send, one per command
@@ -951,7 +952,8 @@ void Client::Impl::tick() {
             if (deps.content && !items::canSprint(combat.food(static_cast<u32>(&p - players.data()))))
                 c.move.sprint = false;
             c.attack = in.isDown(platform::Action::Break);
-            c.use = (p.drawing && !p.loosed) || p.eating;
+            // Right click on an animal: feed, shear, milk, dye or sit a pet (the server decides).
+            c.use = (p.drawing && !p.loosed) || p.eating || (p.aimsAtCreature && in.isDown(platform::Action::Place));
             p.loosed = false;
             // Creative: double-tap jump to fly or land. Spectators always fly,
             // through everything (the server sets the same from the mode).
@@ -1105,6 +1107,7 @@ std::span<const render::View> Client::frame(f32 dt, std::span<const platform::In
             if (foe && foe->distance <= kReach && p.target)
                 p.target.reset();
         }
+        p.aimsAtCreature = foe && foe->distance <= kReach;
         const items::ItemDesc* held = s.heldItem(p);
         const bool bow = held && held->weapon.type == items::WeaponClass::Bow;
         if (bow) { // right click draws the bow instead of placing; left click still mines
@@ -1378,12 +1381,20 @@ void Client::requestCreativeTake(u32 local, items::ItemId item, u8 slot, u8 coun
 }
 
 PlayerStatus Client::status(u32 local) const {
-    PlayerStatus s = m_impl->combat.status(local);
-    if (local < m_impl->players.size())
-        s.mode = m_impl->players[local].mode;
-    s.hardcore = m_impl->hardcore;
-    return s;
+    PlayerStatus st = m_impl->combat.status(local);
+    if (local < m_impl->players.size()) {
+        st.mode = m_impl->players[local].mode;
+        if (const net::PlayerHome* h = m_impl->world.home(m_impl->players[local].id)) {
+            st.hasHome = true;
+            st.home = h->position;
+            st.homeIsBed = h->bed;
+        }
+    }
+    st.hardcore = m_impl->hardcore;
+    return st;
 }
+
+const world::MapStore& Client::map() const { return m_impl->world.map(); }
 
 std::span<const SoundEvent> Client::soundEvents() const { return m_impl->sounds.events(); }
 std::span<const Client::Ear> Client::ears() const { return m_impl->ears; }

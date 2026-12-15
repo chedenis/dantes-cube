@@ -153,6 +153,11 @@
     "glowberry_crop_3",
     "campfire_side",
     "campfire_top",
+    "cloth_yellow",
+    "cloth_pink",
+    "cloth_purple",
+    "cloth_green",
+    "cloth_black",
     "stone_v1",
     "stone_v2",
     "dirt_v1",
@@ -253,7 +258,17 @@
     "bowl",
     "harvest_stew",
     "baked_potato",
-    "gilded_apple"
+    "gilded_apple",
+    "egg",
+    "milk_bucket",
+    "white_dye",
+    "red_dye",
+    "yellow_dye",
+    "pink_dye",
+    "purple_dye",
+    "green_dye",
+    "black_dye",
+    "fried_egg"
   ],
   "tint": {
     "grass_top": "grass",
@@ -416,7 +431,17 @@
     "bowl",
     "harvest_stew",
     "baked_potato",
-    "gilded_apple"
+    "gilded_apple",
+    "egg",
+    "milk_bucket",
+    "white_dye",
+    "red_dye",
+    "yellow_dye",
+    "pink_dye",
+    "purple_dye",
+    "green_dye",
+    "black_dye",
+    "fried_egg"
   ],
   "translucent": [
     "water",
@@ -1613,6 +1638,46 @@
       "campfire_top",
       "campfire_side",
       "campfire_side"
+    ],
+    "cloth_yellow": [
+      "cloth_yellow",
+      "cloth_yellow",
+      "cloth_yellow",
+      "cloth_yellow",
+      "cloth_yellow",
+      "cloth_yellow"
+    ],
+    "cloth_pink": [
+      "cloth_pink",
+      "cloth_pink",
+      "cloth_pink",
+      "cloth_pink",
+      "cloth_pink",
+      "cloth_pink"
+    ],
+    "cloth_purple": [
+      "cloth_purple",
+      "cloth_purple",
+      "cloth_purple",
+      "cloth_purple",
+      "cloth_purple",
+      "cloth_purple"
+    ],
+    "cloth_green": [
+      "cloth_green",
+      "cloth_green",
+      "cloth_green",
+      "cloth_green",
+      "cloth_green",
+      "cloth_green"
+    ],
+    "cloth_black": [
+      "cloth_black",
+      "cloth_black",
+      "cloth_black",
+      "cloth_black",
+      "cloth_black",
+      "cloth_black"
     ]
   },
   "painted": [
@@ -1685,6 +1750,16 @@
     "azurite",
     "jade",
     "blue_dye",
-    "copper_bucket"
+    "copper_bucket",
+    "egg",
+    "milk_bucket",
+    "white_dye",
+    "red_dye",
+    "yellow_dye",
+    "pink_dye",
+    "purple_dye",
+    "green_dye",
+    "black_dye",
+    "fried_egg"
   ]
 }
