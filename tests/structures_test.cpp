@@ -1,5 +1,5 @@
-// Structures (workstream M, Phase 2): dungeons, mineshafts, ruins and
-// catacombs from game::StructurePass, their loot chests (filled once per world
+// Structures (workstream M, Phase 2): dungeons, mineshafts, ruins,
+// catacombs and shipwrecks from game::StructurePass, their loot chests (filled once per world
 // by the sim) and monster spawners.
 #include <gtest/gtest.h>
 
@@ -95,7 +95,8 @@ TEST(StructureBlocks, SpawnersAreUnobtainableAndDropNothing) {
 TEST(StructureContent, EveryLootTableExists) {
     Game g;
     for (const char* t : {"dungeon_chest", "deep_dungeon_chest", "mineshaft_chest", "ruin_chest", "ruin_cellar_chest",
-                          "crypt_chest"}) {
+                          "crypt_chest", "shipwreck_supply_chest", "shipwreck_treasure_chest",
+                          "shipwreck_map_chest"}) {
         const items::LootTable* table = g.content->lootFor(t);
         ASSERT_NE(table, nullptr) << t;
         EXPECT_GE(table->drops.size(), 8u) << t;
@@ -197,6 +198,58 @@ TEST(StructurePass, CatacombOpensBehindTheCryptGate) {
     EXPECT_EQ(blockIn(chunks, c.spawners.front()), w.game.block("spawner_bone_knight"));
     // The gate itself is untouched: still obsidian round hellrock.
     EXPECT_EQ(blockIn(chunks, c.origin), w.game.block("hellrock"));
+}
+
+TEST(StructurePass, ShipwrecksLieUnderwaterOnTheSeaFloor) {
+    Worldgen w;
+    const std::vector<game::StructureInfo> ships = find(*w.structures, w.g, game::StructureKind::Shipwreck, 2500);
+    ASSERT_GE(ships.size(), 3u);
+    const i32 sea = w.g.params().seaLevel;
+    const world::BlockId water = w.game.block("water");
+    bool sawCabin = false;
+    for (usize i = 0; i < ships.size(); ++i) {
+        const game::StructureInfo& s = ships[i];
+        for (const game::TownInfo& t : w.towns->townsNear(w.g, ivec2(s.origin.x, s.origin.z), 1024)) {
+            const f32 d = glm::length(vec2(t.centre.x - s.origin.x, t.centre.z - s.origin.z));
+            EXPECT_GT(d, static_cast<f32>(t.radius + t.blend + 12)) << i;
+        }
+        EXPECT_LE(s.origin.y, sea - w.structures->params().shipwreckMinDepth) << i;
+        EXPECT_EQ(w.g.biomeAt(s.origin.x, s.origin.z, w.g.surfaceHeight(s.origin.x, s.origin.z)), worldgen::Biome::Ocean);
+        EXPECT_TRUE(s.spawners.empty());
+        EXPECT_GE(s.chests.size(), 2u);
+        EXPECT_LE(s.chests.size(), 3u);
+        EXPECT_EQ(s.chests.front().loot, "shipwreck_supply_chest");
+        for (const sim::GeneratedChest& c : s.chests)
+            sawCabin |= c.voxel.y > s.origin.y + 4;
+        if (i >= 3)
+            continue; // stamping is checked on a few
+        const auto chunks = generate(w.g, s.lo, s.hi, false);
+        for (const sim::GeneratedChest& c : s.chests)
+            EXPECT_EQ(blockIn(chunks, c.voxel), w.game.b.storage.chest);
+        // Open sea over it (towns reshape the ground, so wrecks keep off them).
+        const auto top = generate(w.g, ivec3(s.origin.x, sea, s.origin.z), ivec3(s.origin.x, sea, s.origin.z), false);
+        EXPECT_EQ(blockIn(top, ivec3(s.origin.x, sea, s.origin.z)), water) << i;
+        // No air pockets under the sea and no stray water above it: the ship
+        // is flooded, and nothing it adds would spill.
+        u32 planks = 0;
+        for (i32 y = s.lo.y; y <= s.hi.y; ++y)
+            for (i32 z = s.lo.z; z <= s.hi.z; ++z)
+                for (i32 x = s.lo.x; x <= s.hi.x; ++x) {
+                    const world::BlockId b = blockIn(chunks, ivec3(x, y, z));
+                    if (y <= sea)
+                        ASSERT_NE(b, world::kAir) << "air pocket at " << x << "," << y << "," << z;
+                    else
+                        ASSERT_NE(b, water) << "water above the sea at " << x << "," << y << "," << z;
+                    planks += b == w.game.block("oak_planks") || b == w.game.block("pine_planks") ? 1u : 0u;
+                }
+        EXPECT_GT(planks, 120u) << "a hull";
+        // Whichever chunk comes first.
+        const auto rev = generate(w.g, s.lo, s.hi, true);
+        for (const auto& [k, chunk] : chunks)
+            for (u32 v = 0; v < world::kChunkVolume; v += 5)
+                ASSERT_EQ(chunk.get(v), rev.at(k).get(v));
+    }
+    EXPECT_TRUE(sawCabin) << "some wreck lies deep enough for its stern cabin";
 }
 
 // ---- sim: loot chests and spawners -------------------------------------------

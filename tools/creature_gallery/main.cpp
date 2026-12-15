@@ -252,6 +252,11 @@ int main(int argc, char** argv) {
         const vec3 c = spots[i] + vec3(0.0f, a.height * 0.5f, 0.0f);
         const vec3 front = creatures::forwardOf(3.14159f - 0.5f);
         shoot(c + front * (s * 1.1f) + vec3(0.0f, s * 0.35f, 0.0f), c, std::format("{:02}_{}.png", i + 1, a.name));
+        if (a.locomotion == creatures::Locomotion::Swimmer) { // fish read best side on
+            const vec3 side = creatures::forwardOf(3.14159f - 0.5f + 1.45f);
+            shoot(c + side * (s * 1.1f) + vec3(0.0f, s * 0.2f, 0.0f), c,
+                  std::format("{:02}_{}_side.png", i + 1, a.name));
+        }
     }
     poseAll(args.time);
     for (u32 f = 0; f < args.frames; ++f) {

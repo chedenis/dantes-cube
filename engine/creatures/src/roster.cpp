@@ -464,6 +464,245 @@ ArchetypeDesc anglerfish() {
     return a;
 }
 
+
+// ---- More fish (shipwrecks thread) -----------------------------------------------
+// Fresh water gets trout and catfish, cold seas salmon, reefs angelfish and
+// seahorses, the open ocean manta rays, and deep cave pools lanternfish.
+
+// Two flat eyes, one on each side of a fish's head.
+void sideEyes(ModelBuilder& b, f32 halfX, f32 y, f32 z, f32 size, u32 color = kEye, f32 emissive = 0.0f) {
+    for (f32 sx : {-1.0f, 1.0f}) {
+        const f32 x0 = sx < 0.0f ? -halfX - 0.004f : halfX;
+        b.box({x0, y - size * 0.5f, z - size * 0.5f}, {x0 + 0.004f, y + size * 0.5f, z + size * 0.5f}, color,
+              Bone::Body, vec3(0.0f), 0, emissive);
+        if (emissive == 0.0f) {
+            const f32 xs = sx < 0.0f ? x0 - 0.002f : x0 + 0.004f;
+            b.box({xs, y + size * 0.1f, z - size * 0.3f}, {xs + 0.002f, y + size * 0.4f, z}, kEyeShine);
+        }
+    }
+}
+
+const std::vector<Biome> kFreshwaterBiomes = {Biome::Meadow, Biome::FlowerField, Biome::Forest, Biome::BirchForest,
+                                              Biome::DarkForest, Biome::CherryGrove, Biome::Taiga, Biome::SnowyPlains,
+                                              Biome::Savanna};
+
+ArchetypeDesc trout() {
+    ArchetypeDesc a = fishBase("trout");
+    a.halfWidth = 0.1f;
+    a.height = 0.16f;
+    a.walkSpeed = 1.6f;
+    a.runSpeed = 4.4f;
+    a.maxHealth = 3;
+    SpawnRule r = rule(SpawnCategory::Water, {Stratum::Surface}, {}, 1, 2, 1.0f);
+    r.minDepth = 2;
+    r.biomes = kFreshwaterBiomes;
+    a.spawns = {r};
+    const vec3 tail(0.0f, 0.08f, 0.14f);
+    ModelBuilder b;
+    b.slot({-0.05f, 0.02f, -0.2f}, {0.05f, 0.15f, 0.14f}, 1)
+        .slot({-0.052f, 0.02f, -0.18f}, {0.052f, 0.06f, 0.12f}, 2)          // pale belly
+        .slot({-0.053f, 0.07f, -0.14f}, {0.053f, 0.095f, 0.12f}, 3)        // the rosy stripe
+        .box({-0.054f, 0.11f, -0.08f}, {0.054f, 0.125f, -0.06f}, rgba(60, 50, 40)) // speckles
+        .box({-0.054f, 0.12f, 0.02f}, {0.054f, 0.135f, 0.04f}, rgba(60, 50, 40))
+        .box({-0.054f, 0.1f, 0.08f}, {0.054f, 0.115f, 0.1f}, rgba(60, 50, 40))
+        .slot({-0.008f, 0.15f, -0.04f}, {0.008f, 0.2f, 0.06f}, 1)          // dorsal fin
+        .slot({-0.008f, 0.03f, 0.14f}, {0.008f, 0.14f, 0.24f}, 1, Bone::Tail, tail);
+    sideEyes(b, 0.05f, 0.11f, -0.16f, 0.03f);
+    a.model = b.build();
+    a.model.palettes = {{rgba(128, 140, 92), rgba(236, 228, 200), rgba(232, 140, 140)},  // rainbow
+                        {rgba(110, 104, 80), rgba(240, 214, 160), rgba(214, 150, 96)}}; // brown
+    return a;
+}
+
+ArchetypeDesc salmon() {
+    ArchetypeDesc a = fishBase("salmon");
+    a.schools = true;
+    a.halfWidth = 0.12f;
+    a.height = 0.2f;
+    a.walkSpeed = 1.8f;
+    a.runSpeed = 4.8f;
+    a.maxHealth = 3;
+    SpawnRule sea = rule(SpawnCategory::Water, {Stratum::Surface}, {}, 3, 5, 0.9f);
+    sea.minDepth = 3;
+    sea.biomes = {Biome::Ocean, Biome::Taiga, Biome::SnowyPlains, Biome::BirchForest};
+    a.spawns = {sea};
+    const vec3 tail(0.0f, 0.1f, 0.18f);
+    ModelBuilder b;
+    b.slot({-0.06f, 0.02f, -0.24f}, {0.06f, 0.19f, 0.18f}, 1)
+        .slot({-0.062f, 0.02f, -0.22f}, {0.062f, 0.07f, 0.16f}, 2) // silver-pink belly
+        .slot({-0.061f, 0.15f, -0.2f}, {0.061f, 0.19f, 0.16f}, 3)  // dark back
+        .slot({-0.008f, 0.19f, -0.06f}, {0.008f, 0.25f, 0.06f}, 3)
+        .slot({-0.01f, 0.03f, 0.18f}, {0.01f, 0.18f, 0.3f}, 3, Bone::Tail, tail)
+        .slot({-0.1f, 0.06f, -0.14f}, {-0.06f, 0.08f, -0.08f}, 1, Bone::FinLeft, {-0.06f, 0.07f, -0.14f})
+        .slot({0.06f, 0.06f, -0.14f}, {0.1f, 0.08f, -0.08f}, 1, Bone::FinRight, {0.06f, 0.07f, -0.14f});
+    sideEyes(b, 0.06f, 0.13f, -0.2f, 0.035f);
+    a.model = b.build();
+    a.model.palettes = {{rgba(236, 124, 104), rgba(250, 214, 200), rgba(96, 104, 120)},  // coral pink
+                        {rgba(206, 74, 64), rgba(244, 190, 170), rgba(70, 96, 84)}};    // spawning red
+    return a;
+}
+
+ArchetypeDesc angelfish() {
+    ArchetypeDesc a = fishBase("angelfish");
+    a.halfWidth = 0.08f;
+    a.height = 0.34f;
+    a.walkSpeed = 1.0f;
+    a.runSpeed = 3.0f;
+    a.maxHealth = 2;
+    a.wanderRadius = 4.0f;
+    SpawnRule r = rule(SpawnCategory::Water, {Stratum::Surface}, {}, 1, 2, 1.1f);
+    r.minDepth = 2;
+    r.nearBlocks = {"coral"};
+    a.spawns = {r};
+    const vec3 tail(0.0f, 0.17f, 0.1f);
+    ModelBuilder b;
+    // A tall disc: stacked slabs, widest in the middle.
+    b.slot({-0.035f, 0.08f, -0.12f}, {0.035f, 0.26f, 0.1f}, 1)
+        .slot({-0.035f, 0.04f, -0.08f}, {0.035f, 0.3f, 0.06f}, 1)
+        .slot({-0.037f, 0.05f, -0.05f}, {0.037f, 0.29f, -0.02f}, 2) // bands
+        .slot({-0.037f, 0.07f, 0.03f}, {0.037f, 0.27f, 0.06f}, 2)
+        .slot({-0.006f, 0.3f, -0.04f}, {0.006f, 0.42f, 0.08f}, 3)   // sail fins up and down
+        .slot({-0.006f, -0.06f, -0.02f}, {0.006f, 0.04f, 0.08f}, 3)
+        .slot({-0.006f, 0.1f, 0.1f}, {0.006f, 0.24f, 0.18f}, 3, Bone::Tail, tail);
+    sideEyes(b, 0.035f, 0.2f, -0.09f, 0.03f);
+    a.model = b.build();
+    a.model.palettes = {{rgba(250, 214, 70), rgba(40, 40, 48), rgba(250, 238, 160)},   // yellow, black bands
+                        {rgba(80, 140, 240), rgba(250, 230, 90), rgba(140, 200, 255)},  // blue and gold
+                        {rgba(246, 246, 240), rgba(36, 36, 40), rgba(250, 160, 60)},    // zebra
+                        {rgba(250, 150, 70), rgba(250, 250, 250), rgba(250, 100, 60)}}; // tangerine
+    return a;
+}
+
+ArchetypeDesc seahorse() {
+    ArchetypeDesc a = fishBase("seahorse");
+    a.temperament = Temperament::Docile;
+    a.halfWidth = 0.06f;
+    a.height = 0.26f;
+    a.walkSpeed = 0.35f;
+    a.runSpeed = 0.7f;
+    a.turnRate = 2.0f;
+    a.maxHealth = 1;
+    a.wanderRadius = 3.0f;
+    a.behaviours = weights({{Behaviour::Idle, 1.2f}, {Behaviour::Wander, 0.6f}, {Behaviour::Escape, 2.0f}});
+    SpawnRule r = rule(SpawnCategory::Water, {Stratum::Surface}, {}, 1, 2, 0.7f);
+    r.minDepth = 2;
+    r.nearBlocks = {"seaweed", "coral"};
+    a.spawns = {r};
+    const vec3 head(0.0f, 0.2f, 0.0f);
+    ModelBuilder b;
+    // Upright: a curled tail, a round belly, the head bent forward with a snout.
+    b.slot({-0.02f, 0.0f, 0.0f}, {0.02f, 0.06f, 0.04f}, 1, Bone::Tail, {0.0f, 0.08f, 0.0f})  // curl
+        .slot({-0.02f, 0.04f, -0.02f}, {0.02f, 0.09f, 0.02f}, 1, Bone::Tail, {0.0f, 0.08f, 0.0f})
+        .slot({-0.04f, 0.08f, -0.04f}, {0.04f, 0.19f, 0.04f}, 1)                               // belly
+        .slot({-0.041f, 0.09f, -0.045f}, {0.041f, 0.17f, -0.03f}, 2)                          // pale chest
+        .slot({-0.035f, 0.18f, -0.03f}, {0.035f, 0.25f, 0.04f}, 1, Bone::Head, head)          // head
+        .slot({-0.015f, 0.19f, -0.1f}, {0.015f, 0.22f, -0.03f}, 1, Bone::Head, head)          // snout
+        .slot({-0.01f, 0.25f, -0.01f}, {0.01f, 0.27f, 0.03f}, 3, Bone::Head, head)            // crown
+        .slot({-0.004f, 0.11f, 0.04f}, {0.004f, 0.17f, 0.07f}, 3, Bone::FinRight, {0.0f, 0.14f, 0.04f}); // back fin
+    sideEyes(b, 0.035f, 0.225f, -0.005f, 0.022f);
+    // The eyes ride on the head.
+    for (ModelPart& part : b.m.parts)
+        if (part.color == kEye || part.color == kEyeShine) {
+            part.bone = Bone::Head;
+            part.pivot = head;
+        }
+    a.model = b.build();
+    a.model.palettes = {{rgba(250, 196, 70), rgba(255, 236, 170), rgba(240, 130, 60)},   // sunny
+                        {rgba(246, 140, 170), rgba(255, 214, 226), rgba(200, 100, 160)}, // pink
+                        {rgba(120, 190, 140), rgba(214, 240, 200), rgba(80, 140, 110)}}; // weed green
+    return a;
+}
+
+ArchetypeDesc mantaRay() {
+    ArchetypeDesc a = fishBase("manta_ray");
+    a.temperament = Temperament::Docile;
+    a.halfWidth = 0.45f;
+    a.height = 0.25f;
+    a.walkSpeed = 1.1f;
+    a.runSpeed = 2.4f;
+    a.turnRate = 1.5f;
+    a.maxHealth = 10;
+    a.wanderRadius = 14.0f;
+    a.behaviours = weights({{Behaviour::Wander, 1.4f}, {Behaviour::Idle, 0.3f}, {Behaviour::Escape, 2.0f}});
+    SpawnRule r = rule(SpawnCategory::Water, {Stratum::Surface}, {}, 1, 1, 0.35f);
+    r.minDepth = 6;
+    r.biomes = {Biome::Ocean};
+    a.spawns = {r};
+    const u32 back = rgba(58, 70, 96), belly = rgba(236, 236, 240), tip = rgba(40, 50, 72);
+    ModelBuilder b;
+    b.box({-0.2f, 0.04f, -0.36f}, {0.2f, 0.18f, 0.24f}, back)
+        .box({-0.19f, 0.03f, -0.34f}, {0.19f, 0.05f, 0.22f}, belly)
+        .box({-0.06f, 0.18f, -0.2f}, {0.06f, 0.2f, 0.0f}, rgba(80, 94, 122))           // a lighter ridge
+        .box({-0.2f, 0.06f, -0.46f}, {-0.12f, 0.12f, -0.36f}, back, Bone::Head, {0.0f, 0.1f, -0.36f}) // head lobes
+        .box({0.12f, 0.06f, -0.46f}, {0.2f, 0.12f, -0.36f}, back, Bone::Head, {0.0f, 0.1f, -0.36f})
+        // Wide wings that sweep as it glides.
+        .box({-0.75f, 0.08f, -0.24f}, {-0.2f, 0.13f, 0.14f}, back, Bone::FinLeft, {-0.2f, 0.1f, -0.05f})
+        .box({-0.95f, 0.09f, -0.12f}, {-0.75f, 0.12f, 0.08f}, tip, Bone::FinLeft, {-0.2f, 0.1f, -0.05f})
+        .box({0.2f, 0.08f, -0.24f}, {0.75f, 0.13f, 0.14f}, back, Bone::FinRight, {0.2f, 0.1f, -0.05f})
+        .box({0.75f, 0.09f, -0.12f}, {0.95f, 0.12f, 0.08f}, tip, Bone::FinRight, {0.2f, 0.1f, -0.05f})
+        .box({-0.015f, 0.08f, 0.24f}, {0.015f, 0.11f, 0.8f}, tip, Bone::Tail, {0.0f, 0.1f, 0.24f});
+    sideEyes(b, 0.2f, 0.12f, -0.3f, 0.04f);
+    a.model = b.build();
+    return a;
+}
+
+ArchetypeDesc lanternfish() {
+    ArchetypeDesc a = fishBase("lanternfish");
+    a.schools = true;
+    a.temperament = Temperament::Skittish;
+    a.halfWidth = 0.07f;
+    a.height = 0.12f;
+    a.maxHealth = 1;
+    SpawnRule r = rule(SpawnCategory::Water, {Stratum::Stone, Stratum::Deep}, {}, 3, 6, 1.0f);
+    r.maxY = -20;
+    r.minDepth = 2;
+    a.spawns = {r};
+    const u32 body = rgba(40, 46, 70), glow = rgba(140, 240, 255), fin = rgba(30, 34, 52);
+    const vec3 tail(0.0f, 0.06f, 0.08f);
+    ModelBuilder b;
+    b.box({-0.035f, 0.02f, -0.13f}, {0.035f, 0.11f, 0.08f}, body)
+        // A row of glowing photophores along each flank and one on the brow.
+        .box({-0.037f, 0.03f, -0.1f}, {0.037f, 0.045f, -0.08f}, glow, Bone::Body, vec3(0.0f), 0, 1.0f)
+        .box({-0.037f, 0.03f, -0.05f}, {0.037f, 0.045f, -0.03f}, glow, Bone::Body, vec3(0.0f), 0, 1.0f)
+        .box({-0.037f, 0.03f, 0.0f}, {0.037f, 0.045f, 0.02f}, glow, Bone::Body, vec3(0.0f), 0, 1.0f)
+        .box({-0.037f, 0.03f, 0.05f}, {0.037f, 0.045f, 0.07f}, glow, Bone::Body, vec3(0.0f), 0, 1.0f)
+        .box({-0.012f, 0.11f, -0.13f}, {0.012f, 0.125f, -0.1f}, glow, Bone::Body, vec3(0.0f), 0, 1.0f)
+        .box({-0.005f, 0.02f, 0.08f}, {0.005f, 0.1f, 0.16f}, fin, Bone::Tail, tail);
+    sideEyes(b, 0.035f, 0.08f, -0.1f, 0.035f, rgba(200, 240, 255), 0.5f);
+    a.model = b.build();
+    return a;
+}
+
+ArchetypeDesc catfish() {
+    ArchetypeDesc a = fishBase("catfish");
+    a.temperament = Temperament::Docile;
+    a.halfWidth = 0.14f;
+    a.height = 0.18f;
+    a.walkSpeed = 0.8f;
+    a.runSpeed = 2.6f;
+    a.maxHealth = 5;
+    a.behaviours = weights({{Behaviour::Idle, 1.0f}, {Behaviour::Wander, 0.7f}, {Behaviour::Escape, 2.0f}});
+    SpawnRule r = rule(SpawnCategory::Water, {Stratum::Surface}, {}, 1, 1, 0.8f);
+    r.minDepth = 2;
+    r.biomes = {Biome::Swamp, Biome::Jungle, Biome::DarkForest, Biome::Savanna};
+    a.spawns = {r};
+    const u32 skin = rgba(110, 104, 84), belly = rgba(214, 206, 176), whisker = rgba(70, 62, 50);
+    const vec3 tail(0.0f, 0.08f, 0.2f);
+    ModelBuilder b;
+    b.box({-0.11f, 0.02f, -0.3f}, {0.11f, 0.14f, 0.2f}, skin) // a broad flat head and body
+        .box({-0.1f, 0.01f, -0.28f}, {0.1f, 0.04f, 0.18f}, belly)
+        .box({-0.06f, 0.14f, -0.06f}, {0.06f, 0.17f, 0.04f}, skin) // a low back fin
+        .box({-0.2f, 0.05f, -0.31f}, {-0.11f, 0.065f, -0.29f}, whisker) // whiskers
+        .box({0.11f, 0.05f, -0.31f}, {0.2f, 0.065f, -0.29f}, whisker)
+        .box({-0.16f, 0.025f, -0.3f}, {-0.1f, 0.04f, -0.28f}, whisker)
+        .box({0.1f, 0.025f, -0.3f}, {0.16f, 0.04f, -0.28f}, whisker)
+        .box({-0.04f, 0.04f, 0.2f}, {0.04f, 0.12f, 0.4f}, skin, Bone::Tail, tail)
+        .box({-0.005f, 0.02f, 0.36f}, {0.005f, 0.14f, 0.46f}, skin, Bone::Tail, tail);
+    sideEyes(b, 0.11f, 0.1f, -0.24f, 0.025f);
+    a.model = b.build();
+    return a;
+}
+
 // ---- Caves and deep -----------------------------------------------------------
 
 ArchetypeDesc bat() {
@@ -1310,6 +1549,13 @@ void registerDefaultCreatures(Catalog& c) {
     c.add(mossGuardian()); // town guardian (trading thread)
     c.add(cinderKnight()); // hell fortresses (workstream M, Phase 4)
     c.add(hollowKing());   // the final boss
+    c.add(trout());        // more fish (shipwrecks thread)
+    c.add(salmon());
+    c.add(angelfish());
+    c.add(seahorse());
+    c.add(mantaRay());
+    c.add(lanternfish());
+    c.add(catfish());
 }
 
 const Model& playerModel() {

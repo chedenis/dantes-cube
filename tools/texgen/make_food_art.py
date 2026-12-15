@@ -331,9 +331,11 @@ def duck(cooked):
     return cv
 
 
-def fish(cooked):
+def fish(cooked, salmon=False):
     cv = Canvas()
     ramp = "food_roast" if cooked else "food_fish"
+    if salmon:  # pink flesh raw, deep mahogany cooked (darker than cooked fish)
+        ramp = "food_mahogany" if cooked else "food_raw_pink"
     # tail fan
     def tail(x, y):
         return 23 <= x <= 30 and abs(y - 17) <= 1.0 + (x - 23) * 0.95 and not (x > 28 and abs(y - 17) < 1.5)
@@ -368,8 +370,9 @@ def fish(cooked):
         for (x, y) in b:  # pale belly
             if y >= 19 and cv.get(x, y)[0] == ramp and cv.get(x, y)[1] >= 2:
                 cv.set(x, y, ramp, min(5, cv.get(x, y)[1] + 1))
-        for x in range(8, 22):  # lateral stripe
-            cv.set(x, 17, "food_raw_pink", 3) if (x, 17) in b and x % 3 else None
+        for x in range(8, 22):  # lateral stripe (silver on salmon)
+            stripe = ("food_fish", 4) if salmon else ("food_raw_pink", 3)
+            cv.set(x, 17, *stripe) if (x, 17) in b and x % 3 else None
         eye = ("food_crab_raw", 0)
     ellipse(cv, 8, 15, 1.6, 1.6, eye[0], rim=False, step_fn=lambda x, y, s: eye[1])
     cv.set(7, 14, "food_fat", 5)
@@ -626,6 +629,8 @@ ICONS = {
     "roast_duck": lambda: duck(True),
     "raw_fish": lambda: fish(False),
     "cooked_fish": lambda: fish(True),
+    "raw_salmon": lambda: fish(False, salmon=True),
+    "cooked_salmon": lambda: fish(True, salmon=True),
     "raw_crab": lambda: crab(False),
     "cooked_crab": lambda: crab(True),
     "bread": bread,

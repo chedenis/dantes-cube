@@ -1,4 +1,4 @@
-# Structures: dungeons, mineshafts, ruins, catacombs (workstream M, Phase 2)
+# Structures: dungeons, mineshafts, ruins, catacombs, shipwrecks (workstream M, Phase 2)
 
 Things to find while digging and wandering, each with loot, most with a
 monster spawner. Hell fortresses and the final boss arena are Phase 4.
@@ -9,6 +9,7 @@ monster spawner. Hell fortresses and the final boss arena are Phase 4.
 | Mineshaft | stone stratum, 32+ m down, at most one per 384 x 384 m, half of the cells | gloomling in one corridor (60%) | in wall alcoves, 1 in 4 corridors: `mineshaft_chest` |
 | Ruin | dry, gentle surface away from towns and water, at most one per 224 x 224 m, 40% of cells | gloomling in the cellar (30% of cellars) | 1 inside: `ruin_chest`; half have a ladder down to a cellar with `ruin_cellar_chest` |
 | Catacomb | behind every town's sealed crypt gate (obsidian: needs a garnet pickaxe) | bone knight in the burial hall | 1-2 at the far end: `crypt_chest` |
+| Shipwreck | flat ocean floor 7+ m under the sea, away from towns and lakes, at most one per 160 x 160 m, 70% of cells | none | `shipwreck_supply_chest` in the hold; `shipwreck_treasure_chest` (and half the time `shipwreck_map_chest`) in the stern cabin |
 
 ![Dungeon](images/structures/dungeon.jpg)
 ![Catacomb](images/structures/catacomb.jpg)
@@ -37,6 +38,16 @@ monster spawner. Hell fortresses and the final boss arena are Phase 4.
   (under the plaza, where players spawn and dig down), the corridor turns left
   or right after 5 m and runs 16 m to the side, so a shaft from spawn misses
   the hall and its spawner by 25 m or more.
+* **Shipwreck**: a wooden ship 19-25 m long and 7 wide, sunk a metre into the
+  sand along one axis: a keel, round bilge, pointed bow and flat transom, a
+  deck with a hatch into the flooded hold, oak and pine planks rotted through
+  here and there. A stern cabin (5 x 5, 3 high, door facing the bow) when the
+  sea is 10+ m deep over the keel; otherwise the captain's chest lies in the
+  aft hold. The pine mast stands (with a torn white sail and a yard when
+  tall) or lies broken across the sea floor (30%); a third of the ships are
+  broken in two amidships. Everything the ship fills with water stays below
+  the sea's surface, so nothing spills; only the mast may break the waves.
+  `dc_biome_shot --structure shipwreck` frames the nearest one.
 
 ## Spawners
 

@@ -10,6 +10,9 @@
 //   chest, half of them over a cellar reached by a ladder.
 // * Catacombs: the towns' sealed crypt gates now lead somewhere: break through
 //   and a corridor runs to a burial hall with a bone knight spawner and chests.
+// * Shipwrecks: wooden ships sunk on the ocean floor, some broken in two or
+//   with a fallen mast, holed hulls you can swim into, a supply chest in the
+//   hold and the captain's chest in the stern cabin.
 //
 // Like every FeaturePass, placement is pure: each structure is planned from
 // the seed and its grid cell alone and stamped chunk by chunk, so it comes out
@@ -31,8 +34,8 @@ namespace dc::game {
 
 class TownPass;
 
-enum class StructureKind : u8 { Dungeon, Mineshaft, Ruin, Catacomb };
-inline constexpr usize kStructureKindCount = 4;
+enum class StructureKind : u8 { Dungeon, Mineshaft, Ruin, Catacomb, Shipwreck };
+inline constexpr usize kStructureKindCount = 5;
 
 struct StructureParams {
     // Dungeons: one chance per cell of dungeonCell x dungeonLayer x dungeonCell metres.
@@ -52,12 +55,17 @@ struct StructureParams {
     i32 ruinTownMargin = 24;  // metres kept clear around a town's blended disc
     // Catacombs behind the towns' crypt gates (needs the TownPass).
     bool catacombs = true;
+    // Shipwrecks: at most one per shipwreckCell x shipwreckCell column, on
+    // ocean floor at least shipwreckMinDepth metres under the sea.
+    i32 shipwreckCell = 160;
+    f32 shipwreckChance = 0.7f;
+    i32 shipwreckMinDepth = 7;
 };
 
 // One planned structure (for tests, tools and the sim's chest hook).
 struct StructureInfo {
     StructureKind kind = StructureKind::Dungeon;
-    ivec3 origin{0};          // dungeon/ruin centre floor, mineshaft hub floor, catacomb gate
+    ivec3 origin{0};          // dungeon/ruin centre floor, mineshaft hub floor, catacomb gate, ship's keel midpoint
     ivec3 lo{0}, hi{0};       // inclusive bounds of every block it writes
     std::vector<sim::GeneratedChest> chests;
     std::vector<ivec3> spawners;

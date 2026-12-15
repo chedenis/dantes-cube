@@ -239,6 +239,11 @@ int main(int argc, char** argv) {
             args.look = sp + vec3(0.0f, 0.3f, 0.0f) - back * 3.0f;
             break;
         }
+        case game::StructureKind::Shipwreck:
+            // From off the bow quarter, a little above the deck.
+            args.eye = o + vec3(-13.0f, 8.0f, -11.0f);
+            args.look = o + vec3(0.0f, 3.0f, 0.0f);
+            break;
         }
         args.hasEye = true;
         DC_LOG_INFO("{} at {},{},{} ({} chests, {} spawners)", args.structure, best->origin.x, best->origin.y,

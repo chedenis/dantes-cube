@@ -71,6 +71,14 @@ Creatures are not saved; they respawn naturally.
 
 Surface animals are bright with big eyes. Deeper creatures get darker palettes
 and glowing eyes or lures (anglerfish, cave newt, ember eel, ash imp).
+
+Fish by water: minnows anywhere; trout (and catfish in swamp, jungle, dark
+forest and savanna) in inland lakes; salmon schools in the sea and cold lakes;
+reef fish, angelfish and seahorses near coral (seahorses also by seaweed);
+pufferfish, jellyfish and the big, slow manta ray (6+ m deep, ocean only) in
+the open sea; glowing lanternfish schools in cave water 20 m down and deeper;
+anglerfish deeper still. Salmon drop `raw_salmon`, the rest `raw_fish`.
+Swimmers also get a side-on close-up in the gallery (`NN_<name>_side.png`).
 `tools/creature_gallery` renders every archetype offscreen:
 
     build/system-deps/bin/creature_gallery --out /tmp/gallery --anim walk --frames 24

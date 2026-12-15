@@ -21,6 +21,7 @@ constexpr u64 kSaltDungeon = 0x44756E67656F6E31ull;   // "Dungeon1"
 constexpr u64 kSaltMineshaft = 0x4D696E6573686631ull; // "Mineshf1"
 constexpr u64 kSaltRuin = 0x5275696E73303031ull;      // "Ruins001"
 constexpr u64 kSaltCatacomb = 0x436174616331ull;      // "Catac1"
+constexpr u64 kSaltShipwreck = 0x5368697077726B31ull; // "Shipwrk1"
 constexpr u64 kSaltVoxel = 0x566F78656C4D6978ull;     // per-voxel material mix
 
 struct Rng {
@@ -111,6 +112,7 @@ struct StructurePass::Impl {
     std::shared_ptr<const TownPass> towns;
 
     Mat air, cobble, deepWall, crypt, cryptFloor, ruinWall, desertWall, floorMix, plank, fence, dirt, chest;
+    Mat water, hull, deck, cabinWall, mast, sail;
     BlockId spawnerGloomling = kInvalidBlock, spawnerBoneKnight = kInvalidBlock;
     std::array<BlockId, 4> ladder{kInvalidBlock, kInvalidBlock, kInvalidBlock, kInvalidBlock}; // facing N E S W
 
@@ -458,6 +460,155 @@ std::optional<Plan> planCatacomb(const Impl& im, const worldgen::Generator& g, c
     return p;
 }
 
+
+// ---- shipwrecks --------------------------------------------------------------
+
+// A ship is drawn in its own frame: u runs along the keel (bow at -half,
+// stern at +half), v across it, y up from the keel. Hull half-width by
+// height over the keel: a narrow keel, a round bilge, straight sides.
+constexpr i32 kHullProfile[6] = {1, 2, 3, 3, 3, 3};
+
+std::optional<Plan> planShipwreck(const Impl& im, const StructureParams& prm, const worldgen::Generator& g,
+                                  ivec2 cell) {
+    if (im.water.a == kInvalidBlock)
+        return std::nullopt;
+    Rng rng{g.hashAt(ivec3(cell.x, 2, cell.y), kSaltShipwreck)};
+    if (!rng.chance(prm.shipwreckChance))
+        return std::nullopt;
+    const i32 W = prm.shipwreckCell;
+    const i32 sea = g.params().seaLevel;
+    const i32 half = rng.range(9, 12);
+    const u32 dirIdx = static_cast<u32>(rng.range(0, 3));
+    const ivec3 d = kDirs[dirIdx], lat = lateralOf(d);
+    // A few tries inside the cell for a stretch of flat, deep enough sea floor.
+    ivec3 o(0);
+    bool found = false;
+    for (u32 attempt = 0; attempt < 4 && !found; ++attempt) {
+        const i32 margin = half + 6;
+        const ivec3 c(cell.x * W + rng.range(margin, W - margin - 1), 0, cell.y * W + rng.range(margin, W - margin - 1));
+        i32 lo = 1 << 20, hi = -(1 << 20);
+        for (i32 u = -half; u <= half; u += 3)
+            for (i32 v : {-3, 0, 3}) {
+                const ivec3 at = c + d * u + lat * v;
+                const i32 h = g.surfaceHeight(at.x, at.z);
+                lo = std::min(lo, h);
+                hi = std::max(hi, h);
+            }
+        if (hi > sea - prm.shipwreckMinDepth || hi - lo > 4)
+            continue;
+        if (g.biomeAt(c.x, c.z, g.surfaceHeight(c.x, c.z)) != worldgen::Biome::Ocean)
+            continue;
+        if (g.nearWaterFeature(c.x, c.z, half + 4))
+            continue;
+        if (nearTown(im, prm, g, c, half + 4)) // towns reshape their ground, sea floor included
+            continue;
+        o = ivec3(c.x, lo - 1, c.z); // the keel settles a metre into the sand
+        found = true;
+    }
+    if (!found)
+        return std::nullopt;
+
+    // Room for a stern cabin under the waves? Everything that holds water
+    // stays below the sea's surface (only the mast may break it).
+    const i32 headroom = sea - o.y;     // metres of water above the keel
+    const bool cabin = headroom >= 10;
+    const i32 waterTop = std::min(headroom, cabin ? 9 : 6);
+    const bool broken = rng.chance(0.35f);
+    const bool mastFallen = rng.chance(0.3f);
+
+    Plan p;
+    p.info.kind = StructureKind::Shipwreck;
+    p.info.origin = o;
+    auto at = [&](i32 u, i32 v, i32 y) { return o + d * u + lat * v + ivec3(0, y, 0); };
+    auto box = [&](i32 u0, i32 v0, i32 y0, i32 u1, i32 v1, i32 y1, const Mat& m, Mode mode = Mode::Set) {
+        if (&m == &im.water) // water never above the sea
+            y1 = std::min(y1, waterTop);
+        if (y0 <= y1)
+            p.add(at(u0, v0, y0), at(u1, v1, y1), m, mode);
+    };
+    // Half-width of the hull at slice u and height y: the bow comes to a
+    // point, the stern is a flat transom a little narrower than the beam.
+    auto halfWidth = [&](i32 u, i32 y) {
+        const i32 bow = (u + half) / 2 + (y >= 4 ? 1 : 0); // the bow flares at the deck
+        const i32 stern = u == half ? 2 : 3;
+        return std::min({kHullProfile[std::min(y, 5)], bow, stern});
+    };
+
+    // Sea floor out of the way above the keel, then the hull slice by slice.
+    box(-half - 1, -4, 1, half + 1, 4, 8, im.water);
+    for (i32 u = -half; u <= half; ++u)
+        for (i32 y = 0; y <= 5; ++y) {
+            const i32 w = halfWidth(u, y);
+            if (y == 0 || y == 4 || u == -half || u == half) {
+                // Keel, deck and the two ends: whole rows (the deck has holes).
+                box(u, -w, y, u, w, y, y == 4 ? im.deck : im.hull);
+                if (y == 5 && w >= 1)
+                    box(u, -w + 1, y, u, w - 1, y, im.water); // open above the transom
+                continue;
+            }
+            box(u, -w, y, u, -w, y, im.hull);
+            box(u, w, y, u, w, y, im.hull);
+            if (w >= 1)
+                box(u, -w + 1, y, u, w - 1, y, im.water);
+        }
+    // A hatch into the hold, forward of the mast.
+    const i32 hatch = -half / 2;
+    box(hatch, -1, 4, hatch + 1, 1, 4, im.water);
+
+    const i32 mastU = broken ? -4 : -1;
+    if (cabin) {
+        // Stern cabin: 5 long, 5 wide, 3 high, door facing the bow.
+        const i32 c0 = half - 5, c1 = half - 1;
+        box(c0, -2, 5, c1, 2, 7, im.cabinWall);
+        box(c0 + 1, -1, 5, c1 - 1, 1, 7, im.water);
+        box(c0, 0, 5, c0, 0, 6, im.water); // the doorway
+        box(c0, -2, 8, c1, 2, 8, im.deck);  // roof, holed like the deck
+    }
+    // The mast: standing (with a torn sail when it is tall enough), or broken
+    // off and lying across the sea floor beside the hull.
+    const i32 mastH = rng.range(6, 11);
+    if (mastFallen) {
+        box(mastU, 0, 5, mastU, 0, 6, im.mast);
+        const i32 side = rng.chance(0.5f) ? 1 : -1;
+        const i32 from = side * 4, to = side * (3 + mastH);
+        box(mastU + 1, std::min(from, to), 1, mastU + 1, std::max(from, to), 1, im.mast);
+    } else {
+        box(mastU, 0, 1, mastU, 0, 4 + mastH, im.mast);
+        if (mastH >= 8) {
+            box(mastU, -3, 3 + mastH, mastU, 3, 3 + mastH, im.mast); // the yard
+            box(mastU + 1, -2, 7, mastU + 1, 2, std::min(2 + mastH, waterTop), im.sail);
+        }
+    }
+    // Broken in two: a gap amidships, aft of the mast.
+    if (broken) {
+        const i32 gap = rng.range(0, 2);
+        box(gap, -4, 0, gap + 1, 4, 8, im.water);
+    }
+
+    if (im.chest.a != kInvalidBlock) {
+        // Supply chest in the hold, against the hull, forward of the hatch.
+        const i32 su = -half + 5;
+        const i32 sv = rng.chance(0.5f) ? 1 : -1;
+        p.place(at(su, sv, 1), im.chest);
+        p.info.chests.push_back({at(su, sv, 1), "shipwreck_supply_chest"});
+        if (cabin) {
+            const i32 cu = half - 2;
+            p.place(at(cu, 1, 5), im.chest);
+            p.info.chests.push_back({at(cu, 1, 5), "shipwreck_treasure_chest"});
+            if (rng.chance(0.5f)) {
+                p.place(at(cu, -1, 5), im.chest);
+                p.info.chests.push_back({at(cu, -1, 5), "shipwreck_map_chest"});
+            }
+        } else {
+            // No cabin: the captain's chest went down in the aft hold.
+            const i32 cu = half - 3;
+            p.place(at(cu, -sv, 1), im.chest);
+            p.info.chests.push_back({at(cu, -sv, 1), "shipwreck_treasure_chest"});
+        }
+    }
+    return p;
+}
+
 } // namespace
 
 // ---- pass --------------------------------------------------------------------
@@ -488,6 +639,15 @@ StructurePass::StructurePass(const world::BlockRegistry& registry, std::shared_p
     im.fence = Mat{im.find("oak_fence", planks)};
     im.dirt = Mat{im.find("dirt", stone)};
     im.chest = Mat{im.find("chest")};
+    // Shipwrecks: weathered oak and pine, rotted through here and there.
+    const BlockId water = im.find("water");
+    const BlockId pine = im.find("pine_planks", planks);
+    im.water = Mat{water};
+    im.hull = Mat{planks, pine, 30, water, 7};
+    im.deck = Mat{planks, pine, 25, water, 14};
+    im.cabinWall = Mat{pine, planks, 30, water, 10};
+    im.mast = Mat{im.find("pine_log", im.find("oak_log", planks))};
+    im.sail = Mat{im.find("cloth_white", planks), water, 35};
     im.spawnerGloomling = im.find("spawner_gloomling");
     im.spawnerBoneKnight = im.find("spawner_bone_knight");
     static constexpr const char* kLadder[4] = {"ladder", "ladder_east", "ladder_south", "ladder_west"};
@@ -548,6 +708,13 @@ void StructurePass::plansIn(const worldgen::Generator& g, ivec3 lo, ivec3 hi, st
         for (const TownInfo& t : im.towns->townsNear(g, mid, half + 256))
             if (t.cryptGate != ivec3(0) || t.cellarEntrance != ivec3(0))
                 keep(planCatacomb(im, g, t));
+    }
+    // Shipwrecks on the sea floor (the mast can reach a little above the waves).
+    if (hi.y >= gp.seaLevel - gp.surfaceAmplitude - 48 && lo.y <= gp.seaLevel + 8) {
+        const i32 C = prm.shipwreckCell;
+        for (i32 cz = floorDiv(lo.z, C); cz <= floorDiv(hi.z, C); ++cz)
+            for (i32 cx = floorDiv(lo.x, C); cx <= floorDiv(hi.x, C); ++cx)
+                keep(planShipwreck(im, prm, g, ivec2(cx, cz)));
     }
 }
 
@@ -611,6 +778,7 @@ const char* toString(StructureKind kind) {
     case StructureKind::Mineshaft: return "mineshaft";
     case StructureKind::Ruin: return "ruin";
     case StructureKind::Catacomb: return "catacomb";
+    case StructureKind::Shipwreck: return "shipwreck";
     }
     return "?";
 }
