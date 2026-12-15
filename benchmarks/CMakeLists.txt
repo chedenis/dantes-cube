@@ -22,9 +22,10 @@ add_executable(dc_benchmarks
     client_sounds_bench.cpp
     sound_names_bench.cpp
     map_bench.cpp
+    recipe_book_bench.cpp
     ${PROJECT_SOURCE_DIR}/game/client/sound_events.cpp
     ${PROJECT_SOURCE_DIR}/game/client/explore_hud.cpp
-    ${PROJECT_SOURCE_DIR}/game/client/inventory_ui.cpp)
+    ${PROJECT_SOURCE_DIR}/game/client/inventory_ui.cpp ${PROJECT_SOURCE_DIR}/game/client/recipe_book.cpp)
 target_include_directories(dc_benchmarks PRIVATE ${PROJECT_SOURCE_DIR}/tests ${PROJECT_SOURCE_DIR}/game/content
     ${PROJECT_SOURCE_DIR}/game/client)
 target_link_libraries(dc_benchmarks PRIVATE
@@ -36,6 +37,7 @@ target_include_directories(dc_benchmarks PRIVATE
     ${PROJECT_SOURCE_DIR}/engine/platform/src ${PROJECT_SOURCE_DIR}/engine/render/src
     ${PROJECT_SOURCE_DIR}/engine/client/src ${PROJECT_SOURCE_DIR}/engine/sim/src)
 target_compile_definitions(dc_benchmarks PRIVATE
+    DC_CONTENT_FILE="${PROJECT_SOURCE_DIR}/game/assets/data/content.dcc"
     DC_AVATAR_GLB="${PROJECT_SOURCE_DIR}/game/assets/models/my_dude.glb")
 
 if(DC_BUILD_TESTS)

@@ -696,7 +696,8 @@ int main(int argc, char** argv) {
         } else {
             // Writing on a sign takes typed text too.
             window->setTextInput(session && ((session->signUi && session->signUi->keyboardTyping()) ||
-                                             (session->chatUi && session->chatUi->keyboardTyping())));
+                                             (session->chatUi && session->chatUi->keyboardTyping()) ||
+                                             (session->inventoryUi && session->inventoryUi->keyboardTyping())));
         }
 
         if (pendingPlan && pendingFrames >= 2) {
@@ -774,7 +775,10 @@ int main(int argc, char** argv) {
             if (s.inventoryUi && !menuUp)
                 for (u32 i = 0; i < s.players(); ++i)
                     if (!(s.signUi && s.signUi->isOpen(i)))
-                        s.inventoryUi->handleInput(i, inputs[i], fdt);
+                        s.inventoryUi->handleInput(i, inputs[i], fdt,
+                                                   inputs[i].device == platform::DeviceKind::KeyboardMouse
+                                                       ? window->textInput()
+                                                       : std::string_view{});
 
             // Mouse: captured for looking around, free for menus and the inventory screen.
             if (interactive) {

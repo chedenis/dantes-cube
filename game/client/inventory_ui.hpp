@@ -7,7 +7,14 @@
 //     block in the corner.
 //   * Inventory screen (Inventory: E / pad Y): the 4 armour slots (head,
 //     chest, legs, feet) with the armour total, all 36 slots and the recipe
-//     list side by side; every split-screen player has their own screen.
+//     book side by side; every split-screen player has their own screen.
+//     The recipe book (recipe_book.hpp) is a grid of what can be made, ready
+//     ones first (bright, with how many), then ones that only need a station
+//     in reach (amber, with the station's icon), then the rest (dim). Tabs on
+//     top (all, building, tools and combat, food, materials, furnace), a
+//     search box (click it and type; any tab) and a "craftable" filter. The
+//     chosen recipe's inputs (have / need), station and how to make it are
+//     spelled out under the grid.
 //     Armour slots only take the matching piece; shift-click / Y on a piece
 //     puts it on (or takes it off into the backpack).
 //     With the mouse (the game frees the pointer while it is open):
@@ -16,14 +23,16 @@
 //       shift + left click    move a stack between hotbar and backpack; craft all
 //       click outside         drop the stack on the pointer (right click: one)
 //       Q                     drop one (from the pointer, or the slot under it)
-//       wheel                 scroll the recipe list
+//       wheel                 scroll the recipe book
+//       click a tab / the search box / the filter   switch tab, type a
+//                             search (Enter or Esc stops typing), craftable only
 //     With a gamepad (a selection frame that snaps from slot to slot):
 //       stick / d-pad         move between slots or recipes
 //       A                     take / put down / swap a stack; craft one
-//       X                     take half; put down one
+//       X                     take half; put down one; in the book: craftable only
 //       Y                     move a stack between hotbar and backpack; craft all
 //       LB / RB               inventory / crafting
-//       LT / RT               throw one / the whole stack
+//       LT / RT               throw one / the whole stack; in the book: tabs
 //       B                     put the stack in hand back, else close
 //     The scheme follows the last device used (moving the mouse or clicking
 //     switches to mouse; any pad input to the pad). E, Esc or Start closes.
@@ -63,6 +72,7 @@
 #include "dc/render/ui.hpp"
 #include "dc/render/view.hpp"
 #include "dc/world/block.hpp"
+#include "recipe_book.hpp"
 
 namespace dc::client {
 class Client;
@@ -87,6 +97,8 @@ public:
     virtual void requestEnchant(u32 /*local*/, u8 /*offer*/) {}
     // Buys offer `offer` of the open trader `times` times.
     virtual void requestTrade(u32 /*local*/, u16 /*offer*/, u8 /*times*/) {}
+    // Whether a crafting station block (a recipe's stationBlock) is in reach.
+    virtual bool stationNear(u32 /*local*/, world::BlockId /*station*/) const { return true; }
 };
 
 // InventoryAccess over a client::Client.
@@ -102,6 +114,7 @@ public:
     void requestCloseContainer(u32 local) override;
     void requestEnchant(u32 local, u8 offer) override;
     void requestTrade(u32 local, u16 offer, u8 times) override;
+    bool stationNear(u32 local, world::BlockId station) const override;
 
 private:
     client::Client& m_client;
@@ -114,7 +127,11 @@ public:
 
     // Before Client::frame, with each player's snapshot. While the screen is
     // open the snapshot is consumed (no walking, looking or editing).
-    void handleInput(u32 local, platform::InputSnapshot& input, f32 dt);
+    // `typed`: the window's text this frame ('\b' Backspace, '\n' Enter) for
+    // the recipe search; only used while the search box has the keyboard.
+    void handleInput(u32 local, platform::InputSnapshot& input, f32 dt, std::string_view typed = {});
+    // Whether a player is typing in the recipe search (turn on text input).
+    bool keyboardTyping() const;
 
     // Every local player's HUD and open screen, in framebuffer pixels, laid
     // out in render::splitScreenLayout(localPlayers). Call once per frame.
@@ -151,13 +168,24 @@ public:
     // Framebuffer-pixel centres of an inventory or furnace slot and of the recipe list's
     // n-th visible row on the open screen, as of the last build() (tests, tools).
     vec2 slotCentre(u32 local, u32 slot) const;
-    vec2 recipeRowCentre(u32 local, u32 visibleRow) const;
+    vec2 recipeRowCentre(u32 local, u32 visibleRow) const; // trade offers
+    // Recipe book: the n-th visible tile, a tab, the search box, the filter.
+    vec2 recipeTileCentre(u32 local, u32 visibleTile) const;
+    vec2 recipeTabCentre(u32 local, RecipeTab tab) const;
+    vec2 searchBoxCentre(u32 local) const;
+    vec2 craftableToggleCentre(u32 local) const;
+    // What the book shows now, in order (tests, tools).
+    const std::vector<RecipeEntry>& recipeBook(u32 local) const { return m_players[local].book; }
+    RecipeTab recipeTab(u32 local) const { return m_players[local].tab; }
+    bool craftableOnly(u32 local) const { return m_players[local].craftableOnly; }
+    const std::string& searchText(u32 local) const { return m_players[local].search; }
+    bool searching(u32 local) const { return isOpen(local) && m_players[local].searchFocus; }
 
     // UI scale (1 px of art = scale screen pixels) for a viewport size.
     static u32 scaleFor(uvec2 viewportPx);
 
 private:
-    enum class Hover : u8 { Outside, Panel, Slot, Recipe, Offer };
+    enum class Hover : u8 { Outside, Panel, Slot, Recipe, Offer, Tab, Search, Toggle };
     struct PlayerUi {
         bool open = false;
         // Mouse: the pointer, what is under it and the stack it carries. The
@@ -193,7 +221,19 @@ private:
         // Trade screen: the right-hand list shows the open trader's offers.
         bool trader = false;
         u32 listRows = 0;         // rows in the right-hand list (recipes or offers)
+        // Recipe book: recipeRow indexes `book`, recipeScroll counts tile rows.
+        std::vector<RecipeEntry> book;
+        RecipeTab tab = RecipeTab::All;
+        RecipeTab hoverTab = RecipeTab::All;
+        bool craftableOnly = false;
+        std::string search;
+        bool searchFocus = false;
+        f32 caret = 0.0f;
+        items::ItemId bookItem = items::kNoItem; // the chosen entry's output: it stays chosen when the order changes
     };
+    bool bookShown(const PlayerUi& p) const { return p.open && !p.furnace && !p.trader && p.chestRows == 0; }
+    void refreshBook(u32 local, PlayerUi& p);
+    void craftEntry(u32 local, const PlayerUi& p, bool all);
     // Crafts the recipe, or buys the offer, on the list's chosen row.
     void useRow(u32 local, const PlayerUi& p, bool all);
     u32 listRowsFor(u32 local, const PlayerUi& p) const;
