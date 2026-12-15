@@ -759,12 +759,13 @@ void Client::Impl::handleSurvivalClicks(LocalPlayer& p) {
                     break;
                 }
     }
-    // Use (right click / RT) with armour in hand puts it on, swapping out
-    // whatever was worn in that slot.
+    // Use (right click / RT) with armour or a shield in hand puts it on,
+    // swapping out whatever was worn in that slot.
     if (in.wasPressed(platform::Action::Place) && deps.content) {
         const items::ItemStack held = heldStack(p);
         if (!held.empty() && deps.content->items.valid(held.item)) {
-            const u32 wear = items::armorSlot(deps.content->items.info(held.item).armor.slot);
+            const items::ItemDesc& d = deps.content->items.info(held.item);
+            const u32 wear = d.isShield() ? items::kOffhandSlot : items::armorSlot(d.armor.slot); // a shield goes in the offhand
             if (wear < items::kTotalSlots) {
                 p.inventoryOps.push_back({net::InventoryOp::MoveSlot, 0, 1, static_cast<u8>(p.slot), static_cast<u8>(wear)});
                 return;
