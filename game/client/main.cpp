@@ -69,6 +69,7 @@
 #include "settings.hpp"
 #include "settlements.hpp"
 #include "sound_events.hpp"
+#include "hell.hpp"
 #include "structures.hpp"
 #include "town_ground.hpp"
 #include "towns.hpp"
@@ -336,7 +337,17 @@ std::unique_ptr<Session> startSession(const SessionPlan& plan, const world::Bloc
             sc.sim.featurePasses.push_back(structures);
             sc.sim.generatedChests = game::structureChestSource(structures);
         }
-        sc.sim.spawners = game::spawnerRules(blocks);
+        { // The bottom of hell (abyss floor and the Hollow King's lair) is always
+          // there; hell fortresses come with the other structures.
+            game::HellParams hp;
+            hp.fortresses = o.structures;
+            auto hell = std::make_shared<game::HellPass>(blocks, hp);
+            sc.sim.featurePasses.push_back(hell);
+            sc.sim.generatedChests = game::combineChestSources(sc.sim.generatedChests, game::hellChestSource(hell));
+            sc.sim.generatedSigns = game::combineSignSources(sc.sim.generatedSigns, game::hellSignSource(hell));
+            sc.sim.bossLair = hell->lair(sc.sim.generator);
+        }
+        sc.sim.spawners = game::hellSpawnerRules(blocks);
         if (plan.save)
             sc.sim.saveDir = plan.worldDir;
         if (plan.host) {

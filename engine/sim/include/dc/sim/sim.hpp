@@ -372,7 +372,7 @@ public:
     BossStatus bossStatus() const;
 
     // Writes dirty chunks, metadata, sign text, furnaces, campfires, chests,
-    // brewing stands, kept creatures (pets, bred and fed animals:
+    // brewing stands, the boss (defeated or not), kept creatures (pets, bred and fed animals:
     // creatures::SavedCreature) and players (inventory, position, hunger, bed,
     // effects; keyed by name, restored by addPlayer; game mode, statistics and
     // advancements in progress.dcp) to config.saveDir.

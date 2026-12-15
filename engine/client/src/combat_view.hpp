@@ -38,6 +38,10 @@ struct EntityPick {
 std::optional<EntityPick> pickEntity(std::span<const creatures::SmoothedEntity> entities, vec3 origin, vec3 dir,
                                      f32 maxDistance);
 
+// The final boss (dc/sim/boss.hpp) if it is alive within `radius` of
+// `position`: its health bar stays up all fight, not only under the crosshair.
+std::optional<EntityPick> nearestBoss(std::span<const creatures::SmoothedEntity> entities, vec3 position, f32 radius);
+
 class CombatView {
 public:
     void setLocalPlayers(std::span<const net::PlayerId> ids);
@@ -53,6 +57,8 @@ public:
     // Returns true when a bite finishes (for the eat sound).
     bool updateEating(u32 local, const items::ItemDesc* held, bool eating, f32 dt);
     void update(f32 dt);
+    // The boss nearby (nearestBoss), shown when nothing is under the crosshair.
+    void setBoss(u32 local, const std::optional<EntityPick>& boss);
 
     // Food bar from the server (0 before the first update).
     u8 food(u32 local) const { return local < m_local.size() ? m_local[local].food : u8{0}; }
@@ -72,6 +78,9 @@ private:
         u16 health = 0, maxHealth = 0;
         u8 breath = 255;
         u8 food = 0;
+        u16 shield = 0;        // offhand item (EntityState::shield)
+        bool blocking = false;
+        std::vector<net::EffectInfo> effects; // latest EffectsSnapshot
         u16 xpLevel = 0;
         u8 xpBar = 0;
         f32 eatSeconds = 0.0f;   // eating the held food (predicted)
@@ -83,6 +92,7 @@ private:
         f32 drawFull = 1.0f;
         u32 swings = 0;
         std::optional<EntityPick> target;
+        std::optional<EntityPick> boss;
     };
     struct Number {
         vec3 pos{0.0f};

@@ -33,6 +33,8 @@ public:
         std::function<void(net::PlayerId)> inventoryChanged;
         std::function<net::EntityId()> allocateId;
         std::function<bool(ivec3)> solid; // unloaded chunks count as solid
+        // A player's raised shield stops a blow from `from` (true = no damage, no knockback).
+        std::function<bool(PlayerInfo&, vec3 from, u16 amount, bool axe)> shieldStops;
         std::function<void(vec3 at, u32 points)> dropXp; // experience orbs (kills)
         // Statistics (workstream Q2): damage_dealt, mob_kills, killed.<creature>, player_kills.
         std::function<void(net::PlayerId, std::string_view key, u64 amount)> stat;
@@ -54,6 +56,8 @@ public:
     void forget(net::PlayerId player);
 
     std::vector<Sim::Projectile> projectiles() const;
+    // Creatures that died during the last tick() (the boss fight checks for its boss).
+    std::span<const creatures::Death> deaths() const { return m_deaths; }
 
     // Look direction from yaw (0 = -Z) and pitch (up positive).
     static vec3 lookDir(f32 yaw, f32 pitch);

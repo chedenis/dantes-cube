@@ -34,7 +34,9 @@
 //     inventory and the furnace with the same clicks and buttons; shift-click
 //     or Y sends an item to the input if it can be smelted, else to the fuel
 //     slot, and from the furnace back into the inventory. Closing the screen
-//     closes the furnace (it keeps burning).
+//     closes the furnace (it keeps burning). A brewing stand opens the same
+//     way: fuel and ingredient on top, the three bottles below.
+//   * The offhand slot (a shield) sits under the armour column.
 //   * Chest screen: using a chest or barrel opens the same screen with the
 //     chest's slots (3 rows, 6 for a double chest) above the inventory grid
 //     and no recipe list. Up from the top backpack row (or RB) moves the pad
@@ -126,6 +128,7 @@ public:
     }
     // Framebuffer-pixel centre of enchanting table offer 0..2 (tests, tools).
     vec2 offerCentre(u32 local, u32 offer) const;
+    bool brewingOpen(u32 local) const { return paneKind(local) == net::ContainerKind::BrewingStand; }
     // Rows of the chest the open screen shows (3, or 6 for a double chest); 0 = none.
     u32 chestRows(u32 local) const { return isOpen(local) ? m_players[local].chestRows : 0u; }
     // Whether the open screen shows a trader's offers.
@@ -135,7 +138,9 @@ public:
     struct Cursor {
         bool inRecipes = false;  // in the right-hand pane (recipes, or the furnace)
         // Slot under the cursor: 0..8 hotbar, 9..35 backpack, 36..39 armour,
-        // and from net::kContainerSlotBase the furnace's input, fuel and output.
+        // 40 the offhand (shield), and from net::kContainerSlotBase the open
+        // container's slots (furnace input, fuel, output; brewing stand
+        // bottles, ingredient, fuel).
         u32 slot = 0;
         items::RecipeId recipe = 0; // recipe, or trade offer on the trade screen
         i32 heldSlot = -1;       // mouse: slot the stack on the pointer comes from
@@ -175,7 +180,7 @@ private:
         f32 nameSeconds = 0.0f;
         // Furnace screen: the right pane shows the open furnace.
         // Also the station screens (enchanting table, anvil, grindstone,
-        // smithing table): `pane` says which.
+        // smithing table) and the brewing stand: `pane` says which.
         bool furnace = false;
         net::ContainerKind pane = net::ContainerKind::None;
         u32 furnaceSlot = 0;      // pad cursor in the pane: its slots, then (table) offers 0..2
@@ -206,7 +211,9 @@ private:
             return net::kContainerSlotBase + p.chestRow * items::kHotbarSlots + p.col;
         if (p.furnace && p.inRecipes)
             return net::kContainerSlotBase + p.furnaceSlot;
-        return p.inArmor ? items::kFirstArmorSlot + p.row : p.row < 3 ? 9 + p.row * 9 + p.col : p.col;
+        if (p.inArmor)
+            return p.row >= items::kArmorSlots ? items::kOffhandSlot : items::kFirstArmorSlot + p.row;
+        return p.row < 3 ? 9 + p.row * 9 + p.col : p.col;
     }
     static bool onOffer(const PlayerUi& p) {
         return p.pane == net::ContainerKind::EnchantingTable && p.furnaceSlot >= 2;

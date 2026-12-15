@@ -114,7 +114,8 @@ TEST(CreatureCatalog, DefaultRosterIsCompleteAndStable) {
     const char* expected[] = {"rabbit", "fawn", "duck", "hedgehog", "frog", "crab", "minnow", "reef_fish",
                               "pufferfish", "jellyfish", "anglerfish", "bat", "cave_newt", "ember_eel", "villager",
                               "ash_imp", "chicken", "gloomling", "bone_knight", "shade", "bramble_hound",
-                              "sheep", "cow", "fox", "cat", "moss_guardian"};
+                              "sheep", "cow", "fox", "cat", "moss_guardian",
+                              "cinder_knight", "hollow_king"};
     ASSERT_EQ(c.size(), std::size(expected) + 1);
     for (usize i = 0; i < std::size(expected); ++i) {
         EXPECT_EQ(c.get(static_cast<ArchetypeId>(i + 1)).name, expected[i]);
@@ -122,7 +123,9 @@ TEST(CreatureCatalog, DefaultRosterIsCompleteAndStable) {
     }
     for (const ArchetypeDesc& a : c.all().subspan(1)) {
         EXPECT_FALSE(a.model.parts.empty()) << a.name;
-        EXPECT_FALSE(a.spawns.empty()) << a.name;
+        if (a.name != "hollow_king") { // the final boss is made by the sim in its lair, never spawned
+            EXPECT_FALSE(a.spawns.empty()) << a.name;
+        }
         EXPECT_GT(a.maxHealth, 0) << a.name;
         f32 total = 0.0f;
         for (f32 w : a.behaviours)

@@ -124,14 +124,31 @@ void moveHorizontal(MoveState& s, const PlayerShape& shape, const CollisionQuery
     s.position.z += sweepAxis(playerBounds(s, shape), 2, s.velocity.z * dt, q, bz);
 }
 
+// The tuning with the state's status-effect and shield modifiers applied.
+MoveTuning scaledTuning(const MoveState& s, const MoveTuning& base) {
+    if (s.speedScale == 1.0f && s.jumpScale == 1.0f && !s.slowFalling)
+        return base;
+    MoveTuning t = base;
+    const f32 k = std::max(s.speedScale, 0.0f);
+    t.walkSpeed *= k;
+    t.sprintSpeed *= k;
+    t.crouchSpeed *= k;
+    t.swimSpeed *= k;
+    t.jumpVelocity *= std::max(s.jumpScale, 0.0f);
+    if (s.slowFalling)
+        t.maxFallSpeed = std::min(t.maxFallSpeed, kSlowFallSpeed);
+    return t;
+}
+
 MoveState stepImpl(const MoveState& state, const MoveInput& input, const CollisionQuery& query,
-                   const FluidQuery& fluidAt, f32 dt, const PlayerShape& shape, const MoveTuning& tuning) {
+                   const FluidQuery& fluidAt, f32 dt, const PlayerShape& shape, const MoveTuning& baseTuning) {
+    const MoveTuning tuning = scaledTuning(state, baseTuning);
     if (input.noclip) {
         // Spectators: plain flying with nothing to collide with or swim in.
         MoveInput flying = input;
         flying.fly = true;
         flying.noclip = false; // jump flies up, crouch flies down
-        MoveState s = stepImpl(state, flying, [](ivec3) { return VoxelCollision{}; }, FluidQuery{}, dt, shape, tuning);
+        MoveState s = stepImpl(state, flying, [](ivec3) { return VoxelCollision{}; }, FluidQuery{}, dt, shape, baseTuning);
         s.onGround = false;
         s.onLadder = false;
         s.crouching = false;
