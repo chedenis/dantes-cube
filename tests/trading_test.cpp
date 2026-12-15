@@ -153,6 +153,9 @@ offer = 1 jade -> 1 mystery_box
 
     items::Content bad;
     EXPECT_FALSE(items::loadContent("[item jade]\n[profession x]\noffer = 2 jade\n", r, bad).ok());
+    EXPECT_FALSE(items::loadContent("[item jade]\n[profession x]\noffer = 2 jade -> 1 jade enchant mend\n", r, bad).ok());
+    EXPECT_FALSE(items::loadContent("[item jade]\n[profession x]\noffer = 2 jade -> 1 jade enchant wish 1\n", r, bad).ok());
+    EXPECT_FALSE(items::loadContent("[item jade]\n[profession x]\noffer = 2 jade -> 1 jade enchant mend 2\n", r, bad).ok());
     EXPECT_FALSE(items::loadContent("[item jade]\n[profession x]\noffer = 2 jade -> 1 jade uses 0\n", r, bad).ok());
     EXPECT_FALSE(items::loadContent("[item jade]\n[profession x]\nprice = 2\n", r, bad).ok());
 }
@@ -353,7 +356,7 @@ TEST(TradingSim, OnlyVillagersInReachTrade) {
 
 TEST(TradingTowns, HousesHaveWorkstationsAndBeds) {
     using namespace game::towns;
-    std::array<u32, 4> trades{}; // hay, furnace, workbench, campfire
+    std::array<u32, 6> trades{}; // hay, furnace, workbench, campfire, bookshelf, brewing stand
     u32 none = 0;
     for (u64 seed = 0; seed < 200; ++seed) {
         HouseSpec spec;
@@ -362,11 +365,14 @@ TEST(TradingTowns, HousesHaveWorkstationsAndBeds) {
         u32 found = 0;
         for (const Cell& c : t.structure.cells) {
             const Role r = c.role;
-            found += r == Role::Hay || r == Role::Furnace || r == Role::Workbench || r == Role::Campfire;
+            found += r == Role::Hay || r == Role::Furnace || r == Role::Workbench || r == Role::Campfire ||
+                     r == Role::Bookshelf || r == Role::BrewingStand;
             trades[0] += r == Role::Hay;
             trades[1] += r == Role::Furnace;
             trades[2] += r == Role::Workbench;
             trades[3] += r == Role::Campfire;
+            trades[4] += r == Role::Bookshelf;
+            trades[5] += r == Role::BrewingStand;
         }
         EXPECT_LE(found, 1u) << "one trade per house";
         none += found == 0;
@@ -380,4 +386,53 @@ TEST(TradingTowns, HousesHaveWorkstationsAndBeds) {
     for (u32 n : trades)
         EXPECT_GT(n, 10u) << "every trade shows up";
     EXPECT_GT(none, 10u) << "some households are peddlers";
+}
+
+// ---- Librarian: enchanted books (Mend only comes from here) -------------------
+
+#include "dc/items/enchant.hpp"
+
+TEST(TradingContent, LibrarianSellsEnchantedBooksIncludingMend) {
+    Game g;
+    const items::Content& c = *g.content;
+    const items::ProfessionId librarian = g.profession("librarian");
+    ASSERT_NE(librarian, items::kNoProfession);
+    EXPECT_EQ(items::professionForWorkstation(c, *g.r.find("bookshelf")), librarian);
+    const items::ItemId book = g.item("enchanted_book");
+    ASSERT_NE(book, items::kNoItem);
+    u16 mend = 0xFFFF;
+    const auto& offers = c.professions[librarian].offers;
+    for (u16 i = 0; i < offers.size(); ++i)
+        if (offers[i].result.item == book && items::enchantLevel(offers[i].result, items::EnchantId::Mend) == 1)
+            mend = i;
+    ASSERT_NE(mend, 0xFFFF) << "a Mend book is for sale";
+    // Nobody else sells Mend.
+    for (const items::Profession& p : c.professions) {
+        if (p.name == "librarian")
+            continue;
+        for (const items::TradeOffer& o : p.offers)
+            EXPECT_EQ(items::enchantLevel(o.result, items::EnchantId::Mend), 0) << p.name;
+    }
+
+    // Buying it gives an enchanted book carrying Mend.
+    items::TraderState t = items::makeTrader(c, librarian);
+    items::Inventory inv;
+    inv.add(c.items, g.stack("jade", 20));
+    inv.add(c.items, g.stack("book", 2));
+    ASSERT_TRUE(items::trade(c, inv, t, mend));
+    bool got = false;
+    for (u32 i = 0; i < items::kInventorySlots; ++i)
+        got |= inv.slot(i).item == book && items::enchantLevel(inv.slot(i), items::EnchantId::Mend) == 1;
+    EXPECT_TRUE(got);
+    EXPECT_EQ(inv.count(g.item("book")), 1u);
+}
+
+TEST(TradingContent, AlchemistSellsPotionsAtABrewingStand) {
+    Game g;
+    const items::Content& c = *g.content;
+    const items::ProfessionId alchemist = g.profession("alchemist");
+    ASSERT_NE(alchemist, items::kNoProfession);
+    EXPECT_EQ(items::professionForWorkstation(c, *g.r.find("brewing_stand")), alchemist);
+    EXPECT_EQ(c.professions[alchemist].offers.size(), 9u) << "no offer skipped for a missing item";
+    EXPECT_NE(g.offerFor(alchemist, "healing_potion"), 0xFFFF);
 }

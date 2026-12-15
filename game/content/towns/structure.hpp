@@ -83,6 +83,8 @@ enum class Role : u8 {
     Furnace,   // workstations (trading): one per house sets its villager's trade
     Workbench,
     Campfire,
+    Bookshelf, // librarian
+    BrewingStand, // alchemist
     Count
 };
 inline constexpr usize kRoleCount = static_cast<usize>(Role::Count);

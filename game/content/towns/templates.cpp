@@ -142,7 +142,8 @@ Template buildHouse(const HouseSpec& s) {
     // The household's trade (trading, docs/trading.md): a workstation just
     // inside the door makes its villager a farmer, smith, carpenter or cook.
     // Some houses have none (their villager is a peddler).
-    static constexpr Role kTrades[] = {Role::Hay, Role::Furnace, Role::Workbench, Role::Campfire, Role::Keep};
+    static constexpr Role kTrades[] = {Role::Hay, Role::Furnace, Role::Workbench, Role::Campfire, Role::Bookshelf, Role::BrewingStand,
+                                       Role::Keep};
     const Role trade = kTrades[(s.seed >> 17) % std::size(kTrades)];
     if (trade != Role::Keep) {
         if (cx + 1 < w - 2)
