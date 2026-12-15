@@ -22,11 +22,12 @@
 
 namespace dc::net {
 
-inline constexpr u32 kProtocolVersion = 13; // 2: items in EntityState, 3: creature fields and health,
+inline constexpr u32 kProtocolVersion = 14; // 2: items in EntityState, 3: creature fields and health,
                                            // 4: tool wear, held item and swing, attack held,
                                            // 5: use held (bows), projectiles, 6: worn armour,
                                            // 7: sign text, 8: containers (furnaces), 9: food bar,
-                                           // 10: chat, 11: day clock, 12: chests, 13: map tiles and homes
+                                           // 10: chat, 11: day clock, 12: chests, 13: map tiles and homes,
+                                           // 14: creature growth and flags (husbandry)
 inline constexpr u16 kDefaultPort = 27020;
 
 using PlayerId = u32;       // stable for a session; 0 = invalid
@@ -191,7 +192,17 @@ struct EntityState {
     // EntityKind::Player: worn armour items (items::ItemId; head, chest, legs,
     // feet; 0 = none), so every client draws the gear on the avatar.
     std::array<u16, 4> armor{};
+    // Creatures (Creature, Npc, Monster): how grown it is, 0 = newborn .. 255
+    // = adult (babies are drawn smaller), and kCreature* flags. A tamed
+    // creature's `owner` is its owner's PlayerId while they are connected.
+    u8 growth = 255;
+    u8 creatureFlags = 0;
 };
+
+inline constexpr u8 kCreatureTamed = 0x01;   // has an owner (a pet)
+inline constexpr u8 kCreatureSitting = 0x02; // a pet told to stay put
+inline constexpr u8 kCreatureInLove = 0x04;  // fed breed food, looking for a mate (hearts)
+inline constexpr u8 kCreatureSheared = 0x08; // fleece parts hidden until it grows back
 
 inline constexpr u8 kAnimSwingMask = 0x7F;   // player anim: swing counter
 inline constexpr u8 kAnimDrawingBow = 0x80;  // player anim: drawing a bow

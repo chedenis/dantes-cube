@@ -6,6 +6,7 @@
 #include "crafting_blocks.hpp"
 #include "crop_blocks.hpp"
 #include "food_blocks.hpp"
+#include "husbandry_blocks.hpp"
 #include "ore_blocks.hpp"
 #include "sapling_blocks.hpp"
 #include "shaped_blocks.hpp"
@@ -30,6 +31,7 @@ struct GameBlocks {
     SignBlocks signs;                  // oak/pine/birch/blackwood signs (after everything: ids stay put)
     CropBlocks crops;                  // farm crops, a block per growth stage
     FoodBlocks food;                   // campfire
+    HusbandryBlocks husbandry;         // wool colours
     StorageBlocks storage;             // chest, beds, carpets, paintings
     StructureBlocks structures;        // monster spawners (newest: last)
 };

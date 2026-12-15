@@ -352,6 +352,10 @@ void write(Writer& w, const EntityState& e) {
             w.u16v(a);
         w.u8v(e.food);
     }
+    if (e.kind == EntityKind::Creature || e.kind == EntityKind::Npc || e.kind == EntityKind::Monster) {
+        w.u8v(e.growth);
+        w.u8v(e.creatureFlags);
+    }
 }
 constexpr usize kEntityStateBytes = 4 + 1 + 4 + 12 + 12 + 4 + 4 + 1 + 2 + 1 + 1 + 2 + 2 + 1 + 2 + 2;
 void read(Reader& r, EntityState& e) {
@@ -379,6 +383,10 @@ void read(Reader& r, EntityState& e) {
         for (u16& a : e.armor)
             a = r.u16v();
         e.food = r.u8v();
+    }
+    if (e.kind == EntityKind::Creature || e.kind == EntityKind::Npc || e.kind == EntityKind::Monster) {
+        e.growth = r.u8v();
+        e.creatureFlags = r.u8v();
     }
 }
 
