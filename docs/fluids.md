@@ -44,8 +44,7 @@ fixed order; the rest wait. Results go out as ordinary `BlockEdit`s
   out of on any side.
 - Lava pools: small surface pools (never within 64 m of spawn) and cave
   floor pools between 20 m below sea level and 24 m above the hell crust;
-  hell keeps its own lava lakes. No cave pool comes near a dry shaft (see
-  [hell.md](hell.md)).
+  hell keeps its own lava lakes (see [hell.md](hell.md)).
 - Sea life: seaweed in 2..12 m of water, coral reefs (blocks plus fans in
   four colours) in warm 64 m cells.
 - `GeneratorParams::lakeDensity / lavaPoolDensity / seaweedDensity /
@@ -74,7 +73,7 @@ fixed order; the rest wait. Results go out as ordinary `BlockEdit`s
   eyes are under water and refills in one second. At zero you take 1 damage
   a second; lava does 2 damage every half second.
 - Damage goes through `Sim::damagePlayer` (`DamageCause::Drown / Lava`);
-  dying refills breath. `EntityState::breath` = breath * 255 / kMaxBreathTicks.
+  dying refills breath. `EntityState::breath` = breath * 255 / kMaxBreathTicks. The HUD shows it as ten air bubbles over the food bar while it is not full.
 
 ## Rendering
 - `MeshData::translucentVertices`: fluid surfaces with corner heights in

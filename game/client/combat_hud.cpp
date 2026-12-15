@@ -149,6 +149,23 @@ void shield(std::vector<UiQuad>& out, vec2 lo, f32 u, u32 fill) {
         }
 }
 
+// 8x8 air bubble (breath under water).
+void bubble(std::vector<UiQuad>& out, vec2 lo, f32 u) {
+    static constexpr const char* kArt[8] = {"..####..", ".#hhoo#.", "#hhoooo#", "#hooooo#",
+                                            "#oooooo#", "#ooooos#", ".#ooss#.", "..####.."};
+    for (i32 y = 0; y < 8; ++y)
+        for (i32 x = 0; x < 8; ++x) {
+            const char c = kArt[y][x];
+            if (c == '.')
+                continue;
+            const u32 col = c == '#'   ? rgba(30, 60, 110)
+                            : c == 'h' ? rgba(236, 248, 255)
+                            : c == 's' ? rgba(70, 130, 210)
+                                       : rgba(120, 190, 250, 200);
+            out.push_back(rect(lo + vec2(x, y) * u, lo + vec2(x + 1, y + 1) * u, col));
+        }
+}
+
 void bar(std::vector<UiQuad>& out, vec2 lo, vec2 size, f32 u, f32 frac, u32 fill, u32 back) {
     out.push_back(rect(lo - vec2(u), lo + size + vec2(u), kOutline));
     out.push_back(rect(lo, lo + size, back));
@@ -242,6 +259,14 @@ void CombatHud::build(uvec2 fb, f32 dt, std::span<const client::PlayerStatus> st
                     lo.y += (std::fmod(m_time * 2.0f + static_cast<f32>(k) * 0.37f, 1.0f) < 0.15f ? 1.0f : 0.0f) * u;
                 bun(out, lo, u, fill);
             }
+        }
+
+        // Breath: a row of air bubbles over the food while it is not full
+        // (under water), one popping every second of the ten.
+        if (s.breath < 255 && (s.food > 0 || s.health > 0)) {
+            const u32 bubbles = (u32{s.breath} * 10u + 254u) / 255u;
+            for (u32 k = 0; k < bubbles; ++k)
+                bubble(out, barLo + vec2(barW - 9.0f * u - static_cast<f32>(k) * 9.0f * u, -21.0f * u), u);
         }
 
         // Experience: a thin green bar under the hotbar (progress to the next

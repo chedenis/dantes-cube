@@ -5,6 +5,9 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <tuple>
+
+#include <glm/glm.hpp>
 
 #include "blocks.hpp"
 #include "dc/core/file.hpp"
@@ -95,7 +98,8 @@ TEST(HellPass, AbyssStoneBelowTheNinthCircle) {
     EXPECT_EQ(A, gp.hellStart - 9 * gp.hellCircleThickness - 1);
     EXPECT_EQ(w.g.hellCircle(A + 1), 9);
     // A chunk wholly below the floor, far from the lair: all abyss.
-    const world::ChunkData deep = w.g.generate(world::chunkOf(ivec3(900, A - 100, -700)));
+    const ivec3 L = w.hell->lair(kSeed, gp).centre;
+    const world::ChunkData deep = w.g.generate(world::chunkOf(ivec3(L.x + 300, A - 100, L.z - 300)));
     EXPECT_TRUE(deep.isUniform());
     EXPECT_EQ(deep.get(ivec3(0)), w.game.b.hell.abyssStone);
     // The chunk the floor runs through: abyss at and below it.
@@ -104,34 +108,63 @@ TEST(HellPass, AbyssStoneBelowTheNinthCircle) {
     EXPECT_EQ(w.at(col - ivec3(0, 5, 0)), w.game.b.hell.abyssStone);
 }
 
-TEST(HellPass, LairUnderTheOrigin) {
+// The lair used to sit straight under spawn, so "dig down where you woke" was
+// the whole route. It now lies 600..1000 m out in a seeded direction.
+TEST(HellPass, LairLiesAwayFromSpawn) {
     Worldgen w;
     const worldgen::GeneratorParams& gp = w.g.params();
-    const sim::BossLair lair = w.hell->lair(gp);
     const i32 A = w.hell->abyssTop(gp);
-    EXPECT_EQ(lair.centre, ivec3(0, A, 0));
+    std::vector<ivec3> centres;
+    for (u64 seed : {1ull, 2ull, 3ull, 0xC0FFEEull, 0xDA17E5C0BEull}) {
+        const sim::BossLair lair = w.hell->lair(worldgen::Seed{seed}, gp);
+        EXPECT_EQ(lair.centre.y, A);
+        const f32 d = glm::length(vec2(static_cast<f32>(lair.centre.x), static_cast<f32>(lair.centre.z)));
+        EXPECT_GE(d, 600.0f) << seed;
+        EXPECT_LE(d, 1000.0f) << seed;
+        EXPECT_EQ(lair.centre, w.hell->lair(worldgen::Seed{seed}, gp).centre) << "same seed, same place";
+        centres.push_back(lair.centre);
+    }
+    std::sort(centres.begin(), centres.end(),
+              [](ivec3 a, ivec3 b) { return std::tie(a.x, a.z) < std::tie(b.x, b.z); });
+    EXPECT_EQ(std::unique(centres.begin(), centres.end()), centres.end()) << "every seed its own place";
+    // Nothing of it under the origin: the abyss floor there is bare.
+    EXPECT_EQ(w.at(ivec3(0, A, 0)), w.game.b.hell.abyssStone);
+    const auto [lo, hi] = w.hell->lairBounds(kSeed, gp);
+    const ivec3 L = w.hell->lair(kSeed, gp).centre;
+    EXPECT_LE(lo.x, L.x - 30);
+    EXPECT_GE(hi.x, L.x + 30);
+    EXPECT_FALSE(lo.x <= 0 && hi.x >= 0 && lo.z <= 0 && hi.z >= 0);
+}
+
+TEST(HellPass, LairIsBuiltAtItsCentre) {
+    Worldgen w;
+    const worldgen::GeneratorParams& gp = w.g.params();
+    const sim::BossLair lair = w.hell->lair(kSeed, gp);
+    const i32 A = w.hell->abyssTop(gp);
+    const ivec3 L(lair.centre.x, 0, lair.centre.z);
+    auto at = [&](i32 x, i32 y, i32 z) { return w.at(L + ivec3(x, y, z)); };
     const world::BlockId brick = w.game.b.hell.hellBrick, cracked = w.game.b.hell.crackedHellBrick;
     auto isBrick = [&](world::BlockId b) { return b == brick || b == cracked; };
     // Brick floor, open hall above it, abyss under it.
-    EXPECT_TRUE(isBrick(w.at(ivec3(0, A, 0))));
+    EXPECT_TRUE(isBrick(at(0, A, 0)));
     for (i32 y = 1; y <= w.hell->params().lairHeight; ++y)
-        EXPECT_EQ(w.at(ivec3(3, A + y, 5)), world::kAir) << y;
-    EXPECT_EQ(w.at(ivec3(0, A - 1, 0)), w.game.b.hell.abyssStone);
+        EXPECT_EQ(at(3, A + y, 5), world::kAir) << y;
+    EXPECT_EQ(at(0, A - 1, 0), w.game.b.hell.abyssStone);
     // Roof and walls.
-    EXPECT_TRUE(isBrick(w.at(ivec3(0, A + w.hell->params().lairHeight + 1, 0))));
-    EXPECT_TRUE(isBrick(w.at(ivec3(-22, A + 3, -22)))); // r ~ 31.1: the wall
+    EXPECT_TRUE(isBrick(at(0, A + w.hell->params().lairHeight + 1, 0)));
+    EXPECT_TRUE(isBrick(at(-22, A + 3, -22))); // r ~ 31.1: the wall
     // The lava channel, bridged at the gates.
     const world::BlockId lava = w.game.block("lava");
-    EXPECT_TRUE(isBrick(w.at(ivec3(0, A, -24)))); // the north gate's bridge
-    EXPECT_EQ(w.at(ivec3(17, A, -17)), lava); // r ~ 24.04
+    EXPECT_TRUE(isBrick(at(0, A, -24))); // the north gate's bridge
+    EXPECT_EQ(at(17, A, -17), lava);     // r ~ 24.04
     // Gates: an open corridor through the wall to the east, capped at the far end.
-    EXPECT_EQ(w.at(ivec3(34, A + 2, 0)), world::kAir);
-    EXPECT_TRUE(isBrick(w.at(ivec3(42, A + 2, 0))));
+    EXPECT_EQ(at(34, A + 2, 0), world::kAir);
+    EXPECT_TRUE(isBrick(at(42, A + 2, 0)));
     // Lanterns light the hall.
     u32 lanterns = 0;
     for (i32 x = -32; x <= 32; ++x)
         for (i32 z = -32; z <= 32; ++z)
-            lanterns += w.at(ivec3(x, A + 5, z)) == w.game.b.hell.hellLantern ? 1u : 0u;
+            lanterns += at(x, A + 5, z) == w.game.b.hell.hellLantern ? 1u : 0u;
     EXPECT_GE(lanterns, 8u);
 }
 
@@ -141,6 +174,7 @@ TEST(HellPass, FortressesInEveryCircleWithSpawnersChestsAndASign) {
     Worldgen w;
     const worldgen::GeneratorParams& gp = w.g.params();
     const i32 A = w.hell->abyssTop(gp);
+    const ivec3 L = w.hell->lair(kSeed, gp).centre;
     const std::vector<game::FortressInfo> forts =
         w.hell->fortressesIn(w.g, ivec3(-1200, A, -1200), ivec3(1200, gp.hellStart, 1200));
     ASSERT_GE(forts.size(), 40u); // ~0.35 per 176 m cell per circle
@@ -156,6 +190,7 @@ TEST(HellPass, FortressesInEveryCircleWithSpawnersChestsAndASign) {
         EXPECT_FALSE(f.chests.empty());
         ASSERT_EQ(f.signs.size(), 1u);
         EXPECT_EQ(f.signs[0].lines[0], "THE HOLLOW KING");
+        EXPECT_EQ(f.signs[0].lines[2], "X " + std::to_string(L.x) + "  Z " + std::to_string(L.z));
         EXPECT_EQ(f.signs[0].lines[3], "Y " + std::to_string(A + 1));
         for (const std::string& line : f.signs[0].lines)
             EXPECT_LE(line.size(), world::kSignLineChars);
@@ -166,7 +201,7 @@ TEST(HellPass, FortressesInEveryCircleWithSpawnersChestsAndASign) {
     // None crowd the lair.
     for (const game::FortressInfo& f : forts)
         if (w.g.hellCircle(f.origin.y) == 9) {
-            EXPECT_TRUE(std::abs(f.origin.x) > 100 || std::abs(f.origin.z) > 100);
+            EXPECT_TRUE(std::abs(f.origin.x - L.x) > 100 || std::abs(f.origin.z - L.z) > 100);
         }
 }
 

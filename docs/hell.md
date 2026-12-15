@@ -10,24 +10,24 @@ Hell starts at y = -512 and is cut into circles 96 m thick
 below y = -1377 with the default parameters, `HellPass::abyssTop`) lies
 **abyss stone**: unbreakable, all the way down. It is the floor of the world.
 
-## Dry shafts down
+## No safe way down
 
-Each circle's lowest fifth floods with lava wherever its caverns open. On a
-64 m grid that includes the world origin, every column within 4 m of a grid
-point stays rock there instead (a pillar standing in the lava sea), and no
-cave lava pool above hell comes near one. So a shaft dug straight down from
-spawn, or from any grid point (x and z multiples of 64), meets no lava from
-the surface to the abyss floor. Cave lava pools also stop 24 m above the hell
-crust, so circle 1 is never entered from under lava.
+Each circle's lowest fifth floods with lava wherever its caverns open, and
+there is no prepared route through it: dig carefully, stair down, and bridge
+over the lava seas. (A 64 m grid of dry rock shafts was tried in the
+2026-12-15 playtest fixes and taken out again: digging straight down from
+spawn should not be the answer.) Cave lava pools still stop 24 m above the
+hell crust, so circle 1 is never entered from under lava.
 
 A player who dies in lava spills their things (and experience) on the last
 solid ground they stood on, if that is within 48 m, instead of into the lava.
 
 ## The Hollow King's lair
 
-Straight under the world origin (where new players start) on the abyss floor,
-so "dig straight down from where you woke" always leads there. Fortress signs
-say so too.
+Somewhere on the abyss floor 600 to 1000 m (XZ) from the world origin, in a
+direction picked from the world seed (`HellPass::lair(seed, params)`; integer
+maths only, so every platform agrees). Digging straight down from spawn does
+not find it: the signs in hell fortresses give its coordinates.
 
 ![The lair](images/hell_lair.png)
 
@@ -81,7 +81,7 @@ One chance in three per 176 x 176 m column in every circle (none within about
 * A **keep**: 17 x 17 m, 10 high, hell brick (some cracked), four pillars with
   hell lanterns, a **cinder knight spawner** in the middle, one or two loot
   chests (`fortress_chest`), and a blackwood sign: "THE HOLLOW KING / sleeps
-  below, / X 0 Z 0 / Y -1376".
+  below, / X <x>  Z <z> / Y -1376" (the lair's centre).
 * Two to four **bridges** out through gates in its walls, 20-44 m long, walled,
   tunnelling through rock and standing on piers over caverns.
 * A **tower** at the end of each bridge, holding a chest (`fortress_tower_chest`)
