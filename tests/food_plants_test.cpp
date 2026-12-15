@@ -8,6 +8,8 @@
 #include <cstdlib>
 #include <functional>
 #include <map>
+#include <string>
+#include <vector>
 #include <tuple>
 
 #include "blocks.hpp"
@@ -209,7 +211,8 @@ TEST(FoodPlants, BlocksAndItemsAreRegistered) {
     EXPECT_TRUE(g.info("bone_meal").hasTag("fertilizer"));
     // New items come after the older food (item ids only ever append).
     EXPECT_GT(g.item("bone_meal"), g.item("gilded_apple"));
-    EXPECT_EQ(g.item("pumpkin_pie") + 1u, g.content->items.size());
+    EXPECT_LT(g.item("pumpkin_pie"), g.item("cake")); // cake (integration pass) appended after
+    EXPECT_EQ(g.item("cake") + 1u, g.content->items.size());
 }
 
 TEST(FoodPlants, FoodValuesAndRecipes) {
@@ -581,4 +584,20 @@ TEST(PlantWorldgen, SugarCaneByWaterAndPumpkinPatches) {
         }
     EXPECT_GT(canes, 0u);
     EXPECT_GT(fruit, 0u);
+}
+
+// Integration pass: cake from wheat, sugar (cane) and eggs (hens).
+TEST(FoodPlants, CakeFromWheatSugarAndEggs) {
+    Game g;
+    EXPECT_EQ(g.info("cake").food.points, 14);
+    const items::RecipeId id = g.content->recipes.find("cake");
+    ASSERT_NE(id, items::kNoRecipe);
+    const items::Recipe& r = g.content->recipes.get(id);
+    EXPECT_EQ(r.station, "workbench");
+    EXPECT_EQ(r.output.item, g.item("cake"));
+    std::vector<std::string> in;
+    for (const auto& st : r.inputs)
+        in.emplace_back(g.content->items.info(st.item).name);
+    std::sort(in.begin(), in.end());
+    EXPECT_EQ(in, (std::vector<std::string>{"egg", "sugar", "wheat"}));
 }
