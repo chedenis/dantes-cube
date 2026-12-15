@@ -1779,9 +1779,11 @@ items::ProfessionId Sim::Impl::professionFor(const VillagerView& v) const {
     const items::Content& content = *config->content;
     if (content.professions.empty())
         return items::kNoProfession;
-    const vec3 from = v.info.hasHome ? v.info.home : v.info.state.position;
+    // A shopkeeper's trade is their shop's workstation (right behind them);
+    // anyone else's is the workstation nearest their front door.
+    const vec3 from = v.info.hasWork ? v.info.work : v.info.hasHome ? v.info.home : v.info.state.position;
     const ivec3 c = world::voxelAt(from);
-    constexpr i32 kReach = 5;
+    const i32 kReach = v.info.hasWork ? 2 : 5;
     items::ProfessionId best = items::kNoProfession;
     i32 bestDist = std::numeric_limits<i32>::max();
     for (i32 dy = -2; dy <= 3; ++dy)

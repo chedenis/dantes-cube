@@ -589,7 +589,7 @@ ArchetypeDesc villager() {
     a.wanderRadius = 12.0f;
     a.behaviours = weights({{Behaviour::Idle, 0.6f}, {Behaviour::Wander, 0.5f}, {Behaviour::Visit, 1.0f},
                             {Behaviour::Socialize, 0.8f}, {Behaviour::GoHome, 1.0f}, {Behaviour::Escape, 1.0f},
-                            {Behaviour::Sleep, 1.0f}});
+                            {Behaviour::Sleep, 1.0f}, {Behaviour::Work, 1.0f}});
     SpawnRule r;
     r.category = SpawnCategory::Settlement;
     a.spawns = {r};

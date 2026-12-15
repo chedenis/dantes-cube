@@ -81,8 +81,8 @@ TEST(Towns, HomeTownSitsOnTheSpawnPoint) {
     std::set<game::PoiKind> kinds;
     for (const auto& p : home->pois)
         kinds.insert(p.kind);
-    for (auto k : {game::PoiKind::Well, game::PoiKind::Market, game::PoiKind::Door, game::PoiKind::Church,
-                   game::PoiKind::Bench, game::PoiKind::Lantern})
+    for (auto k : {game::PoiKind::Well, game::PoiKind::Shop, game::PoiKind::Counter, game::PoiKind::Door,
+                   game::PoiKind::Church, game::PoiKind::Bench, game::PoiKind::Lantern})
         EXPECT_TRUE(kinds.contains(k)) << static_cast<int>(k);
     usize doors = 0;
     for (const auto& p : home->pois) {

@@ -398,6 +398,7 @@ struct CreatureSystem::Impl {
                     home.radius = static_cast<f32>(std::max(8, rec.data.radius));
                     rec.villagers.push_back(id);
                 }
+                assignShops(rec);
                 // A few chickens peck around the plaza (homed there, counted
                 // with the villagers so they respawn with the town).
                 const ivec3 plaza = rec.data.centre + ivec3(0, 1, 0);
@@ -449,6 +450,43 @@ struct CreatureSystem::Impl {
                 if (!rec.villagers.empty())
                     settlements.emplace(rec.data.centre, std::move(rec));
             }
+        }
+    }
+
+    // Each shop (a Market spot, with the customer's Other spot in front of
+    // it) gets the townsperson living nearest to it who has no shop yet.
+    void assignShops(const SettlementRecord& rec) {
+        for (const SettlementPoi& shop : rec.data.pois) {
+            if (shop.kind != PoiKind::Market)
+                continue;
+            const vec3 work = vec3(shop.pos) + vec3(0.5f, 0.0f, 0.5f);
+            vec3 counter = work;
+            f32 nearest = 2.5f;
+            for (const SettlementPoi& p : rec.data.pois)
+                if (p.kind == PoiKind::Other && glm::distance(vec3(p.pos), vec3(shop.pos)) < nearest) {
+                    nearest = glm::distance(vec3(p.pos), vec3(shop.pos));
+                    counter = vec3(p.pos) + vec3(0.5f, 0.0f, 0.5f);
+                }
+            Home* best = nullptr;
+            f32 bestDist = 1.0e9f;
+            for (const net::EntityId id : rec.villagers) {
+                const auto it = byId.find(id);
+                if (it == byId.end() || reg.get<Identity>(it->second).archetype != catalog.find("villager"))
+                    continue;
+                Home* h = reg.try_get<Home>(it->second);
+                if (!h || h->hasWork)
+                    continue;
+                const f32 d = glm::distance(h->pos, work);
+                if (d < bestDist) {
+                    bestDist = d;
+                    best = h;
+                }
+            }
+            if (!best)
+                return; // more shops than townsfolk
+            best->hasWork = true;
+            best->work = work;
+            best->counter = counter;
         }
     }
 
@@ -1363,6 +1401,8 @@ std::optional<CreatureInfo> CreatureSystem::info(net::EntityId id) const {
         info.hasHome = true;
         info.home = home->pos;
         info.settlement = home->settlement;
+        info.hasWork = home->hasWork;
+        info.work = home->work;
     }
     return info;
 }

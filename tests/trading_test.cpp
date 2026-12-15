@@ -354,29 +354,16 @@ TEST(TradingSim, OnlyVillagersInReachTrade) {
 
 #include "templates.hpp"
 
-TEST(TradingTowns, HousesHaveWorkstationsAndBeds) {
+TEST(TradingTowns, HousesHaveBedsAndShopsHaveCounters) {
     using namespace game::towns;
-    std::array<u32, 7> trades{}; // hay, furnace, workbench, campfire, bookshelf, brewing stand, cartography
-    u32 none = 0;
-    for (u64 seed = 0; seed < 200; ++seed) {
+    // Houses: a bed and a door; the trades live in the shops now.
+    for (u64 seed = 0; seed < 100; ++seed) {
         HouseSpec spec;
         spec.seed = seed * 0x9E3779B97F4A7C15ull;
         const Template t = buildHouse(spec);
-        u32 found = 0;
-        for (const Cell& c : t.structure.cells) {
-            const Role r = c.role;
-            found += r == Role::Hay || r == Role::Furnace || r == Role::Workbench || r == Role::Campfire ||
-                     r == Role::Bookshelf || r == Role::BrewingStand || r == Role::CartographyTable;
-            trades[0] += r == Role::Hay;
-            trades[1] += r == Role::Furnace;
-            trades[2] += r == Role::Workbench;
-            trades[3] += r == Role::Campfire;
-            trades[4] += r == Role::Bookshelf;
-            trades[5] += r == Role::BrewingStand;
-            trades[6] += r == Role::CartographyTable;
-        }
-        EXPECT_LE(found, 1u) << "one trade per house";
-        none += found == 0;
+        for (const Cell& c : t.structure.cells)
+            EXPECT_FALSE(c.role == Role::Furnace || c.role == Role::Hay || c.role == Role::Bookshelf)
+                << "no workstation at home";
         bool bed = false, door = false;
         for (const TemplatePoi& p : t.pois) {
             bed |= p.kind == game::PoiKind::Bed;
@@ -384,9 +371,51 @@ TEST(TradingTowns, HousesHaveWorkstationsAndBeds) {
         }
         EXPECT_TRUE(bed && door);
     }
-    for (u32 n : trades)
-        EXPECT_GT(n, 10u) << "every trade shows up";
-    EXPECT_GT(none, 10u) << "some households are peddlers";
+    // Shops: the workstation at the back, the shopkeeper's spot, the counter,
+    // the customer's spot in front of it, and a sign naming the trade.
+    for (Role trade : {Role::Hay, Role::Furnace, Role::Workbench, Role::Campfire, Role::Bookshelf,
+                       Role::BrewingStand, Role::CartographyTable}) {
+        const Template t = buildShop(trade, 7);
+        ivec3 shop{0}, counter{0};
+        u32 shops = 0, counters = 0;
+        for (const TemplatePoi& p : t.pois) {
+            if (p.kind == game::PoiKind::Shop) {
+                shop = p.pos;
+                ++shops;
+            } else if (p.kind == game::PoiKind::Counter) {
+                counter = p.pos;
+                ++counters;
+            }
+        }
+        ASSERT_EQ(shops, 1u);
+        ASSERT_EQ(counters, 1u);
+        const Structure& st = t.structure;
+        auto roleAt = [&](ivec3 tc) { return st.at(tc + st.anchor).role; };
+        EXPECT_EQ(roleAt(shop - ivec3(0, 0, 1)), trade) << "workstation right behind the shopkeeper";
+        EXPECT_EQ(roleAt(shop + ivec3(0, 0, 1)), Role::Crate) << "the counter in front of them";
+        EXPECT_EQ(counter, shop + ivec3(0, 0, 2));
+        EXPECT_TRUE(t.hasSign);
+        EXPECT_EQ(t.signTitle, shopTitle(trade));
+    }
+}
+
+TEST(TradingTowns, TownsHaveSignedShopsAndShopkeepersWorkThere) {
+    world::BlockRegistry r;
+    game::registerGameBlocks(r);
+    const worldgen::Generator gen(r, worldgen::Seed{0xDA17E5C0BEull});
+    const auto towns = std::make_shared<game::TownPass>(r);
+    const auto home = towns->townInCell(gen, {0, 0});
+    ASSERT_TRUE(home);
+    u32 shops = 0, counters = 0, shopSigns = 0;
+    for (const game::TownPoi& p : home->pois) {
+        shops += p.kind == game::PoiKind::Shop;
+        counters += p.kind == game::PoiKind::Counter;
+    }
+    for (const game::TownSign& s : home->signs)
+        shopSigns += s.lines[1] != "Welcome to";
+    EXPECT_GE(shops, 3u);
+    EXPECT_EQ(counters, shops);
+    EXPECT_EQ(shopSigns, shops);
 }
 
 // ---- Librarian: enchanted books (Mend only comes from here) -------------------

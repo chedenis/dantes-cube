@@ -22,9 +22,17 @@ that keeps monsters out of town.
 
 Professions are data: `[profession <name>]` sections in
 `game/assets/data/content.dcc` (`title`, `workstation`, `offer = a N [+ b M] -> c K [uses U]`).
-A villager's profession is the workstation block nearest its home door (the sim
-scans ±5 blocks around the door); with none nearby it gets the profession that
-has no workstation (peddler). Towns put one workstation in each house:
+Towns build shops round the plaza (3 in a hamlet, 5 in a village, 7 in a town),
+each a striped market awning on four posts with the trade's workstation at the back,
+a crate counter in front and a sign on the awning naming the trade. Townsfolk sleep in
+the bed of their own house at night; by day (daylight >= 0.5, `Behaviour::Work`) each
+shop's keeper walks to the spot between workstation and counter and stands there facing
+the customer side (or the nearest player). Shops are POIs `Shop` (keeper's spot, sent to
+creatures as `Market`) and `Counter` (customer spot, `Other`); `CreatureSystem` hands
+each shop to the nearest villager without one (`CreatureInfo::hasWork/work`).
+A villager's profession is the workstation nearest its shop spot (±2 blocks), or for a
+villager with no shop the nearest within ±5 of its home door; with none nearby it gets
+the profession that has no workstation (peddler). Workstations:
 hay bale (farmer), furnace (smith), workbench (carpenter), campfire (cook),
 bookshelf (librarian), brewing stand (alchemist: sells potions), cartography table (cartographer: maps,
 compasses, clocks, spyglasses; crafted from 2 paper + 4 oak planks, block added by
@@ -44,7 +52,8 @@ warning; offers naming unknown items are skipped too.
 | Wire: `InventoryOp::OpenTrade/Trade`, `ContainerKind::Trader`, `TradeOfferState` | `engine/net/include/dc/net/protocol.hpp` |
 | Trader state per villager entity, reach, restock (not saved) | `engine/sim/src/sim.cpp` |
 | Sleep behaviour, guardian hunting | `engine/creatures/src/brain.cpp`, `system.cpp`, `roster.cpp` (`moss_guardian`) |
-| Workstations and bed POIs in houses | `game/content/towns/templates.cpp` |
+| Shops (`buildShop`), bed POIs in houses | `game/content/towns/templates.cpp`, placement in `towns.cpp` |
+| Shopkeeper assignment, `Behaviour::Work` | `engine/creatures/src/system.cpp` (`assignShops`), `brain.cpp` |
 | Trade screen | `game/client/inventory_ui.cpp` |
 
 ## Town guardian

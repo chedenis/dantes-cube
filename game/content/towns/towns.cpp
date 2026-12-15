@@ -29,6 +29,7 @@ namespace {
 constexpr u64 kSaltSite = 0x70776E5F73697465ull;   // "twn_site"
 constexpr u64 kSaltLayout = 0x70776E5F6C61796Full; // "twn_layo"
 constexpr u64 kSaltName = 0x70776E5F6E616D65ull;   // "twn_name"
+constexpr u64 kSaltShops = 0x70776E5F73686F70ull;  // "twn_shop"
 constexpr i16 kNoTarget = INT16_MIN;
 
 enum class Ground : u8 { None, Road, Plaza, Wall, GatePillar };
@@ -358,17 +359,44 @@ std::shared_ptr<const Town> TownPass::Impl::plan(const TownPass& pass, const wor
         const ivec3 pos = C + ivec3(D.x * churchT, 0, D.y * churchT);
         tryPlace(0, pos, turnsToFace(-D), S.radius + S.blend, true);
     }
-    // Well in one plaza quadrant (the centre stays clear for spawning), stalls
-    // and benches in the others.
+    // Well in one plaza quadrant (the centre stays clear for spawning),
+    // benches in another, and the shops round the plaza's edge.
     {
         const usize well = addTemplate(buildWell());
         const i32 q = S.plaza >= 6 ? 4 : 3;
         tryPlace(well, C + ivec3(q + 1, 0, q + 3), 0, S.radius, true); // keeps the 5 x 5 round the spawn open
         if (S.plaza >= 6) {
-            const usize stall = addTemplate(buildStall(rng.next()));
-            const usize stall2 = addTemplate(buildStall(rng.next()));
-            tryPlace(stall, C + ivec3(-q, 0, -q + 1), 0, S.radius, true);
-            tryPlace(stall2, C + ivec3(q, 0, -q + 1), 0, S.radius, true);
+            (void)rng.next(); // the old market stalls' seeds: the rest of the layout stays as it was
+            (void)rng.next();
+        }
+        // Shops (trading, docs/trading.md) just outside the plaza, facing in:
+        // one per trade, as many as the town's size allows. The shopkeeper
+        // walks there from home by day; the workstation sets their trade.
+        {
+            Rng shopRng{hashCombine(h, kSaltShops)};
+            std::array<Role, 7> trades = {Role::Hay,      Role::Furnace,      Role::Workbench,       Role::Campfire,
+                                          Role::Bookshelf, Role::BrewingStand, Role::CartographyTable};
+            for (usize i = trades.size() - 1; i > 0; --i)
+                std::swap(trades[i], trades[static_cast<usize>(shopRng.range(0, static_cast<i32>(i)))]);
+            const usize want = size == TownSize::Hamlet ? 3u : size == TownSize::Village ? 5u : 7u;
+            std::vector<std::pair<ivec2, ivec2>> spots; // (anchor offset, outward normal)
+            for (const ivec2 out : {ivec2(0, -1), ivec2(1, 0), ivec2(0, 1), ivec2(-1, 0)})
+                for (i32 along : {-4, 4}) {
+                    const ivec2 tangent = rotateXZ(out, 1);
+                    spots.push_back({out * (S.plaza + 1) + tangent * along, out});
+                }
+            for (usize i = spots.size() - 1; i > 0; --i)
+                std::swap(spots[i], spots[static_cast<usize>(shopRng.range(0, static_cast<i32>(i)))]);
+            usize placed = 0;
+            for (const auto& [at, out] : spots) {
+                if (placed == want)
+                    break;
+                const usize ti = addTemplate(buildShop(trades[placed], shopRng.next()));
+                if (tryPlace(ti, C + ivec3(at.x, 0, at.y), turnsToFace(-out), S.radius, false))
+                    ++placed;
+                else
+                    t->templates.pop_back();
+            }
         }
         const usize bench = addTemplate(buildBench());
         tryPlace(bench, C + ivec3(-q, 0, q - 1), 2, S.radius, true);
@@ -510,6 +538,19 @@ std::shared_ptr<const Town> TownPass::Impl::plan(const TownPass& pass, const wor
         maxY = std::max(maxY, pl.hi.y);
         for (const TemplatePoi& poi : t->templates[p.tmpl].pois)
             info.pois.push_back({toWorld(pl, poi.pos), poi.kind});
+        if (const Template& tm = t->templates[p.tmpl]; tm.hasSign && signs[static_cast<usize>(style)][0] != kInvalidBlock) {
+            // Its text faces the template's front (south), turned with it.
+            const ivec2 front = rotateXZ(ivec2(0, 1), p.turns);
+            const world::Facing facing = front == ivec2(0, -1) ? world::Facing::North
+                                         : front == ivec2(1, 0) ? world::Facing::East
+                                         : front == ivec2(0, 1) ? world::Facing::South
+                                                                : world::Facing::West;
+            TownSign sign;
+            sign.pos = toWorld(pl, tm.sign);
+            sign.block = signs[static_cast<usize>(style)][static_cast<usize>(facing)];
+            sign.lines = {"", tm.signTitle, "", ""};
+            info.signs.push_back(sign);
+        }
         if (p.tmpl == 0) {
             info.cellarEntrance = toWorld(pl, t->templates[0].cellarEntrance);
             info.cryptGate = toWorld(pl, t->templates[0].cryptGate);

@@ -198,7 +198,11 @@ f32 scoreOf(const ThinkContext& c, const Motion& m, const Brain& b, const Vitals
         if (a.temperament == Temperament::Villager && c.home && c.daylight < kBedtimeDaylight)
             s = 2.8f;
         break;
-    case Behaviour::Work: break; // TODO(K): shopkeepers stand behind their counter by day
+    case Behaviour::Work:
+        // Shopkeepers mind their shop by day (and go home to bed at night).
+        if (a.temperament == Temperament::Villager && c.home && c.home->hasWork && c.daylight >= kWorkDaylight)
+            s = 2.4f;
+        break;
     case Behaviour::Count: break;
     }
     if (s <= 0.0f)
@@ -393,7 +397,22 @@ bool think(const ThinkContext& c, Motion& m, Brain& b, Vitals& v) {
             goal = walkGoal(c, b, bed, 1.5f);
         break;
     }
-    case Behaviour::Work: // TODO(K): shopkeepers stand behind their counter by day
+    case Behaviour::Work: {
+        // Behind the counter, facing the customer's side (or a player at it).
+        b.behaviourTime = 6.0f;
+        const vec3 spot = c.home->work;
+        if (glm::distance(vec2(spot.x, spot.z), vec2(m.pos.x, m.pos.z)) < 0.6f && std::abs(spot.y - m.pos.y) < 1.5f) {
+            b.lookAt = p && dist < 6.0f ? p->position : c.home->counter + vec3(0.0f, 1.5f, 0.0f);
+            b.hasLookAt = true;
+            break;
+        }
+        const ivec3 cell(glm::floor(spot + vec3(0.0f, 0.01f, 0.0f)));
+        if (c.w.walkable(cell, shapeOf(a)))
+            goal = vec3(cell) + vec3(0.5f, 0.0f, 0.5f);
+        else
+            goal = walkGoal(c, b, spot, 1.5f);
+        break;
+    }
     case Behaviour::Count:
         break;
     }

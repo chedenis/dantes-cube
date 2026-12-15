@@ -656,7 +656,10 @@ TEST(Signs, TownsPutUpWelcomeSignsWithTheirName) {
     withTowns.addFeaturePass(towns);
     const auto source = game::townSignSource(towns);
     for (const game::TownSign& s : home->signs) {
-        EXPECT_EQ(s.lines[2], home->name);
+        if (s.lines[1] == "Welcome to") // the rest are shop signs (trading)
+            EXPECT_EQ(s.lines[2], home->name);
+        else
+            EXPECT_FALSE(s.lines[1].empty()) << "a shop sign names its trade";
         const world::ChunkData chunk = withTowns.generate(world::chunkOf(s.pos));
         EXPECT_EQ(chunk.get(world::localOf(s.pos)), s.block);
         EXPECT_TRUE(world::isSign(r.info(s.block)));

@@ -1132,6 +1132,40 @@ TEST(TownLife, VillagerInfoKnowsItsHome) {
     }
 }
 
+TEST(TownLife, ShopkeepersWorkBehindTheirCounterByDayAndSleepAtNight) {
+    OneTown town = smallTown(true);
+    // Two shops by the well: the shopkeeper's spot and the customer's in front.
+    town.town.pois.push_back({ivec3(6, 0, 12), PoiKind::Market});
+    town.town.pois.push_back({ivec3(6, 0, 14), PoiKind::Other});
+    town.town.pois.push_back({ivec3(14, 0, 12), PoiKind::Market});
+    town.town.pois.push_back({ivec3(14, 0, 14), PoiKind::Other});
+    Harness h(Harness::noSpawns(), &town);
+    const Observer player{1, 1, vec3(-10.0f, 0.0f, -10.0f)};
+    h.run(41, std::span(&player, 1));
+    const ArchetypeId villager = h.id("villager");
+    ASSERT_EQ(statesOf(h, villager).size(), 4u);
+    u32 keepers = 0;
+    for (const net::EntityState& e : statesOf(h, villager))
+        keepers += h.sys->info(e.id)->hasWork ? 1u : 0u;
+    EXPECT_EQ(keepers, 2u) << "one townsperson per shop";
+
+    h.daylight = 1.0f; // day: off to work
+    h.run(25 * 30, std::span(&player, 1));
+    for (const net::EntityState& e : statesOf(h, villager)) {
+        const auto info = h.sys->info(e.id);
+        if (!info->hasWork)
+            continue;
+        EXPECT_EQ(info->behaviour, Behaviour::Work);
+        EXPECT_LT(glm::distance(vec2(e.position.x, e.position.z), vec2(info->work.x, info->work.z)), 0.8f)
+            << "behind the counter";
+    }
+
+    h.daylight = 0.0f; // night: home to bed
+    h.run(30 * 30, std::span(&player, 1));
+    for (const net::EntityState& e : statesOf(h, villager))
+        EXPECT_EQ(h.sys->info(e.id)->behaviour, Behaviour::Sleep);
+}
+
 TEST(TownLife, GuardianPoundsMonstersThatComeIntoTown) {
     OneTown town = smallTown(false);
     Harness h(Harness::noSpawns(), &town);

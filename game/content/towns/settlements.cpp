@@ -32,6 +32,8 @@ creatures::PoiKind toCreaturePoi(PoiKind kind) {
     case PoiKind::Bench: return creatures::PoiKind::Bench;
     case PoiKind::Lantern: return creatures::PoiKind::Lantern;
     case PoiKind::Bed: return creatures::PoiKind::Bed;
+    case PoiKind::Shop: return creatures::PoiKind::Market; // the shopkeeper's spot behind the counter
+    case PoiKind::Counter: return creatures::PoiKind::Other; // the customer's side
     }
     return creatures::PoiKind::Other;
 }

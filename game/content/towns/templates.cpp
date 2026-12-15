@@ -139,19 +139,6 @@ Template buildHouse(const HouseSpec& s) {
         b.set(cx, 1, 1, Role::Barrel);
         t.pois.push_back({ivec3(cx - 2, 1, d + 1) - origin, PoiKind::Bench});
     }
-    // The household's trade (trading, docs/trading.md): a workstation just
-    // inside the door makes its villager a farmer, smith, carpenter, cook,
-    // librarian, alchemist or cartographer. Some houses have none (their
-    // villager is a peddler).
-    static constexpr Role kTrades[] = {Role::Hay,       Role::Furnace,      Role::Workbench,        Role::Campfire,
-                                       Role::Bookshelf, Role::BrewingStand, Role::CartographyTable, Role::Keep};
-    const Role trade = kTrades[(s.seed >> 17) % std::size(kTrades)];
-    if (trade != Role::Keep) {
-        if (cx + 1 < w - 2)
-            b.set(cx + 1, 1, d - 2, trade);
-        else if (!s.tavern)
-            b.set(cx, 1, 1, trade);
-    }
     // Where the household sleeps: the back of the ground floor.
     if (d - 2 >= 2)
         t.pois.push_back({ivec3(cx, 1, 2) - origin, PoiKind::Bed});
@@ -338,6 +325,53 @@ Template buildStall(u64 seed) {
     b.set(1, 1, 1, Role::Crate);
     b.set(1, 1, 0, rng.chance(50) ? Role::Barrel : Role::Hay);
     t.pois.push_back({ivec3(1, 1, 2) - origin, PoiKind::Market});
+    t.structure = b.bake();
+    return t;
+}
+
+const char* shopTitle(Role trade) {
+    switch (trade) {
+    case Role::Hay: return "Farmer";
+    case Role::Furnace: return "Smith";
+    case Role::Workbench: return "Carpenter";
+    case Role::Campfire: return "Cook";
+    case Role::Bookshelf: return "Librarian";
+    case Role::BrewingStand: return "Alchemist";
+    case Role::CartographyTable: return "Cartographer";
+    default: return "";
+    }
+}
+
+Template buildShop(Role trade, u64 seed) {
+    // 3 x 3 under a 5 x 3 awning, open at the sides:
+    //   z = 0  post  workstation  post     (back)
+    //   z = 1  .     shopkeeper   .        (walk in from either side)
+    //   z = 2  post  counter      post     (front)
+    //   z = 3        customer              (the anchor, just off the plaza)
+    const ivec3 origin(1, 0, 3);
+    StructureBuilder b(origin);
+    Rng rng{seed};
+    Template t;
+    for (i32 x : {0, 2})
+        for (i32 z : {0, 2})
+            for (i32 y = 1; y <= 2; ++y)
+                b.set(x, y, z, Role::Post);
+    const bool stripes = rng.chance(50);
+    for (i32 x = -1; x <= 3; ++x)
+        for (i32 z = 0; z <= 2; ++z)
+            b.set(x, 3, z, ((stripes ? x : z) + 1) % 2 == 0 ? Role::ClothA : Role::ClothB);
+    b.set(1, 1, 0, trade);
+    b.set(1, 2, 0, Role::Air);
+    b.set(1, 1, 1, Role::Air);
+    b.set(1, 2, 1, Role::Air);
+    b.set(1, 1, 2, Role::Crate); // the counter
+    b.set(1, 1, 3, Role::Air);   // keeps the customer's spot clear (and reserved in layout)
+    b.set(1, 2, 3, Role::Air);
+    t.pois.push_back({ivec3(1, 1, 1) - origin, PoiKind::Shop});
+    t.pois.push_back({ivec3(1, 1, 3) - origin, PoiKind::Counter});
+    t.hasSign = shopTitle(trade)[0] != '\0';
+    t.sign = ivec3(1, 4, 2) - origin; // on the awning, over the counter
+    t.signTitle = shopTitle(trade);
     t.structure = b.bake();
     return t;
 }

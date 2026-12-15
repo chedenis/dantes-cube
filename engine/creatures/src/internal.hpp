@@ -85,6 +85,11 @@ struct Home {
     vec3 pos{0.0f};
     ivec3 settlement{0};
     f32 radius = 24.0f;
+    // Shopkeepers: the spot behind their shop's counter, and the customer's
+    // side of it (they face that way while they work).
+    bool hasWork = false;
+    vec3 work{0.0f};
+    vec3 counter{0.0f};
 };
 
 struct Frozen {}; // tag: no player in range this tick
@@ -179,6 +184,8 @@ struct ThinkContext {
 };
 // Villagers go to bed when daylight drops below this and get up above it.
 inline constexpr f32 kBedtimeDaylight = 0.25f;
+// Shopkeepers mind their shop while daylight is above this.
+inline constexpr f32 kWorkDaylight = 0.5f;
 // Re-scores behaviours; returns true if the goal changed (needs a new path).
 bool think(const ThinkContext& ctx, Motion& m, Brain& b, Vitals& v);
 f32 scoreOf(const ThinkContext& ctx, const Motion& m, const Brain& b, const Vitals& v, Behaviour behaviour);

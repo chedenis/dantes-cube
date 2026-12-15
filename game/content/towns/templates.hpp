@@ -3,6 +3,7 @@
 // structure.hpp) and faces south: its entrance is on the +Z side, and its anchor
 // (template origin) is the ground cell just outside that entrance.
 
+#include <string>
 #include <vector>
 
 #include "structure.hpp"
@@ -20,6 +21,10 @@ struct Template {
     std::vector<TemplatePoi> pois;
     ivec3 cellarEntrance{0}; // template coordinates (churches only)
     ivec3 cryptGate{0};
+    // Shops: a standing sign (template coordinates, facing the front) with the trade on it.
+    bool hasSign = false;
+    ivec3 sign{0};
+    std::string signTitle;
 };
 
 struct HouseSpec {
@@ -36,6 +41,12 @@ Template buildHouse(const HouseSpec& spec);
 Template buildChurch(bool tower, u64 seed); // church with bell tower, or a small chapel; both have the crypt
 Template buildWell();
 Template buildStall(u64 seed);
+// A market shop (trading, docs/trading.md): posts and an awning, the trade's
+// workstation at the back, a counter at the front with the shopkeeper's spot
+// between them, and a sign on the awning naming the trade.
+Template buildShop(Role trade, u64 seed);
+// Shop sign title for a workstation role ("Smith" for a furnace); empty if none.
+const char* shopTitle(Role trade);
 Template buildLampPost();
 Template buildBench();
 Template buildGarden(i32 width, i32 depth, u64 seed);

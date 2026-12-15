@@ -36,7 +36,9 @@ inline constexpr usize kTownStyleCount = 5;
 
 enum class TownSize : u8 { Hamlet, Village, Town };
 
-enum class PoiKind : u8 { Well, Market, Door, Church, Bench, Lantern, Bed };
+// Shop: where a shopkeeper stands behind the counter; Counter: where a
+// customer stands in front of it.
+enum class PoiKind : u8 { Well, Market, Door, Church, Bench, Lantern, Bed, Shop, Counter };
 
 struct TownPoi {
     ivec3 pos{0}; // air voxel to stand in
