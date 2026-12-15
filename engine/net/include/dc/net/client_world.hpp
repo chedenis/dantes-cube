@@ -8,6 +8,7 @@
 
 #include "dc/core/types.hpp"
 #include "dc/net/protocol.hpp"
+#include "dc/world/map.hpp"
 #include "dc/world/signs.hpp"
 #include "dc/world/world.hpp"
 
@@ -39,6 +40,11 @@ public:
     // Text of the signs in loaded chunks (dropped with their chunk, and when
     // an edit turns the voxel into something that is not a sign).
     const world::SignStore& signs() const { return m_signs; }
+    // Map tiles the server sent (kept when their chunks unload, so the map
+    // still shows where you have been).
+    const world::MapStore& map() const { return m_map; }
+    // A local player's home (bed or world spawn), or null before the server sent it.
+    const PlayerHome* home(PlayerId player) const;
 
 private:
     world::World m_world;
@@ -47,6 +53,8 @@ private:
     std::vector<InventorySnapshot> m_inventories;
     std::vector<ContainerSnapshot> m_containers;
     world::SignStore m_signs;
+    world::MapStore m_map;
+    std::vector<PlayerHome> m_homes;
     Tick m_lastTick = 0;
     u32 m_dayClock = 0;
     u32 m_dayLength = 0;

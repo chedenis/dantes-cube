@@ -22,10 +22,13 @@
 #include "dc/world/region.hpp"
 #include "dc/world/signs.hpp"
 
+#include "builtin_commands.hpp"
 #include "combat.hpp"
 #include "fluid_sim.hpp"
 
 #include <algorithm>
+#include <format>
+#include <sstream>
 #include <tuple>
 #include <optional>
 #include <tuple>
@@ -36,6 +39,47 @@
 
 namespace dc::sim {
 namespace {
+
+// A line a player typed: '/' runs a command, anything else is chat for everyone.
+void chatFrom(Sim& sim, net::PlayerId player, std::string_view line) {
+    const std::string text = net::sanitizeChat(line);
+    if (text.empty())
+        return;
+    if (text[0] == '/') {
+        sim.runCommand(player, text);
+        return;
+    }
+    sim.say({net::ChatKind::Chat, player, net::kInvalidPlayer, "", text});
+}
+
+// rules.dcr: "difficulty normal", "cheats false" and one "<gamerule> <value>"
+// per line. Unknown lines are ignored (older or newer builds).
+std::string encodeRules(const SimConfig& c) {
+    std::string out = "# Dante's Cube world rules\n";
+    out += std::format("difficulty {}\ncheats {}\n", world::difficultyName(c.difficulty), c.cheats ? "true" : "false");
+    for (std::string_view name : world::gameRuleNames())
+        out += std::format("{} {}\n", name, *world::gameRuleValue(c.rules, name));
+    return out;
+}
+
+void decodeRules(std::string_view text, SimConfig& c) {
+    std::istringstream in{std::string(text)};
+    std::string line;
+    while (std::getline(in, line)) {
+        std::istringstream words(line);
+        std::string key, value;
+        if (!(words >> key >> value) || key[0] == '#')
+            continue;
+        if (key == "difficulty") {
+            if (auto d = world::parseDifficulty(value))
+                c.difficulty = *d;
+        } else if (key == "cheats") {
+            c.cheats = value == "true";
+        } else {
+            world::setGameRule(c.rules, key, value);
+        }
+    }
+}
 
 constexpr u32 kMaxGeneratePerTick = 64;  // chunk generation budget per tick
 constexpr u32 kUnloadIntervalTicks = 30; // how often far chunks are dropped
@@ -226,6 +270,53 @@ struct Sim::Impl {
     std::unique_ptr<Combat> combat;                            // made in Sim::Sim (needs the config)
     std::vector<creatures::Observer> observers;               // scratch
 
+    // Chat and commands (workstream Q1).
+    std::vector<net::ChatMessage> chat;       // queued for the next TickResult
+    CommandRegistry commands;
+    std::array<u16, creatures::kSpawnCategoryCount> baseCaps{}; // CreatureConfig caps before rules
+    std::unordered_map<net::PlayerId, f32> peacefulRegen;      // seconds towards the next heal
+    std::vector<net::EntityState> creatureScratch;
+    std::filesystem::path rulesFile() const { return config->saveDir / "rules.dcr"; }
+    // Natural spawning caps from the difficulty and doMobSpawning.
+    void applySpawnCaps() {
+        std::array<u16, creatures::kSpawnCategoryCount> caps = baseCaps;
+        if (!config->rules.doMobSpawning)
+            caps.fill(0);
+        if (!world::monstersAllowed(config->difficulty))
+            caps[static_cast<usize>(creatures::SpawnCategory::Monster)] = 0;
+        creatureSystem->setSpawnCaps(caps);
+    }
+    // Peaceful: monsters vanish (checked twice a second) and health refills.
+    void stepPeaceful(f32 dt) {
+        if (world::monstersAllowed(config->difficulty))
+            return;
+        if (tick % 15 == 0) {
+            creatureScratch.clear();
+            creatureSystem->appendStates(creatureScratch);
+            for (const net::EntityState& e : creatureScratch)
+                if (e.kind == net::EntityKind::Monster)
+                    creatureSystem->despawn(e.id);
+        }
+        if (!config->rules.naturalRegeneration)
+            return;
+        for (PlayerInfo& p : players) {
+            if (p.health >= p.maxHealth) {
+                peacefulRegen[p.id] = 0.0f;
+                continue;
+            }
+            f32& t = peacefulRegen[p.id];
+            t += dt;
+            if (t >= world::kPeacefulRegenSeconds) {
+                t -= world::kPeacefulRegenSeconds;
+                ++p.health;
+            }
+        }
+        for (PlayerInfo& p : players) { // and the food bar fills back up
+            if (p.hunger.food < items::kMaxFood && tick % static_cast<net::Tick>(ticksFor(world::kPeacefulRegenSeconds)) == 0)
+                ++p.hunger.food;
+        }
+    }
+
     mutable std::optional<vec3> spawnCache;
     // World spawn: the dry, flat spot nearest the origin (found once, from the
     // generator alone, so every server with the same seed agrees).
@@ -239,6 +330,14 @@ struct Sim::Impl {
     // The one damage path for players (creatures, fluids, falls). Death respawns
     // at the world spawn with full health; the client snaps to it through its ack.
     void damagePlayer(PlayerInfo& p, u16 amount, creatures::DamageCause cause) {
+        using creatures::DamageCause;
+        const world::GameRules& rules = config->rules;
+        if ((cause == DamageCause::Fall && !rules.fallDamage) || (cause == DamageCause::Drown && !rules.drowningDamage) ||
+            ((cause == DamageCause::Lava || cause == DamageCause::Fire) && !rules.fireDamage))
+            return;
+        // Monsters hit harder or softer with the difficulty (Normal = their base damage).
+        if (cause == DamageCause::Creature)
+            amount = world::monsterDamage(config->difficulty, amount);
         if (amount == 0)
             return;
         if (cause == creatures::DamageCause::Creature) {
@@ -259,8 +358,13 @@ struct Sim::Impl {
         }
         ++p.deaths;
         DC_LOG_INFO("sim: player {} died (cause {})", p.id, static_cast<int>(cause));
-        if (!config->rules.keepInventory && p.xp > 0) {
-            dropXp(p.move.position + vec3(0.0f, 0.5f, 0.0f), items::xpDroppedOnDeath(p.xp));
+        chat.push_back({net::ChatKind::System, net::kInvalidPlayer, net::kInvalidPlayer, "",
+                        p.name + " " + std::string(deathMessage(cause))});
+        returnStation(p); // a station's inputs go back first (and spill with the rest)
+        if (!rules.keepInventory) {
+            dropInventory(p);
+            if (p.xp > 0)
+                dropXp(p.move.position + vec3(0.0f, 0.5f, 0.0f), items::xpDroppedOnDeath(p.xp));
             p.xp = 0;
         }
         p.health = p.maxHealth;
@@ -298,6 +402,41 @@ struct Sim::Impl {
         h.knockback = 1.0f;
         h.attacker = p.id;
         creatureSystem->hit(best->id, h);
+    }
+
+    static std::string_view deathMessage(creatures::DamageCause cause) {
+        using creatures::DamageCause;
+        switch (cause) {
+        case DamageCause::Fall: return "fell from a high place";
+        case DamageCause::Drown: return "drowned";
+        case DamageCause::Lava: return "tried to swim in lava";
+        case DamageCause::Fire: return "burned to death";
+        case DamageCause::Creature: return "was slain by a monster";
+        case DamageCause::Suffocate: return "suffocated in a wall";
+        case DamageCause::Melee: return "was slain by another player";
+        case DamageCause::Projectile: return "was shot";
+        case DamageCause::Generic: break;
+        }
+        return "died";
+    }
+
+    // Death without keepInventory: everything (worn armour too) spills where
+    // the player died, like a broken chest.
+    void dropInventory(PlayerInfo& p) {
+        if (!config->content)
+            return;
+        const vec3 at = p.move.position + vec3(0.0f, 0.5f, 0.0f);
+        u32 n = 0;
+        for (u32 i = 0; i < items::kTotalSlots; ++i) {
+            const items::ItemStack st = p.inventory.slot(i);
+            if (st.empty())
+                continue;
+            const f32 a = static_cast<f32>(n++) * 2.399963f; // golden angle: spread around the spot
+            spawnDropped(at, vec3(std::cos(a) * 1.5f, 3.0f, std::sin(a) * 1.5f), st, config->dropPickupDelaySeconds);
+            p.inventory.setSlot(i, {});
+        }
+        if (n > 0)
+            markInventory(p.id);
     }
 
     // Worn armour (dc/items/armor.hpp): hits are cut by defense and wear every
@@ -394,6 +533,7 @@ struct Sim::Impl {
     bool applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEdit& out);
     // Sign text: the store (whole world, saved to signs.dcs) and this tick's changes.
     world::SignStore signs;
+    world::MapStore map; // TODO(P): survey around map carriers, save to map.dcm
     std::vector<world::SignText> signChanges;
     std::vector<world::SignText> generatedScratch;
     void applySign(const PlayerInfo& p, const net::SignEditRequest& req);
@@ -440,8 +580,8 @@ struct Sim::Impl {
     // Hunger (dc/items/hunger.hpp): survival only.
     bool hungerOn() const { return config->content && config->hunger; }
     void exhaust(PlayerInfo& p, f32 amount) {
-        if (hungerOn())
-            items::addExhaustion(p.hunger, amount);
+        if (hungerOn()) // Peaceful: no drain (dc/world/rules.hpp)
+            items::addExhaustion(p.hunger, amount * world::hungerDrainScale(config->difficulty));
     }
     std::unordered_map<net::PlayerId, items::ItemId> eatingItem; // what eatSeconds counts towards
     std::unordered_map<net::PlayerId, f32> fireSeconds;          // standing in a campfire
@@ -603,7 +743,15 @@ struct Sim::Impl {
         if (b >= growable.size() || !growable[b])
             return;
         std::erase_if(growing, [&](const Growing& g) { return g.voxel == v; });
-        growing.push_back({v, b, tick + std::max(1u, ticksFor(config->growth->growSeconds(b, nextGrowRoll())))});
+        growing.push_back({v, b, tick + growTicks(b)});
+    }
+    // randomTickSpeed 3 is normal speed; 0 stops growth (checked again every minute).
+    u32 growTicks(world::BlockId b) {
+        const f32 seconds = config->growth->growSeconds(b, nextGrowRoll());
+        const i32 speed = config->rules.randomTickSpeed;
+        if (speed <= 0)
+            return ticksFor(60.0f);
+        return std::max(1u, ticksFor(seconds * 3.0f / static_cast<f32>(speed)));
     }
     void scanForGrowing(world::ChunkCoord c);
     void stepGrowth(std::vector<net::BlockEdit>& edits);
@@ -679,7 +827,7 @@ void Sim::Impl::stepGrowth(std::vector<net::BlockEdit>& edits) {
         grown.clear();
         config->growth->grow(at, g.voxel, g.block, mix64(config->seed.value ^ mix64(growRng ^ tick)), grown);
         if (grown.empty()) {
-            g.due = tick + std::max(1u, ticksFor(config->growth->growSeconds(g.block, nextGrowRoll())));
+            g.due = tick + growTicks(g.block);
             ++i;
             continue;
         }
@@ -1052,8 +1200,13 @@ void Sim::Impl::tickHunger(PlayerInfo& p, f32 dt) {
         p.hunger = items::HungerState{};
         return;
     }
-    const items::HungerStep step = items::stepHunger(p.hunger, p.health, p.maxHealth, dt, config->hungerRules);
-    if (step.heal > 0)
+    // Difficulty sets how far starvation goes; naturalRegeneration switches food healing.
+    items::HungerRules rules = config->hungerRules;
+    rules.starveFloor = world::starvationFloor(config->difficulty);
+    if (!config->rules.naturalRegeneration)
+        rules.healMinFood = 255; // no slow heal; any fast heal is dropped below
+    const items::HungerStep step = items::stepHunger(p.hunger, p.health, p.maxHealth, dt, rules);
+    if (step.heal > 0 && config->rules.naturalRegeneration)
         p.health = static_cast<u16>(std::min<u32>(p.maxHealth, u32{p.health} + step.heal));
     if (step.starve > 0)
         damagePlayer(p, step.starve, creatures::DamageCause::Generic);
@@ -1356,7 +1509,7 @@ bool Sim::Impl::applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEd
                                  (static_cast<u64>(static_cast<u32>(e.target.x)) * 73856093u) ^
                                  (static_cast<u64>(static_cast<u32>(e.target.y)) * 19349663u << 20) ^
                                  (static_cast<u64>(static_cast<u32>(e.target.z)) * 83492791u << 40);
-            const std::vector<items::ItemStack> drops = items::harvestDrops(*content, targetBlock, held, dropSeed);
+            std::vector<items::ItemStack> drops = items::harvestDrops(*content, targetBlock, held, dropSeed);
             // Ores (drop rules with xp) give experience when harvested, not with Gentle.
             if (const items::BlockDropRule* rule = content->dropRuleFor(targetBlock);
                 rule && rule->givesXp() && items::canHarvest(*content, targetBlock, held) &&
@@ -1366,6 +1519,8 @@ bool Sim::Impl::applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEd
                 if (xp > 0)
                     dropXp(vec3(e.target) + vec3(0.5f), xp);
             }
+            if (!config->rules.doTileDrops)
+                drops.clear();
             // Tools wear one use per block that takes any time to break.
             if (items::toolOf(*content, held) && registry.info(targetBlock).hardness > 0.0f) {
                 const bool broke = items::addWear(*content, held, 1);
@@ -1659,6 +1814,44 @@ Sim::Sim(const world::BlockRegistry& registry, const SimConfig& config) : m_conf
     }
     m_impl = std::make_unique<Impl>(registry, m_config);
     m_impl->config = &m_config;
+    m_config.rules.pvp = m_config.rules.pvp || m_config.pvp;
+    if (store)
+        if (std::optional<std::string> text = fs::readText(m_config.saveDir / "rules.dcr"))
+            decodeRules(*text, m_config);
+    m_config.pvp = m_config.rules.pvp;
+    m_impl->baseCaps = m_impl->creatureSystem->spawnCaps();
+    m_impl->applySpawnCaps();
+    {
+        BuiltinHooks bh;
+        Impl* im = m_impl.get();
+        bh.kill = [im](net::PlayerId id) {
+            if (PlayerInfo* p = im->findPlayer(id)) {
+                p->immuneSeconds = 0.0f;
+                im->damagePlayer(*p, 65535, creatures::DamageCause::Generic);
+            }
+        };
+        bh.clear = [this, im](net::PlayerId id, items::ItemId only) -> u32 {
+            PlayerInfo* p = im->findPlayer(id);
+            if (!p || !m_config.content)
+                return 0;
+            u32 removed = 0;
+            for (u32 i = 0; i < items::kTotalSlots; ++i) {
+                const items::ItemStack st = p->inventory.slot(i);
+                if (st.empty() || (only != items::kNoItem && st.item != only))
+                    continue;
+                removed += st.count;
+                p->inventory.setSlot(i, {});
+            }
+            if (removed > 0)
+                im->markInventory(id);
+            return removed;
+        };
+        bh.yaw = [im](net::PlayerId id) {
+            auto it = im->yaw.find(id);
+            return it == im->yaw.end() ? 0.0f : it->second;
+        };
+        registerBuiltinCommands(*this, m_impl->commands, std::move(bh));
+    }
     if (m_config.growth) {
         m_impl->growable.assign(registry.size(), false);
         for (usize b = 1; b < registry.size(); ++b)
@@ -1757,6 +1950,8 @@ net::PlayerId Sim::addPlayer(std::string_view name) {
     const net::PlayerId id = m_impl->players.back().id;
     if (m_config.content)
         m_impl->markInventory(id); // the owner gets its (empty) inventory with the first update
+    m_impl->chat.push_back({net::ChatKind::System, net::kInvalidPlayer, net::kInvalidPlayer, "",
+                            m_impl->players.back().name + " joined the game"});
     return id;
 }
 
@@ -1764,6 +1959,8 @@ void Sim::removePlayer(net::PlayerId id) {
     if (PlayerInfo* p = m_impl->findPlayer(id)) {
         m_impl->pendingDespawn.push_back(p->entity);
         m_impl->returnStation(*p);
+        m_impl->chat.push_back({net::ChatKind::System, net::kInvalidPlayer, net::kInvalidPlayer, "",
+                                p->name + " left the game"});
         if (m_config.content)
             m_impl->savedPlayers[p->name] = m_impl->savedFrom(*p);
     }
@@ -1774,6 +1971,7 @@ void Sim::removePlayer(net::PlayerId id) {
     m_impl->near.erase(id);
     m_impl->mining.erase(id);
     m_impl->containerSent.erase(id);
+    m_impl->peacefulRegen.erase(id);
     std::erase(m_impl->inventoryDirty, id);
 }
 
@@ -1887,6 +2085,8 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
         // After the edit: a sign placed in this command can take its text at once.
         if (c.sign.set)
             s.applySign(*p, c.sign);
+        if (!c.chat.empty())
+            chatFrom(*this, p->id, c.chat);
         if (!c.attack)
             s.mining[p->id].heldSeconds = 0.0f; // after the edit: the releasing tick may carry the break
         const u8 swingsBefore = s.combat->animOf(p->id);
@@ -1897,6 +2097,7 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
     }
 
     r.tick = ++s.tick;
+    s.stepPeaceful(dt);
     for (PlayerInfo& p : s.players) {
         s.tickBreath(p, s.tick);
         s.tickHunger(p, dt);
@@ -2010,6 +2211,8 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
     s.pendingDespawn.clear();
     s.creatureSystem->drainDespawned(r.despawned);
     s.combat->drainDespawned(r.despawned);
+    r.chat = std::move(s.chat);
+    s.chat.clear();
     return r;
 }
 
@@ -2042,6 +2245,18 @@ const world::SignStore& Sim::signs() const {
     return m_impl->signs;
 }
 
+const world::MapStore& Sim::map() const {
+    return m_impl->map;
+}
+
+net::PlayerHome Sim::home(net::PlayerId player) const {
+    // TODO(P): the player's bed once beds exist (workstream E).
+    net::PlayerHome h;
+    h.player = player;
+    h.position = ivec3(glm::floor(m_impl->spawnPoint()));
+    return h;
+}
+
 net::Tick Sim::currentTick() const {
     return m_impl->tick;
 }
@@ -2063,6 +2278,7 @@ bool Sim::save() {
     meta.gameTick = s.tick;
     meta.dayClock = s.dayClock;
     ok &= s.store->saveMeta(meta);
+    ok &= fs::writeTextAtomic(s.rulesFile(), encodeRules(m_config));
     if (m_config.content) {
         // Everyone who has played in this world; live players win over older records.
         std::unordered_map<std::string, items::SavedPlayer> byName = s.savedPlayers;
@@ -2106,21 +2322,90 @@ bool Sim::save() {
     return ok;
 }
 
-// TODO(Q1): difficulty, game rules, chat and commands (workstream Q1).
 world::Difficulty Sim::difficulty() const { return m_config.difficulty; }
-void Sim::setDifficulty(world::Difficulty difficulty) { m_config.difficulty = difficulty; }
+
+void Sim::setDifficulty(world::Difficulty difficulty) {
+    if (difficulty == m_config.difficulty)
+        return;
+    m_config.difficulty = difficulty;
+    m_impl->applySpawnCaps();
+    say({net::ChatKind::System, net::kInvalidPlayer, net::kInvalidPlayer, "",
+         "The difficulty is now " + std::string(world::difficultyName(difficulty))});
+}
+
 const world::GameRules& Sim::rules() const { return m_config.rules; }
-void Sim::setRules(const world::GameRules& rules) { m_config.rules = rules; }
+
+void Sim::setRules(const world::GameRules& rules) {
+    m_config.rules = rules;
+    m_config.pvp = rules.pvp; // combat reads SimConfig::pvp
+    m_impl->applySpawnCaps();
+}
+
 bool Sim::cheatsAllowed() const { return m_config.cheats; }
 void Sim::setCheatsAllowed(bool allowed) { m_config.cheats = allowed; }
-CommandResult Sim::runCommand(net::PlayerId, std::string_view) { return {}; }
-void Sim::say(net::ChatMessage) {}
-CommandRegistry& Sim::commands() {
-    static CommandRegistry stub;
-    return stub;
+
+void Sim::say(net::ChatMessage message) {
+    if (message.fromName.empty() && message.from != net::kInvalidPlayer)
+        if (const PlayerInfo* p = m_impl->findPlayer(message.from))
+            message.fromName = p->name;
+    m_impl->chat.push_back(std::move(message));
 }
-const PlayerInfo* Sim::findPlayer(std::string_view) const { return nullptr; }
-void Sim::teleport(net::PlayerId, vec3) {}
+
+CommandResult Sim::runCommand(net::PlayerId sender, std::string_view line) {
+    CommandResult result;
+    while (!line.empty() && line.front() == ' ')
+        line.remove_prefix(1);
+    if (!line.empty() && line.front() == '/')
+        line.remove_prefix(1);
+    const usize nameEnd = std::min(line.find(' '), line.size());
+    const std::string_view name = line.substr(0, nameEnd);
+    std::string_view rest = line.substr(nameEnd);
+    while (!rest.empty() && rest.front() == ' ')
+        rest.remove_prefix(1);
+    const std::vector<std::string_view> args = splitCommandWords(rest);
+
+    const CommandInfo* info = m_impl->commands.find(name);
+    const CommandHandler* handler = m_impl->commands.handler(name);
+    if (!info || !handler) {
+        result.errors.push_back(std::format("Unknown command /{}. Type /help for a list.", name));
+    } else if (info->cheat && !m_config.cheats && sender != net::kInvalidPlayer) {
+        result.errors.push_back(std::format("/{} needs cheats, which are off in this world", info->name));
+    } else {
+        CommandContext ctx{*this, sender, name, args, rest, {}, {}};
+        (*handler)(ctx);
+        result.ok = ctx.errors.empty();
+        result.replies = std::move(ctx.replies);
+        result.errors = std::move(ctx.errors);
+        if (info->cheat && sender != net::kInvalidPlayer)
+            DC_LOG_INFO("sim: player {} ran /{}", sender, line);
+    }
+    if (sender != net::kInvalidPlayer) {
+        for (const std::string& t : result.replies)
+            m_impl->chat.push_back({net::ChatKind::Feedback, net::kInvalidPlayer, sender, "", t});
+        for (const std::string& t : result.errors)
+            m_impl->chat.push_back({net::ChatKind::Error, net::kInvalidPlayer, sender, "", t});
+    }
+    return result;
+}
+
+CommandRegistry& Sim::commands() { return m_impl->commands; }
+
+const PlayerInfo* Sim::findPlayer(std::string_view name) const {
+    const auto lower = [](char c) { return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c; };
+    for (const PlayerInfo& p : m_impl->players)
+        if (p.name.size() == name.size() &&
+            std::equal(p.name.begin(), p.name.end(), name.begin(), [&](char a, char b) { return lower(a) == lower(b); }))
+            return &p;
+    return nullptr;
+}
+
+void Sim::teleport(net::PlayerId id, vec3 feet) {
+    if (PlayerInfo* p = m_impl->findPlayer(id)) {
+        p->move.position = feet;
+        p->move.velocity = vec3(0.0f);
+        p->move.onGround = false;
+    }
+}
 
 std::vector<world::ChunkCoord> chunksInRadius(world::ChunkCoord centre, i32 radius) {
     std::vector<world::ChunkCoord> out;

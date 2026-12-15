@@ -150,6 +150,14 @@ struct Content {
     ItemId enchantFuel = kNoItem;   // spent by the enchanting table (azurite)
     ItemId book = kNoItem;          // enchantable into enchantedBook
     ItemId enchantedBook = kNoItem;
+    // Exploration items ([exploration] section: "map = map", "compass =
+    // compass", "clock = clock", "spyglass = spyglass"). Carrying the map item
+    // fills the world map (dc/world/map.hpp); holding one shows it. kNoItem =
+    // not in this content.
+    ItemId mapItem = kNoItem;
+    ItemId compassItem = kNoItem;
+    ItemId clockItem = kNoItem;
+    ItemId spyglassItem = kNoItem;
     u64 hash = 0; // of item names and recipes, compared at connect time
 
     // Loot for an archetype name, or null.
@@ -219,8 +227,8 @@ struct ContentLoadResult {
 
 // Registers one Block item per registered block whose family is itself (air
 // and variants are skipped), then applies the text: [item], [drop],
-// [natural], [unobtainable], [recipe], [fuel], [storage], [beds] and
-// [buckets] sections.
+// [natural], [unobtainable], [recipe], [fuel], [storage], [beds],
+// [buckets] and [exploration] sections.
 ContentLoadResult loadContent(std::string_view text, const world::BlockRegistry& blocks, Content& out,
                               const BlockFamilyFn& family = {});
 

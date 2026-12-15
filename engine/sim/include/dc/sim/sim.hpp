@@ -26,6 +26,7 @@
 #include "dc/sim/growth.hpp"
 #include "dc/sim/structures.hpp"
 #include "dc/world/rules.hpp"
+#include "dc/world/map.hpp"
 #include "dc/world/signs.hpp"
 #include "dc/world/world.hpp"
 #include "dc/worldgen/generator.hpp"
@@ -101,6 +102,10 @@ struct SimConfig {
     // Night monsters spawn in the dark and burn or fade at dawn.
     f32 dayLengthSeconds = 1200.0f;
     f32 startTimeOfDay = 0.02f;         // new worlds start just after sunrise
+    // Maps (dc/world/map.hpp): players carrying the content's map item survey
+    // the columns within mapRadius metres, a full sweep every mapSweepSeconds.
+    f32 mapRadius = 64.0f;
+    f32 mapSweepSeconds = 2.0f;
     // Difficulty, game rules and cheats (dc/world/rules.hpp, dc/sim/commands.hpp):
     // the starting values for a new world. A saved world keeps its own
     // (rules.dcr in saveDir), changed in play by /difficulty and /gamerule.
@@ -214,6 +219,10 @@ public:
     // Text of every sign in the world (loaded with the save, kept while the
     // chunk is unloaded). Breaking a sign removes its text.
     const world::SignStore& signs() const;
+    // The world map: every column a map carrier has surveyed (saved to map.dcm).
+    const world::MapStore& map() const;
+    // Where this player respawns and their compass points (bed or world spawn).
+    net::PlayerHome home(net::PlayerId player) const;
 
     // Chunks a player should have loaded, nearest first.
     std::vector<world::ChunkCoord> chunksNear(net::PlayerId player) const;
