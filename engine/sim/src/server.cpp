@@ -195,6 +195,10 @@ void Server::Impl::replicate(const TickResult& result) {
     std::vector<net::InventorySnapshot> inventories;
     std::vector<net::ContainerSnapshot> containers;
     std::vector<net::PlayerHome> homes;
+    std::vector<net::ChatMessage> chat;
+    for (const net::ChatMessage& m : result.chat) // the console sees everything said
+        if (m.to == net::kInvalidPlayer)
+            DC_LOG_INFO("chat: {}{}{}", m.fromName, m.fromName.empty() ? "" : ": ", m.text);
     for (auto& [connection, conn] : clients) {
         if (!conn.welcomed)
             continue;
@@ -229,6 +233,11 @@ void Server::Impl::replicate(const TickResult& result) {
             if (std::find(conn.players.begin(), conn.players.end(), c.player) != conn.players.end())
                 containers.push_back(c);
 
+        chat.clear();
+        for (const net::ChatMessage& m : result.chat)
+            if (m.to == net::kInvalidPlayer || std::find(conn.players.begin(), conn.players.end(), m.to) != conn.players.end())
+                chat.push_back(m);
+
         net::ReplicationInput in;
         in.tick = result.tick;
         in.world = &sim.world();
@@ -240,6 +249,7 @@ void Server::Impl::replicate(const TickResult& result) {
         in.containers = containers;
         in.signs = &sim.signs();
         in.signEdits = result.signs;
+        in.chat = chat;
         in.dayClock = sim.dayClock();
         in.dayLength = sim.dayLengthTicks();
         homes.clear();
@@ -251,7 +261,7 @@ void Server::Impl::replicate(const TickResult& result) {
 
         if (!full.chunks.empty() || !full.unloadChunks.empty() || !full.edits.empty() ||
             !full.despawned.empty() || !full.inventories.empty() || !full.containers.empty() ||
-            !full.signs.empty() || !full.homes.empty() || !full.mapTiles.empty()) {
+            !full.signs.empty() || !full.chat.empty() || !full.homes.empty() || !full.mapTiles.empty()) {
             net::ServerUpdate ordered;
             ordered.tick = full.tick;
             ordered.edits = std::move(full.edits);
@@ -261,6 +271,7 @@ void Server::Impl::replicate(const TickResult& result) {
             ordered.inventories = std::move(full.inventories);
             ordered.containers = std::move(full.containers);
             ordered.signs = std::move(full.signs);
+            ordered.chat = std::move(full.chat);
             ordered.dayClock = full.dayClock;
             ordered.dayLength = full.dayLength;
             ordered.homes = std::move(full.homes);
