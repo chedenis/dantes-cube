@@ -452,7 +452,7 @@ void write(Writer& w, const ContainerSnapshot& s) {
 constexpr usize kContainerSnapshotBytes = 4 + 1 + 12 + 4 + 1 + 1;
 void read(Reader& r, ContainerSnapshot& s) {
     s.player = r.u32v();
-    s.kind = r.enumv<ContainerKind>(static_cast<u8>(ContainerKind::Furnace));
+    s.kind = r.enumv<ContainerKind>(static_cast<u8>(ContainerKind::Chest));
     s.voxel = r.ivec3v();
     s.slots.resize(r.count(10));
     for (SlotState& slot : s.slots) {
