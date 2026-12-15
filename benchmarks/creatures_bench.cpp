@@ -71,6 +71,35 @@ static void BM_CreatureTick200(benchmark::State& state) {
 }
 BENCHMARK(BM_CreatureTick200)->Unit(benchmark::kMicrosecond);
 
+// Night spawning: every attempt finds open ground and checks the spot's light
+// (sky at night plus a scan for lamps within 8 blocks). Monsters are cleared
+// each iteration so the cap never stops the attempts.
+static void BM_NightMonsterSpawning(benchmark::State& state) {
+    FlatWorld fw(3);
+    net::EntityId next = 1;
+    CreatureEnv env;
+    env.world = &fw.world;
+    env.generator = &fw.gen;
+    env.allocateId = [&] { return next++; };
+    env.seed = 2;
+    env.daylight = [] { return 0.0f; };
+    CreatureConfig cfg;
+    cfg.capPerPlayer.fill(0);
+    cfg.capPerPlayer[static_cast<usize>(SpawnCategory::Monster)] = 64;
+    CreatureSystem sys(std::move(env), cfg);
+    const Observer player{1, 1, vec3(0.5f, 0.0f, 0.5f)};
+    net::Tick tick = 0;
+    for (auto _ : state) {
+        sys.tick(++tick, 1.0f / 30.0f, std::span(&player, 1));
+        state.PauseTiming();
+        if (sys.count() > 48)
+            sys.clear();
+        state.ResumeTiming();
+    }
+    state.counters["spawned"] = static_cast<double>(sys.stats().spawnedTotal);
+}
+BENCHMARK(BM_NightMonsterSpawning)->Unit(benchmark::kMicrosecond);
+
 // 200 townsfolk packed into a 15 m square plaza: body collision (spatial hash)
 // runs every tick with many touching pairs.
 static void BM_CreatureCrowdTick200(benchmark::State& state) {

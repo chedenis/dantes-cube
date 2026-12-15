@@ -52,9 +52,16 @@ public:
     // held (and attack is not mining a block), and the crosshair target.
     void updateLocal(u32 local, const items::ItemDesc* held, bool attacking, bool drawing,
                      const std::optional<EntityPick>& target, f32 dt);
+    // Once per frame per local player: whether it is eating the held food
+    // (use held on food), for the progress bar. The server does the eating.
+    // Returns true when a bite finishes (for the eat sound).
+    bool updateEating(u32 local, const items::ItemDesc* held, bool eating, f32 dt);
     void update(f32 dt);
     // The boss nearby (nearestBoss), shown when nothing is under the crosshair.
     void setBoss(u32 local, const std::optional<EntityPick>& boss);
+
+    // Food bar from the server (0 before the first update).
+    u8 food(u32 local) const { return local < m_local.size() ? m_local[local].food : u8{0}; }
 
     PlayerStatus status(u32 local) const;
     // Swings predicted locally since start (held-item animation).
@@ -70,6 +77,9 @@ private:
         net::PlayerId id = net::kInvalidPlayer;
         u16 health = 0, maxHealth = 0;
         u8 breath = 255;
+        u8 food = 0;
+        f32 eatSeconds = 0.0f;   // eating the held food (predicted)
+        f32 eatFull = 1.6f;
         f32 hurt = 0.0f;
         f32 cooldown = 0.0f;     // seconds until the next swing
         f32 cooldownFull = 0.4f; // the last swing's cooldown

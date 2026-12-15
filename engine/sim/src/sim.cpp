@@ -7,6 +7,7 @@
 // movement step and every edit is checked for reach, support and overlap.
 
 #include "dc/sim/sim.hpp"
+#include "dc/world/day_cycle.hpp"
 
 #include "dc/core/file.hpp"
 #include "dc/core/hash.hpp"
@@ -31,6 +32,7 @@
 #include <optional>
 #include <tuple>
 #include <cmath>
+#include <format>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -41,6 +43,8 @@ constexpr u32 kMaxGeneratePerTick = 64;  // chunk generation budget per tick
 constexpr u32 kUnloadIntervalTicks = 30; // how often far chunks are dropped
 constexpr i32 kUnloadMarginChunks = 1;   // hysteresis beyond the view radius
 constexpr f32 kRestHeight = 0.01f;       // dropped items rest this far above the block below
+constexpr f32 kNightStarts = 0.5f;  // time of day (sunset) from which a bed lets you sleep
+constexpr f32 kSleepSeconds = 3.0f; // everyone asleep this long skips to sunrise
 constexpr f32 kBreakPickupDelaySeconds = 0.6f; // a broken block's drop lies visible this long before pickup
 
 // A small hop out of the broken block, sideways by a direction hashed from
@@ -114,10 +118,17 @@ struct Sim::Impl {
         };
         env.settlements = c.spawnCreatures ? c.settlements.get() : nullptr;
         env.seed = c.seed.value;
+        env.daylight = [this] {
+            return dayLength > 0 ? dc::world::daylightAt(dc::world::timeOfDayAt(dayClock, dayLength)) : 1.0f;
+        };
         creatureSystem = std::make_unique<creatures::CreatureSystem>(std::move(env), cc);
     }
 
     const world::BlockRegistry& registry;
+    // Day/night clock (ticks) and day length in ticks (0 = no cycle).
+    u32 dayClock = 0;
+    u32 sleepTicks = 0; // how long every player has been asleep
+    u32 dayLength = 0;
     world::World world;
     worldgen::Generator generator;
     FluidSim fluids;
@@ -188,6 +199,7 @@ struct Sim::Impl {
         amount = armorAbsorb(p, amount, cause);
         if (amount == 0)
             return;
+        exhaust(p, items::kExhaustHurt);
         if (amount < p.health) {
             p.health = static_cast<u16>(p.health - amount);
             return;
@@ -196,6 +208,8 @@ struct Sim::Impl {
         DC_LOG_INFO("sim: player {} died (cause {})", p.id, static_cast<int>(cause));
         p.health = p.maxHealth;
         p.breath = kMaxBreathTicks;
+        p.hunger = items::HungerState{};
+        p.eatSeconds = 0.0f;
         p.move = world::MoveState{};
         p.move.position = spawnPoint();
         p.sleeping = false;
@@ -321,6 +335,8 @@ struct Sim::Impl {
     items::SavedPlayer savedFrom(const PlayerInfo& p) const {
         items::SavedPlayer sp;
         sp.name = p.name;
+        sp.hasHunger = true;
+        sp.hunger = p.hunger;
         sp.hasPosition = true;
         sp.position = p.move.position;
         sp.selectedSlot = p.selectedSlot;
@@ -331,6 +347,27 @@ struct Sim::Impl {
     }
     std::filesystem::path playersFile() const { return config->saveDir / "players.dcp"; }
     std::filesystem::path furnacesFile() const { return config->saveDir / "furnaces.dcf"; }
+    std::filesystem::path campfiresFile() const { return config->saveDir / "campfires.dcf"; }
+
+    // Hunger (dc/items/hunger.hpp): survival only.
+    bool hungerOn() const { return config->content && config->hunger; }
+    void exhaust(PlayerInfo& p, f32 amount) {
+        if (hungerOn())
+            items::addExhaustion(p.hunger, amount);
+    }
+    std::unordered_map<net::PlayerId, items::ItemId> eatingItem; // what eatSeconds counts towards
+    std::unordered_map<net::PlayerId, f32> fireSeconds;          // standing in a campfire
+    void movementExhaustion(PlayerInfo& p, const world::MoveState& before, const world::MoveInput& in);
+    void stepEating(PlayerInfo& p, bool use, f32 dt);
+    void tickHunger(PlayerInfo& p, f32 dt);
+    void giveOrDrop(PlayerInfo& p, items::ItemStack st);
+
+    // Campfires by voxel (made when food is first put on), ticked whether or
+    // not their chunk is loaded, saved to campfires.dcf.
+    std::unordered_map<ivec3, items::CampfireState, VoxelHash> campfires;
+    bool useCampfire(PlayerInfo& p, const net::EditRequest& e);
+    void dropCampfire(ivec3 voxel);
+    void tickCampfires(f32 dt);
     std::filesystem::path chestsFile() const { return config->saveDir / "chests.dcc"; }
     std::filesystem::path structuresFile() const { return config->saveDir / "structures.dcs"; }
     std::filesystem::path bossFile() const { return config->saveDir / "boss.dcb"; }
@@ -749,6 +786,150 @@ void Sim::Impl::tickFurnaces(f32 dt) {
     }
 }
 
+// ---- Hunger and eating -------------------------------------------------------
+
+void Sim::Impl::movementExhaustion(PlayerInfo& p, const world::MoveState& before, const world::MoveInput& in) {
+    if (!hungerOn())
+        return;
+    const vec3 d = p.move.position - before.position;
+    const f32 flat = glm::length(vec2(d.x, d.z));
+    if (flat > 2.0f)
+        return; // a respawn or teleport, not a walk
+    const world::Immersion imm = world::playerImmersion(p.move, [this](ivec3 v) { return fluid(v); });
+    if (imm.waist)
+        exhaust(p, items::kExhaustSwimPerMetre * glm::length(d));
+    else if (in.sprint && in.move != vec2(0.0f))
+        exhaust(p, items::kExhaustSprintPerMetre * flat);
+    if (in.jump && before.onGround && !p.move.onGround && p.move.velocity.y > 0.0f && !imm.waist)
+        exhaust(p, in.sprint ? items::kExhaustSprintJump : items::kExhaustJump);
+}
+
+void Sim::Impl::giveOrDrop(PlayerInfo& p, items::ItemStack st) {
+    if (st.empty() || !config->content)
+        return;
+    const u32 left = p.inventory.add(config->content->items, st);
+    markInventory(p.id);
+    if (left > 0) {
+        st.count = static_cast<u16>(left);
+        spawnDropped(p.move.position + vec3(0.0f, 1.2f, 0.0f), vec3(0.0f, 2.0f, 0.0f), st, 0.0f);
+    }
+}
+
+// Holding use with food eats it after its eat time (and the next one after
+// that while use stays held). Letting go, or switching items, starts over.
+void Sim::Impl::stepEating(PlayerInfo& p, bool use, f32 dt) {
+    const items::Content* content = config->content.get();
+    const items::ItemStack held = content ? p.inventory.slot(p.selectedSlot) : items::ItemStack{};
+    const items::ItemDesc* d = !held.empty() && content->items.valid(held.item) ? &content->items.info(held.item) : nullptr;
+    if (!use || !hungerOn() || !d || !items::canEat(p.hunger, d->food)) {
+        p.eatSeconds = 0.0f;
+        eatingItem.erase(p.id);
+        return;
+    }
+    items::ItemId& eating = eatingItem[p.id];
+    if (eating != held.item) {
+        eating = held.item;
+        p.eatSeconds = 0.0f;
+    }
+    p.eatSeconds += dt;
+    if (p.eatSeconds + dt * 0.5f < d->food.eatSeconds)
+        return;
+    p.eatSeconds = 0.0f;
+    items::eat(p.hunger, d->food);
+    p.inventory.takeOne(p.selectedSlot);
+    markInventory(p.id);
+    if (d->food.leftover != items::kNoItem) {
+        const items::ItemStack bowl{d->food.leftover, 1, 0, 0};
+        if (p.inventory.slot(p.selectedSlot).empty())
+            p.inventory.setSlot(p.selectedSlot, bowl); // the empty bowl stays in hand
+        else
+            giveOrDrop(p, bowl);
+    }
+}
+
+void Sim::Impl::tickHunger(PlayerInfo& p, f32 dt) {
+    if (!hungerOn()) {
+        p.hunger = items::HungerState{};
+        return;
+    }
+    const items::HungerStep step = items::stepHunger(p.hunger, p.health, p.maxHealth, dt, config->hungerRules);
+    if (step.heal > 0)
+        p.health = static_cast<u16>(std::min<u32>(p.maxHealth, u32{p.health} + step.heal));
+    if (step.starve > 0)
+        damagePlayer(p, step.starve, creatures::DamageCause::Generic);
+}
+
+// ---- Campfires --------------------------------------------------------------
+
+bool Sim::Impl::useCampfire(PlayerInfo& p, const net::EditRequest& e) {
+    const items::Content& content = *config->content;
+    const items::ItemStack held = p.inventory.slot(p.selectedSlot);
+    if (held.empty() || items::campfireRecipeFor(content, held.item) == items::kNoRecipe)
+        return false;
+    items::CampfireState& fire = campfires[e.target];
+    if (!items::addToCampfire(content, fire, held.item)) {
+        if (fire.empty())
+            campfires.erase(e.target);
+        return false;
+    }
+    p.inventory.takeOne(p.selectedSlot);
+    markInventory(p.id);
+    return true;
+}
+
+void Sim::Impl::dropCampfire(ivec3 voxel) {
+    auto it = campfires.find(voxel);
+    if (it == campfires.end())
+        return;
+    u32 n = 0;
+    for (items::ItemId item : it->second.spots)
+        if (item != items::kNoItem)
+            spawnDropped(vec3(voxel) + vec3(0.5f, 0.3f, 0.5f), breakPopVelocity(voxel, n++), {item, 1, 0, 0},
+                         kBreakPickupDelaySeconds);
+    campfires.erase(it);
+}
+
+void Sim::Impl::tickCampfires(f32 dt) {
+    if (!config->content)
+        return;
+    const items::Content& content = *config->content;
+    std::vector<items::ItemStack> done;
+    for (auto it = campfires.begin(); it != campfires.end();) {
+        const ivec3 v = it->first;
+        if (world.hasChunk(world::chunkOf(v)) && !content.isCampfire(world.getBlock(v))) {
+            ++it;
+            dropCampfire(v); // the block is gone (breaking drops it first; this is a fallback)
+            it = campfires.begin();
+            continue;
+        }
+        done.clear();
+        items::stepCampfire(content, it->second, dt, config->campfireCookSeconds, done);
+        // Cooked food hops off the fire, like a block drop.
+        for (usize i = 0; i < done.size(); ++i)
+            spawnDropped(vec3(v) + vec3(0.5f, 0.6f, 0.5f), breakPopVelocity(v, static_cast<u32>(i)), done[i],
+                         kBreakPickupDelaySeconds);
+        if (it->second.empty())
+            it = campfires.erase(it);
+        else
+            ++it;
+    }
+    // Standing in a campfire burns, a point a second (fire protection helps).
+    for (PlayerInfo& p : players) {
+        const ivec3 feet = world::voxelAt(p.move.position + vec3(0.0f, 0.1f, 0.0f));
+        const bool inFire = world.hasChunk(world::chunkOf(feet)) && content.isCampfire(world.getBlock(feet));
+        f32& t = fireSeconds[p.id];
+        if (!inFire) {
+            t = 0.0f;
+            continue;
+        }
+        if (t <= 0.0f)
+            damagePlayer(p, 1, creatures::DamageCause::Fire);
+        t += dt;
+        if (t >= 1.0f)
+            t = 0.0f;
+    }
+}
+
 // Closes containers out of reach or broken, then sends each player their
 // open container when anything about it changed.
 void Sim::Impl::containerUpdates(std::vector<net::ContainerSnapshot>& out) {
@@ -899,6 +1080,9 @@ bool Sim::Impl::applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEd
         world.setBlock(e.target, remains);
         out = {e.target, remains, p.id};
         dropFurnace(e.target);
+        dropCampfire(e.target);
+        exhaust(p, items::kExhaustBreakBlock);
+
         dropChest(e.target);
         if (content) {
             // Blocks that need a better tool break but drop nothing; leaves
@@ -937,6 +1121,10 @@ bool Sim::Impl::applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEd
         if (content && items::toolOf(*content, p.inventory.slot(p.selectedSlot)) &&
             items::toolOf(*content, p.inventory.slot(p.selectedSlot))->type == items::ToolType::Hoe)
             return applyTill(p, e, out);
+        if (content && content->isCampfire(targetBlock)) {
+            useCampfire(p, e); // food goes on the fire; the world itself does not change
+            return false;
+        }
         if (e.block == world::kAir || e.block >= registry.size())
             return false;
         if (content) {
@@ -977,10 +1165,11 @@ bool Sim::Impl::applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEd
 }
 
 // Lying down in a bed makes it the spawn point (no block changes).
+// At night the player also falls asleep (a bed in daylight only sets the spawn).
 bool Sim::Impl::useBed(PlayerInfo& p, ivec3 bed) {
     p.hasBed = true;
     p.bed = bed;
-    p.sleeping = true;
+    p.sleeping = dayLength == 0 || world::timeOfDayAt(dayClock, dayLength) >= kNightStarts;
     return false;
 }
 
@@ -1267,9 +1456,12 @@ void Sim::Impl::unloadFarChunks(i32 radius) {
     }
 }
 
+void registerTimeCommand(CommandRegistry& registry); // /time, defined with the day clock below
+
 Sim::Sim(const world::BlockRegistry& registry, const SimConfig& config) : m_config(config) {
     std::unique_ptr<world::RegionStore> store;
     net::Tick tick = 0;
+    std::optional<u32> savedDayClock;
     if (!m_config.saveDir.empty()) {
         store = world::RegionStore::open(m_config.saveDir);
         if (!store) {
@@ -1279,6 +1471,7 @@ Sim::Sim(const world::BlockRegistry& registry, const SimConfig& config) : m_conf
             // An existing world keeps its own seed, whatever the config asked for.
             m_config.seed.value = meta->seed;
             tick = static_cast<net::Tick>(meta->gameTick);
+            savedDayClock = meta->dayClock;
             DC_LOG_INFO("sim: loaded world {} (seed {:#x}, tick {})", m_config.saveDir.string(), meta->seed, tick);
         } else {
             DC_LOG_INFO("sim: new world {} (seed {:#x})", m_config.saveDir.string(), m_config.seed.value);
@@ -1310,6 +1503,13 @@ Sim::Sim(const world::BlockRegistry& registry, const SimConfig& config) : m_conf
                 m_impl->furnaces[f.voxel] = f.state;
             for (const std::string& w : warnings)
                 DC_LOG_WARN("sim: furnaces.dcf {}", w);
+        }
+        if (std::optional<std::string> text = fs::readText(m_impl->campfiresFile())) {
+            std::vector<std::string> warnings;
+            for (items::SavedCampfire& c : items::decodeCampfires(*text, m_config.content->items, &warnings))
+                m_impl->campfires[c.voxel] = c.state;
+            for (const std::string& w : warnings)
+                DC_LOG_WARN("sim: campfires.dcf {}", w);
         }
         if (std::optional<std::string> text = fs::readText(m_impl->chestsFile())) {
             std::vector<std::string> warnings;
@@ -1376,6 +1576,15 @@ Sim::Sim(const world::BlockRegistry& registry, const SimConfig& config) : m_conf
             }
         }
     m_impl->tick = tick;
+    {
+        const f32 len = m_config.dayLengthSeconds * static_cast<f32>(m_config.tickRateHz);
+        m_impl->dayLength = len >= 1.0f && std::isfinite(len) ? static_cast<u32>(std::lround(len)) : 0u;
+        if (savedDayClock)
+            m_impl->dayClock = *savedDayClock;
+        else
+            setTimeOfDay(m_config.startTimeOfDay);
+    }
+    registerTimeCommand(commands());
     if (m_impl->store)
         save(); // write the metadata now so the folder is a valid world from the start
 }
@@ -1395,6 +1604,8 @@ net::PlayerId Sim::addPlayer(std::string_view name) {
     if (m_config.content && saved != m_impl->savedPlayers.end() && !nameInUse) {
         p.inventory = saved->second.inventory;
         p.selectedSlot = saved->second.selectedSlot;
+        if (saved->second.hasHunger)
+            p.hunger = saved->second.hunger;
         if (saved->second.hasPosition)
             p.move.position = saved->second.position;
         p.hasBed = saved->second.hasBed;
@@ -1440,8 +1651,8 @@ const items::FurnaceState* Sim::furnace(ivec3 voxel) const {
 }
 
 const items::CampfireState* Sim::campfire(ivec3 voxel) const {
-    (void)voxel; // TODO(WSD): campfires
-    return nullptr;
+    auto it = m_impl->campfires.find(voxel);
+    return it == m_impl->campfires.end() ? nullptr : &it->second;
 }
 
 std::vector<Sim::Projectile> Sim::projectiles() const {
@@ -1504,7 +1715,11 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
             p->sleeping = false; // getting up
         world::MoveInput move = c.move;
         move.pitch = c.pitch; // not on the wire inside MoveInput (swimming follows the look)
+        if (s.hungerOn() && !items::canSprint(p->hunger.food))
+            move.sprint = false; // too hungry to sprint (the client predicts the same)
+        const world::MoveState before = p->move;
         p->move = world::stepMovement(p->move, move, world::CollisionQuery(solid), world::FluidQuery(fluid), dt);
+        s.movementExhaustion(*p, before, move);
         p->pitch = glm::clamp(c.pitch, -1.5707964f, 1.5707964f);
         s.yaw[p->id] = c.move.yaw;
         p->selectedSlot = static_cast<u8>(std::min<u32>(c.selectedSlot, items::kHotbarSlots - 1));
@@ -1522,12 +1737,18 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
             s.applySign(*p, c.sign);
         if (!c.attack)
             s.mining[p->id].heldSeconds = 0.0f; // after the edit: the releasing tick may carry the break
+        const u8 swingsBefore = s.combat->animOf(p->id);
         s.combat->command(*p, s.players, c.move.yaw, c, dt);
+        if (s.combat->animOf(p->id) != swingsBefore)
+            s.exhaust(*p, items::kExhaustAttack);
+        s.stepEating(*p, c.use, dt);
     }
 
     r.tick = ++s.tick;
-    for (PlayerInfo& p : s.players)
+    for (PlayerInfo& p : s.players) {
         s.tickBreath(p, s.tick);
+        s.tickHunger(p, dt);
+    }
     s.streamChunks(m_config.viewRadiusChunks);
 
     // Fluids: newly loaded chunks first (a few per tick), then due flow steps.
@@ -1559,6 +1780,18 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
     s.observers.clear();
     for (const PlayerInfo& p : s.players)
         s.observers.push_back({p.id, p.entity, p.move.position});
+    if (s.dayLength > 0 && m_config.rules.doDaylightCycle)
+        ++s.dayClock;
+    // Everyone asleep for a few seconds at night: morning comes.
+    const bool allAsleep = !s.players.empty() && std::all_of(s.players.begin(), s.players.end(),
+                                                             [](const PlayerInfo& p) { return p.sleeping; });
+    s.sleepTicks = allAsleep ? s.sleepTicks + 1 : 0u;
+    if (s.dayLength > 0 && s.sleepTicks >= s.ticksFor(kSleepSeconds)) {
+        setTimeOfDay(0.0f);
+        for (PlayerInfo& p : s.players)
+            p.sleeping = false;
+        s.sleepTicks = 0;
+    }
     s.creatureSystem->tick(s.tick, dt, s.observers);
     s.structures->tick(dt, s.players);
     s.combat->tick(s.players, s.tick, dt);
@@ -1579,6 +1812,7 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
         e.health = p.health;
         e.maxHealth = p.maxHealth;
         e.breath = static_cast<u8>(u32{p.breath} * 255u / kMaxBreathTicks);
+        e.food = s.hungerOn() ? p.hunger.food : items::kMaxFood;
         if (s.config->content) {
             e.item = p.inventory.slot(p.selectedSlot).item;
             for (u32 a = 0; a < items::kArmorSlots; ++a)
@@ -1599,6 +1833,8 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
     s.combat->appendStates(r.entities);
     s.boss->appendStates(r.entities);
     s.tickFurnaces(dt);
+    s.tickCampfires(dt);
+
     if (s.tick % 64 == 0)
         s.sweepChests();
     if (m_config.content)
@@ -1675,6 +1911,7 @@ bool Sim::save() {
     world::WorldMeta meta;
     meta.seed = m_config.seed.value;
     meta.gameTick = s.tick;
+    meta.dayClock = s.dayClock;
     ok &= s.store->saveMeta(meta);
     if (m_config.content) {
         // Everyone who has played in this world; live players win over older records.
@@ -1694,6 +1931,15 @@ bool Sim::save() {
             return std::tie(x.voxel.x, x.voxel.y, x.voxel.z) < std::tie(y.voxel.x, y.voxel.y, y.voxel.z);
         });
         ok &= fs::writeTextAtomic(s.furnacesFile(), items::encodeFurnaces(furnaces, m_config.content->items));
+        std::vector<items::SavedCampfire> campfires;
+        for (const auto& [v, c] : s.campfires)
+            if (!c.empty())
+                campfires.push_back({v, c});
+        std::sort(campfires.begin(), campfires.end(), [](const items::SavedCampfire& x, const items::SavedCampfire& y) {
+            return std::tie(x.voxel.x, x.voxel.y, x.voxel.z) < std::tie(y.voxel.x, y.voxel.y, y.voxel.z);
+        });
+        ok &= fs::writeTextAtomic(s.campfiresFile(), items::encodeCampfires(campfires, m_config.content->items));
+
         std::vector<SavedChest> chests;
         for (const auto& [v, slots] : s.chests)
             if (!chestEmpty(slots))
@@ -1759,6 +2005,84 @@ std::vector<world::ChunkCoord> chunksInRadius(world::ChunkCoord centre, i32 radi
         return dist2(a) < dist2(b);
     });
     return out;
+}
+
+} // namespace dc::sim
+
+namespace dc::sim {
+
+// /time set <day|noon|night|midnight|dawn|dusk|ticks> | /time add <ticks> | /time query
+// (day/night, workstream G). Uses only the context's Sim, so it is safe in a
+// registry shared between Sims.
+void registerTimeCommand(CommandRegistry& registry) {
+    registry.add({"time", "/time set <day|noon|dusk|night|midnight|dawn|ticks> | /time add <ticks> | /time query",
+                  "Change or show the time of day", true, {}},
+                 [](CommandContext& ctx) {
+                     Sim& sim = ctx.sim;
+                     const u32 len = sim.dayLengthTicks();
+                     auto show = [&] {
+                         const f32 h = world::clockHours(sim.timeOfDay());
+                         const auto hh = static_cast<i32>(h);
+                         const auto mm = static_cast<i32>((h - static_cast<f32>(hh)) * 60.0f);
+                         ctx.reply(std::format("Day {}, {:02}:{:02} (clock {} of {} ticks per day)", sim.dayNumber() + 1,
+                                               hh, mm, len ? sim.dayClock() % len : 0u, len));
+                     };
+                     if (ctx.args.empty() || ctx.args[0] == "query") {
+                         show();
+                         return;
+                     }
+                     if (len == 0) {
+                         ctx.error("This world has no day/night cycle");
+                         return;
+                     }
+                     if (ctx.args.size() < 2) {
+                         ctx.error("Usage: /time set <day|noon|dusk|night|midnight|dawn|ticks> | /time add <ticks>");
+                         return;
+                     }
+                     const std::string_view what = ctx.args[1];
+                     if (ctx.args[0] == "set") {
+                         f32 t = -1.0f;
+                         if (what == "day") t = world::kSunrise + 1.25f * world::kTwilight; // morning, full daylight
+                         else if (what == "noon") t = world::kNoon;
+                         else if (what == "dusk" || what == "sunset") t = world::kSunset;
+                         else if (what == "night") t = world::kSunset + 2.0f * world::kTwilight;
+                         else if (what == "midnight") t = world::kMidnight;
+                         else if (what == "dawn" || what == "sunrise") t = world::kSunrise;
+                         else if (const std::optional<i32> ticks = parseInteger(what); ticks && *ticks >= 0)
+                             t = static_cast<f32>(*ticks % static_cast<i32>(len)) / static_cast<f32>(len);
+                         if (t < 0.0f) {
+                             ctx.error(std::format("Unknown time '{}'", what));
+                             return;
+                         }
+                         sim.setTimeOfDay(t);
+                     } else if (ctx.args[0] == "add") {
+                         const std::optional<i32> ticks = parseInteger(what);
+                         if (!ticks || *ticks < 0) {
+                             ctx.error("/time add needs a positive number of ticks");
+                             return;
+                         }
+                         sim.setTimeOfDay(sim.timeOfDay() + static_cast<f32>(*ticks % static_cast<i32>(len)) / static_cast<f32>(len));
+                     } else {
+                         ctx.error(std::format("Unknown /time action '{}'", ctx.args[0]));
+                         return;
+                     }
+                     show();
+                 });
+}
+
+u32 Sim::dayClock() const { return m_impl->dayClock; }
+u32 Sim::dayLengthTicks() const { return m_impl->dayLength; }
+f32 Sim::timeOfDay() const { return world::timeOfDayAt(m_impl->dayClock, m_impl->dayLength); }
+f32 Sim::daylight() const { return m_impl->dayLength > 0 ? world::daylightAt(timeOfDay()) : 1.0f; }
+u32 Sim::dayNumber() const { return m_impl->dayLength > 0 ? m_impl->dayClock / m_impl->dayLength : 0u; }
+
+void Sim::setTimeOfDay(f32 timeOfDay) {
+    const u32 len = m_impl->dayLength;
+    if (len == 0)
+        return;
+    const u32 now = m_impl->dayClock % len;
+    const auto target = static_cast<u32>(std::lround(world::wrapTimeOfDay(timeOfDay) * static_cast<f32>(len))) % len;
+    m_impl->dayClock += target >= now ? target - now : len - now + target;
 }
 
 } // namespace dc::sim

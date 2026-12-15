@@ -96,6 +96,7 @@ void CombatView::observe(const net::ServerUpdate& u) {
             local->health = e.health;
             local->maxHealth = e.maxHealth;
             local->breath = e.breath;
+            local->food = e.food;
             continue;
         }
         if (e.health >= before)
@@ -160,6 +161,22 @@ void CombatView::setBoss(u32 local, const std::optional<EntityPick>& boss) {
         m_local[local].boss = boss;
 }
 
+bool CombatView::updateEating(u32 local, const items::ItemDesc* held, bool eating, f32 dt) {
+    if (local >= m_local.size())
+        return false;
+    Local& l = m_local[local];
+    if (!eating || !held || !held->isFood()) {
+        l.eatSeconds = 0.0f;
+        return false;
+    }
+    l.eatFull = std::max(0.05f, held->food.eatSeconds);
+    l.eatSeconds += dt;
+    if (l.eatSeconds < l.eatFull)
+        return false;
+    l.eatSeconds -= l.eatFull; // the server eats one and starts on the next while use stays held
+    return true;
+}
+
 void CombatView::update(f32 dt) {
     for (Local& l : m_local)
         l.hurt = std::max(0.0f, l.hurt - dt * kHurtFade);
@@ -176,6 +193,8 @@ PlayerStatus CombatView::status(u32 local) const {
     s.health = l.health;
     s.maxHealth = l.maxHealth;
     s.breath = l.breath;
+    s.food = l.food;
+    s.eating = l.eatSeconds > 0.0f ? std::min(1.0f, l.eatSeconds / l.eatFull) : 0.0f;
     s.hurt = l.hurt;
     s.attackReady = l.cooldownFull > 0.0f ? 1.0f - std::clamp(l.cooldown / l.cooldownFull, 0.0f, 1.0f) : 1.0f;
     s.draw = l.drawSeconds > 0.0f ? std::min(1.0f, l.drawSeconds / l.drawFull) : 0.0f;

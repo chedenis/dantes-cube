@@ -253,7 +253,12 @@ TEST(BedSim, SleepingInABedMovesTheSpawnPoint) {
     ASSERT_TRUE(s.place("bed_red", bed));
     s.sim->give(s.p, s.g.stack("cobblestone", 1));
     s.send();
-    // Using it with a block in hand lies down instead of placing the block.
+    // In daylight a bed only sets the spawn point.
+    s.use(bed, {0, 1, 0}, 0);
+    EXPECT_TRUE(s.sim->player(s.p)->hasBed);
+    EXPECT_FALSE(s.sim->player(s.p)->sleeping);
+    // At night, using it with a block in hand lies down instead of placing the block.
+    s.sim->setTimeOfDay(0.6f);
     sim::TickResult r = s.use(bed, {0, 1, 0}, s.slotOf("cobblestone"));
     EXPECT_TRUE(r.edits.empty());
     const sim::PlayerInfo* pl = s.sim->player(s.p);
@@ -272,6 +277,34 @@ TEST(BedSim, SleepingInABedMovesTheSpawnPoint) {
     s.send({net::EditKind::Break, bed, {0, 1, 0}, world::kAir});
     s.sim->damagePlayer(s.p, 100, creatures::DamageCause::Lava);
     EXPECT_FALSE(s.sim->player(s.p)->hasBed);
+}
+
+TEST(BedSim, SleepingThroughTheNightBringsTheMorning) {
+    StorageSim s;
+    const ivec3 bed = s.at + ivec3(3, 0, 0);
+    ASSERT_TRUE(s.place("bed_white", bed));
+    s.sim->setTimeOfDay(0.7f);
+    const u32 day = s.sim->dayNumber();
+    s.use(bed, {0, 1, 0}, 0);
+    ASSERT_TRUE(s.sim->player(s.p)->sleeping);
+    for (int i = 0; i < 30 * 4; ++i)
+        s.send();
+    EXPECT_FALSE(s.sim->player(s.p)->sleeping);
+    EXPECT_LT(s.sim->timeOfDay(), 0.1f); // just after sunrise
+    EXPECT_EQ(s.sim->dayNumber(), day + 1);
+
+    // Moving gets you up again, and the night goes on.
+    s.sim->setTimeOfDay(0.7f);
+    s.use(bed, {0, 1, 0}, 0);
+    net::PlayerCommand c;
+    c.player = s.p;
+    c.sequence = ++s.seq;
+    c.move.move = {0.0f, 1.0f};
+    s.sim->tick(std::span(&c, 1));
+    EXPECT_FALSE(s.sim->player(s.p)->sleeping);
+    for (int i = 0; i < 30 * 4; ++i)
+        s.send();
+    EXPECT_GT(s.sim->timeOfDay(), 0.5f);
 }
 
 TEST(BedSim, TheBedIsSavedWithThePlayer) {

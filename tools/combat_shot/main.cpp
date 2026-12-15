@@ -7,7 +7,11 @@
 // combat HUD and the hotbar are drawn exactly as in the game.
 //
 //   dc_combat_shot [--out DIR] [--frames N] [--every K] [--size WxH] [--third-person]
-//                  [--scene melee|bow|mixed|boss]
+//                  [--scene melee|bow|mixed|food|boss]
+//
+// --scene food: a hungry player (food 9, from a players.dcp written into a
+// temporary save) builds a campfire, puts raw venison on it and eats bread:
+// the food bar, the eating bar and food popping off the fire.
 //
 // --scene boss puts the Hollow King's lair (dc/sim/boss.hpp) 14 m ahead of the
 // player on the flat world: he wakes at once, throws fireballs, and (enraged
@@ -31,6 +35,7 @@
 #include "dc/core/jobs.hpp"
 #include "dc/core/log.hpp"
 #include "dc/net/transport.hpp"
+#include "dc/items/player_save.hpp"
 #include "dc/sim/server.hpp"
 #include "render_internal.hpp"
 
@@ -116,7 +121,9 @@ int main(int argc, char** argv) {
         DC_LOG_ERROR("no Vulkan 1.3 device: cannot capture");
         return EXIT_FAILURE;
     }
-    renderer->loadBlockTextures(blocks.textureNames(), fs::executableDir() / "assets" / "textures" / "blocks");
+    // Block textures, then the item icons, as the game loads them.
+    renderer->loadBlockTextures(game::textureLayerNames(blocks, content.get()),
+                                fs::executableDir() / "assets" / "textures" / "blocks");
     std::error_code ec;
     std::filesystem::create_directories(args.out, ec);
 
@@ -136,6 +143,20 @@ int main(int argc, char** argv) {
         sim::BossLair lair;
         lair.centre = ivec3(glm::floor(probe.player(q)->move.position)) + ivec3(0, -1, -14);
         sc.sim.bossLair = lair;
+    }
+    const bool foodScene = args.scene == "food";
+    if (foodScene) {
+        // Start hungry: a save whose player "Dante" has 9 food.
+        sc.sim.saveDir = std::filesystem::temp_directory_path() / "dc_food_shot";
+        std::filesystem::remove_all(sc.sim.saveDir, ec);
+        std::filesystem::create_directories(sc.sim.saveDir, ec);
+        items::SavedPlayer sp;
+        sp.name = "Dante";
+        sp.hasHunger = true;
+        sp.hunger.food = 9;
+        sp.hunger.saturation = 0.0f;
+        fs::writeTextAtomic(sc.sim.saveDir / "players.dcp", items::encodeSavedPlayers(std::span(&sp, 1), content->items));
+        sc.sim.campfireCookSeconds = 4.0f; // a quick cook for the capture
     }
     sim::Server server(blocks, sc, loopback.createServer());
 
@@ -175,6 +196,49 @@ int main(int argc, char** argv) {
         in.connected = true;
         in.device = platform::DeviceKind::KeyboardMouse;
         bool attack = false, draw = false;
+        if (foodScene) {
+            if (me && t > 1.0 && !armed) {
+                armed = true;
+                sim.give(me->id, {item("campfire"), 1, 0});
+                sim.give(me->id, {item("raw_venison"), 3, 0});
+                sim.give(me->id, {item("bread"), 4, 0});
+            }
+            // Look down at the ground ahead, place the fire, put meat on it,
+            // then look up and eat bread, then watch the fire.
+            const f32 wantPitch = t < 4.0 ? -0.75f : t < 8.5 ? 0.25f : -0.6f;
+            const f32 rate = 3.0f * dt;
+            in.look = vec2(0.0f, std::clamp(wantPitch - camPitch, -rate, rate));
+            camPitch += in.look.y;
+            const u32 slot = t < 2.4 ? 0u : t < 4.0 ? 1u : 2u;
+            in.down.set(static_cast<usize>(platform::Action::Hotbar1) + slot);
+            const auto pulse = [&](f64 at) { return t >= at && t < at + 0.1; };
+            draw = pulse(2.0) || pulse(2.8) || pulse(3.2) || pulse(3.6) || (t > 4.4 && t < 8.2);
+            if (in.down[static_cast<usize>(platform::Action::Hotbar1) + slot]) {
+                in.pressed.set(static_cast<usize>(platform::Action::Hotbar1) + slot);
+                in.down.reset(static_cast<usize>(platform::Action::Hotbar1) + slot);
+            }
+            if (draw)
+                in.down.set(static_cast<usize>(platform::Action::Place));
+            in.pressed.set(static_cast<usize>(platform::Action::Place), draw && !prevPlace);
+            in.released.set(static_cast<usize>(platform::Action::Place), !draw && prevPlace);
+            prevPlace = draw;
+            inputs[0] = in;
+            const auto views = gameClient.frame(dt, inputs, aspect);
+            ui.clear();
+            const client::PlayerStatus st = gameClient.status(0);
+            const bool hidden = false;
+            hud.build(uvec2(args.width, args.height), dt, std::span(&st, 1), std::span(&hidden, 1), ui);
+            inventoryUi.build(uvec2(args.width, args.height), dt, ui);
+            renderer->setUiQuads(ui);
+            renderer->render(views);
+            if ((frame + 1) % args.every == 0) {
+                if (!renderer->readback(rgba, size))
+                    return EXIT_FAILURE;
+                if (!render::writePng(args.out / std::format("frame_{:05}.png", written++), size.x, size.y, rgba))
+                    return EXIT_FAILURE;
+            }
+            continue;
+        }
         if (me && t > 1.0 && !armed) {
             armed = true;
             sim.give(me->id, {item(bossScene ? "hellfire_sword" : "iron_sword"), 1, 0});

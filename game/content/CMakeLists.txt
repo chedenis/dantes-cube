@@ -14,6 +14,7 @@ add_library(dc_game_content STATIC
     sapling_blocks.cpp
     sign_blocks.cpp
     crop_blocks.cpp
+    food_blocks.cpp
     storage_blocks.cpp
     structure_blocks.cpp
     hell_blocks.cpp

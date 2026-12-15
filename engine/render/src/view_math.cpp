@@ -70,10 +70,10 @@ GpuView makeGpuView(const View& view, u32 index, uvec2 targetSize) {
     return g;
 }
 
-void applyAtmosphere(GpuView& g, const AtmosphereBand& a) {
+void applyAtmosphere(GpuView& g, const AtmosphereBand& a, vec3 sunDir) {
     g.skyZenith = vec4(a.skyZenith, a.sunDisk);
     g.skyHorizon = vec4(a.skyHorizon, a.skyVisibility);
-    g.sunDir = vec4(sunDirection(), a.daylight);
+    g.sunDir = vec4(sunDir, a.daylight);
     g.sunColor = vec4(a.sunColor, a.vignette);
     g.ambient = vec4(a.ambient, a.exposure);
     g.blockLight = vec4(a.blockLight, a.saturation);
@@ -81,6 +81,8 @@ void applyAtmosphere(GpuView& g, const AtmosphereBand& a) {
     g.grade = vec4(a.tint, a.contrast);
     g.fogParams = vec4(a.fogStart, 0.0f, 0.0f, 0.0f);
 }
+
+void applyAtmosphere(GpuView& g, const AtmosphereBand& a) { applyAtmosphere(g, a, sunDirection()); }
 
 vec3 chunkRelativeMin(world::ChunkCoord c, const GpuView& v) {
     return vec3(c.origin() - ivec3(v.camVoxel)) - vec3(v.camFrac);

@@ -6,7 +6,9 @@
 
 #include "blocks.hpp"
 #include "dc/items/content.hpp"
+#include "dc/items/campfire.hpp"
 #include "dc/items/furnace.hpp"
+#include "dc/items/hunger.hpp"
 #include "dc/items/inventory.hpp"
 #include "dc/items/tools.hpp"
 #include "nature_features.hpp"
@@ -197,5 +199,51 @@ void BM_FurnaceStep(benchmark::State& state) {
     state.SetItemsProcessed(state.iterations());
 }
 BENCHMARK(BM_FurnaceStep);
+
+// Every player, every tick: hunger (healing, starving) plus a little exhaustion.
+void BM_HungerStep(benchmark::State& state) {
+    items::HungerState h;
+    u16 health = 10;
+    for (auto _ : state) {
+        items::addExhaustion(h, 0.02f);
+        items::HungerStep st = items::stepHunger(h, health, 20, 1.0f / 30.0f);
+        health = static_cast<u16>(std::min(20, health + st.heal - st.starve));
+        benchmark::DoNotOptimize(health);
+        if (health >= 20)
+            health = 10;
+        if (h.food < 6)
+            h = {};
+    }
+    state.SetItemsProcessed(state.iterations());
+}
+BENCHMARK(BM_HungerStep);
+
+// Every campfire with food on it, every tick, among 250 other recipes.
+void BM_CampfireStep(benchmark::State& state) {
+    static auto setup = [] {
+        Fixture& f = fixture();
+        std::string text = std::string(kContent) +
+                           "[item raw_fish]\nfood = 2 0.1\n[item cooked_fish]\nfood = 5 0.6\n"
+                           "[recipe cooked_fish]\nin = raw_fish\nout = cooked_fish\nstation = furnace\n";
+        for (int i = 0; i < 250; ++i)
+            text += "[recipe filler" + std::to_string(i) + "]\nin = 2 oak_planks\nout = stick\n";
+        items::Content c;
+        items::loadContent(text, f.r, c);
+        return std::pair{&f, std::move(c)};
+    }();
+    const items::Content& c = setup.second;
+    const items::ItemId fish = *c.items.find("raw_fish");
+    items::CampfireState fire;
+    std::vector<items::ItemStack> done;
+    for (auto _ : state) {
+        while (items::addToCampfire(c, fire, fish)) {
+        }
+        done.clear();
+        items::stepCampfire(c, fire, 1.0f / 30.0f, 30.0f, done);
+        benchmark::DoNotOptimize(done.data());
+    }
+    state.SetItemsProcessed(state.iterations());
+}
+BENCHMARK(BM_CampfireStep);
 
 } // namespace

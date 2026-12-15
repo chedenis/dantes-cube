@@ -114,3 +114,17 @@ static void BM_SampleAtmosphere(benchmark::State& state) {
     }
 }
 BENCHMARK(BM_SampleAtmosphere);
+
+// The same with day/night on top (View::timeOfDay >= 0), sweeping the clock.
+static void BM_SampleAtmosphereTimeOfDay(benchmark::State& state) {
+    const auto bands = defaultDepthBands();
+    GpuView g;
+    f32 y = 40.0f, t = 0.0f;
+    for (auto _ : state) {
+        applyAtmosphere(g, applyTimeOfDay(sampleAtmosphere(bands, y), y, t), sunDirectionFor(t));
+        benchmark::DoNotOptimize(g);
+        y = y < -60.0f ? 40.0f : y - 0.7f;
+        t = t > 1.0f ? 0.0f : t + 0.013f;
+    }
+}
+BENCHMARK(BM_SampleAtmosphereTimeOfDay);
