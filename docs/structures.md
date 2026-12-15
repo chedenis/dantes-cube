@@ -59,6 +59,11 @@ voxel, and scatters the stacks over random slots. Filled voxels are remembered
 in `<world>/structures.dcs`, so a chest a player emptied stays empty even when
 its (unedited, unsaved) chunk is generated again.
 
+Every table also holds a few potions and enchanted books (deeper and older
+places more of both; crypts most). A rolled `enchanted_book` is a plain book
+put through a full table's offers (15 bookshelves, a random one of the three),
+so it always carries an enchantment.
+
 ## Code
 
 * `game/content/structures/`: `StructurePass` (planning is pure per grid

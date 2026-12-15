@@ -67,3 +67,14 @@ Darker with depth: `gloomling` (stone caves, packs of 2-4, 8 health),
 
 `dc_combat_shot [--scene melee|bow|mixed] [--third-person] --out DIR` plays a
 scripted fight on a flat world with the game's content and HUD and writes PNGs.
+
+## Fall damage
+
+Players take Minecraft's fall damage: one point (half a heart) per metre fallen
+past 3 m, rounded up, so a 4 m drop costs 1 and a 10 m drop costs 7. The sim
+tracks the highest feet height since the player last stood on the ground;
+landing in water, holding a ladder or slow falling resets it. A player is only
+tracked after touching the ground once since joining, respawning or a teleport,
+so the spawn drop and `/tp` never hurt. The `fallDamage` game rule turns it off.
+Plain armour does not soften it (as in Minecraft); Featherfall and Guard
+enchantments on worn armour do, through the same armour path as other damage.

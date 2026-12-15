@@ -421,3 +421,70 @@ TEST(Sim, SpawnPrefersADryPlazaAtTheOrigin) {
         EXPECT_FLOAT_EQ(at.y, static_cast<f32>(PlazaPass::plazaTop(sim.generator()) + 1)) << seed;
     }
 }
+
+// ---- Fall damage ----------------------------------------------------------------
+
+namespace {
+// Builds a stone pillar `height` blocks tall at x = 5, stands the player on it,
+// then walks them off the +x side and lets them land. Returns health lost.
+int fallFromPillar(i32 height, bool fallDamage = true) {
+    world::BlockRegistry r;
+    const world::CoreBlocks b = world::registerCoreBlocks(r);
+    SimConfig c;
+    c.viewRadiusChunks = 2;
+    c.spawnCreatures = false;
+    c.generator.surfaceAmplitude = 0;
+    c.generator.caveDensity = 0.0f;
+    c.generator.lakeDensity = c.generator.lavaPoolDensity = 0.0f;
+    c.maxReach = 64.0f;
+    c.rules.fallDamage = fallDamage;
+    Sim sim(r, c);
+    const net::PlayerId p = sim.addPlayer("Dante");
+    const i32 y = sim.generator().surfaceHeight(0, 0);
+    u32 seq = 0;
+    auto send = [&](net::EditRequest e, world::MoveInput m) {
+        net::PlayerCommand cmd;
+        cmd.player = p;
+        cmd.sequence = ++seq;
+        cmd.move = m;
+        cmd.edit = e;
+        return sim.tick(std::span(&cmd, 1));
+    };
+    for (int i = 0; i < 20; ++i)
+        send({}, {});
+    for (i32 k = 0; k < height; ++k)
+        EXPECT_EQ(send({net::EditKind::Place, {5, y + k, 0}, {0, 1, 0}, b.stone}, {}).edits.size(), 1u) << k;
+    sim.teleport(p, vec3(5.5f, static_cast<f32>(y + height + 1), 0.5f));
+    for (int i = 0; i < 30; ++i)
+        send({}, {});
+    EXPECT_TRUE(sim.player(p)->move.onGround);
+    EXPECT_NEAR(sim.player(p)->move.position.y, static_cast<f32>(y + height + 1), 1e-3f);
+    const int before = sim.player(p)->health;
+    world::MoveInput walk;
+    walk.move = {1.0f, 0.0f}; // strafe right = +x at yaw 0
+    for (int i = 0; i < 20; ++i)
+        send({}, walk);
+    for (int i = 0; i < 60; ++i)
+        send({}, {});
+    EXPECT_NEAR(sim.player(p)->move.position.y, static_cast<f32>(y + 1), 1e-3f) << "landed on the ground";
+    return before - static_cast<int>(sim.player(p)->health);
+}
+} // namespace
+
+TEST(Sim, FallDamageStartsPastThreeMetres) {
+    EXPECT_EQ(fallFromPillar(3), 0); // a 3 m drop is safe
+    EXPECT_EQ(fallFromPillar(4), 1);
+    EXPECT_EQ(fallFromPillar(10), 7);
+}
+
+TEST(Sim, FallDamageRuleOffAndTeleportsDoNotHurt) {
+    EXPECT_EQ(fallFromPillar(10, false), 0);
+    // A teleport into the air (/tp, respawn) is not a fall.
+    SimFixture f;
+    f.settle();
+    f.sim.teleport(f.p, vec3(0.5f, static_cast<f32>(f.y + 20), 0.5f));
+    for (int i = 0; i < 90; ++i)
+        f.send();
+    EXPECT_TRUE(f.sim.player(f.p)->move.onGround);
+    EXPECT_EQ(f.sim.player(f.p)->health, 20);
+}

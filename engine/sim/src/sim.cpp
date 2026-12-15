@@ -112,6 +112,14 @@ vec3 breakPopVelocity(ivec3 v, u32 index = 0) {
 constexpr u32 kGrowScansPerTick = 4;     // saved chunks searched for saplings per tick
 constexpr u32 kFluidScansPerTick = 8;    // newly loaded chunks checked for exposed fluid per tick
 constexpr u32 kDrownIntervalTicks = 30;  // one drowning hit per second at zero breath
+constexpr f32 kSafeFallMetres = 3.0f;    // falls up to this far never hurt
+
+// One point per metre past three, rounded up (a 4 m drop costs half a heart).
+u16 fallDamageFor(f32 metres) {
+    const f32 over = metres - kSafeFallMetres;
+    return over > 1e-3f ? static_cast<u16>(std::ceil(over - 1e-3f)) : u16{0};
+}
+
 constexpr u16 kDrownDamage = 1;
 constexpr u32 kLavaIntervalTicks = 15;   // lava burns twice a second
 constexpr u16 kLavaDamage = 2;
@@ -415,6 +423,7 @@ struct Sim::Impl {
         p.hunger = items::HungerState{};
         p.eatSeconds = 0.0f;
         p.move = world::MoveState{};
+        fallPeak.erase(p.id);
         p.move.position = spawnPoint();
         p.sleeping = false;
         if (p.hasBed) {
@@ -510,8 +519,9 @@ struct Sim::Impl {
 
     // Worn armour (dc/items/armor.hpp): hits are cut by defense and wear every
     // worn piece; lava and fire by fire protection. The fraction left over is
-    // carried per player, so many small hits still add up. Other causes
-    // (falls, drowning, suffocation) go straight through.
+    // carried per player, so many small hits still add up. Falls go through
+    // armour but Featherfall (and Guard) enchantments cut them; drowning and
+    // suffocation go straight through.
     u16 armorAbsorb(PlayerInfo& p, u16 amount, creatures::DamageCause cause) {
         using creatures::DamageCause;
         const bool hit = cause == DamageCause::Creature || cause == DamageCause::Melee ||
@@ -667,6 +677,12 @@ struct Sim::Impl {
     std::unordered_map<net::PlayerId, items::ItemId> eatingItem; // what eatSeconds counts towards
     std::unordered_map<net::PlayerId, f32> fireSeconds;          // standing in a campfire
     void movementExhaustion(PlayerInfo& p, const world::MoveState& before, const world::MoveInput& in);
+    // Fall damage (Minecraft rules): the highest feet height since the player
+    // last stood on the ground, water, a ladder or slow falling. Only players
+    // that have touched the ground since joining, respawning or a teleport are
+    // tracked, so a spawn drop or /tp never hurts.
+    std::unordered_map<net::PlayerId, f32> fallPeak;
+    void trackFall(PlayerInfo& p, const world::MoveState& before);
     void stepEating(PlayerInfo& p, bool use, f32 dt);
     void tickHunger(PlayerInfo& p, f32 dt);
     void giveOrDrop(PlayerInfo& p, items::ItemStack st);
@@ -1405,6 +1421,32 @@ void Sim::Impl::movementExhaustion(PlayerInfo& p, const world::MoveState& before
         exhaust(p, items::kExhaustSprintPerMetre * flat);
     if (in.jump && before.onGround && !p.move.onGround && p.move.velocity.y > 0.0f && !imm.waist)
         exhaust(p, in.sprint ? items::kExhaustSprintJump : items::kExhaustJump);
+}
+
+void Sim::Impl::trackFall(PlayerInfo& p, const world::MoveState& before) {
+    const auto it = fallPeak.find(p.id);
+    const f32 y = p.move.position.y;
+    if (p.move.onGround) {
+        if (it != fallPeak.end() && !before.onGround) {
+            const f32 metres = it->second - y;
+            fallPeak[p.id] = y;
+            const u32 deaths = p.deaths;
+            if (const u16 dmg = fallDamageFor(metres); dmg > 0) {
+                damagePlayer(p, dmg, creatures::DamageCause::Fall);
+                if (p.deaths != deaths)
+                    return; // respawned: damagePlayer forgot the fall
+            }
+        }
+        fallPeak[p.id] = y;
+        return;
+    }
+    if (it == fallPeak.end())
+        return;
+    const world::Immersion imm = world::playerImmersion(p.move, [this](ivec3 v) { return fluid(v); });
+    if (imm.feet || p.move.onLadder || p.move.slowFalling)
+        it->second = y; // water, ladders and slow falling break a fall
+    else
+        it->second = std::max(it->second, y);
 }
 
 void Sim::Impl::giveOrDrop(PlayerInfo& p, items::ItemStack st) {
@@ -2655,6 +2697,7 @@ void Sim::removePlayer(net::PlayerId id) {
         m_impl->savedProgress[p->name] = m_impl->tracker->saved(*p);
     }
     m_impl->tracker->leave(id);
+    m_impl->fallPeak.erase(id);
     std::erase_if(m_impl->players, [&](const PlayerInfo& p) { return p.id == id; });
     m_impl->combat->forget(id);
     m_impl->alchemy->forget(id);
@@ -2841,6 +2884,7 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
         p->move = world::stepMovement(p->move, move, world::CollisionQuery(solid), world::FluidQuery(fluid), dt);
         s.movementExhaustion(*p, before, move);
         s.tracker->moved(*p, before, move, !move.noclip && world::playerImmersion(p->move, world::FluidQuery(fluid)).waist);
+        s.trackFall(*p, before);
         p->pitch = glm::clamp(c.pitch, -1.5707964f, 1.5707964f);
         s.yaw[p->id] = c.move.yaw;
         p->selectedSlot = static_cast<u8>(std::min<u32>(c.selectedSlot, items::kHotbarSlots - 1));
@@ -3257,6 +3301,7 @@ void Sim::teleport(net::PlayerId id, vec3 feet) {
         p->move.position = feet;
         p->move.velocity = vec3(0.0f);
         p->move.onGround = false;
+        m_impl->fallPeak.erase(id);
     }
 }
 

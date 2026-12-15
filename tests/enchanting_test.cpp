@@ -644,3 +644,59 @@ TEST(EnchantingContent, ChestsKeepEnchantments) {
     EXPECT_TRUE(warnings.empty());
     EXPECT_EQ(back[0].slots, c.slots);
 }
+
+// ---- Featherfall and fall damage (integration with the sim's fall damage) ----
+
+namespace {
+// Health lost walking off a 10 m pillar wearing `boots` (none if empty).
+int healthLostFalling(const items::ItemStack& boots) {
+    const Game& g = shared();
+    World w;
+    if (!boots.empty()) {
+        w.sim->give(w.p, boots);
+        w.send();
+        w.send({}, World::move(w.slotOf(boots.item), items::kFirstArmorSlot + 3));
+        EXPECT_EQ(w.me().inventory.slot(items::kFirstArmorSlot + 3).item, boots.item);
+    }
+    constexpr i32 kHeight = 10;
+    const vec3 start = w.me().move.position;
+    for (i32 k = 0; k < kHeight; ++k) { // climb beside it so every block is in reach
+        w.sim->teleport(w.p, vec3(start.x, start.y + static_cast<f32>(k), start.z));
+        w.place("stone", w.at + ivec3(0, k, 0));
+    }
+    w.sim->teleport(w.p, vec3(w.at) + vec3(0.5f, static_cast<f32>(kHeight), 0.5f));
+    int lowest = 0; // food heals quickly, so take the lowest health seen
+    auto step = [&](world::MoveInput m) {
+        net::PlayerCommand c;
+        c.player = w.p;
+        c.sequence = ++w.seq;
+        c.move = m;
+        w.sim->tick(std::span(&c, 1));
+        lowest = std::min(lowest, static_cast<int>(w.me().health));
+    };
+    for (int i = 0; i < 30; ++i)
+        step({});
+    EXPECT_TRUE(w.me().move.onGround);
+    const int before = w.me().health;
+    lowest = before;
+    world::MoveInput walk;
+    walk.move = {1.0f, 0.0f}; // strafe right = +x at yaw 0
+    for (int i = 0; i < 20; ++i)
+        step(walk);
+    for (int i = 0; i < 60; ++i)
+        step({});
+    EXPECT_NEAR(w.me().move.position.y, static_cast<f32>(w.at.y), 1e-3f) << "landed on the ground";
+    (void)g;
+    return before - lowest;
+}
+} // namespace
+
+TEST(Enchanting, FeatherfallSoftensFalls) {
+    const Game& g = shared();
+    const int bare = healthLostFalling({});
+    EXPECT_EQ(bare, 7); // 10 m: one point per metre past 3
+    EXPECT_EQ(healthLostFalling(g.stack("iron_boots")), bare) << "plain armour doesn't soften falls";
+    const int feather = healthLostFalling(g.enchanted("iron_boots", EnchantId::Featherfall, 4));
+    EXPECT_GT(feather, 0);
+    EXPECT_LT(feather, bare - 2);
+}
