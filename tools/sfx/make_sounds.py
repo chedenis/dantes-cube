@@ -770,10 +770,79 @@ def v_hum(rng, kind, v):
     return finish(x, lp=3500)
 
 
+# Farm animals and pets (husbandry, workstream J).
+def v_baa(rng, kind, v):
+    # Sheep: a nasal, wavering "baa" (lower and more bleaty than the fawn).
+    form = [(650, 220, 1.0), (1500, 350, 0.55), (2500, 400, 0.2)]
+    d = {"idle": 0.55 - 0.1 * v, "hurt": 0.25, "death": 0.7}[kind]
+    if kind == "idle":
+        f0 = curve(d, [(0, 250 + 20 * v), (0.15, 290 + 20 * v), (1, 240)])
+    elif kind == "hurt":
+        f0 = curve(d, [(0, 330), (0.3, 380), (1, 300)])
+    else:
+        f0 = curve(d, [(0, 300), (0.2, 310), (1, 170)])
+    x = harmonic_voice(d, f0, form, tilt=1.0, breath=0.2, rng=rng, vib=(7, 0.07))
+    x *= bell_env(d, 0.2, 1.1) if kind != "death" else env(d, 0.02, 0.2, 0.15)
+    return finish(x, lp=4200)
+
+
+def v_moo(rng, kind, v):
+    # Cow: a long low "mooo", the mouth opening (formants rise) as it goes.
+    d = {"idle": 0.9 + 0.2 * v, "hurt": 0.35, "death": 1.0}[kind]
+    if kind == "idle":
+        f0 = curve(d, [(0, 105 + 10 * v), (0.2, 120 + 10 * v), (0.8, 115), (1, 95)])
+    elif kind == "hurt":
+        f0 = curve(d, [(0, 150), (0.3, 175), (1, 130)])
+    else:
+        f0 = curve(d, [(0, 130), (0.3, 125), (1, 70)])
+    closed = harmonic_voice(d, f0, [(300, 150, 1.0), (800, 250, 0.3)], nharm=30, tilt=1.1, breath=0.15, rng=rng)
+    opened = harmonic_voice(d, f0, [(650, 220, 1.0), (1100, 300, 0.5), (2400, 400, 0.08)], nharm=30, tilt=1.0,
+                            breath=0.15, rng=rng)
+    t = np.clip(times(d) / max(d * 0.5, 1e-3), 0.0, 1.0)
+    x = closed * (1 - t) + opened * t
+    x *= bell_env(d, 0.35, 1.0) if kind != "death" else env(d, 0.04, 0.3, 0.3)
+    return finish(x, lp=3000)
+
+
+def v_yip(rng, kind, v):
+    # Fox: short bright yips and a little chitter.
+    form = [(1100, 400, 1.0), (2400, 600, 0.4)]
+    if kind == "idle":
+        d = 0.3
+        x = np.zeros(samples(d))
+        for i in range(2 + v):
+            dd = 0.08
+            f0 = curve(dd, [(0, 700 + 60 * i), (0.35, 1000 + 60 * i), (1, 650)])
+            place(x, harmonic_voice(dd, f0, form, nharm=10, tilt=1.2) * bell_env(dd, 0.25, 1.0), i * 0.1)
+        return finish(x, lp=6000)
+    d = 0.18 if kind == "hurt" else 0.5
+    f0 = curve(d, [(0, 900), (0.25, 1250), (1, 800 if kind == "hurt" else 380)])
+    x = harmonic_voice(d, f0, form, nharm=10, tilt=1.1, breath=0.15, rng=rng)
+    x *= bell_env(d, 0.2, 1.0) if kind == "hurt" else env(d, 0.01, 0.14, 0.1)
+    return finish(x, lp=6000)
+
+
+def v_meow(rng, kind, v):
+    # Cat: "mi-aow", the vowel opening from ee to ow.
+    d = {"idle": 0.5 - 0.12 * v, "hurt": 0.22, "death": 0.7}[kind]
+    if kind == "idle":
+        f0 = curve(d, [(0, 520 + 40 * v), (0.4, 680 + 40 * v), (1, 480)])
+    elif kind == "hurt":
+        f0 = curve(d, [(0, 700), (0.25, 900), (1, 650)])
+    else:
+        f0 = curve(d, [(0, 650), (0.25, 700), (1, 300)])
+    ee = harmonic_voice(d, f0, [(500, 200, 1.0), (2400, 500, 0.7)], nharm=14, tilt=1.1, rng=rng)
+    ow = harmonic_voice(d, f0, [(800, 250, 1.0), (1300, 350, 0.6)], nharm=14, tilt=1.1, rng=rng)
+    t = np.clip((times(d) / d - 0.15) / 0.5, 0.0, 1.0)
+    x = ee * (1 - t) + ow * t
+    x *= bell_env(d, 0.35, 1.0) if kind != "death" else env(d, 0.02, 0.25, 0.15)
+    return finish(x, lp=6500)
+
+
 VOICES = {
     "peep": v_peep, "quack": v_quack, "squeak": v_squeak, "bleat": v_bleat, "croak": v_croak, "blub": v_blub,
     "ember": v_ember, "click": v_click, "screech": v_screech, "growl": v_growl, "imp": v_imp, "bones": v_bones,
-    "hum": v_hum,
+    "hum": v_hum, "baa": v_baa, "moo": v_moo, "yip": v_yip, "meow": v_meow,
 }
 VOICE_HURTS = {"squeak": 2}
 PURE_TONES = {"peep", "squeak", "screech"}  # families with a second hurt variant (default 1)
@@ -804,6 +873,11 @@ ARCHETYPES = [
     # Day/night monsters (PRs #86/#87); lines are harmless until they exist.
     ("shade", "ember", 0.35, 0.6, 0.06),  # hooded wisp that burns in sunlight: hiss/sigh
     ("bramble_hound", "growl", 0.45, 0.65, 0.1),
+    # Husbandry (workstream J): farm animals and pets.
+    ("sheep", "baa", 0.4, 0.6, 0.08),
+    ("cow", "moo", 0.45, 0.6, 0.06),
+    ("fox", "yip", 0.35, 0.55, 0.08),
+    ("cat", "meow", 0.35, 0.55, 0.1),
 ]
 
 

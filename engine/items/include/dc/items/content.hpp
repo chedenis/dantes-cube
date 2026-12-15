@@ -78,6 +78,15 @@ struct BlockDropRule {
     ToolType keepWith = ToolType::None;
 };
 
+// One brewing step ([brew] section: "water_bottle + glowberry = night_vision_potion"):
+// a brewing stand with `ingredient` turns each bottle of `base` into `result`.
+struct BrewRecipe {
+    ItemId base = kNoItem;
+    ItemId ingredient = kNoItem;
+    ItemId result = kNoItem;
+    bool operator==(const BrewRecipe&) const = default;
+};
+
 // Maps a block variant (an east-facing stair, a top slab) to the block players
 // hold and get back when they break it. Identity by default.
 using BlockFamilyFn = std::function<world::BlockId(world::BlockId)>;
@@ -124,6 +133,13 @@ struct Content {
     std::vector<Profession> professions;
     // The "campfire" block (dc/items/campfire.hpp), or kInvalidBlock.
     world::BlockId campfireBlock = world::kInvalidBlock;
+    // Brewing (dc/items/brewing.hpp): recipes from the [brew] section, the
+    // "brewing_stand" block, and its fuel ([brewing] section, "fuel =
+    // brimstone_dust 20": one item powers 20 brews).
+    std::vector<BrewRecipe> brewing;
+    world::BlockId brewingStandBlock = world::kInvalidBlock;
+    ItemId brewingFuel = kNoItem;
+    u16 brewsPerFuel = 20;
     // Exploration items ([exploration] section: "map = map", "compass =
     // compass", "clock = clock", "spyglass = spyglass"). Carrying the map item
     // fills the world map (dc/world/map.hpp); holding one shows it. kNoItem =
@@ -152,6 +168,24 @@ struct Content {
     bool isBed(world::BlockId b) const { return contains(beds, familyOf(b)); }
     bool isCampfire(world::BlockId b) const {
         return campfireBlock != world::kInvalidBlock && familyOf(b) == campfireBlock;
+    }
+
+    bool isBrewingStand(world::BlockId b) const {
+        return brewingStandBlock != world::kInvalidBlock && familyOf(b) == brewingStandBlock;
+    }
+    // The brew that turns `base` with `ingredient` into something, or null.
+    const BrewRecipe* brewFor(ItemId base, ItemId ingredient) const {
+        for (const BrewRecipe& r : brewing)
+            if (r.base == base && r.ingredient == ingredient)
+                return &r;
+        return nullptr;
+    }
+    // Whether `ingredient` brews anything at all.
+    bool isBrewingIngredient(ItemId ingredient) const {
+        for (const BrewRecipe& r : brewing)
+            if (r.ingredient == ingredient)
+                return true;
+        return false;
     }
 
     world::BlockId familyOf(world::BlockId b) const { return b < blockFamily.size() ? blockFamily[b] : b; }
@@ -192,8 +226,11 @@ struct ContentLoadResult {
 
 // Registers one Block item per registered block whose family is itself (air
 // and variants are skipped), then applies the text: [item], [drop],
-// [natural], [unobtainable], [recipe], [fuel], [storage], [beds],
-// [buckets], [exploration] and [profession] sections.
+// [natural], [unobtainable], [recipe], [fuel], [brew], [brewing], [storage],
+// [beds], [buckets], [exploration] and [profession] sections. Item keys for this workstream:
+// "effect = <name> <amplifier> <seconds> [chance%]" (repeatable), "drink =
+// <seconds>", "splash = true", "clears_effects = true", "empty = <item>" (what
+// a drink leaves), "shield = <raise seconds> [arc] [disable seconds]".
 ContentLoadResult loadContent(std::string_view text, const world::BlockRegistry& blocks, Content& out,
                               const BlockFamilyFn& family = {});
 

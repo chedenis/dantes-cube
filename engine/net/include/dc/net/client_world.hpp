@@ -32,6 +32,8 @@ public:
     const InventorySnapshot* inventory(PlayerId player) const;
     // The container a local player has open (latest server copy), or null.
     const ContainerSnapshot* container(PlayerId player) const;
+    // A local player's status effects (latest server copy), or null before any arrived.
+    const EffectsSnapshot* effects(PlayerId player) const;
     Tick lastServerTick() const { return m_lastTick; }
     // Day/night from the latest update: the server's day clock and day length
     // in ticks (0 = the server runs no cycle). See dc/world/day_cycle.hpp.
@@ -52,6 +54,7 @@ private:
     std::vector<CommandAck> m_acks;
     std::vector<InventorySnapshot> m_inventories;
     std::vector<ContainerSnapshot> m_containers;
+    std::vector<EffectsSnapshot> m_effects;
     world::SignStore m_signs;
     world::MapStore m_map;
     std::vector<PlayerHome> m_homes;

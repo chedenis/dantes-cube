@@ -14,7 +14,10 @@
 namespace dc::creatures {
 
 enum class Anim : u8 {
-    Idle = 0, Walk, Run, Swim, Fly, Hop, Graze, Hide, Attack, Hurt, Talk, Roost, Dead, Sleep, Count
+    Idle = 0, Walk, Run, Swim, Fly, Hop, Graze, Hide, Attack, Hurt, Talk, Roost, Dead,
+    Sit, // pets told to stay: haunches down, front legs straight
+    Sleep, // villagers in bed at night: lying on their back
+    Count
 };
 
 enum class Bone : u8 {
@@ -30,6 +33,7 @@ struct ModelPart {
     Bone bone = Bone::Body;
     u8 paletteSlot = 0;  // 1..3: take the colour from the variant's palette
     f32 emissive = 0.0f; // glowing eyes, lures, lava creatures
+    bool fleece = false; // wool: hidden while the creature is sheared
 };
 
 struct Model {
@@ -57,6 +61,10 @@ struct PoseInput {
     f32 time = 0.0f;      // seconds, for idle breathing and fin wiggle
     f32 walkPhase = 0.0f; // radians, advanced by distance travelled
     f32 hurt = 0.0f;      // 0..1, flashes red
+    // 0..1 (EntityState::growth / 255): babies are drawn about half size, with
+    // a head a little bigger for their body.
+    f32 growth = 1.0f;
+    bool sheared = false; // leave out ModelPart::fleece parts
 };
 
 // Appends one PosedBox per model part.

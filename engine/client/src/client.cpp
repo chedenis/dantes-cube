@@ -133,8 +133,11 @@ struct LocalPlayer {
     bool drawing = false;   // right click held with a bow (PlayerCommand::use)
     bool loosed = false;    // let go since the last command: the next one must say so
     bool eating = false;    // use held on food (PlayerCommand::use; the server eats)
+    bool aimsAtCreature = false; // a creature within reach under the crosshair (right click uses it)
     std::optional<SignEdit> signEdit;           // waiting for the game's editor (takeSignEdit)
     std::deque<net::SignEditRequest> signOps;   // text to send, one per command
+    std::deque<std::string> chatOut;            // typed lines to send, one per command
+    std::vector<net::ChatMessage> chatIn;       // received, waiting for takeChat
 };
 
 constexpr f32 kWalkPhasePerMetre = 7.0f; // same cadence as creatures::EntityInterpolator
@@ -466,6 +469,14 @@ void Client::Impl::applyUpdate(const net::ServerUpdate& u) {
     }
     for (const world::ChunkCoord& c : u.unloadChunks)
         mesher->chunkRemoved(c);
+    // Chat: broadcasts go to every local player, the rest to whom they name.
+    for (const net::ChatMessage& m : u.chat)
+        for (LocalPlayer& p : players)
+            if (m.to == net::kInvalidPlayer || m.to == p.id) {
+                p.chatIn.push_back(m);
+                if (p.chatIn.size() > 256) // nobody is reading: keep the newest
+                    p.chatIn.erase(p.chatIn.begin());
+            }
     combat.observe(u); // before apply: health drops compare against the last update
     world.apply(u);
     sounds.observe(u); // after apply: ground and fluid lookups see this tick's blocks
@@ -891,7 +902,8 @@ void Client::Impl::tick() {
             if (deps.content && !items::canSprint(combat.food(static_cast<u32>(&p - players.data()))))
                 c.move.sprint = false;
             c.attack = in.isDown(platform::Action::Break);
-            c.use = (p.drawing && !p.loosed) || p.eating;
+            // Right click on an animal: feed, shear, milk, dye or sit a pet (the server decides).
+            c.use = (p.drawing && !p.loosed) || p.eating || (p.aimsAtCreature && in.isDown(platform::Action::Place));
             p.loosed = false;
         }
         if (!p.inventoryOps.empty()) {
@@ -901,6 +913,10 @@ void Client::Impl::tick() {
         if (!p.signOps.empty()) {
             c.sign = p.signOps.front();
             p.signOps.pop_front();
+        }
+        if (!p.chatOut.empty()) {
+            c.chat = std::move(p.chatOut.front());
+            p.chatOut.pop_front();
         }
         if (!p.edits.empty()) {
             c.edit = p.edits.front();
@@ -1017,6 +1033,7 @@ std::span<const render::View> Client::frame(f32 dt, std::span<const platform::In
             if (foe && foe->distance <= kReach && p.target)
                 p.target.reset();
         }
+        p.aimsAtCreature = foe && foe->distance <= kReach;
         const items::ItemDesc* held = s.heldItem(p);
         const bool bow = held && held->weapon.type == items::WeaponClass::Bow;
         if (bow) { // right click draws the bow instead of placing; left click still mines
@@ -1241,9 +1258,19 @@ void Client::requestSignText(u32 local, ivec3 voxel, const world::SignLines& lin
         m_impl->players[local].signOps.push_back({true, voxel, world::sanitizeSignLines(lines)});
 }
 
-// TODO(Q1): chat.
-void Client::sendChat(u32, std::string) {}
-std::vector<net::ChatMessage> Client::takeChat(u32) { return {}; }
+void Client::sendChat(u32 local, std::string text) {
+    if (local >= m_impl->players.size())
+        return;
+    text = net::sanitizeChat(text);
+    if (!text.empty())
+        m_impl->players[local].chatOut.push_back(std::move(text));
+}
+
+std::vector<net::ChatMessage> Client::takeChat(u32 local) {
+    if (local >= m_impl->players.size())
+        return {};
+    return std::exchange(m_impl->players[local].chatIn, {});
+}
 
 PlayerStatus Client::status(u32 local) const {
     PlayerStatus st = m_impl->combat.status(local);

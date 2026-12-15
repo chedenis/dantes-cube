@@ -310,6 +310,8 @@ TEST(Inventory, ArmourSlotsAreNotStorage) {
     EXPECT_EQ(inv.slots().size(), kTotalSlots);
     EXPECT_EQ(inv.armor().size(), kArmorSlots);
     EXPECT_EQ(armorSlot(ArmorSlot::Head), kFirstArmorSlot);
-    EXPECT_EQ(armorSlot(ArmorSlot::Feet), kTotalSlots - 1);
+    EXPECT_EQ(armorSlot(ArmorSlot::Feet), kOffhandSlot - 1);
+    EXPECT_FALSE(isArmorSlot(kOffhandSlot));
+    EXPECT_TRUE(isWornSlot(kOffhandSlot));
     EXPECT_FALSE(isArmorSlot(kInventorySlots - 1));
 }

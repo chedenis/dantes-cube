@@ -59,6 +59,11 @@ enum class Behaviour : u8 {
     Hunt,      // hostile: chase a player; guardians: chase a monster in the settlement
     Attack,    // hostile: hit a player in reach; guardians: hit the monster
     Escape,    // get out of a bad medium (land animal in water, fish on land)
+    // Husbandry (appended): any archetype with Husbandry data gets these.
+    Follow,    // pets: keep near the owner; babies: near a grown one; others: a player holding their food
+    Mate,      // in love: walk to a partner in love and make a baby
+    Sit,       // pets told to stay
+    Guard,     // guarding pets: go for what attacks the owner, or what the owner attacks
     Sleep,     // villagers at night: walk to their bed (or home) and lie there until morning
     Count
 };
@@ -91,6 +96,42 @@ struct SpawnRule {
     u8 groupMin = 1;
     u8 groupMax = 1;
     f32 weight = 1.0f;
+};
+
+// Animal husbandry (workstream J). Item names resolve against the shared
+// content file in the sim; the creatures module never sees items. An
+// archetype with no lists set does none of this.
+struct Husbandry {
+    // Breeding: one of these fed to a grown animal that has rested since its
+    // last baby puts it in love; two in love within 8 m meet and make a baby,
+    // which grows up in growSeconds (each feed takes a tenth off). A player
+    // holding one is followed. Empty = never breeds.
+    std::vector<std::string> breedItems;
+    f32 growSeconds = 1200.0f;
+    f32 breedCooldownSeconds = 300.0f;
+    // Taming: each feed of one of these tames a wild one with tameChance. A
+    // tamed animal follows its owner (teleporting along when left far
+    // behind), sits or stands when the owner uses an empty hand on it, and
+    // heals on breed food. Empty = never tamed.
+    std::vector<std::string> tameItems;
+    f32 tameChance = 0.33f;
+    bool guards = false; // tamed: attacks what hurts its owner and what its owner hits
+    // Shearing: shears take the fleece (ModelPart::fleece) of a grown one and
+    // drop 1..3 of shearItems[variant] (or [0]); it grows back after regrowSeconds.
+    std::vector<std::string> shearItems;
+    f32 regrowSeconds = 90.0f;
+    // Milking: `milkFrom` used on a grown one becomes `milkInto` (an empty bucket into milk).
+    std::string milkFrom;
+    std::string milkInto;
+    // Laying: a grown one drops one `layItem` every layMinSeconds..layMaxSeconds.
+    std::string layItem;
+    f32 layMinSeconds = 300.0f;
+    f32 layMaxSeconds = 600.0f;
+    // Dyeing: dyeItems[v] used on it makes it variant v ("" = no dye for that variant).
+    std::vector<std::string> dyeItems;
+
+    bool breeds() const { return !breedItems.empty(); }
+    bool tameable() const { return !tameItems.empty(); }
 };
 
 struct ArchetypeDesc {
@@ -126,6 +167,7 @@ struct ArchetypeDesc {
     BehaviourWeights behaviours{};
     std::vector<SpawnRule> spawns;
     Model model;
+    Husbandry husbandry;
 };
 
 class Catalog {
