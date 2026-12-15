@@ -8,6 +8,7 @@
 #include <set>
 
 #include "blocks.hpp"
+#include "chests.hpp"
 #include "dc/items/enchant.hpp"
 #include "dc/items/player_save.hpp"
 #include "dc/items/tools.hpp"
@@ -626,4 +627,20 @@ TEST(EnchantingSim, ExperienceIsSavedWithThePlayer) {
         EXPECT_EQ(items::enchantLevel(w.inv().slot(0), EnchantId::Keen), 2);
     }
     std::filesystem::remove_all(dir);
+}
+
+TEST(EnchantingContent, ChestsKeepEnchantments) {
+    const Game& g = shared();
+    sim::SavedChest c;
+    c.voxel = {1, 2, 3};
+    c.slots[4] = g.enchanted("iron_sword", EnchantId::Keen, 3);
+    c.slots[4].repairCost = 2;
+    c.slots[5] = g.enchanted("enchanted_book", EnchantId::Mend, 1);
+    c.slots[6] = g.stack("cobblestone", 9);
+    const std::string text = sim::encodeChests(std::span(&c, 1), g.content->items);
+    std::vector<std::string> warnings;
+    const auto back = sim::decodeChests(text, g.content->items, &warnings);
+    ASSERT_EQ(back.size(), 1u);
+    EXPECT_TRUE(warnings.empty());
+    EXPECT_EQ(back[0].slots, c.slots);
 }
