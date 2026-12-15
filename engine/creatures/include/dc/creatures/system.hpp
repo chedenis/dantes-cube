@@ -132,6 +132,10 @@ struct CreatureInfo {
     bool hasHome = false;
     vec3 home{0.0f};
     ivec3 settlement{0};
+    // Shopkeepers: where they stand behind their shop's counter by day (the
+    // shop's workstation, next to it, sets their trade).
+    bool hasWork = false;
+    vec3 work{0.0f};
     u64 ownerKey = 0;        // 0 = wild
     f32 ageSeconds = 0.0f;   // since birth; grown once it reaches Husbandry::growSeconds
     bool persistent = false; // kept and saved (tamed, bred or fed by a player)
