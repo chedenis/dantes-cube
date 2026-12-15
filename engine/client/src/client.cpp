@@ -226,18 +226,23 @@ struct Client::Impl {
     struct ArmorDraw {
         render::ModelInstance pose;
         std::array<u16, 4> worn{};
+        u16 shield = 0;
+        bool blocking = false;
     };
     std::vector<ArmorDraw> armorDraws;
-    void noteArmor(const render::ModelInstance& pose, const std::array<u16, 4>& worn) {
-        if (worn != std::array<u16, 4>{})
-            armorDraws.push_back({pose, worn});
+    void noteArmor(const render::ModelInstance& pose, const std::array<u16, 4>& worn, u16 shield, bool blocking) {
+        if (worn != std::array<u16, 4>{} || shield != 0)
+            armorDraws.push_back({pose, worn, shield, blocking});
     }
     void appendArmor() {
         if (!deps.content || !avatar.loaded())
             return;
         const u32 all = views.size() >= 32 ? ~0u : (1u << views.size()) - 1u;
-        for (const ArmorDraw& a : armorDraws)
+        for (const ArmorDraw& a : armorDraws) {
             appendWornArmor(worldQuads, *deps.content, a.worn, a.pose, avatar.height(), all & ~a.pose.hiddenInViews);
+            appendShield(worldQuads, *deps.content, a.shield, a.blocking, a.pose, avatar.height(),
+                         all & ~a.pose.hiddenInViews);
+        }
     }
 
     void buildAvatars(f32 dt, f32 maxDistance) {
@@ -263,14 +268,18 @@ struct Client::Impl {
             pose.crouching = p.state.crouching;
             pose.time = avatarTime + static_cast<f32>(i) * 1.3f;
             std::array<u16, 4> armor{};
+            u16 shield = 0;
+            bool blocking = false;
             for (const PlayerSighting& e : seen)
                 if (e.owner == p.id) {
                     pose.hurt = e.hurt;
                     armor = e.armor;
+                    shield = e.shield;
+                    blocking = e.blocking;
                 }
             const u32 hidden = (p.thirdPerson ? 0u : (1u << i)) | insideMask(p.feet, i);
             avatarInstances.push_back(poseAvatar(avatar.model(), pose, avatar.height(), hidden));
-            noteArmor(avatarInstances.back(), armor);
+            noteArmor(avatarInstances.back(), armor, shield, blocking);
         }
         const f32 max2 = maxDistance * maxDistance;
         for (const PlayerSighting& e : seen) {
@@ -281,7 +290,8 @@ struct Client::Impl {
                 const vec3 d = e.position - c;
                 visible |= glm::dot(d, d) < max2;
             }
-            if (!visible)
+            // Invisible players (status effect) are not drawn at all.
+            if (!visible || (e.effects & items::effectBit(items::EffectType::Invisibility)) != 0)
                 continue;
             AvatarPose pose;
             pose.feet = e.position;
@@ -292,7 +302,7 @@ struct Client::Impl {
             pose.hurt = e.hurt;
             pose.time = avatarTime + static_cast<f32>(e.owner % 17u) * 0.7f;
             avatarInstances.push_back(poseAvatar(avatar.model(), pose, avatar.height(), insideMask(e.position, ~0u)));
-            noteArmor(avatarInstances.back(), e.armor);
+            noteArmor(avatarInstances.back(), e.armor, e.shield, e.blocking);
         }
         avatarInstances.insert(avatarInstances.end(), creatureModels.begin(), creatureModels.end());
         deps.renderer->setModelInstances(avatarInstances);
@@ -349,9 +359,10 @@ struct Client::Impl {
     // under the crosshair (planting a seed, cooking on a campfire, a furnace
     // or a sign) or the food bar is full.
     bool wantsToEat(const LocalPlayer& p, const items::ItemDesc* held, u8 food) const {
-        if (!held || !held->isFood() || !p.input.isDown(platform::Action::Place))
+        const bool drink = held && held->isDrinkable() && !held->isSplash();
+        if (!held || (!held->isFood() && !drink) || !p.input.isDown(platform::Action::Place))
             return false;
-        if (food >= items::kMaxFood && !held->food.alwaysEdible)
+        if (!drink && food >= items::kMaxFood && !held->food.alwaysEdible)
             return false;
         if (p.target) {
             const world::BlockId b = p.target->id;
@@ -1033,7 +1044,7 @@ std::span<const render::View> Client::frame(f32 dt, std::span<const platform::In
         p.eating = p.input.connected && s.state == ClientState::Connected && s.wantsToEat(p, held, s.combat.food(static_cast<u32>(i)));
         if (s.combat.updateEating(static_cast<u32>(i), held, p.eating, s.frameDt)) {
             SoundEvent bite;
-            bite.kind = SoundKind::Eat;
+            bite.kind = held && held->isDrinkable() ? SoundKind::Drink : SoundKind::Eat;
             bite.position = p.camera.position;
             bite.local = static_cast<u32>(i);
             s.sounds.raiseLater(bite);
@@ -1106,6 +1117,10 @@ std::span<const render::View> Client::frame(f32 dt, std::span<const platform::In
                                        : p.camera.makeView(vp, vpAspect, dist);
         applyMediumFog(v, w);
         v.timeOfDay = s.world.dayLength() > 0 ? world::timeOfDayAt(s.world.dayClock(), s.world.dayLength()) : -1.0f;
+        if (const net::EffectsSnapshot* fx = s.world.effects(p.id))
+            for (const net::EffectInfo& e : fx->effects)
+                if (e.type == static_cast<u8>(items::EffectType::NightVision)) // fades over its last ten seconds
+                    v.nightVision = std::min(1.0f, static_cast<f32>(e.seconds) / 10.0f);
         if (p.target) {
             v.hasHighlight = true;
             v.highlightVoxel = p.target->block;

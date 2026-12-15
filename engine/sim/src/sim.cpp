@@ -808,6 +808,7 @@ void Sim::Impl::stepEating(PlayerInfo& p, bool use, f32 dt) {
         return;
     p.eatSeconds = 0.0f;
     items::eat(p.hunger, d->food);
+    alchemy->applyItemEffects(p, *d); // e.g. raw chicken's hunger, the gilded apple's regeneration
     p.inventory.takeOne(p.selectedSlot);
     markInventory(p.id);
     if (d->food.leftover != items::kNoItem) {

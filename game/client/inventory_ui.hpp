@@ -34,7 +34,9 @@
 //     inventory and the furnace with the same clicks and buttons; shift-click
 //     or Y sends an item to the input if it can be smelted, else to the fuel
 //     slot, and from the furnace back into the inventory. Closing the screen
-//     closes the furnace (it keeps burning).
+//     closes the furnace (it keeps burning). A brewing stand opens the same
+//     way: fuel and ingredient on top, the three bottles below.
+//   * The offhand slot (a shield) sits under the armour column.
 //     While it is open the player's input does nothing else. Closed, Q drops
 //     one of the selected hotbar item.
 //
@@ -102,14 +104,21 @@ public:
     void build(uvec2 framebuffer, f32 dt, std::vector<render::UiQuad>& out);
 
     bool isOpen(u32 local) const { return local < m_players.size() && m_players[local].open; }
-    // Whether the open screen shows a furnace.
-    bool furnaceOpen(u32 local) const { return isOpen(local) && m_players[local].furnace; }
+    // Whether the open screen shows a furnace (or, brewingOpen, a brewing stand).
+    bool furnaceOpen(u32 local) const {
+        return isOpen(local) && m_players[local].furnace && m_players[local].paneKind == net::ContainerKind::Furnace;
+    }
+    bool brewingOpen(u32 local) const {
+        return isOpen(local) && m_players[local].furnace && m_players[local].paneKind == net::ContainerKind::BrewingStand;
+    }
 
     // Where the cursor is (for tests and tools).
     struct Cursor {
         bool inRecipes = false;  // in the right-hand pane (recipes, or the furnace)
         // Slot under the cursor: 0..8 hotbar, 9..35 backpack, 36..39 armour,
-        // and from net::kContainerSlotBase the furnace's input, fuel and output.
+        // 40 the offhand (shield), and from net::kContainerSlotBase the open
+        // container's slots (furnace input, fuel, output; brewing stand
+        // bottles, ingredient, fuel).
         u32 slot = 0;
         items::RecipeId recipe = 0;
         i32 heldSlot = -1;       // mouse: slot the stack on the pointer comes from
@@ -147,9 +156,11 @@ private:
         f32 repeatIn = 0.0f;
         u32 lastSelected = ~0u;   // for the item-name popup
         f32 nameSeconds = 0.0f;
-        // Furnace screen: the right pane shows the open furnace.
+        // Container screen: the right pane shows the open furnace or brewing
+        // stand (paneKind) in place of the recipes.
         bool furnace = false;
-        u32 furnaceSlot = 0;      // pad cursor in the furnace pane (input, fuel, output)
+        net::ContainerKind paneKind = net::ContainerKind::Furnace;
+        u32 furnaceSlot = 0;      // pad cursor in the pane (a container slot index)
         f32 ignoreContainer = 0.0f; // after closing: seconds to ignore the server's stale copy
     };
     void navigate(PlayerUi& p, ivec2 dir);
@@ -162,7 +173,9 @@ private:
     u32 slotUnderCursor(const PlayerUi& p) const {
         if (p.furnace && p.inRecipes)
             return net::kContainerSlotBase + p.furnaceSlot;
-        return p.inArmor ? items::kFirstArmorSlot + p.row : p.row < 3 ? 9 + p.row * 9 + p.col : p.col;
+        if (p.inArmor)
+            return p.row >= items::kArmorSlots ? items::kOffhandSlot : items::kFirstArmorSlot + p.row;
+        return p.row < 3 ? 9 + p.row * 9 + p.col : p.col;
     }
     // Whether `item` may go in `slot` (armour slots take their own piece only).
     bool fitsSlot(u32 slot, u16 item) const;

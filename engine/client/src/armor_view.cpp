@@ -87,6 +87,21 @@ void appendBox(std::vector<render::WorldQuad>& out, const ArmorBox& b, const glm
     }
 }
 
+// Shield boxes: at the side (board in the y-z plane) and raised (board in
+// the x-y plane, in front of the chest).
+constexpr ArmorBox kShieldSide[] = {
+    {{0.350f, 0.190f, -0.150f}, {0.380f, 0.500f, 0.150f}},        // board
+    {{0.345f, 0.180f, -0.160f}, {0.385f, 0.200f, 0.160f}, -1},  // rim
+    {{0.345f, 0.490f, -0.160f}, {0.385f, 0.510f, 0.160f}, -1},
+    {{0.380f, 0.310f, -0.035f}, {0.405f, 0.380f, 0.035f}, 1},   // boss
+};
+constexpr ArmorBox kShieldRaised[] = {
+    {{0.000f, 0.300f, -0.370f}, {0.320f, 0.610f, -0.340f}},
+    {{-0.010f, 0.290f, -0.375f}, {0.330f, 0.310f, -0.335f}, -1},
+    {{-0.010f, 0.600f, -0.375f}, {0.330f, 0.620f, -0.335f}, -1},
+    {{0.125f, 0.420f, -0.395f}, {0.195f, 0.490f, -0.370f}, 1},
+};
+
 } // namespace
 
 std::span<const ArmorBox> armorBoxes(items::ArmorSlot slot) {
@@ -136,6 +151,22 @@ usize appendWornArmor(std::vector<render::WorldQuad>& out, const items::Content&
             appendBox(out, b, q, pose.position, h, shift, b.tone < 0 ? trim : b.tone > 0 ? light : base, viewMask);
         }
     }
+    return out.size() - before;
+}
+
+usize appendShield(std::vector<render::WorldQuad>& out, const items::Content& content, u16 shield, bool raised,
+                   const render::ModelInstance& pose, f32 height, u32 viewMask) {
+    if (viewMask == 0 || shield == items::kNoItem || !content.items.valid(shield) ||
+        !content.items.info(shield).isShield())
+        return 0;
+    const usize before = out.size();
+    const glm::quat q(pose.rotation.w, pose.rotation.x, pose.rotation.y, pose.rotation.z);
+    const f32 h = height * pose.scale;
+    constexpr u32 kPlank = 0xFF3A6C9Au;  // rgb(154, 108, 58)
+    constexpr u32 kIron = 0xFFC0B6AEu;   // rgb(174, 182, 192)
+    for (const ArmorBox& b : raised ? std::span<const ArmorBox>(kShieldRaised) : std::span<const ArmorBox>(kShieldSide))
+        appendBox(out, b, q, pose.position, h, vec3(0.0f), b.tone == 0 ? kPlank : b.tone < 0 ? scaled(kIron, 0.8f) : kIron,
+                  viewMask);
     return out.size() - before;
 }
 

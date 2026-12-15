@@ -97,6 +97,8 @@ void CombatView::observe(const net::ServerUpdate& u) {
             local->maxHealth = e.maxHealth;
             local->breath = e.breath;
             local->food = e.food;
+            local->shield = e.shield;
+            local->blocking = e.blocking;
             continue;
         }
         if (e.health >= before)
@@ -115,6 +117,10 @@ void CombatView::observe(const net::ServerUpdate& u) {
     }
     for (net::EntityId id : u.despawned)
         m_health.erase(id);
+    for (const net::EffectsSnapshot& fx : u.effects)
+        for (Local& l : m_local)
+            if (l.id == fx.player)
+                l.effects = fx.effects;
 }
 
 void CombatView::updateLocal(u32 local, const items::ItemDesc* held, bool attacking, bool drawing,
@@ -143,11 +149,12 @@ bool CombatView::updateEating(u32 local, const items::ItemDesc* held, bool eatin
     if (local >= m_local.size())
         return false;
     Local& l = m_local[local];
-    if (!eating || !held || !held->isFood()) {
+    const bool drink = held && held->isDrinkable() && !held->isSplash();
+    if (!eating || !held || (!held->isFood() && !drink)) {
         l.eatSeconds = 0.0f;
         return false;
     }
-    l.eatFull = std::max(0.05f, held->food.eatSeconds);
+    l.eatFull = std::max(0.05f, drink ? held->drink.seconds : held->food.eatSeconds);
     l.eatSeconds += dt;
     if (l.eatSeconds < l.eatFull)
         return false;
@@ -172,6 +179,9 @@ PlayerStatus CombatView::status(u32 local) const {
     s.maxHealth = l.maxHealth;
     s.breath = l.breath;
     s.food = l.food;
+    s.effects = l.effects;
+    s.shield = l.shield;
+    s.blocking = l.blocking;
     s.eating = l.eatSeconds > 0.0f ? std::min(1.0f, l.eatSeconds / l.eatFull) : 0.0f;
     s.hurt = l.hurt;
     s.attackReady = l.cooldownFull > 0.0f ? 1.0f - std::clamp(l.cooldown / l.cooldownFull, 0.0f, 1.0f) : 1.0f;

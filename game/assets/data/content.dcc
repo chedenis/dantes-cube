@@ -1725,6 +1725,7 @@ kind = consumable
 display = Raw chicken
 tags = food meat raw
 food = 2 0.3
+effect = hunger 0 30 30%
 
 [item roast_chicken]
 kind = consumable
@@ -1799,6 +1800,7 @@ display = Gilded apple
 tags = food fruit
 food = 4 1.2
 always_edible = true
+effect = regeneration 1 5
 
 # Meat from animal loot. A second [loot <creature>] section adds to the first.
 [loot chicken]
