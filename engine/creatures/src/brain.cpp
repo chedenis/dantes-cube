@@ -16,7 +16,17 @@ namespace {
 
 constexpr f32 kInertia = 0.25f;
 
-f32 weightOf(const ArchetypeDesc& a, Behaviour b) { return a.behaviours[static_cast<usize>(b)]; }
+bool isHusbandry(Behaviour b) {
+    return b == Behaviour::Follow || b == Behaviour::Mate || b == Behaviour::Sit || b == Behaviour::Guard;
+}
+// Husbandry behaviours need no archetype weight: the cues decide.
+f32 weightOf(const ArchetypeDesc& a, Behaviour b) {
+    return isHusbandry(b) ? 1.0f : a.behaviours[static_cast<usize>(b)];
+}
+// Behaviours that chase a moving point: re-aimed every think, re-pathed only when it moved.
+bool chases(Behaviour b) {
+    return b == Behaviour::Hunt || b == Behaviour::Follow || b == Behaviour::Mate || b == Behaviour::Guard;
+}
 
 const Observer* nearestPlayer(std::span<const Observer> players, vec3 pos, f32& dist) {
     const Observer* best = nullptr;
@@ -168,9 +178,12 @@ f32 scoreOf(const ThinkContext& c, const Motion& m, const Brain& b, const Vitals
         break;
     case Behaviour::Escape: s = wrongMedium(c, m) ? 3.0f : 0.0f; break;
     case Behaviour::Follow:
-    case Behaviour::Mate:
-    case Behaviour::Sit:
-    case Behaviour::Guard: break; // TODO(husbandry)
+        if (c.cues && c.cues->hasFollow && glm::distance(c.cues->follow, m.pos) > c.cues->followNear)
+            s = c.cues->followScore;
+        break;
+    case Behaviour::Mate: s = c.cues && c.cues->hasMate ? 1.9f : 0.0f; break;
+    case Behaviour::Sit: s = c.cues && c.cues->sitting ? 2.5f : 0.0f; break;
+    case Behaviour::Guard: s = c.cues && c.cues->hasGuard ? 2.2f : 0.0f; break;
     case Behaviour::Count: break;
     }
     if (s <= 0.0f)
@@ -199,8 +212,8 @@ bool think(const ThinkContext& c, Motion& m, Brain& b, Vitals& v) {
 
     // Keep going with a behaviour that still has a goal or time left, unless something better appeared.
     const bool keep = best == b.behaviour && (b.behaviourTime > 0.0f || b.hasGoal);
-    const bool urgent = best == Behaviour::Flee || best == Behaviour::Hunt || best == Behaviour::Attack ||
-                        best == Behaviour::Escape;
+    const bool urgent = best == Behaviour::Flee || best == Behaviour::Attack || best == Behaviour::Escape ||
+                        chases(best);
     if (keep && !urgent)
         return false;
 
@@ -211,6 +224,7 @@ bool think(const ThinkContext& c, Motion& m, Brain& b, Vitals& v) {
     const vec3 anchor = c.home ? c.home->pos : m.pos;
     const vec3 oldGoal = b.goal;
     const bool hadGoal = b.hasGoal;
+    const Behaviour previous = b.behaviour;
 
     b.behaviour = best;
     b.running = false;
@@ -312,16 +326,28 @@ bool think(const ThinkContext& c, Motion& m, Brain& b, Vitals& v) {
         break;
     case Behaviour::Follow:
     case Behaviour::Mate:
+    case Behaviour::Guard: {
+        const vec3 to = best == Behaviour::Follow ? c.cues->follow
+                        : best == Behaviour::Mate ? c.cues->mate
+                                                  : c.cues->guard;
+        b.behaviourTime = 0.5f;
+        b.running = best == Behaviour::Guard || (best == Behaviour::Follow && glm::distance(to, m.pos) > 10.0f);
+        b.lookAt = to;
+        b.hasLookAt = true;
+        goal = swimmerLike ? to : vec3(glm::floor(to + vec3(0.0f, 0.01f, 0.0f))) + vec3(0.5f, 0.0f, 0.5f);
+        break;
+    }
     case Behaviour::Sit:
-    case Behaviour::Guard: // TODO(husbandry)
+        b.behaviourTime = 1.0f;
+        break;
     case Behaviour::Count:
         break;
     }
     b.hasGoal = goal.has_value();
     if (goal)
         b.goal = *goal;
-    // Hunting re-targets every think; only ask for a new path when the target moved.
-    if (best == Behaviour::Hunt && hadGoal && glm::distance(oldGoal, b.goal) < 2.0f) {
+    // Chasing re-targets every think; only ask for a new path when the target moved.
+    if (chases(best) && hadGoal && previous == best && glm::distance(oldGoal, b.goal) < 2.0f) {
         b.goal = oldGoal;
         return false;
     }
