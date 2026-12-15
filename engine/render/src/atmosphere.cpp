@@ -161,6 +161,17 @@ Atmosphere applyTimeOfDay(const Atmosphere& a, f32 y, f32 timeOfDay) {
     return r;
 }
 
+Atmosphere applyNightVision(const Atmosphere& a, f32 amount) {
+    amount = std::clamp(amount, 0.0f, 1.0f);
+    if (amount <= 0.0f)
+        return a;
+    Atmosphere r = a;
+    r.ambient = blend(a.ambient, glm::max(a.ambient, vec3(0.55f, 0.57f, 0.6f)), amount);
+    r.fogDensity = a.fogDensity * (1.0f - 0.7f * amount);
+    r.saturation = blend(a.saturation, std::max(a.saturation, 0.9f), amount);
+    return r;
+}
+
 f32 lightLevelCurve(u32 level) {
     // Roughly 0.82x per level below 15; 0 is fully dark (ambient covers it).
     if (level == 0)

@@ -116,7 +116,8 @@ std::span<const render::EntityBox> EntityView::build(f32 dt, f32 tickRateHz, std
         const net::EntityState& e = s.state;
         if (e.kind == net::EntityKind::Player) {
             const bool local = std::find(localPlayers.begin(), localPlayers.end(), e.owner) != localPlayers.end();
-            m_players.push_back({e.owner, e.position, e.velocity, e.yaw, s.walkPhase, s.hurt, local, e.item, e.anim, e.armor});
+            m_players.push_back({e.owner, e.position, e.velocity, e.yaw, s.walkPhase, s.hurt, local, e.item, e.anim, e.armor,
+                                  e.shield, e.blocking, e.effects});
             if (local || !m_playerBoxes)
                 continue;
         }

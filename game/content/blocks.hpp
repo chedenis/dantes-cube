@@ -3,6 +3,7 @@
 #include "dc/world/block.hpp"
 #include "dc/worldgen/generator.hpp"
 #include "biome_blocks.hpp"
+#include "brewing_blocks.hpp"
 #include "crafting_blocks.hpp"
 #include "crop_blocks.hpp"
 #include "food_blocks.hpp"
@@ -36,6 +37,7 @@ struct GameBlocks {
     StorageBlocks storage;             // chest, beds, carpets, paintings
     StructureBlocks structures;        // monster spawners
     EnchantingBlocks enchanting;       // enchanting table, bookshelf, anvil, grindstone, smithing table (newest: last)
+    BrewingBlocks brewing;             // brewing stand (potions; newest: last)
 };
 
 GameBlocks registerGameBlocks(world::BlockRegistry& registry);

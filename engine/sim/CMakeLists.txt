@@ -8,6 +8,7 @@ dc_add_module(sim
         src/structure_sim.cpp
         src/combat.cpp
         src/husbandry.cpp
+        src/alchemy.cpp
         src/server.cpp
         src/commands.cpp
         src/builtin_commands.cpp

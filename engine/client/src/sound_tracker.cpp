@@ -1,5 +1,7 @@
 #include "sound_tracker.hpp"
 
+#include "dc/items/inventory.hpp"
+
 #include <algorithm>
 #include <cmath>
 
@@ -333,6 +335,11 @@ void SoundTracker::vanished(const Tracked& t) {
             raise(e);
         }
     } else if (s.kind == net::EntityKind::Projectile) {
+        if (m_content && m_content->items.valid(s.item) && m_content->items.info(s.item).isSplash()) {
+            e.kind = SoundKind::PotionSplash; // a splash potion bursts where it vanishes
+            raise(e);
+            return;
+        }
         if (t.stopped || glm::length(s.velocity) <= kArrowFlying)
             return;
         e.kind = SoundKind::ArrowHit;
@@ -439,6 +446,19 @@ void SoundTracker::localInventory(u32 local, const net::InventorySnapshot* inv, 
             e.position = at;
             e.local = local;
             raise(e);
+        }
+        // The offhand shield wore: it just stopped a hit (moving it away is silent).
+        if (items::kOffhandSlot < l.slots.size() && items::kOffhandSlot < inv->slots.size()) {
+            const net::SlotState& was = l.slots[items::kOffhandSlot];
+            const net::SlotState& now = inv->slots[items::kOffhandSlot];
+            const bool shield = was.count > 0 && content->items.valid(was.item) && content->items.info(was.item).isShield();
+            if (shield && now.count > 0 && now.item == was.item && now.wear > was.wear) {
+                SoundEvent e;
+                e.kind = SoundKind::ShieldBlock;
+                e.position = at;
+                e.local = local;
+                raise(e);
+            }
         }
     }
     l.slots.assign(inv->slots.begin(), inv->slots.end());

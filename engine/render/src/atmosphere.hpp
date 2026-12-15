@@ -67,6 +67,11 @@ vec3 sunDirection();
 // day and night. timeOfDay < 0 returns `a` unchanged.
 Atmosphere applyTimeOfDay(const Atmosphere& a, f32 y, f32 timeOfDay);
 
+// Night vision (status effect), amount 0..1: every block reads as if lit by
+// a bright, neutral ambient (darker bands' red and blue casts fade too) and
+// fog thins, so caves and nights look like an overcast day. 0 returns `a`.
+Atmosphere applyNightVision(const Atmosphere& a, f32 amount);
+
 // Direction towards the sun for a view: the fixed afternoon without a cycle.
 vec3 sunDirectionFor(f32 timeOfDay);
 

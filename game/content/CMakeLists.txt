@@ -19,6 +19,7 @@ add_library(dc_game_content STATIC
     husbandry_blocks.cpp
     storage_blocks.cpp
     structure_blocks.cpp
+    brewing_blocks.cpp
     nature_features.cpp
     item_content.cpp)
 add_library(dc::game_content ALIAS dc_game_content)

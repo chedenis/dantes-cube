@@ -45,4 +45,10 @@ u32 armorColor(const items::ItemDesc& item);
 usize appendWornArmor(std::vector<render::WorldQuad>& out, const items::Content& content,
                       std::span<const u16, 4> worn, const render::ModelInstance& pose, f32 height, u32 viewMask);
 
+// Appends a shield (offhand item `shield`, an items::ItemKind::Shield) on
+// the avatar's left arm: flat at its side, or held up in front of the chest
+// while `raised`. A plank board with an iron rim and boss. Returns the quads added.
+usize appendShield(std::vector<render::WorldQuad>& out, const items::Content& content, u16 shield, bool raised,
+                   const render::ModelInstance& pose, f32 height, u32 viewMask);
+
 } // namespace dc::client
