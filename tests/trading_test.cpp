@@ -356,7 +356,7 @@ TEST(TradingSim, OnlyVillagersInReachTrade) {
 
 TEST(TradingTowns, HousesHaveWorkstationsAndBeds) {
     using namespace game::towns;
-    std::array<u32, 5> trades{}; // hay, furnace, workbench, campfire, bookshelf
+    std::array<u32, 6> trades{}; // hay, furnace, workbench, campfire, bookshelf, brewing stand
     u32 none = 0;
     for (u64 seed = 0; seed < 200; ++seed) {
         HouseSpec spec;
@@ -366,12 +366,13 @@ TEST(TradingTowns, HousesHaveWorkstationsAndBeds) {
         for (const Cell& c : t.structure.cells) {
             const Role r = c.role;
             found += r == Role::Hay || r == Role::Furnace || r == Role::Workbench || r == Role::Campfire ||
-                     r == Role::Bookshelf;
+                     r == Role::Bookshelf || r == Role::BrewingStand;
             trades[0] += r == Role::Hay;
             trades[1] += r == Role::Furnace;
             trades[2] += r == Role::Workbench;
             trades[3] += r == Role::Campfire;
             trades[4] += r == Role::Bookshelf;
+            trades[5] += r == Role::BrewingStand;
         }
         EXPECT_LE(found, 1u) << "one trade per house";
         none += found == 0;
@@ -424,4 +425,14 @@ TEST(TradingContent, LibrarianSellsEnchantedBooksIncludingMend) {
         got |= inv.slot(i).item == book && items::enchantLevel(inv.slot(i), items::EnchantId::Mend) == 1;
     EXPECT_TRUE(got);
     EXPECT_EQ(inv.count(g.item("book")), 1u);
+}
+
+TEST(TradingContent, AlchemistSellsPotionsAtABrewingStand) {
+    Game g;
+    const items::Content& c = *g.content;
+    const items::ProfessionId alchemist = g.profession("alchemist");
+    ASSERT_NE(alchemist, items::kNoProfession);
+    EXPECT_EQ(items::professionForWorkstation(c, *g.r.find("brewing_stand")), alchemist);
+    EXPECT_EQ(c.professions[alchemist].offers.size(), 9u) << "no offer skipped for a missing item";
+    EXPECT_NE(g.offerFor(alchemist, "healing_potion"), 0xFFFF);
 }

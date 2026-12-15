@@ -84,6 +84,7 @@ enum class Role : u8 {
     Workbench,
     Campfire,
     Bookshelf, // librarian
+    BrewingStand, // alchemist
     Count
 };
 inline constexpr usize kRoleCount = static_cast<usize>(Role::Count);

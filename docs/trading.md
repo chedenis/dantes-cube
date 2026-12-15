@@ -26,7 +26,7 @@ A villager's profession is the workstation block nearest its home door (the sim
 scans ±5 blocks around the door); with none nearby it gets the profession that
 has no workstation (peddler). Towns put one workstation in each house:
 hay bale (farmer), furnace (smith), workbench (carpenter), campfire (cook),
-bookshelf (librarian).
+bookshelf (librarian), brewing stand (alchemist: sells potions).
 Goods can come enchanted: `offer = 12 jade + 1 book -> 1 enchanted_book enchant mend 1 uses 2`
 (names from docs/enchanting.md, up to four `name level` pairs). The librarian sells
 enchanted books, and is the only source of Mend.
