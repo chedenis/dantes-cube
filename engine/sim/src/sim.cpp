@@ -465,8 +465,9 @@ struct Sim::Impl {
 
     // Worn armour (dc/items/armor.hpp): hits are cut by defense and wear every
     // worn piece; lava and fire by fire protection. The fraction left over is
-    // carried per player, so many small hits still add up. Other causes
-    // (falls, drowning, suffocation) go straight through.
+    // carried per player, so many small hits still add up. Falls go through
+    // armour but Featherfall (and Guard) enchantments cut them; drowning and
+    // suffocation go straight through.
     u16 armorAbsorb(PlayerInfo& p, u16 amount, creatures::DamageCause cause) {
         using creatures::DamageCause;
         const bool hit = cause == DamageCause::Creature || cause == DamageCause::Melee ||

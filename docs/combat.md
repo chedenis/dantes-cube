@@ -76,5 +76,5 @@ tracks the highest feet height since the player last stood on the ground;
 landing in water, holding a ladder or slow falling resets it. A player is only
 tracked after touching the ground once since joining, respawning or a teleport,
 so the spawn drop and `/tp` never hurt. The `fallDamage` game rule turns it off.
-Armour does not soften it (as in Minecraft). Enchantments that soften falls
-(Featherfall) scale the result of `fallDamageFor` in `engine/sim/src/sim.cpp`.
+Plain armour does not soften it (as in Minecraft); Featherfall and Guard
+enchantments on worn armour do, through the same armour path as other damage.
