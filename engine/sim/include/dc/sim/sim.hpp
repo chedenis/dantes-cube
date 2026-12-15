@@ -14,13 +14,16 @@
 #include "dc/core/types.hpp"
 #include "dc/creatures/settlement.hpp"
 #include "dc/creatures/system.hpp"
+#include "dc/items/brewing.hpp"
 #include "dc/items/campfire.hpp"
 #include "dc/items/content.hpp"
+#include "dc/items/effects.hpp"
 #include "dc/items/furnace.hpp"
 #include "dc/items/hunger.hpp"
 #include "dc/items/inventory.hpp"
 #include "dc/items/progress.hpp"
 #include "dc/net/protocol.hpp"
+#include "dc/sim/boss.hpp"
 #include "dc/sim/commands.hpp"
 #include "dc/sim/growth.hpp"
 #include "dc/sim/structures.hpp"
@@ -65,6 +68,10 @@ struct SimConfig {
     // Monster spawner blocks and what they spawn (dc/sim/structures.hpp).
     std::vector<SpawnerRule> spawners;
     SpawnerParams spawner;
+    // The final boss (dc/sim/boss.hpp): its lair (set by the pass that carves
+    // it; empty = no boss) and how it fights.
+    std::optional<BossLair> bossLair;
+    BossParams boss;
     // Items, drops and recipes. Null = no inventories: any block may be placed
     // freely (tools and tests). Set = survival rules: breaking gives the drop,
     // placing spends the selected hotbar item, crafting needs inputs and station.
@@ -82,6 +89,13 @@ struct SimConfig {
     f32 smeltSeconds = 10.0f;
     // Campfires cook one raw food per spot in this many seconds, with no fuel.
     f32 campfireCookSeconds = 30.0f;
+    // Brewing stands (dc/items/brewing.hpp): seconds per brew.
+    f32 brewSeconds = 20.0f;
+    // Splash potions: thrown like arrows (gravity arrowGravity, this speed),
+    // they break on the first block or entity and reach every player and
+    // creature within splashRadius metres (full strength at the centre).
+    f32 splashThrowSpeed = 12.0f;
+    f32 splashRadius = 4.0f;
     // Hunger (dc/items/hunger.hpp): survival only (needs content). Off = the
     // food bar stays full and players never heal from food.
     bool hunger = true;
@@ -135,6 +149,7 @@ struct TickResult {
     std::vector<net::ContainerSnapshot> containers;  // players whose open container changed (kind None: closed)
     std::vector<world::SignText> signs;       // sign text changed this tick (empty lines = removed)
     std::vector<net::ChatMessage> chat;       // chat and command replies this tick, in order
+    std::vector<net::EffectsSnapshot> effects; // players whose effects changed (or joined)
     // Players whose advancements changed (or who joined), and statistics asked
     // for with PlayerCommand::wantStats; one entry per player at most.
     std::vector<net::ProgressSnapshot> progress;
@@ -162,9 +177,15 @@ struct PlayerInfo {
     f32 drawSeconds = 0.0f;
     f32 immuneSeconds = 0.0f;
     // Food bar, saturation and exhaustion; eatSeconds is how long the held
-    // food has been eaten (0 = not eating).
+    // food (or drink) has been eaten (0 = not eating).
     items::HungerState hunger;
     f32 eatSeconds = 0.0f;
+    // Status effects (dc/items/effects.hpp); kept through saves, cleared on death.
+    items::EffectState effects;
+    // Shield: seconds it has been held up (0 = lowered; it blocks once past
+    // ShieldStats::raiseSeconds) and seconds an axe hit keeps it down.
+    f32 shieldUpSeconds = 0.0f;
+    f32 shieldDisabledSeconds = 0.0f;
     items::Inventory inventory;   // empty unless SimConfig::content is set
     u8 selectedSlot = 0;          // hotbar slot from the latest command
     // The container (furnace, chest, barrel) this player has open, if any.
@@ -207,6 +228,8 @@ public:
     const items::FurnaceState* furnace(ivec3 voxel) const;
     // The campfire at `voxel`, or null (no campfire there, or nothing ever cooked on it).
     const items::CampfireState* campfire(ivec3 voxel) const;
+    // The brewing stand at `voxel`, or null (none there, or never used).
+    const items::BrewingState* brewingStand(ivec3 voxel) const;
     // Text of every sign in the world (loaded with the save, kept while the
     // chunk is unloaded). Breaking a sign removes its text.
     const world::SignStore& signs() const;
@@ -242,6 +265,14 @@ public:
     // Hurts a player. At 0 health the player respawns at their bed (if it is
     // still there) or the world spawn with full health (deaths counts it). Fluids (drowning, lava) and creatures use this.
     void damagePlayer(net::PlayerId player, u16 amount, creatures::DamageCause cause);
+
+    // Status effects on a player or creature entity. applyEffect returns
+    // false if there is no such living entity (or the grant is None);
+    // instant effects heal or hurt at once. effects() is null for an entity
+    // with none (or that does not exist). /effect uses these.
+    bool applyEffect(net::EntityId target, const items::EffectGrant& grant);
+    const items::EffectState* effects(net::EntityId target) const;
+    void clearEffects(net::EntityId target);
 
     // Difficulty and game rules (dc/world/rules.hpp). Changing them announces
     // the change in chat; Peaceful removes every monster on the next tick.
@@ -302,10 +333,15 @@ public:
     };
     std::vector<Projectile> projectiles() const;
 
+    // The final boss fight (dc/sim/boss.hpp). Its fireballs are also listed in
+    // projectiles() (owner kInvalidPlayer).
+    BossStatus bossStatus() const;
+
     // Writes dirty chunks, metadata, sign text, furnaces, campfires, chests,
-    // kept creatures (pets, bred and fed animals: creatures::SavedCreature) and
-    // players (inventory, position, hunger, bed; keyed by name, restored by
-    // addPlayer; game mode, statistics and advancements in progress.dcp) to config.saveDir.
+    // brewing stands, kept creatures (pets, bred and fed animals:
+    // creatures::SavedCreature) and players (inventory, position, hunger, bed,
+    // effects; keyed by name, restored by addPlayer; game mode, statistics and
+    // advancements in progress.dcp) to config.saveDir.
     bool save();
 
 private:

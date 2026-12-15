@@ -25,6 +25,7 @@
 #include "item_content.hpp"
 #include "nature_features.hpp"
 #include "settlements.hpp"
+#include "structures.hpp"
 #include "town_ground.hpp"
 #include "dc/core/log.hpp"
 #include "dc/core/profile.hpp"
@@ -70,11 +71,16 @@ int main(int argc, char** argv) {
     world::BlockRegistry blocks;
     game::registerGameBlocks(blocks);
     config.sim.growth = game::makeGameGrowth(blocks); // saplings grow into trees, crops ripen
-    { // nature first (keeping off town ground), then towns; their villagers live there
+    { // nature first (keeping off town and ruin ground), then towns (their villagers live
+      // there), then structures: dungeons, mineshafts, ruins, catacombs behind crypt gates
         auto towns = std::make_shared<game::TownPass>(blocks);
-        config.sim.featurePasses.push_back(game::makeNatureFeatures(blocks, game::townReservedGround(towns)));
+        auto structures = std::make_shared<game::StructurePass>(blocks, towns);
+        config.sim.featurePasses.push_back(game::makeNatureFeatures(blocks, game::worldReservedGround(towns, structures)));
         config.sim.featurePasses.push_back(towns);
+        config.sim.featurePasses.push_back(structures);
         config.sim.generatedSigns = game::townSignSource(towns);
+        config.sim.generatedChests = game::structureChestSource(structures);
+        config.sim.spawners = game::spawnerRules(blocks);
         config.sim.settlements = game::makeTownSettlements(towns, blocks, config.sim.seed, config.sim.generator);
     }
     if (!creative) {
