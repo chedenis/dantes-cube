@@ -32,7 +32,8 @@ enum class Temperament : u8 {
     Docile,   // ignores players
     Skittish, // runs (or hides) when a player comes close
     Hostile,  // hunts players in senseRadius and attacks in reach
-    Villager, // lives in a settlement, greets players
+    Villager, // lives in a settlement, greets players, trades, sleeps at home at night
+    Guardian, // keeps a settlement: hunts monsters inside it, never harms players or villagers
 };
 
 // Spawn pools. Each player's neighbourhood has a cap per category (CreatureConfig).
@@ -55,14 +56,15 @@ enum class Behaviour : u8 {
     Visit,     // villagers: walk to a point of interest in the settlement
     Socialize, // villagers: walk up to another villager or a player and chat
     GoHome,    // back inside the home radius
-    Hunt,      // hostile: chase a player
-    Attack,    // hostile: hit a player in reach
+    Hunt,      // hostile: chase a player; guardians: chase a monster in the settlement
+    Attack,    // hostile: hit a player in reach; guardians: hit the monster
     Escape,    // get out of a bad medium (land animal in water, fish on land)
     // Husbandry (appended): any archetype with Husbandry data gets these.
     Follow,    // pets: keep near the owner; babies: near a grown one; others: a player holding their food
     Mate,      // in love: walk to a partner in love and make a baby
     Sit,       // pets told to stay
     Guard,     // guarding pets: go for what attacks the owner, or what the owner attacks
+    Sleep,     // villagers at night: walk to their bed (or home) and lie there until morning
     Count
 };
 

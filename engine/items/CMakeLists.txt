@@ -13,6 +13,7 @@ dc_add_module(items
         src/armor.cpp
         src/effects.cpp
         src/brewing.cpp
+        src/trading.cpp
         src/progress.cpp
     DEPS
         core
