@@ -50,7 +50,7 @@ DYES = {
     "green": CLOTH["green"],
     "black": ["08080c", "141418", "222228", "34343c", "505058"],
 }
-ITEMS = ["egg", "milk_bucket"] + [f"{c}_dye" for c in DYES]
+ITEMS = ["egg", "milk_bucket"] + [f"{c}_dye" for c in DYES] + ["fried_egg"]
 
 
 def hexc(h):
@@ -127,6 +127,30 @@ def egg():
     return bleed(img)
 
 
+def fried_egg():
+    s = SIZE * 4
+    img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    px = img.load()
+    white = ["c8bfae", "e6dfd0", "f6f1e6", "fffcf4"]
+    yolk = ["c47a18", "e8a030", "f8c850", "ffe48a"]
+    for y in range(s):
+        for x in range(s):
+            u, v = x / s - 0.5, y / s - 0.52
+            ang = math.atan2(v, u)
+            r = 0.36 + 0.05 * math.sin(ang * 3.0) + 0.03 * math.sin(ang * 5.0 + 1.0)
+            d = math.hypot(u, v) / r
+            if d > 1.0:
+                continue
+            yd = math.hypot(u + 0.04, v + 0.05) / 0.15
+            if yd <= 1.0:
+                px[x, y] = ramp_at(yolk, 0.95 - 0.5 * yd + 0.3 * (-(u + 0.04) - (v + 0.05)) / 0.15 * 0.5) + (255,)
+            else:
+                px[x, y] = ramp_at(white, 0.85 - 0.45 * d - 0.3 * (u + v)) + (255,)
+    img = img.resize((SIZE, SIZE), Image.LANCZOS)
+    img.putalpha(img.getchannel("A").point(lambda v: 255 if v >= 128 else 0))
+    return bleed(img)
+
+
 def milk_bucket():
     img = Image.open(os.path.join(PAINTED, "copper_bucket.png")).convert("RGBA").resize((SIZE, SIZE), Image.LANCZOS)
     px = img.load()
@@ -182,7 +206,7 @@ def main():
         white = os.path.join(PAINTED, "cloth_white.png")
         if os.path.exists(white):
             recolour(Image.open(white), ramp, 0.9).convert("RGB").save(os.path.join(PAINTED, f"cloth_{c}.png"))
-    icons = {"egg": egg(), "milk_bucket": milk_bucket()}
+    icons = {"egg": egg(), "milk_bucket": milk_bucket(), "fried_egg": fried_egg()}
     blue = Image.open(os.path.join(PAINTED, "blue_dye.png"))
     for c, ramp in DYES.items():
         icons[f"{c}_dye"] = recolour(blue, ramp, 1.15)

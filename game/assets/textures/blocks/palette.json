@@ -845,6 +845,148 @@
    "f5f5f5",
    "ffffff"
   ],
+  "food_raw_red": [
+   "b60234",
+   "e8073a",
+   "ea3a55",
+   "ee6e77",
+   "ff9b97",
+   "ffccc0"
+  ],
+  "food_raw_pink": [
+   "bf324f",
+   "cd6077",
+   "e38593",
+   "f4a3a7",
+   "fdc6c0",
+   "ffe4d9"
+  ],
+  "food_raw_dark": [
+   "a30935",
+   "c4183c",
+   "dc2e41",
+   "d86265",
+   "e58e82",
+   "f4b6a0"
+  ],
+  "food_skin": [
+   "ae6f71",
+   "c89693",
+   "e3b5a9",
+   "f3cfbe",
+   "fce5d0",
+   "fff4e8"
+  ],
+  "food_fat": [
+   "b28a88",
+   "d3afa9",
+   "eacbbf",
+   "f7e2d2",
+   "fdf2e6",
+   "fffcf5"
+  ],
+  "food_seared": [
+   "8e1e06",
+   "b02e0c",
+   "d54b0f",
+   "e97325",
+   "e69c51",
+   "f1be73"
+  ],
+  "food_roast": [
+   "b53100",
+   "e85500",
+   "fb851e",
+   "f0ad56",
+   "ffd06e",
+   "ffea9b"
+  ],
+  "food_mahogany": [
+   "920505",
+   "b91c06",
+   "e13805",
+   "f1631f",
+   "eb934e",
+   "f5bd6c"
+  ],
+  "food_fish": [
+   "2c549b",
+   "4279b9",
+   "709bc0",
+   "9abcd0",
+   "bedbe5",
+   "e5f5f7"
+  ],
+  "food_crab_raw": [
+   "1f4e7e",
+   "2d6892",
+   "3e889e",
+   "54a3a5",
+   "78ab9e",
+   "9ebbab"
+  ],
+  "food_crab": [
+   "c4000e",
+   "fb1100",
+   "ff552c",
+   "ff8c57",
+   "ffbc7d",
+   "ffe3aa"
+  ],
+  "food_bread": [
+   "c83b00",
+   "f86003",
+   "f49335",
+   "f4b85e",
+   "ffda7d",
+   "fff2b1"
+  ],
+  "food_crumb": [
+   "d4a884",
+   "e9c496",
+   "f6dca8",
+   "ffeebc",
+   "fff8d6"
+  ],
+  "food_potato": [
+   "99431c",
+   "b85c22",
+   "d77b27",
+   "d7994e",
+   "d6b572",
+   "e7d188"
+  ],
+  "food_butter": [
+   "ffa61d",
+   "ffcf4d",
+   "ffed7a",
+   "fff5b3"
+  ],
+  "food_stew": [
+   "b51b00",
+   "e13c00",
+   "ff640b",
+   "f7943b",
+   "fab85f",
+   "ffd785"
+  ],
+  "food_carrot": [
+   "ec2a00",
+   "ff6d22",
+   "ffa64d",
+   "ffd17d"
+  ],
+  "food_herb": [
+   "1bab16",
+   "36d01e",
+   "6ae237",
+   "a7e266"
+  ],
+  "food_steam": [
+   "c8ccd4",
+   "e0e4ea",
+   "f4f6f8"
+  ],
   "cloth_yellow": [
    "8a5a0c",
    "b88414",

@@ -24,6 +24,8 @@
 #include "dc/core/assert.hpp"
 #include "dc/core/log.hpp"
 #include "dc/core/profile.hpp"
+#include "dc/items/campfire.hpp"
+#include "dc/items/hunger.hpp"
 #include "dc/items/inventory.hpp"
 #include "dc/net/client_world.hpp"
 #include "dc/tools/debug_ui.hpp"
@@ -130,6 +132,7 @@ struct LocalPlayer {
     f32 hitSeconds = 0.0f;  // until the next dig tick sound
     bool drawing = false;   // right click held with a bow (PlayerCommand::use)
     bool loosed = false;    // let go since the last command: the next one must say so
+    bool eating = false;    // use held on food (PlayerCommand::use; the server eats)
     bool aimsAtCreature = false; // a creature within reach under the crosshair (right click uses it)
     std::optional<SignEdit> signEdit;           // waiting for the game's editor (takeSignEdit)
     std::deque<net::SignEditRequest> signOps;   // text to send, one per command
@@ -343,6 +346,24 @@ struct Client::Impl {
     bool placeBlocked(ivec3 at, world::BlockId block) const;
     world::BlockId heldBlock(const LocalPlayer& p) const;
     // The item in the selected hotbar slot (survival), or null.
+    // Use held with food in hand eats it, unless the click is for the block
+    // under the crosshair (planting a seed, cooking on a campfire, a furnace
+    // or a sign) or the food bar is full.
+    bool wantsToEat(const LocalPlayer& p, const items::ItemDesc* held, u8 food) const {
+        if (!held || !held->isFood() || !p.input.isDown(platform::Action::Place))
+            return false;
+        if (food >= items::kMaxFood && !held->food.alwaysEdible)
+            return false;
+        if (p.target) {
+            const world::BlockId b = p.target->id;
+            if (held->block != world::kInvalidBlock || deps.content->isFurnace(b) || world::isSign(deps.registry->info(b)))
+                return false;
+            if (deps.content->isCampfire(b) && items::campfireRecipeFor(*deps.content, heldStack(p).item) != items::kNoRecipe)
+                return false;
+        }
+        return true;
+    }
+
     const items::ItemDesc* heldItem(const LocalPlayer& p) const {
         if (!survival || !deps.content)
             return nullptr;
@@ -796,6 +817,16 @@ void Client::Impl::handleSurvivalClicks(LocalPlayer& p) {
     } else if (in.wasPressed(platform::Action::Place) && useSign(p, hit)) {
         return;
     } else if (in.wasPressed(platform::Action::Place)) {
+        // Raw food goes onto a campfire (the server cooks it and pops it off).
+        if (deps.content && deps.content->isCampfire(hit.id)) {
+            const items::ItemStack food = heldStack(p);
+            if (!food.empty() && items::campfireRecipeFor(*deps.content, food.item) != items::kNoRecipe) {
+                p.edits.push_back({net::EditKind::Place, hit.block, hit.normal, world::kAir});
+                predicted.push_back({p.id, hit.block, hit.id, hit.id, 0, 0}); // the block stays as it is
+                swings.start(p.id, true);
+                return;
+            }
+        }
         // Using a furnace opens it (crouch to place a block against it instead).
         if (deps.content && deps.content->isFurnace(hit.id) && !in.isDown(platform::Action::Crouch)) {
             net::InventoryRequest open;
@@ -857,9 +888,12 @@ void Client::Impl::tick() {
             c.move.jump = in.isDown(platform::Action::Jump);
             c.move.crouch = in.isDown(platform::Action::Crouch);
             c.move.sprint = in.isDown(platform::Action::Sprint);
+            // Too hungry to sprint: predict what the server does.
+            if (deps.content && !items::canSprint(combat.food(static_cast<u32>(&p - players.data()))))
+                c.move.sprint = false;
             c.attack = in.isDown(platform::Action::Break);
             // Right click on an animal: feed, shear, milk, dye or sit a pet (the server decides).
-            c.use = (p.drawing && !p.loosed) || (p.aimsAtCreature && in.isDown(platform::Action::Place));
+            c.use = (p.drawing && !p.loosed) || p.eating || (p.aimsAtCreature && in.isDown(platform::Action::Place));
             p.loosed = false;
         }
         if (!p.inventoryOps.empty()) {
@@ -999,6 +1033,14 @@ std::span<const render::View> Client::frame(f32 dt, std::span<const platform::In
         if (p.drawing && !drawing)
             p.loosed = true; // a release shorter than a tick still fires
         p.drawing = drawing;
+        p.eating = p.input.connected && s.state == ClientState::Connected && s.wantsToEat(p, held, s.combat.food(static_cast<u32>(i)));
+        if (s.combat.updateEating(static_cast<u32>(i), held, p.eating, s.frameDt)) {
+            SoundEvent bite;
+            bite.kind = SoundKind::Eat;
+            bite.position = p.camera.position;
+            bite.local = static_cast<u32>(i);
+            s.sounds.raiseLater(bite);
+        }
         const u32 before = s.combat.localSwings(static_cast<u32>(i));
         s.combat.updateLocal(static_cast<u32>(i), held, attacking, drawing, foe, s.frameDt);
         if (s.combat.localSwings(static_cast<u32>(i)) != before)
