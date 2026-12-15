@@ -1118,6 +1118,8 @@ std::span<const render::View> Client::frame(f32 dt, std::span<const platform::In
         }
         const u32 before = s.combat.localSwings(static_cast<u32>(i));
         s.combat.updateLocal(static_cast<u32>(i), held, attacking, drawing, foe, s.frameDt);
+        s.combat.setBoss(static_cast<u32>(i), p.hasState ? nearestBoss(s.entityView.smoothed(), p.camera.position, 48.0f)
+                                                         : std::nullopt);
         if (s.combat.localSwings(static_cast<u32>(i)) != before)
             s.swings.start(p.id, true);
         s.sounds.localSwings(static_cast<u32>(i), s.combat.localSwings(static_cast<u32>(i)), p.camera.position);

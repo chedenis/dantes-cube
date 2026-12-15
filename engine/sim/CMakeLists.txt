@@ -6,6 +6,7 @@ dc_add_module(sim
         src/fluid_sim.cpp
         src/chests.cpp
         src/structure_sim.cpp
+        src/boss_sim.cpp
         src/combat.cpp
         src/husbandry.cpp
         src/alchemy.cpp

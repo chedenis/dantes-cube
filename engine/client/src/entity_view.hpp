@@ -75,6 +75,8 @@ private:
     void addItem(const creatures::SmoothedEntity& s);
     void addArrow(const creatures::SmoothedEntity& s);
     void addXpOrb(const creatures::SmoothedEntity& s);
+    void addFireball(const creatures::SmoothedEntity& s); // the final boss's (dc/sim/boss.hpp)
+    bool isFireball(u16 item) const;
 
     const world::BlockRegistry* m_registry = nullptr;
     const items::Content* m_content = nullptr; // item -> block, for dropped item colours

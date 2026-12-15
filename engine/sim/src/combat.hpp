@@ -54,6 +54,8 @@ public:
     void forget(net::PlayerId player);
 
     std::vector<Sim::Projectile> projectiles() const;
+    // Creatures that died during the last tick() (the boss fight checks for its boss).
+    std::span<const creatures::Death> deaths() const { return m_deaths; }
 
     // Look direction from yaw (0 = -Z) and pitch (up positive).
     static vec3 lookDir(f32 yaw, f32 pitch);
