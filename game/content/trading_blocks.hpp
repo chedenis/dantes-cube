@@ -1,6 +1,6 @@
 #pragma once
 // Trading workstations (docs/trading.md) that no other workstream adds: the
-// cartography table, where a cartographer works. Registered after the hell
+// cartography table, where a cartographer works. Registered after the plant
 // blocks (newest blocks go last, so saved worlds keep their ids).
 #include "dc/world/block.hpp"
 

@@ -29,6 +29,11 @@ produce here is ready for it (`food` and `crop` tags, consumable kinds).
 | potato | `potato` | 2 potatoes + 1-2 (50%) | consumable, `food`; baked potato is workstream D |
 | glowberry | `glowberry` | 2 glowberries + 1 (40%) | fantasy crop: ripe bushes give light 9 |
 
+Melon and pumpkin stems, sugar cane and bone meal are in
+[food.md](food.md#bone-meal-melons-pumpkins-and-sugar-cane): stems are planted
+on farmland like seeds and put their fruit beside them once ripe; bone meal
+makes any of these grow faster.
+
 Breaking the farmland under a crop (or anything else that leaves it without
 farmland below) pops the crop off as its drops.
 
@@ -36,7 +41,8 @@ farmland below) pops the crop off as its drops.
 
 * Blocks and rules: `game/content/crop_blocks.*` (`registerCropBlocks`, last
   of the game blocks; `makeCropGrowth`; `makeGameGrowth` = saplings + crops,
-  what the server, client and `dc_agent` mains set as `SimConfig::growth`).
+  what the server, client and `dc_agent` mains set as `SimConfig::growth`; it
+  also holds `makePlantGrowth`, game/content/plant_blocks.*).
 * `dc::sim::GrowthRules::canStay` (header PR #79): the Sim refuses a placement
   where it is false and breaks a plant whose block below changes.
 * Sim (`engine/sim/src/sim.cpp`): a grown stage that grows on gets a new timer.
@@ -53,6 +59,6 @@ farmland below) pops the crop off as its drops.
 
 ## Later
 
-Farmland that looks wet near water, trampling, bone meal, crops in town
+Farmland that looks wet near water, trampling, crops in town
 gardens (towns thread), placing seeds by right-click prediction on the client
 (today the client predicts and the server refuses off farmland).

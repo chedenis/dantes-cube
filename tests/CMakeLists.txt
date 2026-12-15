@@ -47,6 +47,7 @@ add_executable(dc_tests
     storage_test.cpp
     structures_test.cpp
     hell_test.cpp
+    food_plants_test.cpp
     combat_test.cpp
     armour_test.cpp
     shore_test.cpp

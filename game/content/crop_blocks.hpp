@@ -38,7 +38,8 @@ inline constexpr i32 kHydrateReach = 4;
 // directly below.
 std::shared_ptr<const sim::GrowthRules> makeCropGrowth(const world::BlockRegistry& registry);
 
-// Every growing thing in the game: saplings (game::makeTreeGrowth) and crops.
+// Every growing thing in the game: saplings (game::makeTreeGrowth), crops and
+// the other food plants (game::makePlantGrowth: sugar cane, melon and pumpkin stems).
 // What the server, client and agent mains set as SimConfig::growth.
 std::shared_ptr<const sim::GrowthRules> makeGameGrowth(const world::BlockRegistry& registry);
 

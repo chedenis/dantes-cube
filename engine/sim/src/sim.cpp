@@ -208,14 +208,14 @@ struct Sim::Impl {
     world::FluidBlocks fluidIds = world::findFluidBlocks(registry);
     std::vector<world::ChunkCoord> fluidScan; // loaded chunks waiting for FluidSim::onChunkLoaded
     // Growing blocks (saplings; SimConfig::growth): a timer per block, found
-    // when placed or when a saved chunk loads (growScan), never saved.
+    // when placed or when a chunk loads (growScan), never saved.
     struct Growing {
         ivec3 voxel;
         world::BlockId block = world::kInvalidBlock;
         net::Tick due = 0;
     };
     std::vector<Growing> growing;
-    std::vector<world::ChunkCoord> growScan;  // saved chunks waiting to be searched for growing blocks
+    std::vector<world::ChunkCoord> growScan;  // loaded chunks waiting to be searched for growing blocks
     std::vector<bool> growable;               // per block id, from GrowthRules::grows
     u64 growRng = 0;
     std::vector<std::pair<ivec3, world::BlockId>> grown; // scratch
@@ -610,6 +610,10 @@ struct Sim::Impl {
         m.held = attack;
     }
     bool applyTill(PlayerInfo& p, const net::EditRequest& e, net::BlockEdit& out);
+    // Bone meal (an item tagged "fertilizer") on a growing block or on grass.
+    // Its edits go to sideEdits; false (nothing used up) where it does nothing.
+    bool applyBoneMeal(PlayerInfo& p, const net::EditRequest& e);
+    std::vector<net::BlockEdit> sideEdits; // edits a player's command made besides its own (bone meal)
 
     bool applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEdit& out);
     // Sign text: the store (whole world, saved to signs.dcs) and this tick's changes.
@@ -930,7 +934,15 @@ struct Sim::Impl {
     }
     // A plant that may no longer stand at `v` (GrowthRules::canStay: a crop
     // whose farmland is gone) breaks and drops what breaking it by hand gives.
+    // Goes on up the column: a whole sugar cane pops when its base goes.
     void breakUnsupported(ivec3 v, std::vector<net::BlockEdit>& edits);
+    // After `v` changed: the plant on top of it and the plants on top of its
+    // four side neighbours (sugar cane beside water that has gone).
+    void breakUnsupportedAround(ivec3 v, std::vector<net::BlockEdit>& edits) {
+        breakUnsupported(v + ivec3(0, 1, 0), edits);
+        for (const ivec3 d : {ivec3(1, 1, 0), ivec3(-1, 1, 0), ivec3(0, 1, 1), ivec3(0, 1, -1)})
+            breakUnsupported(v + d, edits);
+    }
 };
 
 void Sim::Impl::scanForGrowing(world::ChunkCoord c) {
@@ -955,24 +967,26 @@ void Sim::Impl::scanForGrowing(world::ChunkCoord c) {
 }
 
 void Sim::Impl::breakUnsupported(ivec3 v, std::vector<net::BlockEdit>& edits) {
-    if (!config->growth || !world.hasChunk(world::chunkOf(v)))
-        return;
-    const world::BlockId b = world.getBlock(v);
-    if (b == world::kAir || config->growth->canStay([this](ivec3 q) { return blockAt(q); }, v, b))
-        return;
-    world.setBlock(v, world::kAir);
-    edits.push_back({v, world::kAir, net::kInvalidPlayer});
-    editedChunks.insert(world::chunkOf(v));
-    fluids.onBlockChanged(world, v, tick);
-    if (const items::Content* content = config->content.get()) {
-        const u64 seed = mix64(config->seed.value ^ mix64(static_cast<u64>(tick) ^
-                                                          (static_cast<u64>(static_cast<u32>(v.x)) << 1) ^
-                                                          (static_cast<u64>(static_cast<u32>(v.y)) << 22) ^
-                                                          (static_cast<u64>(static_cast<u32>(v.z)) << 43)));
-        const std::vector<items::ItemStack> drops = items::harvestDrops(*content, b, {}, seed);
-        for (usize i = 0; i < drops.size(); ++i)
-            spawnDropped(vec3(v) + vec3(0.5f, 0.3f, 0.5f), breakPopVelocity(v, static_cast<u32>(i)), drops[i],
-                         kBreakPickupDelaySeconds);
+    for (i32 k = 0; k < world::kChunkSize; ++k, v.y += 1) {
+        if (!config->growth || !world.hasChunk(world::chunkOf(v)))
+            return;
+        const world::BlockId b = world.getBlock(v);
+        if (b == world::kAir || config->growth->canStay([this](ivec3 q) { return blockAt(q); }, v, b))
+            return;
+        world.setBlock(v, world::kAir);
+        edits.push_back({v, world::kAir, net::kInvalidPlayer});
+        editedChunks.insert(world::chunkOf(v));
+        fluids.onBlockChanged(world, v, tick);
+        if (const items::Content* content = config->content.get()) {
+            const u64 seed = mix64(config->seed.value ^ mix64(static_cast<u64>(tick) ^
+                                                              (static_cast<u64>(static_cast<u32>(v.x)) << 1) ^
+                                                              (static_cast<u64>(static_cast<u32>(v.y)) << 22) ^
+                                                              (static_cast<u64>(static_cast<u32>(v.z)) << 43)));
+            const std::vector<items::ItemStack> drops = items::harvestDrops(*content, b, {}, seed);
+            for (usize i = 0; i < drops.size(); ++i)
+                spawnDropped(vec3(v) + vec3(0.5f, 0.3f, 0.5f), breakPopVelocity(v, static_cast<u32>(i)), drops[i],
+                             kBreakPickupDelaySeconds);
+        }
     }
 }
 
@@ -1008,6 +1022,11 @@ void Sim::Impl::stepGrowth(std::vector<net::BlockEdit>& edits) {
             editedChunks.insert(world::chunkOf(v));
             fluids.onBlockChanged(world, v, tick);
             next.emplace_back(v, b);
+        }
+        if (at(g.voxel) == g.block) { // grew something beside it and stays (a ripe stem's fruit, sugar cane)
+            g.due = tick + std::max(1u, ticksFor(config->growth->growSeconds(g.block, nextGrowRoll())));
+            ++i;
+            continue;
         }
         growing[i] = growing.back();
         growing.pop_back();
@@ -2066,6 +2085,11 @@ bool Sim::Impl::applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEd
         if (content && items::toolOf(*content, p.inventory.slot(p.selectedSlot)) &&
             items::toolOf(*content, p.inventory.slot(p.selectedSlot))->type == items::ToolType::Hoe)
             return applyTill(p, e, out);
+        if (content && !p.inventory.slot(p.selectedSlot).empty() &&
+            content->items.info(p.inventory.slot(p.selectedSlot).item).hasTag("fertilizer")) {
+            applyBoneMeal(p, e); // its edits go to sideEdits
+            return false;
+        }
         if (content && content->isCampfire(targetBlock)) {
             useCampfire(p, e); // food goes on the fire; the world itself does not change
             return false;
@@ -2225,6 +2249,88 @@ void Sim::Impl::addGeneratedSigns(world::ChunkCoord c) {
     }
 }
 
+// Bone meal on a growing block hurries it along: a crop or stem jumps 2 to 5
+// stages (never past ripe); a block that grows into something bigger (a
+// sapling's tree, a ripe stem's fruit, the next piece of sugar cane) does so
+// with a 45% chance. On grass it sprouts tall grass and a few flowers around.
+// One bone meal is used whenever the target could grow, even when the 45%
+// roll fails (as in Minecraft); nothing is used where it cannot.
+bool Sim::Impl::applyBoneMeal(PlayerInfo& p, const net::EditRequest& e) {
+    constexpr u32 kBigGrowthPercent = 45;
+    constexpr u32 kTriesPerStage = 16; // dry farmland refuses two attempts in three
+    const ivec3 up(0, 1, 0);
+    const world::BlockId target = world.getBlock(e.target);
+    u64 rng = mix64(config->seed.value ^ mix64(static_cast<u64>(tick) ^ 0xB0E3EA1ull ^
+                                               (static_cast<u64>(static_cast<u32>(e.target.x)) << 1) ^
+                                               (static_cast<u64>(static_cast<u32>(e.target.y)) << 22) ^
+                                               (static_cast<u64>(static_cast<u32>(e.target.z)) << 43)));
+    const auto next = [&rng] {
+        rng = mix64(rng + 0x9E3779B97F4A7C15ull);
+        return rng;
+    };
+    std::vector<std::pair<ivec3, world::BlockId>> result;
+    bool used = false;
+    const world::BlockId grass = registry.find("grass").value_or(world::kInvalidBlock);
+    if (config->growth && target < growable.size() && growable[target]) {
+        world::BlockId cur = target;
+        const auto at = [&](ivec3 v) { return v == e.target ? cur : blockAt(v); };
+        const u32 stages = 2 + static_cast<u32>(next() % 4);
+        for (u32 s = 0; s < stages && cur < growable.size() && growable[cur]; ++s) {
+            grown.clear();
+            for (u32 t = 0; t < kTriesPerStage && grown.empty(); ++t)
+                config->growth->grow(at, e.target, cur, next(), grown);
+            if (grown.empty())
+                break;
+            if (grown.size() == 1 && grown[0].first == e.target) { // the next stage
+                cur = grown[0].second;
+                used = true;
+                continue;
+            }
+            if (s == 0) { // something bigger: on a fresh target only
+                used = true;
+                if (next() % 100 < kBigGrowthPercent)
+                    result = grown;
+            }
+            break;
+        }
+        if (cur != target)
+            result.emplace_back(e.target, cur);
+    } else if (grass != world::kInvalidBlock && target == grass && blockAt(e.target + up) == world::kAir) {
+        used = true;
+        const world::BlockId tallGrass = registry.find("tall_grass").value_or(world::kInvalidBlock);
+        const world::BlockId flowers[2] = {registry.find("flower_red").value_or(tallGrass),
+                                           registry.find("flower_gold").value_or(tallGrass)};
+        for (u32 i = 0; i < 24 && tallGrass != world::kInvalidBlock; ++i) {
+            const ivec3 d(static_cast<i32>(next() % 7) - 3, 0, static_cast<i32>(next() % 7) - 3);
+            const u64 pick = next();
+            for (i32 dy = 1; dy >= -1; --dy) {
+                const ivec3 v = e.target + d + ivec3(0, dy, 0);
+                if (blockAt(v) != grass || blockAt(v + up) != world::kAir)
+                    continue;
+                if (std::none_of(result.begin(), result.end(), [&](const auto& r) { return r.first == v + up; }))
+                    result.emplace_back(v + up, pick % 8 == 0 ? flowers[(pick >> 8) % 2] : tallGrass);
+                break;
+            }
+        }
+    }
+    if (!used)
+        return false;
+    for (const auto& [v, b] : result) {
+        if (b >= registry.size() || !world.hasChunk(world::chunkOf(v)) || world.getBlock(v) == b)
+            continue;
+        world.setBlock(v, b);
+        sideEdits.push_back({v, b, p.id});
+        editedChunks.insert(world::chunkOf(v));
+        fluids.onBlockChanged(world, v, tick);
+        startGrowing(v, b);
+    }
+    p.inventory.takeOne(p.selectedSlot);
+    markInventory(p.id);
+    MiningState& m = mining[p.id];
+    m.swings = static_cast<u8>((m.swings + 1) & net::kAnimSwingMask);
+    return true;
+}
+
 // A hoe on the top face of dirt or grass (with air above) makes farmland.
 bool Sim::Impl::applyTill(PlayerInfo& p, const net::EditRequest& e, net::BlockEdit& out) {
     const items::Content& content = *config->content;
@@ -2365,7 +2471,6 @@ void Sim::Impl::streamChunks(i32 radius) {
             if (at < list.size()) {
                 // Saved chunks (edited in an earlier session) win over generation.
                 std::optional<world::ChunkData> saved = store ? store->loadChunk(list[at]) : std::nullopt;
-                const bool wasSaved = saved.has_value();
                 world.insertChunk(list[at], saved ? std::move(*saved) : generator.generate(list[at]));
                 if (!saved) {
                     addGeneratedSigns(list[at]);
@@ -2373,7 +2478,7 @@ void Sim::Impl::streamChunks(i32 radius) {
                 }
                 structures->onChunkLoaded(list[at]);
                 fluidScan.push_back(list[at]);
-                if (wasSaved && !growable.empty()) // only players plant saplings, so only saved chunks hold them
+                if (!growable.empty()) // saplings and crops players planted, sugar cane the world grew
                     growScan.push_back(list[at]);
                 --budget;
                 ++at;
@@ -2967,7 +3072,12 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
         if (c.edit.kind != net::EditKind::None && s.applyEdit(*p, c.edit, edit)) {
             r.edits.push_back(edit);
             s.dropStaleSigns(std::span(&edit, 1));
-            s.breakUnsupported(edit.voxel + ivec3(0, 1, 0), r.edits); // a crop on broken farmland pops off
+            // A crop on broken farmland pops off, sugar cane whose water was filled in too.
+            s.breakUnsupportedAround(edit.voxel, r.edits);
+        }
+        if (!s.sideEdits.empty()) { // bone meal
+            r.edits.insert(r.edits.end(), s.sideEdits.begin(), s.sideEdits.end());
+            s.sideEdits.clear();
         }
         // After the edit: a sign placed in this command can take its text at once.
         if (c.sign.set)
@@ -3017,8 +3127,14 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
     const usize firstFluidEdit = r.edits.size();
     r.fluidUpdates = s.fluids.step(s.world, s.tick, m_config.fluidUpdatesPerTick, r.edits);
     r.fluidPending = static_cast<u32>(s.fluids.pending());
-    for (usize i = firstFluidEdit; i < r.edits.size(); ++i)
+    const usize fluidEnd = r.edits.size();
+    for (usize i = firstFluidEdit; i < fluidEnd; ++i) {
         s.editedChunks.insert(world::chunkOf(r.edits[i].voxel));
+        // Water that drained away: sugar cane beside it pops off.
+        if (m_config.growth && r.edits[i].block < s.registry.size() &&
+            s.registry.info(r.edits[i].block).fluid != world::Fluid::Water)
+            s.breakUnsupportedAround(r.edits[i].voxel, r.edits);
+    }
     s.dropStaleSigns(std::span(r.edits).subspan(firstFluidEdit));
     r.signs = std::move(s.signChanges);
     s.signChanges.clear();

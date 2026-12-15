@@ -24,7 +24,8 @@ GameBlocks registerGameBlocks(world::BlockRegistry& registry) {
     b.structures = registerStructureBlocks(registry);
     b.enchanting = registerEnchantingBlocks(registry); // enchanting table, anvil...; newest blocks go at the end
     b.brewing = registerBrewingBlocks(registry);
-    b.hell = registerHellBlocks(registry);
+    b.hell = registerHellBlocks(registry); // after the brewing stand
+    b.plants = registerPlantBlocks(registry);    // sugar cane, melons, pumpkins
     b.trading = registerTradingBlocks(registry); // cartography table; newest blocks go at the end
     return b;
 }

@@ -383,3 +383,53 @@ parent = stone_age
 frame = challenge
 icon = iron_pickaxe
 need = mined.* 5000
+
+# ---------------------------------------------------------------------------
+# Parity integration pass: storage, exploration, shields and the hell fortress
+# (appended; never rename the ones above).
+# ---------------------------------------------------------------------------
+
+[advancement stash]
+title = Squirrel Away
+text = Craft a chest
+parent = workbench
+icon = chest
+need = crafted.chest|obtained.chest 1
+
+[advancement cartographer]
+title = Here Be Dragons
+text = Make a map
+parent = copper_age
+icon = map
+need = crafted.map|obtained.map 1
+
+[advancement spyglass]
+title = Is It a Bird?
+text = Craft a spyglass
+parent = copper_age
+icon = spyglass
+need = crafted.spyglass|obtained.spyglass 1
+
+[advancement shield]
+title = Not Today
+text = Craft a shield
+parent = smelter
+icon = shield
+need = crafted.shield|obtained.shield 1
+
+[advancement fortress]
+title = Knight Errant
+text = Defeat a cinder knight in a hell fortress
+parent = abandon_hope
+frame = goal
+icon = hellfire_shard
+need = killed.cinder_knight 1
+
+[advancement hollow_king]
+title = Crownfall
+text = Defeat the Hollow King
+parent = ninth_circle
+frame = challenge
+hidden = true
+icon = hollow_crown
+need = killed.hollow_king 1

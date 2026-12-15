@@ -16,6 +16,7 @@ using world::kAir;
 constexpr u64 kTreeSalt = 0x7EE5;
 constexpr u64 kPlantSalt = 0x91A7;
 constexpr u64 kPocketSalt = 0xC1A9;
+constexpr u64 kPatchSalt = 0x9A7C;
 
 bool valid(BlockId b) { return b != world::kInvalidBlock; }
 
@@ -77,6 +78,10 @@ NatureBlocks NatureBlocks::find(const world::BlockRegistry& r) {
     b.allium = id("allium");
     b.cornflower = id("cornflower");
     b.bamboo = id("bamboo");
+    b.melon = id("melon");
+    b.pumpkin = id("pumpkin");
+    b.sugarCane = id("sugar_cane");
+    b.water = id("water");
     b.crossPlants = valid(b.tallGrass) && r.shape(b.tallGrass) == world::BlockShape::Cross;
     return b;
 }
@@ -378,12 +383,53 @@ void NatureFeatures::plants(const worldgen::Generator& g, world::ChunkCoord coor
         return b != kAir && (b == m_b.grass || b == m_b.podzol || b == m_b.snowyGrass || b == m_b.sand ||
                              b == m_b.redSand || b == m_b.mud);
     };
+    // Melon and pumpkin patches: at most one per kPatchCell x kPatchCell cell
+    // (cells line up with chunks), a disc of radius kPatchRadius inside it,
+    // never on reserved (town) ground.
+    constexpr i32 kPatchCell = 16;
+    constexpr i32 kPatchRadius = 3;
+    constexpr i32 kCellsPerChunk = world::kChunkSize / kPatchCell;
+    std::array<ivec2, kCellsPerChunk * kCellsPerChunk> patch{};
+    std::array<bool, kCellsPerChunk * kCellsPerChunk> hasPatch{};
+    bool anyPatch = false;
+    if (valid(m_b.melon) || valid(m_b.pumpkin))
+        for (i32 cz = 0; cz < kCellsPerChunk; ++cz)
+            for (i32 cx = 0; cx < kCellsPerChunk; ++cx) {
+                const ivec2 cell((o.x >> 4) + cx, (o.z >> 4) + cz);
+                const u64 ph = g.hashAt(ivec3(cell.x, 2, cell.y), kPatchSalt);
+                const usize i = static_cast<usize>(cz * kCellsPerChunk + cx);
+                hasPatch[i] = ph % kPatchOdds == 0;
+                patch[i] = cell * kPatchCell + ivec2(kPatchRadius + 1) +
+                           ivec2(static_cast<i32>((ph >> 8) % (kPatchCell - 2 * kPatchRadius - 2)),
+                                 static_cast<i32>((ph >> 16) % (kPatchCell - 2 * kPatchRadius - 2)));
+                anyPatch = anyPatch || hasPatch[i];
+            }
+    if (anyPatch && m_reserved) {
+        const std::vector<ivec3> reserved = m_reserved(g, ivec2(o.x, o.z), ivec2(o.x, o.z) + ivec2(world::kChunkSize - 1));
+        for (usize i = 0; i < patch.size(); ++i)
+            for (const ivec3& d : reserved) {
+                const i64 dx = patch[i].x - d.x, dz = patch[i].y - d.y, r = d.z + kPatchRadius + 1;
+                hasPatch[i] = hasPatch[i] && dx * dx + dz * dz > r * r;
+            }
+    }
+    const auto inPatch = [&](i32 x, i32 z) {
+        const usize i = static_cast<usize>((z / kPatchCell) * kCellsPerChunk + x / kPatchCell);
+        if (!hasPatch[i])
+            return false;
+        const i32 dx = o.x + x - patch[i].x, dz = o.z + z - patch[i].y;
+        return dx * dx + dz * dz <= kPatchRadius * kPatchRadius;
+    };
     for (i32 z = 0; z < world::kChunkSize; ++z)
         for (i32 x = 0; x < world::kChunkSize; ++x) {
             const u64 h = g.hashAt(ivec3(o.x + x, 0, o.z + z), kPlantSalt);
             const u32 roll = static_cast<u32>(h % 1000);
-            if (roll >= 400)
-                continue; // no table plants more than 40% of its columns
+            if (roll >= 400) {
+                // The rest of the columns (no table plants more than 40%) may
+                // get a food plant: sugar cane by water, a melon or pumpkin in a patch.
+                if (cross)
+                    foodPlant(g, coord, chunk, dense, x, z, h, anyPatch && inPatch(x, z));
+                continue;
+            }
             // Highest block that is not air or foliage; only soil there gets a plant.
             i32 y = world::kChunkSize - 2;
             BlockId ground = kAir;
@@ -456,6 +502,58 @@ void NatureFeatures::plants(const worldgen::Generator& g, world::ChunkCoord coor
             for (i32 k = 1; k <= tall; ++k)
                 chunk.set(ivec3(x, y + k, z), plant);
         }
+}
+
+// Food plants on a column the biome tables left bare: sugar cane (1 to 3
+// tall) on grass, dirt or sand with water beside it at the same level, and the
+// fruit of a melon (jungles) or pumpkin (meadows, forests, taiga) patch.
+void NatureFeatures::foodPlant(const worldgen::Generator& g, world::ChunkCoord coord, world::ChunkData& chunk,
+                               const std::array<BlockId, world::kChunkVolume>& dense, i32 x, i32 z, u64 h,
+                               bool patch) const {
+    using worldgen::Biome;
+    const bool caneTry = valid(m_b.sugarCane) && valid(m_b.water) && (h >> 20) % 100 < kSugarCaneChance;
+    const bool fruitTry = patch && (h >> 28) % 100 < kPatchFill;
+    if (!caneTry && !fruitTry)
+        return;
+    const auto at = [&](i32 lx, i32 ly, i32 lz) { return dense[world::localIndex(lx, ly, lz)]; };
+    i32 y = world::kChunkSize - 2;
+    BlockId ground = kAir;
+    for (; y >= 0; --y) {
+        ground = at(x, y, z);
+        if (ground != kAir && !isFoliage(ground))
+            break;
+    }
+    if (y < 0 || at(x, y + 1, z) != kAir)
+        return;
+    const ivec3 o = coord.origin();
+    if (caneTry && (ground == m_b.grass || ground == m_b.dirt || ground == m_b.sand)) {
+        bool water = false;
+        for (const ivec2 d : {ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1)}) {
+            const i32 nx = x + d.x, nz = z + d.y;
+            water = water || (nx >= 0 && nz >= 0 && nx < world::kChunkSize && nz < world::kChunkSize &&
+                              at(nx, y, nz) == m_b.water);
+        }
+        if (water) {
+            const i32 tall = std::min(1 + static_cast<i32>((h >> 40) % 3), world::kChunkSize - 1 - y);
+            for (i32 k = 1; k <= tall && at(x, y + k, z) == kAir; ++k)
+                chunk.set(ivec3(x, y + k, z), m_b.sugarCane);
+            return;
+        }
+    }
+    if (!fruitTry || (ground != m_b.grass && ground != m_b.podzol))
+        return;
+    BlockId fruit = kAir;
+    switch (g.params().biomes ? g.biomeAt(o.x + x, o.z + z, o.y + y) : Biome::Meadow) {
+    case Biome::Jungle: fruit = m_b.melon; break;
+    case Biome::Meadow:
+    case Biome::Forest:
+    case Biome::BirchForest:
+    case Biome::DarkForest:
+    case Biome::Taiga: fruit = m_b.pumpkin; break;
+    default: break;
+    }
+    if (valid(fruit) && fruit != kAir)
+        chunk.set(ivec3(x, y + 1, z), fruit);
 }
 
 void NatureFeatures::pockets(const worldgen::Generator& g, world::ChunkCoord coord, world::ChunkData& chunk) const {

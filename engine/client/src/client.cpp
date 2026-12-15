@@ -961,6 +961,16 @@ void Client::Impl::handleSurvivalClicks(LocalPlayer& p) {
             swings.start(p.id, true);
             return;
         }
+        // Bone meal (tag "fertilizer"): the server grows the target (or sprouts
+        // grass) and sends the result; the prediction keeps the block as it is
+        // so edits and predictions stay paired.
+        if (deps.content && !stack.empty() && deps.content->items.valid(stack.item) &&
+            deps.content->items.info(stack.item).hasTag("fertilizer")) {
+            p.edits.push_back({net::EditKind::Place, hit.block, hit.normal, world::kAir});
+            predicted.push_back({p.id, hit.block, hit.id, hit.id, 0, 0});
+            swings.start(p.id, true);
+            return;
+        }
         const world::BlockId held = heldBlock(p);
         if (held == world::kInvalidBlock)
             return;
