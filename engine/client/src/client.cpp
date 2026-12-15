@@ -778,6 +778,25 @@ void Client::Impl::handleSurvivalClicks(LocalPlayer& p) {
     if (in.isDown(platform::Action::Break) && p.target)
         swings.start(p.id); // mining: keeps swinging while held, like the server's counter
                             // (attacks swing at the weapon's own pace: CombatView)
+    // An empty bucket scoops the water or lava source under the crosshair (the
+    // normal ray passes through fluids); the server sends the change back.
+    if (in.wasPressed(platform::Action::Place) && deps.content && deps.content->emptyBucket != items::kNoItem &&
+        heldStack(p).item == deps.content->emptyBucket) {
+        const world::World& cw = world.world();
+        const world::BlockRegistry& reg = *deps.registry;
+        const auto hit = world::raycastVoxels(
+            p.camera.crosshairRay(), kReach,
+            [&](ivec3 v) {
+                const world::BlockInfo& info = reg.info(cw.getBlock(v));
+                return cw.getBlock(v) != world::kAir && (!world::isPureFluid(info) || info.fluidSource);
+            },
+            [&](ivec3 v) { return cw.getBlock(v); });
+        if (hit && reg.info(hit->id).fluidSource && world::isPureFluid(reg.info(hit->id))) {
+            p.edits.push_back({net::EditKind::Place, hit->block, hit->normal, world::kAir});
+            swings.start(p.id, true);
+            return;
+        }
+    }
     if (!p.target)
         return;
     const world::RayHit& hit = *p.target;
@@ -837,16 +856,31 @@ void Client::Impl::handleSurvivalClicks(LocalPlayer& p) {
                 return;
             }
         }
-        // Using a furnace opens it (crouch to place a block against it instead).
-        if (deps.content && deps.content->isFurnace(hit.id) && !in.isDown(platform::Action::Crouch)) {
+        // Using a furnace, chest or barrel opens it; using a bed lies down in
+        // it (crouch to place a block against any of them instead).
+        if (deps.content && deps.content->isBed(hit.id) && !in.isDown(platform::Action::Crouch)) {
+            p.edits.push_back({net::EditKind::Place, hit.block, hit.normal, world::kAir});
+            return;
+        }
+        if (deps.content && (deps.content->isFurnace(hit.id) || deps.content->isStorage(hit.id)) &&
+            !in.isDown(platform::Action::Crouch)) {
             net::InventoryRequest open;
             open.op = net::InventoryOp::OpenContainer;
             open.container = hit.block;
             p.inventoryOps.push_back(open);
             return;
         }
-        // A hoe turns dirt and grass into farmland (from the top).
         const items::ItemStack stack = heldStack(p);
+        // A full bucket pours its source in front of the clicked face (the
+        // server sends the new fluid back).
+        if (deps.content && stack.item != items::kNoItem &&
+            (stack.item == deps.content->waterBucket || stack.item == deps.content->lavaBucket)) {
+            if (!placeBlocked(hit.block + hit.normal, world::kAir))
+                p.edits.push_back({net::EditKind::Place, hit.block, hit.normal, world::kAir});
+            swings.start(p.id, true);
+            return;
+        }
+        // A hoe turns dirt and grass into farmland (from the top).
         if (const items::ToolStats* tool = deps.content ? items::toolOf(*deps.content, stack) : nullptr;
             tool && tool->type == items::ToolType::Hoe) {
             const world::BlockId tilled = deps.content->tilledFrom(hit.id);
@@ -1298,5 +1332,13 @@ std::span<const SoundEvent> Client::soundEvents() const { return m_impl->sounds.
 std::span<const Client::Ear> Client::ears() const { return m_impl->ears; }
 
 u32 Client::localPlayerCount() const { return static_cast<u32>(m_impl->players.size()); }
+
+} // namespace dc::client
+
+namespace dc::client {
+
+// TODO(K): stubs until the trading implementation lands.
+void Client::requestOpenTrade(u32, net::EntityId) {}
+void Client::requestTrade(u32, u16, u8) {}
 
 } // namespace dc::client

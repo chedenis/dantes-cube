@@ -16,6 +16,7 @@ namespace dc::creatures {
 enum class Anim : u8 {
     Idle = 0, Walk, Run, Swim, Fly, Hop, Graze, Hide, Attack, Hurt, Talk, Roost, Dead,
     Sit, // pets told to stay: haunches down, front legs straight
+    Sleep, // villagers in bed at night: lying on their back
     Count
 };
 

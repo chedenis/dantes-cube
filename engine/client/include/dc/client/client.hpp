@@ -173,6 +173,12 @@ public:
     // output is taken with requestMoveSlot from kContainerSlotBase + 2.
     void requestEnchant(u32 local, u8 offer);
 
+    // Trading. Using (Action::Place) a villager opens its trade screen: then
+    // container() has kind Trader with its offers. requestTrade buys offer
+    // `offer` up to `times` times; requestCloseContainer closes the screen.
+    void requestOpenTrade(u32 local, net::EntityId villager);
+    void requestTrade(u32 local, u16 offer, u8 times = 1);
+
     // Signs. The client draws the text of nearby signs on their boards. When a
     // local player places or uses a sign, takeSignEdit() returns it once so the
     // game can open its text editor; requestSignText() sends the result with
