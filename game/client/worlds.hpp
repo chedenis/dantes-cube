@@ -20,7 +20,8 @@
 
 namespace dc::game {
 
-enum class GameMode : u8 { Survival, Creative };
+// Hardcore: survival on Hard with one life (dying makes you a spectator).
+enum class GameMode : u8 { Survival, Creative, Hardcore };
 
 struct WorldOptions {
     std::string name = "New World";

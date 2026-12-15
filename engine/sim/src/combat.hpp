@@ -33,6 +33,8 @@ public:
         std::function<void(net::PlayerId)> inventoryChanged;
         std::function<net::EntityId()> allocateId;
         std::function<bool(ivec3)> solid; // unloaded chunks count as solid
+        // Statistics (workstream Q2): damage_dealt, mob_kills, killed.<creature>, player_kills.
+        std::function<void(net::PlayerId, std::string_view key, u64 amount)> stat;
     };
 
     Combat(const world::World& world, const SimConfig& config, creatures::CreatureSystem& creatures, Hooks hooks,

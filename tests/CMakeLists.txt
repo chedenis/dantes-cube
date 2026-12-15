@@ -58,11 +58,13 @@ add_executable(dc_tests
     rules_test.cpp
     commands_test.cpp
     progress_test.cpp
+    advancements_test.cpp
     audio_test.cpp
     sfx_test.cpp
     ${PROJECT_SOURCE_DIR}/game/client/inventory_ui.cpp
     ${PROJECT_SOURCE_DIR}/game/client/sign_ui.cpp
     ${PROJECT_SOURCE_DIR}/game/client/chat_ui.cpp
+    ${PROJECT_SOURCE_DIR}/game/client/progress_ui.cpp
     ${PROJECT_SOURCE_DIR}/game/client/menu_ui.cpp
     ${PROJECT_SOURCE_DIR}/game/client/sound_events.cpp
     ${PROJECT_SOURCE_DIR}/game/client/menus.cpp
@@ -87,6 +89,7 @@ if(DC_WITH_GNS)
 endif()
 target_compile_definitions(dc_tests PRIVATE DC_BLOCK_TEXTURE_DIR="${DC_BLOCK_TEXTURE_DIR}"
     DC_CONTENT_FILE="${PROJECT_SOURCE_DIR}/game/assets/data/content.dcc"
+    DC_ADVANCEMENTS_FILE="${PROJECT_SOURCE_DIR}/game/assets/data/advancements.dca"
     DC_AVATAR_GLB="${PROJECT_SOURCE_DIR}/game/assets/models/my_dude.glb"
     DC_TOWNSFOLK_DIR="${PROJECT_SOURCE_DIR}/game/assets/models/townsfolk"
     DC_MUSIC_DIR="${PROJECT_SOURCE_DIR}/game/assets/music"

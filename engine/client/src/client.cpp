@@ -137,6 +137,16 @@ struct LocalPlayer {
     std::deque<net::SignEditRequest> signOps;   // text to send, one per command
     std::deque<std::string> chatOut;            // typed lines to send, one per command
     std::vector<net::ChatMessage> chatIn;       // received, waiting for takeChat
+    // Game mode, statistics and advancements (workstream Q2).
+    world::GameMode mode = world::GameMode::Survival; // from our own player entity
+    bool flying = false;          // creative flight (double-tap jump)
+    f32 sinceJump = 10.0f;        // seconds since jump was last pressed (double tap)
+    std::vector<std::string> advancements;    // the server's earned list
+    bool hasAdvancements = false;             // the first list (on joining) is never "new"
+    std::vector<std::string> newAdvancements; // waiting for takeNewAdvancements
+    std::vector<net::StatValue> stats;        // latest answer to wantStats
+    bool wantStats = false;
+    u32 statsAskedAt = 0;                     // command sequence of the last ask
 };
 
 constexpr f32 kWalkPhasePerMetre = 7.0f; // same cadence as creatures::EntityInterpolator
@@ -168,6 +178,7 @@ struct Client::Impl {
     f32 tickSeconds = 1.0f / 30.0f;
     u32 sequence = 0;
     bool survival = false; // server runs inventories: place from the hotbar slot's item
+    bool hardcore = false; // ServerWelcome::hardcore
     f32 frameDt = 0.0f;
     f64 time = 0.0;        // seconds since start, for item pickups spinning
     std::vector<render::WorldQuad> worldQuads;
@@ -425,6 +436,7 @@ void Client::Impl::receive() {
                     break;
                 }
                 survival = w->contentHash != 0;
+                hardcore = w->hardcore;
                 tickSeconds = 1.0f / static_cast<f32>(std::max(1u, w->tickRateHz));
                 sounds.setTickSeconds(tickSeconds);
                 state = ClientState::Connected;
@@ -475,6 +487,27 @@ void Client::Impl::applyUpdate(const net::ServerUpdate& u) {
                 p.chatIn.push_back(m);
                 if (p.chatIn.size() > 256) // nobody is reading: keep the newest
                     p.chatIn.erase(p.chatIn.begin());
+            }
+    // Statistics and advancements: the first list is what we had on joining.
+    for (const net::ProgressSnapshot& snap : u.progress)
+        if (LocalPlayer* p = findPlayer(snap.player)) {
+            if (snap.hasAdvancements) {
+                if (p->hasAdvancements)
+                    for (const std::string& a : snap.advancements)
+                        if (std::find(p->advancements.begin(), p->advancements.end(), a) == p->advancements.end())
+                            p->newAdvancements.push_back(a);
+                p->advancements = snap.advancements;
+                p->hasAdvancements = true;
+            }
+            if (snap.hasStats)
+                p->stats = snap.stats;
+        }
+    for (const net::EntityState& e : u.entities)
+        if (e.kind == net::EntityKind::Player)
+            if (LocalPlayer* p = findPlayer(e.owner)) {
+                p->mode = static_cast<world::GameMode>(std::min<u8>(e.mode, 2));
+                if (p->mode == world::GameMode::Survival)
+                    p->flying = false;
             }
     combat.observe(u); // before apply: health drops compare against the last update
     world.apply(u);
@@ -623,6 +656,10 @@ void Client::Impl::handleClicks(LocalPlayer& p) {
     const platform::InputSnapshot& in = p.input;
     if (!in.connected || !p.hasState)
         return;
+    if (p.mode == world::GameMode::Spectator) { // spectators only watch
+        p.mining.reset();
+        return;
+    }
     if (survival) {
         handleSurvivalClicks(p);
         return;
@@ -693,7 +730,7 @@ bool Client::Impl::placeBlocked(ivec3 at, world::BlockId block) const {
             if (other.hasState && world::overlapsVoxel(world::playerBounds(other.state), at))
                 return true;
         for (const net::EntityState& e : world.entities()) {
-            if (e.kind != net::EntityKind::Player)
+            if (e.kind != net::EntityKind::Player || e.mode == static_cast<u8>(world::GameMode::Spectator))
                 continue;
             bool local = false;
             for (const LocalPlayer& lp : players)
@@ -721,6 +758,8 @@ items::ItemStack Client::Impl::heldStack(const LocalPlayer& p) const {
 }
 
 f32 Client::Impl::breakSeconds(const LocalPlayer& p, world::BlockId block) const {
+    if (p.mode == world::GameMode::Creative)
+        return 0.0f; // creative breaks at once (the server agrees)
     if (!deps.content)
         return deps.registry->info(block).hardness;
     return items::breakSeconds(*deps.content, *deps.registry, block, heldStack(p));
@@ -751,12 +790,23 @@ void Client::Impl::handleSurvivalClicks(LocalPlayer& p) {
             p.slot = i;
     if (in.wasPressed(platform::Action::PickBlock) && p.target && deps.content) {
         const items::ItemId want = deps.content->items.itemForBlock(deps.content->familyOf(p.target->id));
+        bool found = false;
         if (const net::InventorySnapshot* inv = world.inventory(p.id))
             for (u32 i = 0; i < kSlots && i < inv->slots.size(); ++i)
                 if (want != items::kNoItem && inv->slots[i].item == want && inv->slots[i].count > 0) {
                     p.slot = i;
+                    found = true;
                     break;
                 }
+        // Creative: pick block conjures a stack of it into the selected slot.
+        if (!found && want != items::kNoItem && p.mode == world::GameMode::Creative) {
+            net::InventoryRequest r;
+            r.op = net::InventoryOp::CreativeTake;
+            r.item = want;
+            r.to = static_cast<u8>(p.slot);
+            r.times = static_cast<u8>(std::min<u32>(deps.content->items.maxStack(want), 255));
+            p.inventoryOps.push_back(r);
+        }
     }
     // Use (right click / RT) with armour in hand puts it on, swapping out
     // whatever was worn in that slot.
@@ -903,6 +953,30 @@ void Client::Impl::tick() {
             c.attack = in.isDown(platform::Action::Break);
             c.use = (p.drawing && !p.loosed) || p.eating;
             p.loosed = false;
+            // Creative: double-tap jump to fly or land. Spectators always fly,
+            // through everything (the server sets the same from the mode).
+            if (in.wasPressed(platform::Action::Jump) && p.mode == world::GameMode::Creative) {
+                if (p.sinceJump < 0.3f) {
+                    p.flying = !p.flying;
+                    p.sinceJump = 10.0f;
+                } else {
+                    p.sinceJump = 0.0f;
+                }
+            }
+            if (p.flying && p.state.onGround && !c.move.jump)
+                p.flying = false; // landing ends creative flight
+            c.move.fly = p.flying;
+        }
+        p.sinceJump += tickSeconds;
+        if (p.mode == world::GameMode::Spectator) {
+            c.move.noclip = true;
+            c.move.fly = true;
+            c.attack = c.use = false;
+        }
+        if (p.wantStats && sequence - p.statsAskedAt >= 15) {
+            c.wantStats = true;
+            p.wantStats = false;
+            p.statsAskedAt = sequence;
         }
         if (!p.inventoryOps.empty()) {
             c.inventory = p.inventoryOps.front();
@@ -1269,15 +1343,46 @@ std::vector<net::ChatMessage> Client::takeChat(u32 local) {
     return std::exchange(m_impl->players[local].chatIn, {});
 }
 
-// TODO(Q2): statistics, advancements and the creative palette.
-std::span<const std::string> Client::advancements(u32) const { return {}; }
-std::vector<std::string> Client::takeNewAdvancements(u32) { return {}; }
-void Client::requestStats(u32) {}
-std::span<const net::StatValue> Client::stats(u32) const { return {}; }
-void Client::requestCreativeTake(u32, items::ItemId, u8, u8) {}
+std::span<const std::string> Client::advancements(u32 local) const {
+    if (local >= m_impl->players.size())
+        return {};
+    return m_impl->players[local].advancements;
+}
+
+std::vector<std::string> Client::takeNewAdvancements(u32 local) {
+    if (local >= m_impl->players.size())
+        return {};
+    return std::exchange(m_impl->players[local].newAdvancements, {});
+}
+
+void Client::requestStats(u32 local) {
+    if (local < m_impl->players.size())
+        m_impl->players[local].wantStats = true;
+}
+
+std::span<const net::StatValue> Client::stats(u32 local) const {
+    if (local >= m_impl->players.size())
+        return {};
+    return m_impl->players[local].stats;
+}
+
+void Client::requestCreativeTake(u32 local, items::ItemId item, u8 slot, u8 count) {
+    if (local >= m_impl->players.size())
+        return;
+    net::InventoryRequest r;
+    r.op = net::InventoryOp::CreativeTake;
+    r.item = item;
+    r.to = slot;
+    r.times = count;
+    m_impl->players[local].inventoryOps.push_back(r);
+}
 
 PlayerStatus Client::status(u32 local) const {
-    return m_impl->combat.status(local);
+    PlayerStatus s = m_impl->combat.status(local);
+    if (local < m_impl->players.size())
+        s.mode = m_impl->players[local].mode;
+    s.hardcore = m_impl->hardcore;
+    return s;
 }
 
 std::span<const SoundEvent> Client::soundEvents() const { return m_impl->sounds.events(); }

@@ -61,6 +61,7 @@
 #include "inventory_ui.hpp"
 #include "sign_ui.hpp"
 #include "chat_ui.hpp"
+#include "progress_ui.hpp"
 #include "item_content.hpp"
 #include "menus.hpp"
 #include "music_zone.hpp"
@@ -256,6 +257,9 @@ struct Session {
     std::unique_ptr<game::SignUi> signUi; // sign text editor (survival and creative)
     std::unique_ptr<game::ClientChatAccess> chatAccess;
     std::unique_ptr<game::ChatUi> chatUi; // chat box and command line
+    std::shared_ptr<const items::AdvancementBook> advancements;
+    std::unique_ptr<game::ProgressAccess> progressAccess;
+    std::unique_ptr<game::ProgressUi> progressUi; // advancements and statistics (L), toasts
     std::vector<std::string> names;
     bool save = false;
     bool online = false;    // other machines share the world (hosting or joined): never paused
@@ -291,7 +295,7 @@ std::unique_ptr<Session> startSession(const SessionPlan& plan, const world::Bloc
     s->loading = plan.showLoading;
     const game::WorldOptions& o = plan.options;
     // Items and recipes; without them (creative) blocks are free.
-    if (o.mode == game::GameMode::Survival)
+    if (o.mode != game::GameMode::Creative)
         s->content = gameContent;
 
     std::unique_ptr<net::Transport> clientTransport;
@@ -304,6 +308,11 @@ std::unique_ptr<Session> startSession(const SessionPlan& plan, const world::Bloc
         sc.sim.spawnCreatures = o.creatures;
         sc.sim.difficulty = o.difficulty;
         sc.sim.cheats = o.cheats;
+        sc.sim.hardcore = o.mode == game::GameMode::Hardcore;
+        if (o.mode == game::GameMode::Creative)
+            sc.sim.gameMode = world::GameMode::Creative; // can't be hurt, flies with a double jump
+        s->advancements = game::loadGameAdvancements();
+        sc.sim.advancements = s->advancements;
         sc.sim.viewRadiusChunks = static_cast<i32>(plan.renderDistance);
         sc.sim.growth = game::makeGameGrowth(blocks); // saplings grow into trees, crops ripen
         // Nature first (keeping off town ground), then towns; their villagers live there.
@@ -370,6 +379,11 @@ std::unique_ptr<Session> startSession(const SessionPlan& plan, const world::Bloc
     s->signUi->setTextures(blocks);
     s->chatAccess = std::make_unique<game::ClientChatAccess>(*s->client);
     s->chatUi = std::make_unique<game::ChatUi>(*s->chatAccess, s->players());
+    if (!s->advancements)
+        s->advancements = game::loadGameAdvancements(); // joining a server: the same file names its advancements
+    s->progressAccess = std::make_unique<game::ClientProgressAccess>(*s->client);
+    s->progressUi = std::make_unique<game::ProgressUi>(*s->progressAccess, s->advancements.get(),
+                                                       s->content.get(), &blocks, s->players());
     return s;
 }
 
@@ -721,6 +735,12 @@ int main(int argc, char** argv) {
                 }
                 if (s.inventoryUi && s.inventoryUi->isOpen(i))
                     continue; // the inventory screen uses its own keys (Esc closes it)
+                if (s.progressUi) { // advancements and statistics (L); Esc closes it
+                    const bool wasOpen = s.progressUi->isOpen(i);
+                    s.progressUi->handleInput(i, in);
+                    if (wasOpen || s.progressUi->isOpen(i))
+                        continue;
+                }
                 if (interactive && in.wasPressed(platform::Action::Pause)) {
                     menus.showPause(s.online);
                     in.pressed.reset();
@@ -846,6 +866,11 @@ int main(int argc, char** argv) {
         }
         if (session && session->signUi && !session->loading && !menus.isOpen())
             session->signUi->build(fb, fdt, uiQuads);
+        if (session && session->progressUi && !session->loading) {
+            session->progressUi->update(menus.isOpen() ? 0.0f : fdt);
+            if (!menus.isOpen())
+                session->progressUi->build(fb, uiQuads);
+        }
         if (session && session->chatUi && !session->loading) {
             session->chatUi->update(menus.isOpen() ? 0.0f : fdt);
             if (!menus.isOpen())

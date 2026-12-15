@@ -70,8 +70,13 @@ bool heartPixel(i32 x, i32 y) {
     return x >= 0 && y >= 0 && x < 9 && y < 8 && kHeart[y][x] == 'X';
 }
 
+// Hardcore hearts: darker blood red in a gold rim, with two white "eyes".
+constexpr u32 kHardcoreRed = rgba(150, 16, 30);
+constexpr u32 kHardcoreRim = rgba(214, 170, 64);
+constexpr u32 kHardcoreEye = rgba(250, 240, 230);
+
 // fill: 0 empty, 1 half (left side), 2 full.
-void heart(std::vector<UiQuad>& out, vec2 lo, f32 u, u32 fill) {
+void heart(std::vector<UiQuad>& out, vec2 lo, f32 u, u32 fill, bool hardcore = false) {
     // Outline: every pixel next to the heart.
     for (i32 y = -1; y <= 8; ++y)
         for (i32 x = -1; x <= 9; ++x) {
@@ -79,15 +84,17 @@ void heart(std::vector<UiQuad>& out, vec2 lo, f32 u, u32 fill) {
                 continue;
             const bool edge = heartPixel(x - 1, y) || heartPixel(x + 1, y) || heartPixel(x, y - 1) || heartPixel(x, y + 1);
             if (edge)
-                out.push_back(rect(lo + vec2(x, y) * u, lo + vec2(x + 1, y + 1) * u, kOutline));
+                out.push_back(rect(lo + vec2(x, y) * u, lo + vec2(x + 1, y + 1) * u, hardcore ? kHardcoreRim : kOutline));
         }
     for (i32 y = 0; y < 8; ++y)
         for (i32 x = 0; x < 9; ++x) {
             if (!heartPixel(x, y))
                 continue;
             const bool red = fill == 2 || (fill == 1 && x <= 4);
-            u32 c = red ? kHeartRed : kHeartEmpty;
-            if (red && ((x == 1 && y == 1) || (x == 2 && y == 1) || (x == 1 && y == 2)))
+            u32 c = red ? (hardcore ? kHardcoreRed : kHeartRed) : kHeartEmpty;
+            if (hardcore && red && y == 2 && (x == 2 || x == 6))
+                c = kHardcoreEye;
+            else if (!hardcore && red && ((x == 1 && y == 1) || (x == 2 && y == 1) || (x == 1 && y == 2)))
                 c = kHeartShine;
             out.push_back(rect(lo + vec2(x, y) * u, lo + vec2(x + 1, y + 1) * u, c));
         }
@@ -202,6 +209,10 @@ void CombatHud::build(uvec2 fb, f32 dt, std::span<const client::PlayerStatus> st
             }
         }
 
+        // Creative and spectator players have no hearts, food or armour to watch.
+        if (s.mode != world::GameMode::Survival)
+            continue;
+
         // Hearts: 2 health each.
         const u32 hearts = (s.maxHealth + 1u) / 2u;
         const bool low = s.health <= s.maxHealth / 5;
@@ -213,7 +224,7 @@ void CombatHud::build(uvec2 fb, f32 dt, std::span<const client::PlayerStatus> st
                 lo.y += std::floor(std::sin(m_time * 60.0f + static_cast<f32>(h) * 1.7f) * 1.5f) * u;
             else if (low) // pulse when low
                 lo.y -= (std::fmod(m_time * 3.0f + static_cast<f32>(h) * 0.15f, 1.0f) < 0.2f ? 1.0f : 0.0f) * u;
-            heart(out, lo, u, fill);
+            heart(out, lo, u, fill, s.hardcore);
         }
 
         // Food: ten buns at the right end of the hotbar, 2 points each,

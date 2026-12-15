@@ -620,7 +620,7 @@ struct CreatureSystem::Impl {
             v.attackCooldown = std::max(0.0f, v.attackCooldown - dt);
             if (b.behaviour == Behaviour::Attack && b.target != net::kInvalidPlayer && v.attackCooldown <= 0.0f) {
                 for (const Observer& o : players)
-                    if (o.player == b.target && glm::distance(o.position, m.pos) <= a.attackReach + 0.3f) {
+                    if (o.player == b.target && o.targetable && glm::distance(o.position, m.pos) <= a.attackReach + 0.3f) {
                         if (env.damagePlayer)
                             env.damagePlayer(o.player, a.attackDamage, DamageCause::Creature);
                         if (env.pushPlayer && a.attackKnockback > 0.0f) {

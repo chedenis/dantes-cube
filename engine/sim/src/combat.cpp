@@ -224,7 +224,13 @@ bool Combat::swing(PlayerInfo& p, std::span<PlayerInfo> everyone, f32 yaw, const
         const Candidate& c = hits[i];
         const u16 dmg = roll(w.damageMin, w.damageMax);
         if (c.player) {
+            const u32 deaths = c.player->deaths;
             m_hooks.damagePlayer(*c.player, dmg, creatures::DamageCause::Melee);
+            if (m_hooks.stat) {
+                m_hooks.stat(p.id, "damage_dealt", dmg);
+                if (c.player->deaths != deaths)
+                    m_hooks.stat(p.id, "player_kills", 1);
+            }
             vec3 away = c.player->move.position - p.move.position;
             away.y = 0.0f;
             if (glm::length(away) > 1e-4f)
@@ -238,6 +244,8 @@ bool Combat::swing(PlayerInfo& p, std::span<PlayerInfo> everyone, f32 yaw, const
         h.knockback = w.knockback;
         h.attacker = p.id;
         m_creatures.hit(c.creature, h);
+        if (m_hooks.stat)
+            m_hooks.stat(p.id, "damage_dealt", dmg);
     }
     return true;
 }
@@ -331,11 +339,19 @@ void Combat::stepArrow(Arrow& a, std::span<PlayerInfo> players, f32 dt, bool& re
         h.knockback = a.knockback;
         h.attacker = a.p.owner;
         m_creatures.hit(bestCreature, h);
+        if (m_hooks.stat && a.p.owner != net::kInvalidPlayer)
+            m_hooks.stat(a.p.owner, "damage_dealt", a.p.damage);
         remove = true;
         return;
     }
     if (bestPlayer) {
+        const u32 deaths = bestPlayer->deaths;
         m_hooks.damagePlayer(*bestPlayer, a.p.damage, creatures::DamageCause::Projectile);
+        if (m_hooks.stat && a.p.owner != net::kInvalidPlayer) {
+            m_hooks.stat(a.p.owner, "damage_dealt", a.p.damage);
+            if (bestPlayer->deaths != deaths)
+                m_hooks.stat(a.p.owner, "player_kills", 1);
+        }
         remove = true;
         return;
     }
@@ -368,6 +384,10 @@ void Combat::tick(std::span<PlayerInfo> players, net::Tick, f32 dt) {
         for (PlayerInfo& p : players)
             if (p.id == d.killer)
                 ++p.kills;
+        if (m_hooks.stat) {
+            m_hooks.stat(d.killer, "mob_kills", 1);
+            m_hooks.stat(d.killer, std::string("killed.") + m_creatures.catalog().get(d.archetype).name, 1);
+        }
         if (!m_config.content || !m_hooks.spawnDropped || !m_config.rules.mobLoot)
             continue;
         const items::LootTable* table = m_config.content->lootFor(m_creatures.catalog().get(d.archetype).name);

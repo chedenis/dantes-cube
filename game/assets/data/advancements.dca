@@ -1,0 +1,385 @@
+# Dante's Cube advancements (workstream Q2). Format: dc/items/progress.hpp.
+# Every `need` is a statistic threshold; statistic names are listed in that
+# header (mined.<block>, crafted.<item>, obtained.<item>, killed.<creature>,
+# visited.<biome>, max_depth, sleep, trades, bred, tamed, enchanted, brewed ...).
+# Parents come before children. Names are ids: append new ones, never rename.
+#
+# frame: task (plain), goal (a milestone), challenge (hard; shown in gold).
+
+# ---------------------------------------------------------------------------
+# Getting started
+# ---------------------------------------------------------------------------
+
+[advancement first_light]
+title = First Light
+text = Gather wood from a tree
+icon = oak_log
+need = mined.oak_log|mined.birch_log|mined.pine_log|mined.jungle_log|mined.acacia_log|mined.dark_oak_log|mined.cherry_log|mined.blackwood_log 1
+
+[advancement workbench]
+title = Elbow Grease
+text = Build a workbench
+parent = first_light
+icon = workbench
+need = crafted.workbench|obtained.workbench 1
+
+[advancement wooden_pick]
+title = Splinters
+text = Craft a wooden pickaxe
+parent = workbench
+icon = wooden_pickaxe
+need = crafted.wooden_pickaxe 1
+
+[advancement stone_age]
+title = Rock Bottom
+text = Mine stone with your pickaxe
+parent = wooden_pick
+icon = cobblestone
+need = mined.stone|mined.deepstone 1
+
+[advancement better_tools]
+title = Upgrade Path
+text = Craft a stone pickaxe
+parent = stone_age
+icon = stone_pickaxe
+need = crafted.stone_pickaxe 1
+
+[advancement hot_stuff]
+title = Hot Stuff
+text = Build a furnace
+parent = stone_age
+icon = furnace
+need = obtained.furnace 1
+
+[advancement smelter]
+title = Forged in Fire
+text = Smelt an iron ingot
+parent = hot_stuff
+icon = iron_ingot
+need = obtained.iron_ingot 1
+
+[advancement iron_pick]
+title = Iron Will
+text = Craft an iron pickaxe
+parent = smelter
+icon = iron_pickaxe
+need = crafted.iron_pickaxe 1
+
+[advancement suit_up]
+title = Suit Up
+text = Wear a piece of iron armour
+parent = smelter
+icon = iron_chestplate
+need = obtained.iron_helmet|obtained.iron_chestplate|obtained.iron_leggings|obtained.iron_boots 1
+
+[advancement copper_age]
+title = Penny Bright
+text = Smelt a copper ingot
+parent = hot_stuff
+icon = copper_ingot
+need = obtained.copper_ingot 1
+
+[advancement bucket]
+title = Hole in the Bucket
+text = Make a copper bucket
+parent = copper_age
+icon = copper_bucket
+need = obtained.copper_bucket 1
+
+[advancement garnets]
+title = Red Is the Rarest
+text = Find a garnet
+parent = iron_pick
+frame = goal
+icon = garnet
+need = obtained.garnet 1
+
+[advancement garnet_gear]
+title = Cut Like a Garnet
+text = Craft a garnet pickaxe
+parent = garnets
+icon = garnet_pickaxe
+need = crafted.garnet_pickaxe 1
+
+[advancement garnet_armour]
+title = Crimson Plate
+text = Own a full set of garnet armour
+parent = garnet_gear
+frame = goal
+icon = garnet_chestplate
+need = obtained.garnet_helmet 1
+need = obtained.garnet_chestplate 1
+need = obtained.garnet_leggings 1
+need = obtained.garnet_boots 1
+
+[advancement jade]
+title = Green with Envy
+text = Find jade in the mountains
+parent = iron_pick
+icon = jade
+need = obtained.jade 1
+
+[advancement azurite]
+title = Into the Blue
+text = Mine azurite deep below
+parent = iron_pick
+icon = azurite
+need = obtained.azurite 1
+
+# ---------------------------------------------------------------------------
+# Going down
+# ---------------------------------------------------------------------------
+
+[advancement spelunker]
+title = Spelunker
+text = Go 32 metres below the surface
+parent = stone_age
+icon = torch
+need = max_depth 32
+
+[advancement deep_dark]
+title = Where the Light Fades
+text = Reach the deep caves, 128 metres down
+parent = spelunker
+frame = goal
+icon = deepstone
+need = max_depth 128
+
+[advancement abandon_hope]
+title = Abandon All Hope
+text = Dig all the way down to hell
+parent = deep_dark
+frame = goal
+icon = hellrock
+need = max_depth 512
+
+[advancement hellfire]
+title = Playing with Fire
+text = Smelt a hellfire shard
+parent = abandon_hope
+frame = challenge
+icon = hellfire_shard
+need = obtained.hellfire_shard 1
+
+[advancement hellfire_gear]
+title = Forged Below
+text = Craft a hellfire pickaxe
+parent = hellfire
+frame = challenge
+icon = hellfire_pickaxe
+need = crafted.hellfire_pickaxe 1
+
+[advancement ninth_circle]
+title = The Ninth Circle
+text = Go 2,000 metres below the surface
+parent = abandon_hope
+frame = challenge
+hidden = true
+icon = obsidian
+need = max_depth 2000
+
+# ---------------------------------------------------------------------------
+# Fighting
+# ---------------------------------------------------------------------------
+
+[advancement first_blood]
+title = Monster Hunter
+text = Defeat a monster
+parent = first_light
+icon = wooden_sword
+need = killed.gloomling|killed.bone_knight|killed.ash_imp|killed.shade|killed.bramble_hound 1
+
+[advancement archer]
+title = Quiver Full
+text = Craft a hunting bow
+parent = first_blood
+icon = hunting_bow
+need = crafted.hunting_bow 1
+
+[advancement night_watch]
+title = Night Watch
+text = Defeat a shade
+parent = first_blood
+icon = iron_sword
+need = killed.shade 1
+
+[advancement bone_collector]
+title = Bone Collector
+text = Defeat a bone knight
+parent = first_blood
+frame = goal
+icon = bone_club
+need = killed.bone_knight 1
+
+[advancement imp_slayer]
+title = Imp-ossible
+text = Defeat an ash imp in hell
+parent = abandon_hope
+icon = hellfire_sword
+need = killed.ash_imp 1
+
+[advancement monster_hunter]
+title = Monsters Beware
+text = Defeat 100 monsters
+parent = first_blood
+frame = challenge
+icon = garnet_sword
+need = killed.gloomling|killed.bone_knight|killed.ash_imp|killed.shade|killed.bramble_hound 100
+
+# ---------------------------------------------------------------------------
+# Food and farming
+# ---------------------------------------------------------------------------
+
+[advancement first_meal]
+title = Square Meal
+text = Eat something
+parent = first_light
+icon = apple
+need = eaten.* 1
+
+[advancement cook]
+title = Home Cooking
+text = Cook food on a campfire or in a furnace
+parent = first_meal
+icon = cooked_venison
+need = obtained.cooked_venison|obtained.roast_rabbit|obtained.roast_chicken|obtained.roast_duck|obtained.cooked_fish|obtained.cooked_crab|obtained.baked_potato 1
+
+[advancement farmer]
+title = Green Thumb
+text = Harvest wheat
+parent = first_meal
+icon = wheat
+need = obtained.wheat 1
+
+[advancement baker]
+title = Daily Bread
+text = Bake bread
+parent = farmer
+icon = bread
+need = crafted.bread 1
+
+[advancement balanced_diet]
+title = A Balanced Diet
+text = Eat ten different foods
+parent = cook
+frame = challenge
+icon = harvest_stew
+need = eaten.apple 1
+need = eaten.bread 1
+need = eaten.carrot 1
+need = eaten.baked_potato 1
+need = eaten.glowberry 1
+need = eaten.cooked_venison 1
+need = eaten.roast_rabbit|eaten.roast_chicken|eaten.roast_duck 1
+need = eaten.cooked_fish|eaten.cooked_crab 1
+need = eaten.harvest_stew 1
+need = eaten.gilded_apple 1
+
+# ---------------------------------------------------------------------------
+# Settling in (other workstreams bump these statistics)
+# ---------------------------------------------------------------------------
+
+[advancement sweet_dreams]
+title = Sweet Dreams
+text = Sleep through a night in a bed
+parent = first_light
+icon = wheat
+need = sleep 1
+
+[advancement fair_trade]
+title = Fair Trade
+text = Trade with a villager
+parent = jade
+icon = jade
+need = trades 1
+
+[advancement shepherd]
+title = Two by Two
+text = Breed two animals
+parent = farmer
+icon = wheat_seeds
+need = bred 1
+
+[advancement best_friend]
+title = Best Friend
+text = Tame an animal
+parent = first_light
+icon = bone_club
+need = tamed 1
+
+[advancement enchanter]
+title = Spellbound
+text = Enchant an item
+parent = azurite
+icon = azurite
+need = enchanted 1
+
+[advancement brewer]
+title = Bubbling Over
+text = Brew a potion
+parent = abandon_hope
+icon = bowl
+need = brewed 1
+
+# ---------------------------------------------------------------------------
+# Exploring
+# ---------------------------------------------------------------------------
+
+[advancement wanderer]
+title = Wanderer
+text = Visit five different biomes
+parent = first_light
+icon = oak_sapling
+need = visited.meadow|visited.flower_field|visited.forest|visited.birch_forest|visited.dark_forest|visited.cherry_grove|visited.taiga|visited.snowy_plains|visited.snowy_peaks|visited.desert|visited.badlands|visited.savanna|visited.jungle|visited.swamp|visited.beach 5
+
+[advancement globetrotter]
+title = Globetrotter
+text = Visit every land biome
+parent = wanderer
+frame = challenge
+icon = pink_petals
+need = visited.meadow 1
+need = visited.flower_field 1
+need = visited.forest 1
+need = visited.birch_forest 1
+need = visited.dark_forest 1
+need = visited.cherry_grove 1
+need = visited.taiga 1
+need = visited.snowy_plains 1
+need = visited.snowy_peaks 1
+need = visited.desert 1
+need = visited.badlands 1
+need = visited.savanna 1
+need = visited.jungle 1
+need = visited.swamp 1
+
+[advancement long_walk]
+title = Long Walk Home
+text = Travel 10 kilometres on foot
+parent = wanderer
+frame = goal
+icon = leather_boots
+need = walk_cm|sprint_cm 1000000
+
+[advancement deep_diver]
+title = Deep Diver
+text = Swim 500 metres
+parent = wanderer
+icon = raw_fish
+need = swim_cm 50000
+
+[advancement builder]
+title = Master Builder
+text = Place 1,000 blocks
+parent = workbench
+frame = goal
+icon = oak_planks
+need = placed.* 1000
+
+[advancement miner]
+title = Mole
+text = Mine 5,000 blocks
+parent = stone_age
+frame = challenge
+icon = iron_pickaxe
+need = mined.* 5000

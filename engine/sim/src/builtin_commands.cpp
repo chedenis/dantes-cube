@@ -40,6 +40,29 @@ std::string nameOf(const Sim& sim, net::PlayerId id) {
     return "Server";
 }
 
+bool isNumberLike(std::string_view w) {
+    return !w.empty() && (w[0] == '~' || w[0] == '-' || w[0] == '+' || (w[0] >= '0' && w[0] <= '9') || w[0] == '.');
+}
+
+std::optional<vec3> parsePosition(std::span<const std::string_view> args, usize at, vec3 base) {
+    if (args.size() < at + 3)
+        return std::nullopt;
+    const std::optional<f32> x = parseCoordinate(args[at], base.x);
+    const std::optional<f32> y = parseCoordinate(args[at + 1], base.y);
+    const std::optional<f32> z = parseCoordinate(args[at + 2], base.z);
+    if (!x || !y || !z)
+        return std::nullopt;
+    return vec3(*x, *y, *z);
+}
+
+vec3 senderFeet(const Sim& sim, net::PlayerId sender) {
+    if (const PlayerInfo* p = sim.player(sender))
+        return p->move.position;
+    return vec3(0.0f);
+}
+
+} // namespace
+
 // Player selectors: a name, @s (yourself), @p (nearest player), @a (everyone),
 // @r (someone at random). Empty when nothing matches.
 std::vector<net::PlayerId> resolveTargets(const Sim& sim, net::PlayerId sender, std::string_view word) {
@@ -84,29 +107,6 @@ std::string targetNames(const Sim& sim, std::span<const net::PlayerId> ids) {
     }
     return out;
 }
-
-bool isNumberLike(std::string_view w) {
-    return !w.empty() && (w[0] == '~' || w[0] == '-' || w[0] == '+' || (w[0] >= '0' && w[0] <= '9') || w[0] == '.');
-}
-
-std::optional<vec3> parsePosition(std::span<const std::string_view> args, usize at, vec3 base) {
-    if (args.size() < at + 3)
-        return std::nullopt;
-    const std::optional<f32> x = parseCoordinate(args[at], base.x);
-    const std::optional<f32> y = parseCoordinate(args[at + 1], base.y);
-    const std::optional<f32> z = parseCoordinate(args[at + 2], base.z);
-    if (!x || !y || !z)
-        return std::nullopt;
-    return vec3(*x, *y, *z);
-}
-
-vec3 senderFeet(const Sim& sim, net::PlayerId sender) {
-    if (const PlayerInfo* p = sim.player(sender))
-        return p->move.position;
-    return vec3(0.0f);
-}
-
-} // namespace
 
 void registerBuiltinCommands(Sim& sim, CommandRegistry& reg, BuiltinHooks hooks) {
     Sim* s = &sim;
@@ -199,6 +199,10 @@ void registerBuiltinCommands(Sim& sim, CommandRegistry& reg, BuiltinHooks hooks)
                 const std::optional<world::Difficulty> d = world::parseDifficulty(c.args[0]);
                 if (!d) {
                     c.error(std::format("Unknown difficulty {}: use peaceful, easy, normal or hard", c.args[0]));
+                    return;
+                }
+                if (s->hardcore() && *d != world::Difficulty::Hard) {
+                    c.error("A hardcore world is always on hard");
                     return;
                 }
                 s->setDifficulty(*d);

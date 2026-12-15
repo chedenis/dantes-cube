@@ -24,6 +24,7 @@
 #include "builtin_commands.hpp"
 #include "combat.hpp"
 #include "fluid_sim.hpp"
+#include "progress_tracker.hpp"
 
 #include <algorithm>
 #include <format>
@@ -55,7 +56,8 @@ void chatFrom(Sim& sim, net::PlayerId player, std::string_view line) {
 // per line. Unknown lines are ignored (older or newer builds).
 std::string encodeRules(const SimConfig& c) {
     std::string out = "# Dante's Cube world rules\n";
-    out += std::format("difficulty {}\ncheats {}\n", world::difficultyName(c.difficulty), c.cheats ? "true" : "false");
+    out += std::format("difficulty {}\ncheats {}\nhardcore {}\n", world::difficultyName(c.difficulty),
+                       c.cheats ? "true" : "false", c.hardcore ? "true" : "false");
     for (std::string_view name : world::gameRuleNames())
         out += std::format("{} {}\n", name, *world::gameRuleValue(c.rules, name));
     return out;
@@ -74,6 +76,8 @@ void decodeRules(std::string_view text, SimConfig& c) {
                 c.difficulty = *d;
         } else if (key == "cheats") {
             c.cheats = value == "true";
+        } else if (key == "hardcore") {
+            c.hardcore = c.hardcore || value == "true"; // a hardcore world stays one
         } else {
             world::setGameRule(c.rules, key, value);
         }
@@ -273,6 +277,9 @@ struct Sim::Impl {
     void damagePlayer(PlayerInfo& p, u16 amount, creatures::DamageCause cause) {
         using creatures::DamageCause;
         const world::GameRules& rules = config->rules;
+        // Creative and spectator players can't be hurt (only /kill reaches them).
+        if (!world::canBeHurt(p.mode) && cause != DamageCause::Generic)
+            return;
         if ((cause == DamageCause::Fall && !rules.fallDamage) || (cause == DamageCause::Drown && !rules.drowningDamage) ||
             ((cause == DamageCause::Lava || cause == DamageCause::Fire) && !rules.fireDamage))
             return;
@@ -291,6 +298,7 @@ struct Sim::Impl {
         if (amount == 0)
             return;
         exhaust(p, items::kExhaustHurt);
+        tracker->hurt(p, std::min(amount, p.health));
         if (amount < p.health) {
             p.health = static_cast<u16>(p.health - amount);
             return;
@@ -299,8 +307,23 @@ struct Sim::Impl {
         DC_LOG_INFO("sim: player {} died (cause {})", p.id, static_cast<int>(cause));
         chat.push_back({net::ChatKind::System, net::kInvalidPlayer, net::kInvalidPlayer, "",
                         p.name + " " + std::string(deathMessage(cause))});
+        tracker->died(p, causeName(cause));
         if (!rules.keepInventory)
             dropInventory(p);
+        if (config->hardcore) {
+            // One life: the player stays where they fell, as a spectator.
+            p.mode = world::GameMode::Spectator;
+            p.containerOpen = false;
+            p.health = p.maxHealth;
+            p.breath = kMaxBreathTicks;
+            p.hunger = items::HungerState{};
+            p.eatSeconds = 0.0f;
+            p.move.velocity = vec3(0.0f);
+            p.attackCooldown = p.drawSeconds = p.immuneSeconds = 0.0f;
+            chat.push_back({net::ChatKind::System, net::kInvalidPlayer, net::kInvalidPlayer, "",
+                            p.name + " has no lives left and now watches as a spectator"});
+            return;
+        }
         p.health = p.maxHealth;
         p.breath = kMaxBreathTicks;
         p.hunger = items::HungerState{};
@@ -308,6 +331,23 @@ struct Sim::Impl {
         p.move = world::MoveState{};
         p.move.position = spawnPoint();
         p.attackCooldown = p.drawSeconds = p.immuneSeconds = 0.0f;
+    }
+
+    // Stat names for killed_by.<cause> when no creature is known.
+    static std::string_view causeName(creatures::DamageCause cause) {
+        using creatures::DamageCause;
+        switch (cause) {
+        case DamageCause::Fall: return "fall";
+        case DamageCause::Drown: return "drowning";
+        case DamageCause::Lava: return "lava";
+        case DamageCause::Fire: return "fire";
+        case DamageCause::Creature: return "monster";
+        case DamageCause::Suffocate: return "suffocation";
+        case DamageCause::Melee: return "player";
+        case DamageCause::Projectile: return "arrow";
+        case DamageCause::Generic: break;
+        }
+        return "other";
     }
 
     static std::string_view deathMessage(creatures::DamageCause cause) {
@@ -466,13 +506,17 @@ struct Sim::Impl {
         return sp;
     }
     std::filesystem::path playersFile() const { return config->saveDir / "players.dcp"; }
+    // Statistics, advancements and game modes (workstream Q2).
+    std::unique_ptr<ProgressTracker> tracker;
+    std::unordered_map<std::string, items::SavedProgress> savedProgress; // players not here, by name
+    std::filesystem::path progressFile() const { return config->saveDir / "progress.dcp"; }
     std::filesystem::path furnacesFile() const { return config->saveDir / "furnaces.dcf"; }
     std::filesystem::path campfiresFile() const { return config->saveDir / "campfires.dcf"; }
 
     // Hunger (dc/items/hunger.hpp): survival only.
     bool hungerOn() const { return config->content && config->hunger; }
     void exhaust(PlayerInfo& p, f32 amount) {
-        if (hungerOn()) // Peaceful: no drain (dc/world/rules.hpp)
+        if (hungerOn() && p.mode == world::GameMode::Survival) // Peaceful: no drain (dc/world/rules.hpp)
             items::addExhaustion(p.hunger, amount * world::hungerDrainScale(config->difficulty));
     }
     std::unordered_map<net::PlayerId, items::ItemId> eatingItem; // what eatSeconds counts towards
@@ -684,8 +728,21 @@ bool Sim::Impl::applyInventory(PlayerInfo& p, const net::InventoryRequest& req) 
     case net::InventoryOp::CloseContainer:
         p.containerOpen = false;
         return false;
-    case net::InventoryOp::CreativeTake:
-        return false; // TODO(Q2): creative palette
+    case net::InventoryOp::CreativeTake: {
+        // The creative palette: any item into any storage slot (armour slots
+        // still take only matching armour, through MoveSlot).
+        if (p.mode != world::GameMode::Creative || req.to >= items::kInventorySlots)
+            return false;
+        if (req.item == items::kNoItem) {
+            p.inventory.setSlot(req.to, {});
+            return true;
+        }
+        if (!content.items.valid(req.item))
+            return false;
+        const u16 n = static_cast<u16>(std::clamp<u32>(req.times, 1, content.items.maxStack(req.item)));
+        p.inventory.setSlot(req.to, {req.item, n, 0, 0});
+        return true;
+    }
     case net::InventoryOp::MoveSlot:
         if (req.from >= net::kContainerSlotBase || req.to >= net::kContainerSlotBase)
             return containerMove(p, req.from, req.to, 0);
@@ -726,6 +783,8 @@ bool Sim::Impl::applyInventory(PlayerInfo& p, const net::InventoryRequest& req) 
         const u32 times = std::clamp<u32>(req.times, 1, 64);
         while (made < times && p.inventory.craft(content.items, recipe))
             ++made;
+        if (made > 0)
+            tracker->crafted(p, recipe.output.item, made * recipe.output.count);
         return made > 0;
     }
     }
@@ -882,6 +941,7 @@ void Sim::Impl::stepEating(PlayerInfo& p, bool use, f32 dt) {
         return;
     p.eatSeconds = 0.0f;
     items::eat(p.hunger, d->food);
+    p.stats.add(std::string("eaten.") + d->name);
     p.inventory.takeOne(p.selectedSlot);
     markInventory(p.id);
     if (d->food.leftover != items::kNoItem) {
@@ -1065,6 +1125,8 @@ void Sim::Impl::stepDropped(f32 dt) {
         if (tick < d.pickableAt || d.item.stack.empty() || !content)
             continue;
         for (PlayerInfo& p : players) {
+            if (!world::touchesWorld(p.mode))
+                continue; // spectators pick nothing up
             // Distance from the item to the segment between the player's feet and eyes.
             const vec3 feet = p.move.position;
             const f32 y = std::clamp(d.item.position.y, feet.y, feet.y + shape.eyeHeight);
@@ -1104,7 +1166,8 @@ bool Sim::Impl::applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEd
         if (targetBlock == world::kAir || registry.info(targetBlock).hardness < 0.0f)
             return false;
         items::ItemStack held = content ? p.inventory.slot(p.selectedSlot) : items::ItemStack{};
-        if (content && config->checkBreakTime) {
+        const bool creative = p.mode == world::GameMode::Creative;
+        if (content && config->checkBreakTime && !creative) { // creative breaks at once
             // Hold to break, timed here too: attack must have been held for
             // most of the break time since the last break (client frames and
             // server ticks don't line up exactly, so allow 20% and two ticks).
@@ -1120,6 +1183,7 @@ bool Sim::Impl::applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEd
                                            : world::kAir;
         world.setBlock(e.target, remains);
         out = {e.target, remains, p.id};
+        tracker->blockBroken(p, targetBlock);
         dropFurnace(e.target);
         dropCampfire(e.target);
         exhaust(p, items::kExhaustBreakBlock);
@@ -1132,10 +1196,10 @@ bool Sim::Impl::applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEd
                                  (static_cast<u64>(static_cast<u32>(e.target.y)) * 19349663u << 20) ^
                                  (static_cast<u64>(static_cast<u32>(e.target.z)) * 83492791u << 40);
             std::vector<items::ItemStack> drops = items::harvestDrops(*content, targetBlock, held, dropSeed);
-            if (!config->rules.doTileDrops)
+            if (!config->rules.doTileDrops || creative)
                 drops.clear();
             // Tools wear one use per block that takes any time to break.
-            if (items::toolOf(*content, held) && registry.info(targetBlock).hardness > 0.0f) {
+            if (!creative && items::toolOf(*content, held) && registry.info(targetBlock).hardness > 0.0f) {
                 const bool broke = items::addWear(*content, held, 1);
                 p.inventory.setSlot(p.selectedSlot, broke ? items::ItemStack{} : held);
                 markInventory(p.id);
@@ -1183,7 +1247,8 @@ bool Sim::Impl::applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEd
                     return false;
         world.setBlock(at, placed);
         out = {at, placed, p.id};
-        if (content) {
+        tracker->blockPlaced(p, placed);
+        if (content && p.mode != world::GameMode::Creative) { // creative places without spending
             p.inventory.takeOne(p.selectedSlot);
             markInventory(p.id);
         }
@@ -1427,6 +1492,22 @@ Sim::Sim(const world::BlockRegistry& registry, const SimConfig& config) : m_conf
         if (std::optional<std::string> text = fs::readText(m_config.saveDir / "rules.dcr"))
             decodeRules(*text, m_config);
     m_config.pvp = m_config.rules.pvp;
+    if (m_config.hardcore)
+        m_config.difficulty = world::Difficulty::Hard; // hardcore is always hard
+    {
+        Impl* im = m_impl.get();
+        m_impl->tracker = std::make_unique<ProgressTracker>(m_config, registry, [im](net::ChatMessage m) {
+            im->chat.push_back(std::move(m));
+        });
+    }
+    if (store)
+        if (std::optional<std::string> text = fs::readText(m_config.saveDir / "progress.dcp")) {
+            std::vector<std::string> warnings;
+            for (items::SavedProgress& sp : items::decodeSavedProgress(*text, &warnings))
+                m_impl->savedProgress[sp.name] = std::move(sp);
+            for (const std::string& w : warnings)
+                DC_LOG_WARN("sim: progress.dcp {}", w);
+        }
     m_impl->baseCaps = m_impl->creatureSystem->spawnCaps();
     m_impl->applySpawnCaps();
     {
@@ -1459,6 +1540,7 @@ Sim::Sim(const world::BlockRegistry& registry, const SimConfig& config) : m_conf
             return it == im->yaw.end() ? 0.0f : it->second;
         };
         registerBuiltinCommands(*this, m_impl->commands, std::move(bh));
+        registerProgressCommands(*this, m_impl->commands);
     }
     if (m_config.growth) {
         m_impl->growable.assign(registry.size(), false);
@@ -1504,6 +1586,7 @@ Sim::Sim(const world::BlockRegistry& registry, const SimConfig& config) : m_conf
     hooks.inventoryChanged = [impl](net::PlayerId id) { impl->markInventory(id); };
     hooks.allocateId = [impl] { return impl->nextEntity++; };
     hooks.solid = [impl](ivec3 v) { return impl->solid(v); };
+    hooks.stat = [this](net::PlayerId id, std::string_view key, u64 amount) { addStat(id, key, amount); };
     m_impl->combat = std::make_unique<Combat>(m_impl->world, m_config, *m_impl->creatureSystem, std::move(hooks),
                                               m_config.seed.value);
     if (m_impl->store)
@@ -1551,6 +1634,13 @@ net::PlayerId Sim::addPlayer(std::string_view name) {
             p.move.position = saved->second.position;
         m_impl->savedPlayers.erase(saved);
     }
+    {
+        auto prog = m_impl->savedProgress.find(p.name);
+        const bool restore = prog != m_impl->savedProgress.end() && !nameInUse;
+        m_impl->tracker->join(p, restore ? &prog->second : nullptr);
+        if (restore)
+            m_impl->savedProgress.erase(prog);
+    }
     m_impl->players.push_back(std::move(p));
     const net::PlayerId id = m_impl->players.back().id;
     if (m_config.content)
@@ -1567,7 +1657,9 @@ void Sim::removePlayer(net::PlayerId id) {
                                 p->name + " left the game"});
         if (m_config.content)
             m_impl->savedPlayers[p->name] = m_impl->savedFrom(*p);
+        m_impl->savedProgress[p->name] = m_impl->tracker->saved(*p);
     }
+    m_impl->tracker->leave(id);
     std::erase_if(m_impl->players, [&](const PlayerInfo& p) { return p.id == id; });
     m_impl->combat->forget(id);
     m_impl->yaw.erase(id);
@@ -1599,18 +1691,38 @@ const items::CampfireState* Sim::campfire(ivec3 voxel) const {
     return it == m_impl->campfires.end() ? nullptr : &it->second;
 }
 
-// TODO(Q2): game modes, statistics and advancements.
 bool Sim::hardcore() const { return m_config.hardcore; }
+
 void Sim::setGameMode(net::PlayerId id, world::GameMode mode) {
-    if (PlayerInfo* p = m_impl->findPlayer(id))
-        p->mode = mode;
+    PlayerInfo* p = m_impl->findPlayer(id);
+    if (!p || p->mode == mode)
+        return;
+    p->mode = mode;
+    if (mode != world::GameMode::Survival) {
+        p->health = p->maxHealth;
+        p->breath = kMaxBreathTicks;
+        p->drawSeconds = p->eatSeconds = 0.0f;
+    }
+    if (mode == world::GameMode::Spectator)
+        p->containerOpen = false;
+    m_impl->chat.push_back({net::ChatKind::Feedback, net::kInvalidPlayer, id, "",
+                            std::format("Your game mode is now {}", world::gameModeName(mode))});
 }
+
 void Sim::addStat(net::PlayerId id, std::string_view key, u64 amount) {
     if (PlayerInfo* p = m_impl->findPlayer(id))
         p->stats.add(key, amount);
 }
-bool Sim::grantAdvancement(net::PlayerId, std::string_view) { return false; }
-bool Sim::revokeAdvancement(net::PlayerId, std::string_view) { return false; }
+
+bool Sim::grantAdvancement(net::PlayerId id, std::string_view name) {
+    PlayerInfo* p = m_impl->findPlayer(id);
+    return p && m_impl->tracker->grant(*p, name);
+}
+
+bool Sim::revokeAdvancement(net::PlayerId id, std::string_view name) {
+    PlayerInfo* p = m_impl->findPlayer(id);
+    return p && m_impl->tracker->revoke(*p, name);
+}
 
 std::vector<Sim::Projectile> Sim::projectiles() const {
     return m_impl->combat->projectiles();
@@ -1655,22 +1767,42 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
                          return a.player != b.player ? a.player < b.player : a.sequence < b.sequence;
                      });
     std::vector<net::PlayerId> commanded;
-    for (const net::PlayerCommand& c : s.sorted) {
-        PlayerInfo* p = s.findPlayer(c.player);
+    for (const net::PlayerCommand& command : s.sorted) {
+        PlayerInfo* p = s.findPlayer(command.player);
         if (!p)
             continue;
         if (commanded.empty() || commanded.back() != p->id)
             commanded.push_back(p->id);
-        if (c.sequence <= p->lastSequence)
+        if (command.sequence <= p->lastSequence)
             continue;
-        p->lastSequence = c.sequence;
+        p->lastSequence = command.sequence;
+        // Game modes (workstream Q2): spectators fly through everything and
+        // touch nothing; creative players may always fly.
+        const net::PlayerCommand* cmd = &command;
+        net::PlayerCommand limited;
+        if (!world::touchesWorld(p->mode)) {
+            limited = command;
+            limited.edit = {};
+            limited.inventory = {};
+            limited.sign = {};
+            limited.attack = false;
+            limited.use = false;
+            cmd = &limited;
+            p->containerOpen = false;
+        }
+        const net::PlayerCommand& c = *cmd;
+        if (c.wantStats)
+            s.tracker->wantStats(p->id);
         world::MoveInput move = c.move;
+        move.noclip = p->mode == world::GameMode::Spectator;
+        move.fly = move.fly || move.noclip;
         move.pitch = c.pitch; // not on the wire inside MoveInput (swimming follows the look)
         if (s.hungerOn() && !items::canSprint(p->hunger.food))
             move.sprint = false; // too hungry to sprint (the client predicts the same)
         const world::MoveState before = p->move;
         p->move = world::stepMovement(p->move, move, world::CollisionQuery(solid), world::FluidQuery(fluid), dt);
         s.movementExhaustion(*p, before, move);
+        s.tracker->moved(*p, before, move, !move.noclip && world::playerImmersion(p->move, world::FluidQuery(fluid)).waist);
         p->pitch = glm::clamp(c.pitch, -1.5707964f, 1.5707964f);
         s.yaw[p->id] = c.move.yaw;
         p->selectedSlot = static_cast<u8>(std::min<u32>(c.selectedSlot, items::kHotbarSlots - 1));
@@ -1700,9 +1832,14 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
     r.tick = ++s.tick;
     s.stepPeaceful(dt);
     for (PlayerInfo& p : s.players) {
+        if (p.mode != world::GameMode::Survival) {
+            p.breath = kMaxBreathTicks; // creative and spectator players never drown
+            continue;
+        }
         s.tickBreath(p, s.tick);
         s.tickHunger(p, dt);
     }
+    s.tracker->tick(s.players, s.tick, s.generator);
     s.streamChunks(m_config.viewRadiusChunks);
 
     // Fluids: newly loaded chunks first (a few per tick), then due flow steps.
@@ -1733,7 +1870,7 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
     // Creatures see every player, then think and move.
     s.observers.clear();
     for (const PlayerInfo& p : s.players)
-        s.observers.push_back({p.id, p.entity, p.move.position});
+        s.observers.push_back({p.id, p.entity, p.move.position, world::canBeHurt(p.mode)});
     if (s.dayLength > 0 && m_config.rules.doDaylightCycle)
         ++s.dayClock;
     s.creatureSystem->tick(s.tick, dt, s.observers);
@@ -1755,6 +1892,7 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
         e.maxHealth = p.maxHealth;
         e.breath = static_cast<u8>(u32{p.breath} * 255u / kMaxBreathTicks);
         e.food = s.hungerOn() ? p.hunger.food : items::kMaxFood;
+        e.mode = static_cast<u8>(p.mode);
         if (s.config->content) {
             e.item = p.inventory.slot(p.selectedSlot).item;
             for (u32 a = 0; a < items::kArmorSlots; ++a)
@@ -1778,8 +1916,10 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
     if (m_config.content)
         s.containerUpdates(r.containers);
     for (net::PlayerId id : s.inventoryDirty)
-        if (const PlayerInfo* p = s.findPlayer(id))
+        if (PlayerInfo* p = s.findPlayer(id)) {
             r.inventories.push_back(snapshotOf(id, p->inventory));
+            s.tracker->inventoryChanged(*p);
+        }
     s.inventoryDirty.clear();
     s.stepDropped(dt);
     for (const Impl::Dropped& d : s.dropped) {
@@ -1797,6 +1937,7 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
     s.pendingDespawn.clear();
     s.creatureSystem->drainDespawned(r.despawned);
     s.combat->drainDespawned(r.despawned);
+    s.tracker->appendSnapshots(s.players, s.tick, r.progress);
     r.chat = std::move(s.chat);
     s.chat.clear();
     return r;
@@ -1881,6 +2022,17 @@ bool Sim::save() {
         ok &= fs::writeTextAtomic(s.campfiresFile(), items::encodeCampfires(campfires, m_config.content->items));
     }
     {
+        // Game modes, statistics and advancements of everyone who has played here.
+        std::unordered_map<std::string, items::SavedProgress> byName = s.savedProgress;
+        for (const PlayerInfo& p : s.players)
+            byName[p.name] = s.tracker->saved(p);
+        std::vector<items::SavedProgress> all;
+        for (auto& [name, sp] : byName)
+            all.push_back(std::move(sp));
+        std::sort(all.begin(), all.end(), [](const auto& x, const auto& y) { return x.name < y.name; });
+        ok &= fs::writeTextAtomic(s.progressFile(), items::encodeSavedProgress(all));
+    }
+    {
         std::vector<world::SignText> all = s.signs.all();
         std::sort(all.begin(), all.end(), [](const world::SignText& a, const world::SignText& b) {
             return std::tie(a.voxel.x, a.voxel.y, a.voxel.z) < std::tie(b.voxel.x, b.voxel.y, b.voxel.z);
@@ -1899,7 +2051,7 @@ bool Sim::save() {
 world::Difficulty Sim::difficulty() const { return m_config.difficulty; }
 
 void Sim::setDifficulty(world::Difficulty difficulty) {
-    if (difficulty == m_config.difficulty)
+    if (difficulty == m_config.difficulty || m_config.hardcore) // hardcore stays on Hard
         return;
     m_config.difficulty = difficulty;
     m_impl->applySpawnCaps();

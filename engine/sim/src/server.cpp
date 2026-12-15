@@ -138,6 +138,7 @@ void Server::Impl::handleHello(net::ConnectionId c, const net::ClientHello& hell
     welcome.tickRateHz = config.sim.tickRateHz;
     welcome.worldSeed = sim.config().seed.value; // a loaded world keeps its saved seed
     welcome.contentHash = sim.config().content ? sim.config().content->hash : 0;
+    welcome.hardcore = sim.hardcore();
     for (const std::string& name : hello.localPlayerNames) {
         const net::PlayerId p = sim.addPlayer(name);
         conn.players.push_back(p);
@@ -195,6 +196,7 @@ void Server::Impl::replicate(const TickResult& result) {
     std::vector<net::InventorySnapshot> inventories;
     std::vector<net::ContainerSnapshot> containers;
     std::vector<net::ChatMessage> chat;
+    std::vector<net::ProgressSnapshot> progress;
     for (const net::ChatMessage& m : result.chat) // the console sees everything said
         if (m.to == net::kInvalidPlayer)
             DC_LOG_INFO("chat: {}{}{}", m.fromName, m.fromName.empty() ? "" : ": ", m.text);
@@ -237,6 +239,11 @@ void Server::Impl::replicate(const TickResult& result) {
             if (m.to == net::kInvalidPlayer || std::find(conn.players.begin(), conn.players.end(), m.to) != conn.players.end())
                 chat.push_back(m);
 
+        progress.clear();
+        for (const net::ProgressSnapshot& p : result.progress)
+            if (std::find(conn.players.begin(), conn.players.end(), p.player) != conn.players.end())
+                progress.push_back(p);
+
         net::ReplicationInput in;
         in.tick = result.tick;
         in.world = &sim.world();
@@ -249,13 +256,14 @@ void Server::Impl::replicate(const TickResult& result) {
         in.signs = &sim.signs();
         in.signEdits = result.signs;
         in.chat = chat;
+        in.progress = progress;
         in.dayClock = sim.dayClock();
         in.dayLength = sim.dayLengthTicks();
         net::ServerUpdate full = replicator.buildUpdate(connection, in);
 
         if (!full.chunks.empty() || !full.unloadChunks.empty() || !full.edits.empty() ||
             !full.despawned.empty() || !full.inventories.empty() || !full.containers.empty() ||
-            !full.signs.empty() || !full.chat.empty()) {
+            !full.signs.empty() || !full.chat.empty() || !full.progress.empty()) {
             net::ServerUpdate ordered;
             ordered.tick = full.tick;
             ordered.edits = std::move(full.edits);
@@ -266,6 +274,7 @@ void Server::Impl::replicate(const TickResult& result) {
             ordered.containers = std::move(full.containers);
             ordered.signs = std::move(full.signs);
             ordered.chat = std::move(full.chat);
+            ordered.progress = std::move(full.progress);
             ordered.dayClock = full.dayClock;
             ordered.dayLength = full.dayLength;
             send(connection, net::Channel::Reliable, ordered);

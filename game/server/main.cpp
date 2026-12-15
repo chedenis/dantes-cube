@@ -6,6 +6,8 @@
 //     --creative  no inventories: players place any block
 //     --cheats    players may run cheat commands (/give, /tp, /gamerule ...)
 //     --difficulty peaceful|easy|normal|hard   (a new world; saved worlds keep theirs)
+//     --hardcore  one life: dying makes a player a spectator (a new world; saved worlds keep theirs)
+//     --gamemode survival|creative|spectator   what players new to the world start in
 //
 // Lines typed on stdin run as server commands (/help lists them; the console
 // may always cheat). Chat is printed to the log.
@@ -57,6 +59,10 @@ int main(int argc, char** argv) {
             creative = true;
         } else if (k == "--cheats") {
             config.sim.cheats = true;
+        } else if (k == "--hardcore") {
+            config.sim.hardcore = true;
+        } else if (k == "--gamemode" && i + 1 < argc && world::parseGameMode(argv[i + 1])) {
+            config.sim.gameMode = *world::parseGameMode(argv[++i]);
         } else if (k == "--difficulty" && i + 1 < argc && world::parseDifficulty(argv[i + 1])) {
             config.sim.difficulty = *world::parseDifficulty(argv[++i]);
         } else if (k == "--save" && i + 1 < argc) {
@@ -69,6 +75,7 @@ int main(int argc, char** argv) {
 
     world::BlockRegistry blocks;
     game::registerGameBlocks(blocks);
+    config.sim.advancements = game::loadGameAdvancements();
     config.sim.growth = game::makeGameGrowth(blocks); // saplings grow into trees, crops ripen
     { // nature first (keeping off town ground), then towns; their villagers live there
         auto towns = std::make_shared<game::TownPass>(blocks);

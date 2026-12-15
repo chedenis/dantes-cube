@@ -6,6 +6,7 @@
 #include "dc/core/profile.hpp"
 #include "dc/core/hash.hpp"
 #include "dc/creatures/catalog.hpp"
+#include "dc/world/rules.hpp"
 #include "figures.hpp"
 
 #include <glm/gtc/quaternion.hpp>
@@ -92,6 +93,8 @@ std::span<const render::EntityBox> EntityView::build(f32 dt, f32 tickRateHz, std
     const f32 max2 = maxDistance * maxDistance;
     for (const creatures::SmoothedEntity& s : m_smoothed) {
         const net::EntityState& e = s.state;
+        if (e.kind == net::EntityKind::Player && e.mode == static_cast<u8>(world::GameMode::Spectator))
+            continue; // spectators are unseen (their own camera still works)
         if (e.kind == net::EntityKind::Player) {
             const bool local = std::find(localPlayers.begin(), localPlayers.end(), e.owner) != localPlayers.end();
             m_players.push_back({e.owner, e.position, e.velocity, e.yaw, s.walkPhase, s.hurt, local, e.item, e.anim, e.armor});

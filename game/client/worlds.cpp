@@ -70,7 +70,7 @@ std::string serializeWorldOptions(const WorldOptions& o) {
     auto b = [](bool v) { return std::string(v ? "true" : "false"); };
     line("name", o.name);
     line("seed", std::to_string(o.seed));
-    line("mode", o.mode == GameMode::Creative ? "creative" : "survival");
+    line("mode", o.mode == GameMode::Creative ? "creative" : o.mode == GameMode::Hardcore ? "hardcore" : "survival");
     line("towns", b(o.towns));
     line("creatures", b(o.creatures));
     line("nature", b(o.nature));
@@ -109,7 +109,7 @@ WorldOptions parseWorldOptions(std::string_view text) {
         bool ok = true;
         if (k == "name") o.name = std::string(v);
         else if (k == "seed") ok = parseNum(v, o.seed);
-        else if (k == "mode") o.mode = v == "creative" ? GameMode::Creative : GameMode::Survival;
+        else if (k == "mode") o.mode = v == "creative" ? GameMode::Creative : v == "hardcore" ? GameMode::Hardcore : GameMode::Survival;
         else if (k == "towns") ok = parseBool(v, o.towns);
         else if (k == "creatures") ok = parseBool(v, o.creatures);
         else if (k == "nature") ok = parseBool(v, o.nature);

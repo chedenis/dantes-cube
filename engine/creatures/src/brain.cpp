@@ -22,6 +22,8 @@ const Observer* nearestPlayer(std::span<const Observer> players, vec3 pos, f32& 
     const Observer* best = nullptr;
     dist = std::numeric_limits<f32>::max();
     for (const Observer& o : players) {
+        if (!o.targetable)
+            continue; // creative and spectator players: not prey, not a threat
         const f32 d = glm::distance(o.position, pos);
         if (d < dist) {
             dist = d;
