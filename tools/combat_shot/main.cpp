@@ -7,11 +7,15 @@
 // combat HUD and the hotbar are drawn exactly as in the game.
 //
 //   dc_combat_shot [--out DIR] [--frames N] [--every K] [--size WxH] [--third-person]
-//                  [--scene melee|bow|mixed|food]
+//                  [--scene melee|bow|mixed|food|boss]
 //
 // --scene food: a hungry player (food 9, from a players.dcp written into a
 // temporary save) builds a campfire, puts raw venison on it and eats bread:
 // the food bar, the eating bar and food popping off the fire.
+//
+// --scene boss puts the Hollow King's lair (dc/sim/boss.hpp) 14 m ahead of the
+// player on the flat world: he wakes at once, throws fireballs, and (enraged
+// below half health) summons ash imps and slams the ground.
 
 #include <charconv>
 #include <cmath>
@@ -131,6 +135,15 @@ int main(int argc, char** argv) {
     sc.sim.generator.surfaceAmplitude = 0;
     sc.sim.generator.caveDensity = 0.0f;
     sc.sim.viewRadiusChunks = 4;
+    const bool bossScene = args.scene == "boss";
+    if (bossScene) { // the lair floor 14 m ahead of where players start
+        sim::Sim probe(blocks, sc.sim);
+        const net::PlayerId q = probe.addPlayer("probe");
+        probe.tick({});
+        sim::BossLair lair;
+        lair.centre = ivec3(glm::floor(probe.player(q)->move.position)) + ivec3(0, -1, -14);
+        sc.sim.bossLair = lair;
+    }
     const bool foodScene = args.scene == "food";
     if (foodScene) {
         // Start hungry: a save whose player "Dante" has 9 food.
@@ -169,8 +182,8 @@ int main(int argc, char** argv) {
     bool prevBreak = false, prevPlace = false;
     auto item = [&](const char* name) { return content->items.find(name).value_or(items::kNoItem); };
     const creatures::Catalog& catalog = server.sim().creatureSystem().catalog();
-    const bool melee = args.scene != "bow";
-    const bool bow = args.scene != "melee";
+    const bool melee = args.scene != "bow" && !bossScene;
+    const bool bow = args.scene != "melee" && !bossScene;
     const f64 bowFrom = 1.5; // seconds: the bow comes out for anything further than 6 m
     f32 drawHeld = 0.0f;
 
@@ -228,7 +241,7 @@ int main(int argc, char** argv) {
         }
         if (me && t > 1.0 && !armed) {
             armed = true;
-            sim.give(me->id, {item("iron_sword"), 1, 0});
+            sim.give(me->id, {item(bossScene ? "hellfire_sword" : "iron_sword"), 1, 0});
             sim.give(me->id, {item("hunting_bow"), 1, 0});
             sim.give(me->id, {item("iron_war_axe"), 1, 0});
             sim.give(me->id, {item("arrow"), 32, 0});
@@ -283,7 +296,7 @@ int main(int argc, char** argv) {
                         drawHeld = 0.0f; // loose
                     }
                 } else {
-                    attack = aimed && bestDist < 2.6f;
+                    attack = aimed && bestDist < (bossScene ? 3.8f : 2.6f);
                     // Step in when the pack is a little too far, back off when crowded.
                     in.move.y = bestDist > 8.0f ? 0.0f : bestDist > 2.2f ? 0.6f : bestDist < 1.2f ? -0.4f : 0.0f;
                 }

@@ -25,6 +25,7 @@
 #include "item_content.hpp"
 #include "nature_features.hpp"
 #include "settlements.hpp"
+#include "hell.hpp"
 #include "structures.hpp"
 #include "town_ground.hpp"
 #include "dc/core/log.hpp"
@@ -78,9 +79,14 @@ int main(int argc, char** argv) {
         config.sim.featurePasses.push_back(game::makeNatureFeatures(blocks, game::worldReservedGround(towns, structures)));
         config.sim.featurePasses.push_back(towns);
         config.sim.featurePasses.push_back(structures);
-        config.sim.generatedSigns = game::townSignSource(towns);
-        config.sim.generatedChests = game::structureChestSource(structures);
-        config.sim.spawners = game::spawnerRules(blocks);
+        // The bottom of hell: abyss floor, the Hollow King's lair and hell fortresses.
+        auto hell = std::make_shared<game::HellPass>(blocks);
+        config.sim.featurePasses.push_back(hell);
+        config.sim.generatedSigns = game::combineSignSources(game::townSignSource(towns), game::hellSignSource(hell));
+        config.sim.generatedChests =
+            game::combineChestSources(game::structureChestSource(structures), game::hellChestSource(hell));
+        config.sim.spawners = game::hellSpawnerRules(blocks);
+        config.sim.bossLair = hell->lair(config.sim.generator);
         config.sim.settlements = game::makeTownSettlements(towns, blocks, config.sim.seed, config.sim.generator);
     }
     if (!creative) {

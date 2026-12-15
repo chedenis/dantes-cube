@@ -32,6 +32,9 @@ struct PlayerSighting {
     u16 item = 0;  // held item (items::ItemId), 0 = empty hand
     u8 anim = 0;   // swing counter and bow bit (net::EntityState::anim)
     std::array<u16, 4> armor{}; // worn armour items, head first (net::EntityState::armor)
+    u16 shield = 0;             // offhand shield item (net::EntityState::shield), 0 = none
+    bool blocking = false;      // shield raised
+    u32 effects = 0;            // status effect bits (net::EntityState::effects)
 };
 
 class EntityView {
@@ -72,6 +75,8 @@ private:
     void addItem(const creatures::SmoothedEntity& s);
     void addArrow(const creatures::SmoothedEntity& s);
     void addXpOrb(const creatures::SmoothedEntity& s);
+    void addFireball(const creatures::SmoothedEntity& s); // the final boss's (dc/sim/boss.hpp)
+    bool isFireball(u16 item) const;
 
     const world::BlockRegistry* m_registry = nullptr;
     const items::Content* m_content = nullptr; // item -> block, for dropped item colours

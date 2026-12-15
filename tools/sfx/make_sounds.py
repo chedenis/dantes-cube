@@ -716,6 +716,22 @@ def v_growl(rng, kind, v):
     return finish(x, lp=2400)
 
 
+def v_roar(rng, kind, v):
+    # The Hollow King: a huge, slow, chest-deep roar with a rasp of fire in it.
+    form = [(300, 200, 1.0), (700, 280, 0.55), (1800, 450, 0.08)]
+    d = {"idle": 0.9, "hurt": 0.4, "death": 1.8}[kind]
+    if kind == "idle":
+        f0 = curve(d, [(0, 48 + 4 * v), (0.4, 58 + 4 * v), (1, 44)])
+    elif kind == "hurt":
+        f0 = curve(d, [(0, 70), (0.2, 82), (1, 52)])
+    else:
+        f0 = curve(d, [(0, 66), (0.15, 74), (0.6, 46), (1, 28)])
+    jitter = 1 + 0.04 * fft_filter(noise(rng, d), None, 14)
+    x = harmonic_voice(d, f0 * jitter, form, nharm=48, tilt=0.85, breath=0.45, rng=rng)
+    x *= rough(rng, d, 22, 0.55) * (bell_env(d, 0.25, 1.0) if kind != "death" else env(d, 0.05, 0.5, 0.5))
+    return finish(x, lp=2000)
+
+
 def v_imp(rng, kind, v):
     # Raspy little hell imp: higher, hissy chitter.
     form = [(800, 300, 1.0), (1700, 400, 0.6), (2900, 500, 0.15)]
@@ -842,7 +858,7 @@ def v_meow(rng, kind, v):
 VOICES = {
     "peep": v_peep, "quack": v_quack, "squeak": v_squeak, "bleat": v_bleat, "croak": v_croak, "blub": v_blub,
     "ember": v_ember, "click": v_click, "screech": v_screech, "growl": v_growl, "imp": v_imp, "bones": v_bones,
-    "hum": v_hum, "baa": v_baa, "moo": v_moo, "yip": v_yip, "meow": v_meow,
+    "hum": v_hum, "baa": v_baa, "moo": v_moo, "yip": v_yip, "meow": v_meow, "roar": v_roar,
 }
 VOICE_HURTS = {"squeak": 2}
 PURE_TONES = {"peep", "squeak", "screech"}  # families with a second hurt variant (default 1)
@@ -878,6 +894,9 @@ ARCHETYPES = [
     ("cow", "moo", 0.45, 0.6, 0.06),
     ("fox", "yip", 0.35, 0.55, 0.08),
     ("cat", "meow", 0.35, 0.55, 0.1),
+    # Hell fortresses and the final boss (workstream M, Phase 4).
+    ("cinder_knight", "bones", 0.5, 0.7, 0.04),  # armoured fortress guard: clank and groan, lower
+    ("hollow_king", "roar", 0.8, 0.85, 0.03),
 ]
 
 

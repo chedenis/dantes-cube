@@ -46,6 +46,7 @@ add_executable(dc_tests
     enchanting_ui_test.cpp
     storage_test.cpp
     structures_test.cpp
+    hell_test.cpp
     combat_test.cpp
     armour_test.cpp
     shore_test.cpp
@@ -67,6 +68,7 @@ add_executable(dc_tests
     audio_test.cpp
     sfx_test.cpp
     effects_test.cpp
+    potions_sim_test.cpp
     map_test.cpp
     ${PROJECT_SOURCE_DIR}/game/client/inventory_ui.cpp
     ${PROJECT_SOURCE_DIR}/game/client/sign_ui.cpp
