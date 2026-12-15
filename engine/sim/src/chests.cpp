@@ -1,5 +1,7 @@
 #include "chests.hpp"
 
+#include "dc/items/enchant.hpp"
+
 #include <charconv>
 #include <format>
 
@@ -44,8 +46,10 @@ std::string encodeChests(std::span<const SavedChest> chests, const items::ItemRe
             const items::ItemStack& s = c.slots[i];
             if (s.empty() || !items.valid(s.item))
                 continue;
-            if (s.instance != 0 || s.wear != 0)
-                out += std::format("slot {} {} {} {} {}\n", i, items.info(s.item).name, s.count, s.instance, s.wear);
+            const std::string extras = items::encodeStackExtras(s); // " ench keen 3 rc 1" or empty
+            if (s.instance != 0 || s.wear != 0 || !extras.empty())
+                out += std::format("slot {} {} {} {} {}{}\n", i, items.info(s.item).name, s.count, s.instance, s.wear,
+                                   extras);
             else
                 out += std::format("slot {} {} {}\n", i, items.info(s.item).name, s.count);
         }
@@ -89,7 +93,7 @@ std::vector<SavedChest> decodeChests(std::string_view text, const items::ItemReg
             open = true;
         } else if (w[0] == "slot" && open) {
             u32 index = 0, count = 0, instance = 0, wear = 0;
-            const bool extra = w.size() == 6;
+            const bool extra = w.size() >= 6;
             if ((w.size() != 4 && !extra) || !parse(w[1], index) || index >= kChestSlots || !parse(w[3], count) ||
                 count == 0 || count > 0xFFFF || (extra && (!parse(w[4], instance) || !parse(w[5], wear) || wear > 0xFFFF))) {
                 warn(lineNo, "bad slot line");
@@ -100,7 +104,15 @@ std::vector<SavedChest> decodeChests(std::string_view text, const items::ItemReg
                 warn(lineNo, "unknown item '" + std::string(w[2]) + "'");
                 continue;
             }
-            out.back().slots[index] = {*item, static_cast<u16>(count), instance, static_cast<u16>(wear)};
+            items::ItemStack st{*item, static_cast<u16>(count), instance, static_cast<u16>(wear)};
+            if (w.size() > 6) { // enchantments and prior work (dc/items/enchant.hpp)
+                std::string rest;
+                for (usize k = 6; k < w.size(); ++k)
+                    rest += " " + std::string(w[k]);
+                if (!items::decodeStackExtras(rest, st))
+                    warn(lineNo, "bad enchantments");
+            }
+            out.back().slots[index] = st;
         } else if (w[0] == "end") {
             open = false;
         } else {

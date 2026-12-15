@@ -168,14 +168,21 @@ f32 scoreOf(const ThinkContext& c, const Motion& m, const Brain& b, const Vitals
             s = 2.0f;
         break;
     case Behaviour::Hunt:
-        if (a.temperament == Temperament::Hostile && p && dist < a.senseRadius)
+        if (a.temperament == Temperament::Guardian) {
+            if (c.prey != net::kInvalidEntity)
+                s = 1.5f + (1.0f - std::min(1.0f, glm::distance(c.preyPos, m.pos) / a.senseRadius));
+        } else if (a.temperament == Temperament::Hostile && p && dist < a.senseRadius)
             s = 1.0f + (1.0f - dist / a.senseRadius);
         else if (a.temperament == Temperament::Hostile && p && v.panic > 0.0f && dist < a.senseRadius * 3.0f)
             s = 1.2f; // shot from afar: come after the shooter
         break;
         break;
     case Behaviour::Attack:
-        if (a.temperament == Temperament::Hostile && p && dist < a.attackReach)
+        if (a.temperament == Temperament::Guardian) {
+            if (c.prey != net::kInvalidEntity &&
+                glm::distance(vec2(c.preyPos.x, c.preyPos.z), vec2(m.pos.x, m.pos.z)) < a.attackReach)
+                s = 3.0f;
+        } else if (a.temperament == Temperament::Hostile && p && dist < a.attackReach)
             s = 3.0f;
         break;
     case Behaviour::Escape: s = wrongMedium(c, m) ? 3.0f : 0.0f; break;
@@ -186,7 +193,11 @@ f32 scoreOf(const ThinkContext& c, const Motion& m, const Brain& b, const Vitals
     case Behaviour::Mate: s = c.cues && c.cues->hasMate ? 1.9f : 0.0f; break;
     case Behaviour::Sit: s = c.cues && c.cues->sitting ? 2.5f : 0.0f; break;
     case Behaviour::Guard: s = c.cues && c.cues->hasGuard ? 2.2f : 0.0f; break;
-    case Behaviour::Sleep: break; // TODO(K): villagers sleep at night
+    case Behaviour::Sleep:
+        // Villagers go to bed at night (and stay there until morning).
+        if (a.temperament == Temperament::Villager && c.home && c.daylight < kBedtimeDaylight)
+            s = 2.8f;
+        break;
     case Behaviour::Count: break;
     }
     if (s <= 0.0f)
@@ -233,6 +244,8 @@ bool think(const ThinkContext& c, Motion& m, Brain& b, Vitals& v) {
     b.running = false;
     b.hasLookAt = false;
     b.target = net::kInvalidPlayer;
+    b.prey = net::kInvalidEntity;
+    const bool guarding = a.temperament == Temperament::Guardian && c.prey != net::kInvalidEntity;
     std::optional<vec3> goal;
     switch (best) {
     case Behaviour::Idle:
@@ -311,6 +324,13 @@ bool think(const ThinkContext& c, Motion& m, Brain& b, Vitals& v) {
     case Behaviour::Hunt:
         b.running = true;
         b.behaviourTime = 0.5f;
+        if (guarding) {
+            b.prey = c.prey;
+            b.lookAt = c.preyPos;
+            b.hasLookAt = true;
+            goal = vec3(glm::floor(c.preyPos)) + vec3(0.5f, 0.0f, 0.5f);
+            break;
+        }
         b.target = p->player;
         b.lookAt = p->position;
         b.hasLookAt = true;
@@ -318,6 +338,12 @@ bool think(const ThinkContext& c, Motion& m, Brain& b, Vitals& v) {
         break;
     case Behaviour::Attack:
         b.behaviourTime = 0.5f;
+        if (guarding) {
+            b.prey = c.prey;
+            b.lookAt = c.preyPos;
+            b.hasLookAt = true;
+            break;
+        }
         b.target = p->player;
         b.lookAt = p->position;
         b.hasLookAt = true;
@@ -343,7 +369,29 @@ bool think(const ThinkContext& c, Motion& m, Brain& b, Vitals& v) {
     case Behaviour::Sit:
         b.behaviourTime = 1.0f;
         break;
-    case Behaviour::Sleep:
+    case Behaviour::Sleep: {
+        // The bed nearest the villager's front door, else the doorstep.
+        b.behaviourTime = 10.0f;
+        vec3 bed = c.home->pos;
+        f32 bestBed = 12.0f;
+        if (c.settlement)
+            for (const SettlementPoi& poi : c.settlement->data.pois) {
+                const vec3 at = vec3(poi.pos) + vec3(0.5f, 0.0f, 0.5f);
+                const f32 d = glm::distance(at, c.home->pos);
+                if (poi.kind == PoiKind::Bed && d < bestBed) {
+                    bestBed = d;
+                    bed = at;
+                }
+            }
+        if (glm::distance(vec2(bed.x, bed.z), vec2(m.pos.x, m.pos.z)) < 0.9f && std::abs(bed.y - m.pos.y) < 1.5f)
+            break; // in bed: lie still
+        const ivec3 cell(glm::floor(bed + vec3(0.0f, 0.01f, 0.0f)));
+        if (c.w.walkable(cell, shapeOf(a)))
+            goal = vec3(cell) + vec3(0.5f, 0.0f, 0.5f);
+        else
+            goal = walkGoal(c, b, bed, 1.5f);
+        break;
+    }
     case Behaviour::Count:
         break;
     }

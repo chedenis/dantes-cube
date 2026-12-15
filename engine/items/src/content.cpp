@@ -18,6 +18,11 @@
 //                             always_edible = true, leftover = bowl (given back after eating)
 //     [fuel]                  coal charcoal = 8, tag:wood = 0.5  (smelts per item, or per tagged item)
 //     [item wheat_seeds]      block = wheat_crop  (a non-block item that plants or places a block)
+//     [item iron_sword]       enchantability = 14, repair = iron_ingot (or tag:planks)
+//     [enchanting]            table = enchanting_table, fuel = azurite, bookshelf = bookshelf,
+//                             anvil = anvil, grindstone = grindstone, smithing = smithing_table,
+//                             book = book, enchanted_book = enchanted_book
+//     [drop coal_ore] xp = 0-2   [loot shade] xp = 5   [recipe x] xp = 0.7 (furnace output)
 //
 // A name that is not registered (a block another branch adds later) skips
 // that entry with a warning, so content and blocks can land in any order.
@@ -174,7 +179,7 @@ std::optional<i32> parseTier(std::string_view s) {
 }
 
 struct Section {
-    enum class Kind { None, Item, Drop, Natural, Unobtainable, Recipe, Loot, Mining, Till, Fuel, Storage, Beds, Buckets, Brew, Brewing } kind = Kind::None;
+    enum class Kind { None, Item, Drop, Natural, Unobtainable, Recipe, Loot, Mining, Till, Fuel, Storage, Beds, Buckets, Brew, Brewing, Profession, Enchanting } kind = Kind::None;
     std::string name;
     usize line = 0;
     std::vector<std::pair<std::string, std::string>> keys;
@@ -232,7 +237,8 @@ public:
                 using K = Section::Kind;
                 const std::string_view kind = w[0];
                 const bool named =
-                    kind == "item" || kind == "drop" || kind == "recipe" || kind == "loot" || kind == "mining";
+                    kind == "item" || kind == "drop" || kind == "recipe" || kind == "loot" || kind == "mining" ||
+                    kind == "profession";
                 if (named != (w.size() == 2) || w.size() > 2) {
                     error(lineNo, "section '" + std::string(kind) + (named ? "' needs one name" : "' takes no name"));
                     continue;
@@ -248,9 +254,11 @@ public:
                     : kind == "fuel" ? K::Fuel
                     : kind == "brew" ? K::Brew
                     : kind == "brewing" ? K::Brewing
+                    : kind == "profession" ? K::Profession
                     : kind == "storage" ? K::Storage
                     : kind == "beds" ? K::Beds
                     : kind == "buckets" ? K::Buckets
+                    : kind == "enchanting" ? K::Enchanting
                     : K::None;
                 if (cur.kind == K::None)
                     error(lineNo, "unknown section '" + std::string(kind) + "'");
@@ -281,14 +289,37 @@ public:
                 loot(s);
             else if (s.kind == Section::Kind::Fuel)
                 fuel(s);
+            else if (s.kind == Section::Kind::Enchanting)
+                enchantingItems(s);
             else if (s.kind == Section::Kind::Brew)
                 brew(s);
             else if (s.kind == Section::Kind::Brewing)
                 brewing(s);
             else if (s.kind == Section::Kind::Buckets)
                 buckets(s);
+            else if (s.kind == Section::Kind::Profession)
+                profession(s);
             else
                 recipe(s);
+        }
+        // Repair materials may be items defined after the gear.
+        for (const PendingRepair& pr : m_repairs) {
+            std::vector<ItemId> ids;
+            for (std::string_view name : words(pr.names)) {
+                if (name.starts_with("tag:")) {
+                    const std::string_view tag = name.substr(4);
+                    for (usize i = 1; i < m_out.items.size(); ++i)
+                        if (m_out.items.info(static_cast<ItemId>(i)).hasTag(tag))
+                            ids.push_back(static_cast<ItemId>(i));
+                    continue;
+                }
+                auto id = m_out.items.find(name);
+                if (!id || *id == kNoItem)
+                    warn(pr.line, "unknown repair item '" + std::string(name) + "'");
+                else
+                    ids.push_back(*id);
+            }
+            const_cast<ItemDesc&>(m_out.items.info(pr.item)).repairWith = std::move(ids);
         }
     }
 
@@ -329,6 +360,10 @@ private:
         case K::Brew:
         case K::Brewing: m_deferred.push_back(s); break;
         case K::Buckets: m_deferred.push_back(s); break;
+        case K::Enchanting:
+            enchantingBlocks(s);
+            m_deferred.push_back(s);
+            break;
         case K::Storage:
         case K::Beds:
             for (const auto& [k, v] : s.keys) {
@@ -345,6 +380,7 @@ private:
                         list->push_back(m_out.familyOf(*id));
             }
             break;
+        case K::Profession: m_deferred.push_back(s); break;
         case K::Mining: mining(s); break;
         case K::Till:
             for (const auto& [k, v] : s.keys) {
@@ -369,9 +405,46 @@ private:
         }
     }
 
+    // [enchanting]: station blocks now (recipes check the smithing table),
+    // items once every item is defined.
+    void enchantingBlocks(const Section& s) {
+        for (const auto& [k, v] : s.keys) {
+            world::BlockId* target = k == "table"        ? &m_out.enchantingTableBlock
+                                     : k == "bookshelf"  ? &m_out.bookshelfBlock
+                                     : k == "anvil"      ? &m_out.anvilBlock
+                                     : k == "grindstone" ? &m_out.grindstoneBlock
+                                     : k == "smithing"   ? &m_out.smithingBlock
+                                                         : nullptr;
+            if (!target) {
+                if (k != "fuel" && k != "book" && k != "enchanted_book")
+                    error(s.line, "unknown enchanting key '" + k + "'");
+                continue;
+            }
+            if (auto b = block(v, s.line))
+                *target = m_out.familyOf(*b);
+        }
+    }
+
+    void enchantingItems(const Section& s) {
+        for (const auto& [k, v] : s.keys) {
+            ItemId* target = k == "fuel" ? &m_out.enchantFuel
+                             : k == "book" ? &m_out.book
+                             : k == "enchanted_book" ? &m_out.enchantedBook
+                                                     : nullptr;
+            if (!target)
+                continue;
+            auto id = m_out.items.find(v);
+            if (!id || *id == kNoItem)
+                warn(s.line, "unknown item '" + v + "'");
+            else
+                *target = *id;
+        }
+    }
+
     void item(const Section& s) {
         ItemDesc d;
         d.name = s.name;
+        std::string repair;
         for (const auto& [k, v] : s.keys) {
             if (k == "kind") {
                 auto kind = parseKind(v);
@@ -566,6 +639,15 @@ private:
                 } else {
                     d.food.leftover = *l;
                 }
+            } else if (k == "enchantability") {
+                auto n = parseCount(v);
+                if (!n || *n > 0xFF) {
+                    error(s.line, "bad enchantability '" + v + "'");
+                    return;
+                }
+                d.enchantability = static_cast<u8>(*n);
+            } else if (k == "repair") {
+                repair = v;
             } else {
                 error(s.line, "unknown item key '" + k + "'");
                 return;
@@ -577,8 +659,11 @@ private:
             error(s.line, "item '" + s.name + "' has food options but no food = points");
             return;
         }
-        if (m_out.items.add(std::move(d)) == kNoItem)
+        const ItemId id = m_out.items.add(std::move(d));
+        if (id == kNoItem)
             error(s.line, "duplicate item '" + s.name + "'");
+        else if (!repair.empty())
+            m_repairs.push_back({id, repair, s.line});
     }
 
     // [mining pickaxe]  hand = ...  wood = ...  iron = ...: the blocks this
@@ -629,6 +714,14 @@ private:
                     return;
                 if (e == Entry::Ok)
                     rule.chance.push_back(d);
+            } else if (k == "xp") {
+                auto r = parseRange(v);
+                if (!r || r->second > 0xFFFF) {
+                    error(s.line, "bad xp '" + v + "'");
+                    return;
+                }
+                rule.xpMin = static_cast<u16>(r->first);
+                rule.xpMax = static_cast<u16>(r->second);
             } else if (k == "keep") {
                 auto t = parseTool(v);
                 if (!t || *t == ToolType::None) {
@@ -676,10 +769,115 @@ private:
         return Entry::Ok;
     }
 
+    // [profession farmer]: title, workstation blocks and offers
+    // ("offer = 20 wheat -> 1 jade", "offer = 3 jade + 1 stick -> 1 iron_hoe uses 3").
+    // Offers naming unknown items are skipped with a warning.
+    void profession(const Section& s) {
+        for (const Profession& p : m_out.professions)
+            if (p.name == s.name) {
+                error(s.line, "duplicate profession '" + s.name + "'");
+                return;
+            }
+        Profession p;
+        bool namedWorkstation = false;
+        p.name = s.name;
+        p.title = s.name;
+        if (!p.title.empty() && p.title[0] >= 'a' && p.title[0] <= 'z')
+            p.title[0] = static_cast<char>(p.title[0] - 'a' + 'A');
+        for (const auto& [k, v] : s.keys) {
+            if (k == "title") {
+                p.title = v;
+            } else if (k == "workstation") {
+                namedWorkstation = true;
+                for (std::string_view name : words(v))
+                    if (auto id = block(name, s.line))
+                        p.workstations.push_back(m_out.familyOf(*id));
+            } else if (k == "offer") {
+                const Entry e = offer(v, s.line, p.offers);
+                if (e == Entry::Bad)
+                    return;
+            } else {
+                error(s.line, "unknown profession key '" + k + "'");
+                return;
+            }
+        }
+        // Its workstation block is not in this build: no villager can take it
+        // up, and it must not become the fallback trade either.
+        if (namedWorkstation && p.workstations.empty()) {
+            warn(s.line, "profession '" + s.name + "' has no known workstation: skipped");
+            return;
+        }
+        if (m_out.professions.size() >= kNoProfession) {
+            error(s.line, "too many professions");
+            return;
+        }
+        m_out.professions.push_back(std::move(p));
+    }
+
+    Entry offer(const std::string& v, usize line, std::vector<TradeOffer>& out) {
+        const usize arrow = v.find("->");
+        if (arrow == std::string::npos) {
+            error(line, "bad offer '" + v + "' (expected 'price -> goods')");
+            return Entry::Bad;
+        }
+        TradeOffer o;
+        std::string_view right = trim(std::string_view(v).substr(arrow + 2));
+        if (const usize u = right.find(" uses "); u != std::string_view::npos) {
+            auto n = parseCount(trim(right.substr(u + 6)));
+            if (!n || *n == 0 || *n > 255) {
+                error(line, "bad offer uses in '" + v + "'");
+                return Entry::Bad;
+            }
+            o.maxUses = static_cast<u8>(*n);
+            right = trim(right.substr(0, u));
+        }
+        const std::vector<std::string_view> costs = split(std::string_view(v).substr(0, arrow), '+');
+        if (costs.empty() || costs.size() > 2) {
+            error(line, "bad offer price in '" + v + "' (one or two stacks)");
+            return Entry::Bad;
+        }
+        bool known = true;
+        const auto parse = [&](std::string_view text, ItemStack& into) {
+            auto parsed = parseStackText(text);
+            if (!parsed)
+                return false;
+            auto item = m_out.items.find(parsed->second);
+            if (!item || *item == kNoItem) {
+                warn(line, "unknown item '" + std::string(parsed->second) + "' in offer");
+                known = false;
+                return true;
+            }
+            into = ItemStack{*item, static_cast<u16>(parsed->first), 0};
+            return true;
+        };
+        if (!parse(costs[0], o.cost) || (costs.size() == 2 && !parse(costs[1], o.cost2)) || !parse(right, o.result)) {
+            error(line, "bad item stack in offer '" + v + "'");
+            return Entry::Bad;
+        }
+        if (!known)
+            return Entry::Skip;
+        if (o.result.count > m_out.items.maxStack(o.result.item)) {
+            error(line, "offer gives more than one stack in '" + v + "'");
+            return Entry::Bad;
+        }
+        out.push_back(o);
+        return Entry::Ok;
+    }
+
     void loot(const Section& s) {
         LootTable t;
         t.creature = s.name;
         for (const auto& [k, v] : s.keys) {
+            if (k == "xp") {
+                auto r = parseRange(v);
+                if (!r || r->second > 0x7FFF) {
+                    error(s.line, "bad xp '" + v + "'");
+                    return;
+                }
+                t.xpMin = static_cast<i16>(r->first);
+                t.xpMax = static_cast<i16>(r->second);
+                continue;
+            }
             if (k != "drop") {
                 error(s.line, "unknown loot key '" + k + "'");
                 return;
@@ -831,6 +1029,13 @@ private:
                     return;
                 r.station = v;
                 r.stationBlock = *b;
+            } else if (k == "xp") {
+                auto f = parseFloat(v);
+                if (!f || *f < 0.0f) {
+                    error(s.line, "bad xp '" + v + "'");
+                    return;
+                }
+                r.xp = *f;
             } else {
                 error(s.line, "unknown recipe key '" + k + "'");
                 return;
@@ -849,6 +1054,15 @@ private:
             r.smelting = true;
             m_out.furnaceBlock = m_out.familyOf(r.stationBlock);
         }
+        if (m_out.smithingBlock != world::kInvalidBlock && r.stationBlock != world::kInvalidBlock &&
+            m_out.familyOf(r.stationBlock) == m_out.smithingBlock) {
+            // Smithing: base gear (one) + addition, at the smithing table.
+            if (r.inputs.size() != 2 || r.inputs[0].count != 1) {
+                error(s.line, "smithing recipe '" + s.name + "' takes the base item (one) then the addition");
+                return;
+            }
+            r.smithing = true;
+        }
         if (m_out.recipes.add(std::move(r)) == kNoRecipe)
             error(s.line, "duplicate recipe '" + s.name + "'");
     }
@@ -858,6 +1072,12 @@ private:
     const BlockFamilyFn& m_family;
     ContentLoadResult& m_r;
     std::vector<Section> m_deferred;
+    struct PendingRepair {
+        ItemId item;
+        std::string names;
+        usize line;
+    };
+    std::vector<PendingRepair> m_repairs;
 };
 
 u64 fnv(u64 h, std::string_view s) {
@@ -879,6 +1099,9 @@ u64 contentHash(const Content& c) {
                                    (u64{d.weapon.ammo} << 8) | static_cast<u64>(d.weapon.type));
         h = hashCombine(h, (u64{d.durability} << 32) | (u64{d.tool.tier} << 8) | static_cast<u64>(d.tool.type));
         h = hashCombine(h, static_cast<u64>(d.tool.speed * 1000.0f));
+        h = hashCombine(h, d.enchantability);
+        for (ItemId r : d.repairWith)
+            h = hashCombine(h, r);
         if (d.isArmor())
             h = hashCombine(h, (u64{static_cast<u8>(d.armor.slot)} << 32) | (u64{d.armor.defense} << 16) |
                                    (u64{d.armor.toughness} << 8) |
@@ -905,17 +1128,32 @@ u64 contentHash(const Content& c) {
             h = hashCombine(h, (u64{b} << 8) | static_cast<u64>(d.keepWith));
         for (const LootDrop& l : d.chance)
             h = hashCombine(h, (u64{b} << 48) | (u64{l.item} << 32) | (u64{l.min} << 16) | l.max);
+        if (d.givesXp())
+            h = hashCombine(h, (u64{b} << 32) | (u64{d.xpMin} << 16) | d.xpMax);
     }
+    h = hashCombine(h, (u64{c.enchantingTableBlock} << 48) | (u64{c.anvilBlock} << 32) | (u64{c.grindstoneBlock} << 16) |
+                           c.smithingBlock);
+    h = hashCombine(h, (u64{c.bookshelfBlock} << 48) | (u64{c.enchantFuel} << 32) | (u64{c.book} << 16) | c.enchantedBook);
     for (const Recipe& r : c.recipes.all()) {
         h = fnv(h, r.name);
         h = fnv(h, r.station);
         for (const ItemStack& s : r.inputs)
             h = hashCombine(h, (u64{s.item} << 16) | s.count);
         h = hashCombine(h, (u64{r.output.item} << 16) | r.output.count);
+        h = hashCombine(h, static_cast<u64>(r.xp * 100.0f) | (r.smithing ? 1ull << 40 : 0ull));
     }
     for (usize i = 0; i < c.fuel.size(); ++i)
         if (c.fuel[i] > 0.0f)
             h = hashCombine(h, (u64{i} << 32) | static_cast<u64>(c.fuel[i] * 1000.0f));
+    for (const Profession& p : c.professions) {
+        h = fnv(h, p.name);
+        h = fnv(h, p.title);
+        for (world::BlockId b : p.workstations)
+            h = hashCombine(h, b);
+        for (const TradeOffer& o : p.offers)
+            for (const ItemStack& st : {o.cost, o.cost2, o.result})
+                h = hashCombine(h, (u64{o.maxUses} << 32) | (u64{st.item} << 16) | st.count);
+    }
     return h;
 }
 
@@ -995,6 +1233,11 @@ std::vector<world::BlockId> unobtainableBlocks(const Content& content, const wor
         changed = false;
         for (world::BlockId b : content.natural)
             changed = give(fam(b)) || changed;
+        // Creatures live in the world, so their loot counts as natural (leather for books).
+        for (const LootTable& t : content.loot)
+            for (const LootDrop& l : t.drops)
+                if (l.item != kNoItem && l.item < have.size() && l.chance > 0.0f && l.max > 0 && !have[l.item])
+                    have[l.item] = changed = true;
         bool fuel = false; // smelting also needs something to burn
         for (usize i = 1; i < content.items.size() && !fuel; ++i)
             fuel = have[i] && content.fuelSmelts(static_cast<ItemId>(i)) > 0.0f;

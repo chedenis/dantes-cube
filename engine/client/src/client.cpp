@@ -906,13 +906,16 @@ void Client::Impl::handleSurvivalClicks(LocalPlayer& p) {
                 return;
             }
         }
-        // Using a furnace, chest or barrel opens it; using a bed lies down in
+        // Using a furnace, chest, barrel or station (enchanting table, anvil,
+        // grindstone, smithing table) opens it; using a bed lies down in
         // it (crouch to place a block against any of them instead).
         if (deps.content && deps.content->isBed(hit.id) && !in.isDown(platform::Action::Crouch)) {
             p.edits.push_back({net::EditKind::Place, hit.block, hit.normal, world::kAir});
             return;
         }
-        if (deps.content && (deps.content->isFurnace(hit.id) || deps.content->isStorage(hit.id)) &&
+        if (deps.content && (deps.content->isFurnace(hit.id) || deps.content->isStorage(hit.id) ||
+                             deps.content->isEnchantingTable(hit.id) || deps.content->isAnvil(hit.id) ||
+                             deps.content->isGrindstone(hit.id) || deps.content->isSmithingTable(hit.id)) &&
             !in.isDown(platform::Action::Crouch)) {
             net::InventoryRequest open;
             open.op = net::InventoryOp::OpenContainer;
@@ -1142,6 +1145,17 @@ std::span<const render::View> Client::frame(f32 dt, std::span<const platform::In
                 p.target.reset();
         }
         p.aimsAtCreature = foe && foe->distance <= kReach;
+        // Using a villager opens its trade screen (the server checks reach and that it is awake).
+        if (foe && foe->distance <= kReach && s.survival && p.input.connected &&
+            p.input.wasPressed(platform::Action::Place) &&
+            creatures::defaultCatalog().get(foe->archetype).temperament == creatures::Temperament::Villager) {
+            net::InventoryRequest open;
+            open.op = net::InventoryOp::OpenTrade;
+            open.entity = foe->id;
+            p.inventoryOps.push_back(open);
+            p.input.down.reset(static_cast<usize>(platform::Action::Place));
+            p.input.pressed.reset(static_cast<usize>(platform::Action::Place));
+        }
         const items::ItemDesc* held = s.heldItem(p);
         const bool bow = held && held->weapon.type == items::WeaponClass::Bow;
         if (bow) { // right click draws the bow instead of placing; left click still mines
@@ -1448,8 +1462,23 @@ u32 Client::localPlayerCount() const { return static_cast<u32>(m_impl->players.s
 
 namespace dc::client {
 
-// TODO(K): stubs until the trading implementation lands.
-void Client::requestOpenTrade(u32, net::EntityId) {}
-void Client::requestTrade(u32, u16, u8) {}
+void Client::requestOpenTrade(u32 local, net::EntityId villager) {
+    if (local >= m_impl->players.size())
+        return;
+    net::InventoryRequest open;
+    open.op = net::InventoryOp::OpenTrade;
+    open.entity = villager;
+    m_impl->players[local].inventoryOps.push_back(open);
+}
+
+void Client::requestTrade(u32 local, u16 offer, u8 times) {
+    if (local >= m_impl->players.size())
+        return;
+    net::InventoryRequest buy;
+    buy.op = net::InventoryOp::Trade;
+    buy.recipe = offer;
+    buy.times = std::max<u8>(times, 1);
+    m_impl->players[local].inventoryOps.push_back(buy);
+}
 
 } // namespace dc::client
