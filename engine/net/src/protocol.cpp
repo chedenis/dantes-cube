@@ -267,6 +267,8 @@ void write(Writer& w, const PlayerCommand& c) {
     w.u8v(c.inventory.from);
     w.u8v(c.inventory.to);
     w.ivec3v(c.inventory.container);
+    if (c.inventory.op == InventoryOp::OpenTrade) // only trade requests carry the villager
+        w.u32v(c.inventory.entity);
     if (c.sign.set) { // only commands that carry sign text pay for it
         w.ivec3v(c.sign.voxel);
         for (const std::string& line : c.sign.lines)
@@ -298,6 +300,7 @@ void read(Reader& r, PlayerCommand& c) {
     c.inventory.from = r.u8v();
     c.inventory.to = r.u8v();
     c.inventory.container = r.ivec3v();
+    c.inventory.entity = c.inventory.op == InventoryOp::OpenTrade ? r.u32v() : kInvalidEntity;
     if (c.sign.set) {
         c.sign.voxel = r.ivec3v();
         for (std::string& line : c.sign.lines)
@@ -495,11 +498,20 @@ void write(Writer& w, const ContainerSnapshot& s) {
         write(w, slot);
     w.u8v(s.burn);
     w.u8v(s.cook);
-    for (const EnchantOfferState& o : s.offers)
+    for (const EnchantOfferState& o : s.enchantOffers)
         write(w, o);
     w.u8v(s.levelCost);
+    w.u32v(s.entity);
+    w.u16v(s.profession);
+    w.count(s.offers.size());
+    for (const TradeOfferState& o : s.offers) {
+        for (const SlotState* slot : {&o.cost, &o.cost2, &o.result})
+            write(w, *slot); // enchantments too (enchanted books)
+        w.u8v(o.uses);
+        w.u8v(o.maxUses);
+    }
 }
-constexpr usize kContainerSnapshotBytes = 4 + 1 + 12 + 4 + 1 + 1 + 9 + 1;
+constexpr usize kContainerSnapshotBytes = 4 + 1 + 12 + 4 + 1 + 1 + 9 + 1 + 4 + 2 + 4;
 void read(Reader& r, ContainerSnapshot& s) {
     s.player = r.u32v();
     s.kind = r.enumv<ContainerKind>(static_cast<u8>(ContainerKind::SmithingTable));
@@ -509,9 +521,18 @@ void read(Reader& r, ContainerSnapshot& s) {
         read(r, slot);
     s.burn = r.u8v();
     s.cook = r.u8v();
-    for (EnchantOfferState& o : s.offers)
+    for (EnchantOfferState& o : s.enchantOffers)
         read(r, o);
     s.levelCost = r.u8v();
+    s.entity = r.u32v();
+    s.profession = r.u16v();
+    s.offers.resize(r.count(3 * kSlotStateBytes + 2));
+    for (TradeOfferState& o : s.offers) {
+        for (SlotState* slot : {&o.cost, &o.cost2, &o.result})
+            read(r, *slot);
+        o.uses = r.u8v();
+        o.maxUses = r.u8v();
+    }
 }
 
 void write(Writer& w, const EffectsSnapshot& s) {

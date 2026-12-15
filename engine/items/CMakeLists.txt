@@ -14,6 +14,7 @@ dc_add_module(items
         src/enchant.cpp
         src/effects.cpp
         src/brewing.cpp
+        src/trading.cpp
     DEPS
         core
         world)

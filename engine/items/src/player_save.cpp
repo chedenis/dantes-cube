@@ -44,6 +44,8 @@ std::string encodeSavedPlayers(std::span<const SavedPlayer> players, const ItemR
             out += std::format("food {} {} {}\n", p.hunger.food, p.hunger.saturation, p.hunger.exhaustion);
         if (p.xp != 0 || p.enchantSeed != 0)
             out += std::format("xp {} {}\n", p.xp, p.enchantSeed);
+        if (p.hasBed)
+            out += std::format("bed {} {} {}\n", p.bed.x, p.bed.y, p.bed.z);
         for (u32 i = 0; i < kTotalSlots; ++i) { // storage, then worn armour and shield
             const ItemStack& s = p.inventory.slot(i);
             if (s.empty() || !items.valid(s.item))
@@ -104,6 +106,14 @@ std::vector<SavedPlayer> decodeSavedPlayers(std::string_view text, const ItemReg
                 cur->hasPosition = true;
             } else {
                 warn(lineNo, "bad position");
+            }
+        } else if (key == "bed") {
+            ivec3 b{0};
+            if (parse(nextWord(rest), b.x) && parse(nextWord(rest), b.y) && parse(nextWord(rest), b.z)) {
+                cur->bed = b;
+                cur->hasBed = true;
+            } else {
+                warn(lineNo, "bad bed");
             }
         } else if (key == "hotbar") {
             u32 slot = 0;

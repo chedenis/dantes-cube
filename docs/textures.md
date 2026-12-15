@@ -147,6 +147,41 @@ replaces any of them through `prepare_icons.py` / `prepare_painted.py`.
 `gen_block_textures.py` rewrites `palette.json` from what it generates; for
 new stems, add only their new ramps to the committed palette.
 
+### Storage and furniture (chests, beds, paintings, buckets)
+
+`tools/texgen/make_storage_art.py` draws workstream E's layers. Each face is
+one function of texel position that names a palette ramp and a step on it,
+rendered twice: 32px pixel art in `blocks/` (snapped to `palette.json`, with
+a narrow 2x2 checker only where a gradient changes step) and a 128px painted
+version in `painted/` (ramps interpolated smoothly; wood and cloth take their
+colour and grain from the painted `oak_planks` and `cloth_*` layers). No new
+palette ramps: the sky and sunset ramps are made of existing colours.
+
+* `chest_top`, `chest_side`: oak boards inside a darker oak-bark rim; the side
+  (all four sides) has the lid seam and a gold latch with a keyhole.
+* `bed_<red|blue|white>_top`: a white pillow on the sheet across the north
+  quarter, then the blanket (the `cloth_*` weave and colours) with a
+  folded-back band and a stitched hem. `bed_<colour>_side`: the bed is a
+  half-height slab, so only rows 16..31 show: blanket edge in rows 16..23,
+  oak frame with corner posts in rows 24..31. The top half mirrors the bottom
+  so the face still meets itself at the wrap edges.
+* `painting_meadow`, `_sea`, `_peaks`, `_sunset`: small landscapes in a thin
+  dark-oak frame (bevel lit from the top-left, the frame's shadow on the
+  canvas): flowers on green hills, a sailboat, snowy peaks, a sun setting
+  behind purple hills.
+* `water_bucket`, `lava_bucket`: item icons, the copper bucket of
+  `make_ore_art.py` with water (with a glint) or glowing lava (bright
+  bubbles, darker crust) in a slightly taller opening; cutout and painted
+  like the other icons.
+
+The outer ring of every face is one tone all round, so the painted layers
+pass `texgen.painted_source`'s seam check although each is one object, not a
+tile. The script appends its stems to `textures.json` (block layers, then the
+two icons, after the existing item icons) and `painted.json` when missing.
+Its `blocks` entries (`chest`, `bed_<colour>` with an `oak_planks` bottom,
+`painting_<scene>` on all faces) use provisional block names: rename them to
+match the registry when the blocks land.
+
 ### Item icons
 
 Items that are not blocks (`stick`, `coal`, `iron_ingot`, `gold_ingot`, `garnet`,

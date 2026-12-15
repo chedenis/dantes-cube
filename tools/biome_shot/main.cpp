@@ -3,12 +3,16 @@
 //
 //   dc_biome_shot [--seed N] [--biome NAME] [--at X,Z] [--eye X,Y,Z --look X,Y,Z]
 //                 [--radius CHUNKS] [--no-tint] [--size WxH] [--out shot.png] [--textures DIR] [--farm]
+//                 [--structure KIND]
 //
 // --biome searches outward from --at (default 0,0) for the nearest column of
 // that biome (names as worldgen::toString: meadow, cherry_grove, badlands...)
 // whose surroundings are mostly the same biome, and frames it from above.
 // --farm lays a small farm at the focus: a water channel between farmland
 // rows of every crop at every growth stage (docs/farming.md).
+// --structure KIND (dungeon, mineshaft, ruin, catacomb) frames the nearest
+// structure of that kind to --at from inside (docs/structures.md). Chunks are
+// meshed without light, so rooms underground show fully lit.
 
 #include <algorithm>
 #include <array>
@@ -25,6 +29,7 @@
 #include "dc/world/world.hpp"
 #include "dc/worldgen/generator.hpp"
 #include "nature_features.hpp"
+#include "structures.hpp"
 #include "render_internal.hpp"
 #include "test_scene.hpp"
 #include "towns.hpp"
@@ -45,6 +50,7 @@ struct Args {
     std::string out = "biome.png";
     std::string textures;
     bool farm = false;
+    std::string structure;
 };
 
 bool parseVec(std::string_view s, f32* out, int n) {
@@ -77,6 +83,8 @@ bool parse(int argc, char** argv, Args& a) {
             a.look = vec3(v[0], v[1], v[2]);
         } else if (k == "--radius") {
             a.radius = std::atoi(std::string(next()).c_str());
+        } else if (k == "--structure") {
+            a.structure = std::string(next());
         } else if (k == "--farm") {
             a.farm = true;
         } else if (k == "--no-tint") {
@@ -130,8 +138,11 @@ int main(int argc, char** argv) {
     world::BlockRegistry reg;
     game::registerGameBlocks(reg);
     worldgen::Generator gen(reg, worldgen::Seed{args.seed});
-    gen.addFeaturePass(game::makeNatureFeatures(reg));
-    gen.addFeaturePass(std::make_shared<game::TownPass>(reg));
+    auto towns = std::make_shared<game::TownPass>(reg);
+    auto structures = std::make_shared<game::StructurePass>(reg, towns);
+    gen.addFeaturePass(game::makeNatureFeatures(reg, game::worldReservedGround(towns, structures)));
+    gen.addFeaturePass(towns);
+    gen.addFeaturePass(structures);
 
     ivec2 at = args.at;
     if (!args.biome.empty() && !findBiome(gen, args.biome, args.at, at)) {
@@ -151,6 +162,50 @@ int main(int argc, char** argv) {
     if (args.farm && !args.hasEye) {
         args.eye = vec3(focus) + vec3(-3.0f, 7.0f, -4.5f);
         args.look = vec3(focus) + vec3(4.0f, 0.5f, 4.5f);
+    }
+    if (!args.structure.empty()) {
+        // Nearest structure of the kind, framed from inside.
+        std::optional<game::StructureInfo> best;
+        i64 bestD = 0;
+        const ivec3 c(args.at.x, 0, args.at.y);
+        for (game::StructureInfo& st : structures->structuresIn(gen, c - ivec3(1500, 600, 1500), c + ivec3(1500, 200, 1500))) {
+            if (args.structure != game::toString(st.kind))
+                continue;
+            const i64 dx = st.origin.x - c.x, dz = st.origin.z - c.z;
+            if (!best || dx * dx + dz * dz < bestD) {
+                bestD = dx * dx + dz * dz;
+                best = std::move(st);
+            }
+        }
+        if (!best) {
+            DC_LOG_ERROR("no {} found near {},{}", args.structure, args.at.x, args.at.y);
+            return EXIT_FAILURE;
+        }
+        const vec3 o = vec3(best->origin) + vec3(0.5f);
+        switch (best->kind) {
+        case game::StructureKind::Dungeon:
+            args.look = vec3(best->spawners.empty() ? best->origin : best->spawners.front()) + vec3(0.5f);
+            args.eye = vec3(best->lo) + vec3(1.6f, 4.2f, 1.6f);
+            break;
+        case game::StructureKind::Mineshaft:
+            args.eye = o + vec3(-4.0f, 3.5f, 0.0f);
+            args.look = o + vec3(20.0f, 1.5f, 0.0f);
+            break;
+        case game::StructureKind::Ruin:
+            args.eye = o + vec3(-10.0f, 7.0f, -11.0f);
+            args.look = o;
+            break;
+        case game::StructureKind::Catacomb: {
+            const vec3 sp = vec3(best->spawners.empty() ? best->origin : best->spawners.front()) + vec3(0.5f);
+            const vec3 back = glm::normalize(vec3(o.x - sp.x, 0.0f, o.z - sp.z));
+            args.eye = sp + back * 3.8f + vec3(0.0f, 2.2f, 0.0f);
+            args.look = sp + vec3(0.0f, 0.3f, 0.0f) - back * 3.0f;
+            break;
+        }
+        }
+        args.hasEye = true;
+        DC_LOG_INFO("{} at {},{},{} ({} chests, {} spawners)", args.structure, best->origin.x, best->origin.y,
+                    best->origin.z, best->chests.size(), best->spawners.size());
     }
     DC_LOG_INFO("{} at {},{},{}; eye {:.1f},{:.1f},{:.1f}", args.biome.empty() ? "focus" : args.biome, focus.x,
                 focus.y, focus.z, args.eye.x, args.eye.y, args.eye.z);

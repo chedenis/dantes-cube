@@ -12,6 +12,7 @@
 
 #include "dc/core/types.hpp"
 #include "dc/items/item.hpp"
+#include "dc/items/trading.hpp"
 #include "dc/world/block.hpp"
 
 namespace dc::items {
@@ -144,6 +145,9 @@ struct Content {
     ItemId emptyBucket = kNoItem;
     ItemId waterBucket = kNoItem;
     ItemId lavaBucket = kNoItem;
+    // Villager professions and their trades ([profession <name>] sections,
+    // dc/items/trading.hpp), in file order: ProfessionId indexes this.
+    std::vector<Profession> professions;
     // The "campfire" block (dc/items/campfire.hpp), or kInvalidBlock.
     world::BlockId campfireBlock = world::kInvalidBlock;
     // Workstream I stations and items, from the [enchanting] section
@@ -261,7 +265,7 @@ struct ContentLoadResult {
 // Registers one Block item per registered block whose family is itself (air
 // and variants are skipped), then applies the text: [item], [drop],
 // [natural], [unobtainable], [recipe], [fuel], [brew], [brewing], [storage],
-// [beds], [buckets] and [exploration] sections. Item keys for this workstream:
+// [beds], [buckets], [exploration] and [profession] sections. Item keys for this workstream:
 // "effect = <name> <amplifier> <seconds> [chance%]" (repeatable), "drink =
 // <seconds>", "splash = true", "clears_effects = true", "empty = <item>" (what
 // a drink leaves), "shield = <raise seconds> [arc] [disable seconds]".

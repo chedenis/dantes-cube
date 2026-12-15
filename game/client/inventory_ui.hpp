@@ -35,6 +35,12 @@
 //     or Y sends an item to the input if it can be smelted, else to the fuel
 //     slot, and from the furnace back into the inventory. Closing the screen
 //     closes the furnace (it keeps burning).
+//   * Chest screen: using a chest or barrel opens the same screen with the
+//     chest's slots (3 rows, 6 for a double chest) above the inventory grid
+//     and no recipe list. Up from the top backpack row (or RB) moves the pad
+//     frame into the chest, down from its bottom row (or LB) back out.
+//     Shift-click or Y moves a stack between the chest and the inventory,
+//     topping up matching stacks first. Closing the screen closes the chest.
 //     While it is open the player's input does nothing else. Closed, Q drops
 //     one of the selected hotbar item.
 //
@@ -112,6 +118,8 @@ public:
     }
     // Framebuffer-pixel centre of enchanting table offer 0..2 (tests, tools).
     vec2 offerCentre(u32 local, u32 offer) const;
+    // Rows of the chest the open screen shows (3, or 6 for a double chest); 0 = none.
+    u32 chestRows(u32 local) const { return isOpen(local) ? m_players[local].chestRows : 0u; }
 
     // Where the cursor is (for tests and tools).
     struct Cursor {
@@ -162,6 +170,11 @@ private:
         net::ContainerKind pane = net::ContainerKind::None;
         u32 furnaceSlot = 0;      // pad cursor in the pane: its slots, then (table) offers 0..2
         f32 ignoreContainer = 0.0f; // after closing: seconds to ignore the server's stale copy
+        // Chest screen: the open chest's rows (3, or 6 for a double chest) above
+        // the inventory grid; 0 = no chest.
+        u32 chestRows = 0;
+        bool inChest = false;      // cursor in the chest grid (chestRow, col)
+        u32 chestRow = 0;
     };
     void navigate(PlayerUi& p, ivec2 dir);
     void padInput(u32 local, PlayerUi& p, const platform::InputSnapshot& in);
@@ -173,6 +186,8 @@ private:
     u32 slotUnderCursor(const PlayerUi& p) const {
         if (p.furnace && p.inRecipes && onOffer(p))
             return ~0u;
+        if (p.chestRows > 0 && p.inChest)
+            return net::kContainerSlotBase + p.chestRow * items::kHotbarSlots + p.col;
         if (p.furnace && p.inRecipes)
             return net::kContainerSlotBase + p.furnaceSlot;
         return p.inArmor ? items::kFirstArmorSlot + p.row : p.row < 3 ? 9 + p.row * 9 + p.col : p.col;

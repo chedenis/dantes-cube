@@ -22,14 +22,15 @@
 
 namespace dc::net {
 
-inline constexpr u32 kProtocolVersion = 16; // 2: items in EntityState, 3: creature fields and health,
+inline constexpr u32 kProtocolVersion = 17; // 2: items in EntityState, 3: creature fields and health,
                                            // 4: tool wear, held item and swing, attack held,
                                            // 5: use held (bows), projectiles, 6: worn armour,
                                            // 7: sign text, 8: containers (furnaces), 9: food bar,
                                            // 10: chat, 11: day clock, 12: chests, 13: map tiles and homes,
                                            // 14: creature growth and flags (husbandry),
                                            // 15: status effects, shields, brewing stands,
-                                           // 16: experience, enchantments, stations
+                                           // 16: trading (villager offers),
+                                           // 17: experience, enchantments, stations
 inline constexpr u16 kDefaultPort = 27020;
 
 using PlayerId = u32;       // stable for a session; 0 = invalid
@@ -73,21 +74,29 @@ struct EditRequest {
 // with the same ops. The server closes it when the player walks out of reach
 // or the block is broken; CloseContainer closes it from the client.
 //
+// Trading: OpenTrade opens the trade screen of the villager `entity` (within
+// reach and awake); the server answers with a ContainerKind::Trader snapshot
+// listing its offers. Trade buys offer `recipe` of the open trader up to
+// `times` times (stops early when the price runs out, the offer sells out or
+// the goods no longer fit). CloseContainer closes the trade screen too.
 // Stations (enchanting table, anvil, grindstone, smithing table) open like
 // containers. Their output slot (items::kStationOutput) is a preview: taking
 // it with MoveSlot/MoveCount spends the inputs (and levels) on the server.
 // Enchant picks offer `to` (0..2) of the open enchanting table.
-enum class InventoryOp : u8 { None = 0, Craft, MoveSlot, Drop, MoveCount, OpenContainer, CloseContainer, Enchant };
+enum class InventoryOp : u8 {
+    None = 0, Craft, MoveSlot, Drop, MoveCount, OpenContainer, CloseContainer, OpenTrade, Trade, Enchant
+};
 
 inline constexpr u8 kContainerSlotBase = 64;
 
 struct InventoryRequest {
     InventoryOp op = InventoryOp::None;
-    u16 recipe = 0;   // Craft: index into the RecipeBook
-    u8 times = 1;     // Craft: repeat count (stops early when inputs run out); Drop, MoveCount: how many
+    u16 recipe = 0;   // Craft: index into the RecipeBook; Trade: index into the open trader's offers
+    u8 times = 1;     // Craft, Trade: repeat count (stops early when inputs run out); Drop, MoveCount: how many
     u8 from = 0;      // MoveSlot, Drop: source slot
     u8 to = 0;        // MoveSlot: destination slot (merge or swap); MoveCount: destination
     ivec3 container{0}; // OpenContainer: the container block
+    EntityId entity = kInvalidEntity; // OpenTrade: the villager (sent only with OpenTrade)
 };
 
 // Writes the text of the sign at `voxel` (after placing it, or editing it
@@ -254,7 +263,21 @@ struct InventorySnapshot {
 };
 
 // Append only.
-enum class ContainerKind : u8 { None = 0, Furnace, Chest, BrewingStand, EnchantingTable, Anvil, Grindstone, SmithingTable };
+enum class ContainerKind : u8 {
+    None = 0, Furnace, Chest, BrewingStand, Trader, EnchantingTable, Anvil, Grindstone, SmithingTable
+};
+
+// One offer on a trader's screen: pay `cost` (and `cost2` when it is not
+// empty), get `result`. `uses` counts trades since the last restock; at
+// `maxUses` the offer is sold out until the villager restocks.
+struct TradeOfferState {
+    SlotState cost;
+    SlotState cost2;
+    SlotState result;
+    u8 uses = 0;
+    u8 maxUses = 0;
+    bool operator==(const TradeOfferState&) const = default;
+};
 
 // One enchanting table offer: the level it needs (0 = none) and one
 // enchantment it gives (items::EnchantOffer on the wire).
@@ -272,8 +295,10 @@ struct EnchantOfferState {
 // side (a double chest: `voxel` is the half that was opened, the lower-x / z
 // half's 27 slots come first). Brewing stand: slots are three bottles,
 // ingredient, fuel (items::kBrewSlots); burn is the fuel left (brews of
-// Content::brewsPerFuel), cook the progress.
-// Enchanting table: slots item, azurite; `offers` are the three choices.
+// Content::brewsPerFuel), cook the progress. Trader: no
+// slots; `entity` is the villager, `profession` its index in the content's
+// professions (items::Content::professions) and `offers` what it sells and buys.
+// Enchanting table: slots item, azurite; `enchantOffers` are the three choices.
 // Anvil, grindstone, smithing table: slots left, right, output preview;
 // `levelCost` is what taking the anvil's output costs (255 = too expensive).
 struct ContainerSnapshot {
@@ -283,8 +308,11 @@ struct ContainerSnapshot {
     std::vector<SlotState> slots;
     u8 burn = 0;
     u8 cook = 0;
-    std::array<EnchantOfferState, 3> offers{};
-    u8 levelCost = 0;
+    EntityId entity = kInvalidEntity;
+    u16 profession = 0;
+    std::vector<TradeOfferState> offers;
+    std::array<EnchantOfferState, 3> enchantOffers{}; // enchanting table
+    u8 levelCost = 0;                                  // anvil (255 = too expensive)
     bool operator==(const ContainerSnapshot&) const = default;
 };
 

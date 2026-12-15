@@ -422,7 +422,7 @@ TEST(Protocol, ExperienceEnchantsAndStationsRoundTrip) {
     table.player = 3;
     table.kind = ContainerKind::EnchantingTable;
     table.slots = {sword, SlotState{}};
-    table.offers = {EnchantOfferState{3, 1, 1}, EnchantOfferState{12, 8, 2}, EnchantOfferState{30, 9, 1}};
+    table.enchantOffers = {EnchantOfferState{3, 1, 1}, EnchantOfferState{12, 8, 2}, EnchantOfferState{30, 9, 1}};
     ContainerSnapshot anvil;
     anvil.player = 3;
     anvil.kind = ContainerKind::Anvil;

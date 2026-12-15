@@ -115,7 +115,7 @@ TEST(EnchantingScreen, ShiftClickSortsItemsAndOffersEnchant) {
     // With offers up, clicking the second one asks for it.
     s.access.box->slots[0] = {s.g.item("iron_pickaxe"), 1, 0, 0};
     s.access.box->slots[1] = {s.g.item("azurite"), 12, 0, 0};
-    s.access.box->offers[1] = {9, static_cast<u8>(items::EnchantId::Swift), 2};
+    s.access.box->enchantOffers[1] = {9, static_cast<u8>(items::EnchantId::Swift), 2};
     s.frame();
     s.clickAt(s.ui.offerCentre(0, 1));
     EXPECT_EQ(s.access.calls.back().op, 'e');
@@ -216,9 +216,9 @@ TEST(EnchantingScreen, RendersOnTheGpu) {
         s.access.inv.slots[3] = glint;
         if (kind == net::ContainerKind::EnchantingTable) {
             s.access.box->slots = {{s.g.item("garnet_pickaxe"), 1, 0, 0}, {s.g.item("azurite"), 3, 0, 0}};
-            s.access.box->offers[0] = {5, static_cast<u8>(items::EnchantId::Swift), 1};
-            s.access.box->offers[1] = {17, static_cast<u8>(items::EnchantId::Bounty), 2};
-            s.access.box->offers[2] = {30, static_cast<u8>(items::EnchantId::Swift), 4};
+            s.access.box->enchantOffers[0] = {5, static_cast<u8>(items::EnchantId::Swift), 1};
+            s.access.box->enchantOffers[1] = {17, static_cast<u8>(items::EnchantId::Bounty), 2};
+            s.access.box->enchantOffers[2] = {30, static_cast<u8>(items::EnchantId::Swift), 4};
         } else {
             net::SlotState sword{s.g.item("garnet_sword"), 1, 0, 0};
             sword.enchants = {static_cast<u8>(items::EnchantId::Keen), 4, 0, 0, 0, 0, 0, 0};

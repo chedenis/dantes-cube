@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <optional>
 #include <string>
 
 #include "blocks.hpp"
@@ -28,8 +29,14 @@ struct FakeAccess final : game::InventoryAccess {
         u32 a, b, c = 0;
     };
     std::vector<Call> calls;
+    std::optional<net::ContainerSnapshot> box; // the open container (chest tests)
     const net::InventorySnapshot* inventory(u32) const override { return &inv; }
     u32 selectedSlot(u32) const override { return selected; }
+    const net::ContainerSnapshot* container(u32) const override { return box ? &*box : nullptr; }
+    void requestCloseContainer(u32) override {
+        calls.push_back({'x', 0, 0});
+        box.reset();
+    }
     void requestCraft(u32, items::RecipeId r, u8 times) override { calls.push_back({'c', r, times}); }
     void requestMoveSlot(u32, u8 from, u8 to, u8 count) override {
         calls.push_back({'m', from, to, count});
@@ -506,4 +513,155 @@ TEST(InventoryUi, GroundPickupsAreCubesAndFlatPlants) {
     std::vector<render::WorldQuad> pile;
     client::appendItemPickup(pile, *f.content, f.r, f.item("dirt"), 20, vec3(0.5f, 1.0f, 0.5f), 0.0f);
     EXPECT_EQ(pile.size(), 18u);
+}
+
+// ---- Chest screen -----------------------------------------------------------
+
+namespace {
+
+net::ContainerSnapshot chestSnapshot(u32 slots) {
+    net::ContainerSnapshot c;
+    c.kind = net::ContainerKind::Chest;
+    c.voxel = {3, 4, 5};
+    c.slots.resize(slots);
+    return c;
+}
+
+bool insidePanel(const std::vector<render::UiQuad>& quads, vec2 p) {
+    // The panel is the first quad that is not the full-screen dim behind it.
+    for (const render::UiQuad& q : quads)
+        if (q.pos[0].x > 0.0f && q.pos[2].x - q.pos[0].x > 300.0f && p.x >= q.pos[0].x && p.y >= q.pos[0].y &&
+            p.x <= q.pos[2].x && p.y <= q.pos[2].y)
+            return true;
+    return false;
+}
+
+} // namespace
+
+TEST(ChestScreen, OpensWhenTheServerOpensAChestAndClosesIt) {
+    for (u32 slots : {27u, 54u}) {
+        Fixture f;
+        f.access.box = chestSnapshot(slots);
+        f.frame();
+        f.send(f.step(vec2(0.0f)));
+        ASSERT_TRUE(f.ui.isOpen(0));
+        EXPECT_FALSE(f.ui.furnaceOpen(0));
+        EXPECT_EQ(f.ui.chestRows(0), slots / 9);
+        const std::vector<render::UiQuad> q = f.frame();
+        // Every chest slot is drawn inside the panel, above the inventory grid.
+        for (u32 i = 0; i < slots; ++i) {
+            const vec2 c = f.ui.slotCentre(0, net::kContainerSlotBase + i);
+            EXPECT_TRUE(insidePanel(q, c)) << "slot " << i;
+            EXPECT_LT(c.y, f.ui.slotCentre(0, 9).y) << "above the backpack";
+        }
+        EXPECT_EQ(f.ui.slotCentre(0, net::kContainerSlotBase + slots), vec2(-1.0f));
+        // Slots don't overlap: neighbours are a slot apart.
+        EXPECT_GT(f.ui.slotCentre(0, net::kContainerSlotBase + 1).x, f.ui.slotCentre(0, net::kContainerSlotBase).x);
+        EXPECT_GT(f.ui.slotCentre(0, net::kContainerSlotBase + 9).y, f.ui.slotCentre(0, net::kContainerSlotBase).y);
+        EXPECT_TRUE(insidePanel(q, f.ui.slotCentre(0, 0))) << "the hotbar still fits";
+        // E closes the screen and the chest.
+        f.send(f.press(Action::Inventory));
+        EXPECT_FALSE(f.ui.isOpen(0));
+        EXPECT_EQ(f.last().op, 'x');
+        EXPECT_EQ(f.ui.chestRows(0), 0u);
+    }
+}
+
+TEST(ChestScreen, ClosesWhenTheServerDoes) {
+    Fixture f;
+    f.access.box = chestSnapshot(27);
+    f.send(f.step(vec2(0.0f)));
+    ASSERT_TRUE(f.ui.isOpen(0));
+    f.access.box.reset(); // broken, or walked away
+    f.send(f.step(vec2(0.0f)));
+    EXPECT_FALSE(f.ui.isOpen(0));
+    // A partner chest placed beside an open chest makes it a large one.
+    f.access.box = chestSnapshot(27);
+    f.send(f.step(vec2(0.0f)));
+    ASSERT_EQ(f.ui.chestRows(0), 3u);
+    f.access.box = chestSnapshot(54);
+    f.send(f.step(vec2(0.0f)));
+    EXPECT_EQ(f.ui.chestRows(0), 6u);
+}
+
+TEST(ChestScreen, MouseMovesStacksInAndOut) {
+    Fixture f;
+    f.access.box = chestSnapshot(27);
+    f.put(0, "oak_log", 10);
+    f.frame();
+    f.send(f.pointer(vec2(5.0f)));
+    ASSERT_EQ(f.ui.chestRows(0), 3u);
+    f.frame();
+    // Pick up the logs and put them into chest slot 4: anything fits a chest.
+    f.click(0);
+    EXPECT_EQ(f.ui.cursor(0).heldSlot, 0);
+    f.click(net::kContainerSlotBase + 4);
+    ASSERT_FALSE(f.access.calls.empty());
+    EXPECT_EQ(f.last().op, 'm');
+    EXPECT_EQ(f.last().a, 0u);
+    EXPECT_EQ(f.last().b, net::kContainerSlotBase + 4);
+    EXPECT_EQ(f.last().c, 10u);
+    // Hovering a chest slot puts the cursor there.
+    f.send(f.pointer(f.ui.slotCentre(0, net::kContainerSlotBase + 13)));
+    EXPECT_EQ(f.ui.cursor(0).slot, net::kContainerSlotBase + 13);
+    // Shift-click from the inventory: tops up a matching chest stack first, then the first empty slot.
+    f.access.calls.clear();
+    f.put(2, "cobblestone", 10);
+    f.access.box->slots[5] = {f.item("cobblestone"), 60, 0, 0};
+    f.access.box->slots[0] = {f.item("stick"), 3, 0, 0};
+    f.click(2, Action::Break, true);
+    ASSERT_EQ(f.access.calls.size(), 2u);
+    EXPECT_EQ(f.access.calls[0].b, net::kContainerSlotBase + 5);
+    EXPECT_EQ(f.access.calls[0].c, 4u);
+    EXPECT_EQ(f.access.calls[1].b, net::kContainerSlotBase + 1);
+    EXPECT_EQ(f.access.calls[1].c, 0u);
+    // Shift-click from the chest: into the inventory.
+    f.click(net::kContainerSlotBase + 0, Action::Break, true);
+    EXPECT_EQ(f.last().a, net::kContainerSlotBase + 0);
+    EXPECT_LT(f.last().b, items::kInventorySlots);
+    // Q over a chest slot drops from it.
+    f.send(f.pointer(f.ui.slotCentre(0, net::kContainerSlotBase + 5), Action::Drop));
+    EXPECT_EQ(f.last().op, 'd');
+    EXPECT_EQ(f.last().a, net::kContainerSlotBase + 5);
+}
+
+TEST(ChestScreen, ControllerReachesTheChestAndBack) {
+    Fixture f;
+    f.access.box = chestSnapshot(54);
+    f.put(9, "coal", 4);
+    platform::InputSnapshot idle = f.step(vec2(0.0f));
+    idle.device = platform::DeviceKind::Gamepad;
+    f.send(idle);
+    ASSERT_EQ(f.ui.chestRows(0), 6u);
+    // Starts on hotbar slot 0; up three rows reaches the top backpack row, one more enters the chest.
+    f.tap({0.0f, 1.0f});
+    f.tap({0.0f, 1.0f});
+    f.tap({0.0f, 1.0f});
+    EXPECT_EQ(f.ui.cursor(0).slot, 9u);
+    f.send(f.pad(Action::Jump)); // A: take the coal
+    EXPECT_EQ(f.ui.cursor(0).heldSlot, 9);
+    f.tap({0.0f, 1.0f});
+    EXPECT_EQ(f.ui.cursor(0).slot, net::kContainerSlotBase + 45) << "bottom row of the large chest";
+    f.tap({1.0f, 0.0f});
+    EXPECT_EQ(f.ui.cursor(0).slot, net::kContainerSlotBase + 46);
+    f.send(f.pad(Action::Jump)); // A: put it down
+    EXPECT_EQ(f.last().op, 'm');
+    EXPECT_EQ(f.last().a, 9u);
+    EXPECT_EQ(f.last().b, net::kContainerSlotBase + 46);
+    // Y on a chest slot quick-moves it to the inventory.
+    f.access.box->slots[46] = {f.item("coal"), 4, 0, 0};
+    f.send(f.pad(Action::Inventory));
+    EXPECT_EQ(f.last().a, net::kContainerSlotBase + 46);
+    EXPECT_LT(f.last().b, items::kInventorySlots);
+    // Down from the bottom chest row comes back to the backpack; LB / RB jump between them.
+    f.tap({0.0f, -1.0f});
+    EXPECT_EQ(f.ui.cursor(0).slot, 10u);
+    f.send(f.pad(Action::NextItem));
+    EXPECT_GE(f.ui.cursor(0).slot, net::kContainerSlotBase);
+    f.send(f.pad(Action::PrevItem));
+    EXPECT_LT(f.ui.cursor(0).slot, items::kInventorySlots);
+    // B closes the screen and the chest.
+    f.send(f.pad(Action::Crouch));
+    EXPECT_FALSE(f.ui.isOpen(0));
+    EXPECT_EQ(f.last().op, 'x');
 }
