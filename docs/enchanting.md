@@ -74,9 +74,10 @@ stone 5, iron 14 / 9 armour, gold 22 / 25, garnet 10, hellfire 15, leather 15).
   * An enchanted book adds its enchantments (half price).
   * Every anvil use doubles the item's prior-work penalty (2^n - 1 levels);
     40 or more is "Too expensive!".
-* **Grindstone** (2 sticks, a stone slab, 2 cobblestone): strips enchantments
-  (keeps Mend-like treasure out of nothing), gives back some experience, and
-  combines two of the same item's wear like a crafting repair.
+* **Grindstone** (2 sticks, a stone slab, 2 cobblestone): strips all
+  enchantments (an enchanted book becomes a plain book) and resets the prior-work
+  penalty, giving back some experience; two of the same item combine their wear
+  (+5 %).
 * **Smithing table** (2 iron ingots + 4 planks): garnet gear + 2 hellfire shards
   -> the hellfire piece, keeping enchantments and the share of wear. Hellfire
   gear is no longer crafted at the workbench.
