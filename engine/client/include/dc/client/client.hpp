@@ -145,13 +145,17 @@ public:
     // Throws `count` items from `slot` in front of the player.
     void requestDrop(u32 local, u8 slot, u8 count = 1);
 
-    // Containers (furnaces). Using (Action::Place) a furnace opens it; slot
+    // Containers (furnaces, stations). Using (Action::Place) one opens it; slot
     // numbers from net::kContainerSlotBase up in requestMoveSlot and
     // requestDrop name its slots. container() is the server's latest copy,
     // null while none is open.
     const net::ContainerSnapshot* container(u32 local) const;
     void requestOpenContainer(u32 local, ivec3 voxel);
     void requestCloseContainer(u32 local);
+    // Enchanting table: takes offer 0..2 of the open table (InventoryOp::Enchant).
+    // Stations (anvil, grindstone, smithing table) need nothing more: their
+    // output is taken with requestMoveSlot from kContainerSlotBase + 2.
+    void requestEnchant(u32 local, u8 offer);
 
     // Signs. The client draws the text of nearby signs on their boards. When a
     // local player places or uses a sign, takeSignEdit() returns it once so the
