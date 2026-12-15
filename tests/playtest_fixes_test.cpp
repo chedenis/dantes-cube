@@ -1,6 +1,6 @@
 // Fixes from the end-to-end playtest (2026-12-15): content file hygiene,
-// meat drops, a safe shaft down from spawn, dry routes through hell's lava,
-// death drops out of lava, and the small issues.
+// meat drops, death drops out of lava, and the small issues. (The dry
+// shafts through hell were taken out again: players find their own way down.)
 
 #include "blocks.hpp"
 #include "dc/core/file.hpp"
@@ -155,46 +155,6 @@ TEST(PlaytestFixes, CatacombHallOpensOffItsCorridor) {
     }
 }
 
-// ---- a dry way down through hell -----------------------------------------------
-
-// Hell's lava seas fill each circle's lowest fifth wherever its caverns open,
-// and cave lava pools flooded caves right down onto the hell crust. A shaft
-// dug straight down from spawn (or from any point of the 64 m grid through
-// it) now meets no lava from the surface to the abyss floor.
-TEST(PlaytestFixes, ShaftFromSpawnToTheAbyssIsDry) {
-    world::BlockRegistry r;
-    game::registerGameBlocks(r);
-    const world::BlockId lava = r.find("lava").value_or(world::kInvalidBlock);
-    ASSERT_NE(lava, world::kInvalidBlock);
-    for (u64 seed : {1ull, 0xC0FFEEull}) {
-        worldgen::Generator g(r, worldgen::Seed{seed});
-        const i32 bottom = g.params().hellStart - 9 * g.params().hellCircleThickness;
-        for (ivec2 shaft : {ivec2(0, 0), ivec2(64, -128)}) {
-            u32 lavaInShaft = 0, lavaNearby = 0;
-            for (i32 cy = world::chunkOf(ivec3(0, bottom, 0)).v.y; cy <= 0; ++cy) {
-                for (ivec2 c : {ivec2(shaft.x - 2, shaft.y - 2), ivec2(shaft.x + 2, shaft.y + 2)}) {
-                    const world::ChunkCoord cc = world::chunkOf(ivec3(c.x, cy * world::kChunkSize, c.y));
-                    const world::ChunkData chunk = g.generate(cc);
-                    for (i32 ly = 0; ly < world::kChunkSize; ++ly)
-                        for (i32 lz = 0; lz < world::kChunkSize; ++lz)
-                            for (i32 lx = 0; lx < world::kChunkSize; ++lx) {
-                                if (chunk.get(ivec3(lx, ly, lz)) != lava)
-                                    continue;
-                                const ivec3 v = cc.origin() + ivec3(lx, ly, lz);
-                                const i32 dx = v.x - shaft.x, dz = v.z - shaft.y;
-                                if (std::abs(dx) <= 2 && std::abs(dz) <= 2)
-                                    ++lavaInShaft;
-                                else
-                                    ++lavaNearby;
-                            }
-                }
-            }
-            EXPECT_EQ(lavaInShaft, 0u) << "seed " << seed << " shaft " << shaft.x << "," << shaft.y;
-            EXPECT_GT(lavaNearby, 0u) << "seed " << seed << ": hell still has its lava seas";
-        }
-    }
-}
-
 // ---- death in lava -------------------------------------------------------------
 
 namespace {
@@ -277,10 +237,11 @@ TEST(PlaytestFixes, LairFloorIsLit) {
     auto hell = std::make_shared<game::HellPass>(r);
     worldgen::Generator g(r, worldgen::Seed{0xC0FFEEull});
     g.addFeaturePass(hell);
-    const sim::BossLair lair = hell->lair(g.params());
+    const sim::BossLair lair = hell->lair(g.seed(), g.params());
     const i32 A = lair.centre.y;
+    const ivec3 L(lair.centre.x, 0, lair.centre.z);
     world::World w(r);
-    const ivec3 c0 = world::chunkOf(ivec3(-34, A - 1, -34)).v, c1 = world::chunkOf(ivec3(34, A + 18, 34)).v;
+    const ivec3 c0 = world::chunkOf(L + ivec3(-34, A - 1, -34)).v, c1 = world::chunkOf(L + ivec3(34, A + 18, 34)).v;
     for (i32 y = c0.y - 1; y <= c1.y + 1; ++y)
         for (i32 z = c0.z - 1; z <= c1.z + 1; ++z)
             for (i32 x = c0.x - 1; x <= c1.x + 1; ++x)
@@ -303,8 +264,8 @@ TEST(PlaytestFixes, LairFloorIsLit) {
     const i32 R = static_cast<i32>(lair.radius);
     for (i32 z = -R; z <= R; ++z)
         for (i32 x = -R; x <= R; ++x) {
-            const ivec3 head(x, A + 2, z);
-            if (!r.isSolid(w.getBlock(ivec3(x, A, z))) || w.getBlock(head) != world::kAir ||
+            const ivec3 head = L + ivec3(x, A + 2, z);
+            if (!r.isSolid(w.getBlock(L + ivec3(x, A, z))) || w.getBlock(head) != world::kAir ||
                 w.getBlock(head - ivec3(0, 1, 0)) != world::kAir)
                 continue; // not a place to stand
             ++spots;

@@ -88,6 +88,7 @@ private:
         f32 hurt = 0.0f;
         f32 cooldown = 0.0f;     // seconds until the next swing
         f32 cooldownFull = 0.4f; // the last swing's cooldown
+        bool weaponSwing = false; // the last swing was with a weapon (fists and tools show no cooldown bar)
         f32 drawSeconds = 0.0f;
         f32 drawFull = 1.0f;
         u32 swings = 0;

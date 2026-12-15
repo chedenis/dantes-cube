@@ -44,22 +44,6 @@ inline int fieldSeed(u64 worldSeed, u64 salt) {
     return static_cast<int>(static_cast<u32>(hashCombine(worldSeed, salt)));
 }
 
-// Dry descent shafts (playtest 2026-12-15): on a kDryShaftSpacing grid that
-// includes the origin, columns within kDryShaftRadius of a grid point get no
-// lava: hell's lava seas leave a rock pillar there from the sea down to the
-// obsidian floor, and no cave lava pool floods them. Digging straight down
-// from spawn, or from any grid point, reaches every circle without lava.
-inline constexpr i32 kDryShaftSpacing = 64;
-inline constexpr i32 kDryShaftRadius = 4;
-inline bool inDryShaft(i32 x, i32 z) {
-    auto off = [](i32 v) {
-        const i32 m = ((v % kDryShaftSpacing) + kDryShaftSpacing) % kDryShaftSpacing;
-        return m > kDryShaftSpacing / 2 ? m - kDryShaftSpacing : m;
-    };
-    const i32 dx = off(x), dz = off(z);
-    return dx * dx + dz * dz <= kDryShaftRadius * kDryShaftRadius;
-}
-
 // Ore veins stamped into a dense chunk (localIndex order). Only host rock is replaced.
 // Per-column terrain the water pass needs, in localIndex column order (x + z*32).
 struct Columns {

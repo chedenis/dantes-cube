@@ -93,7 +93,7 @@ int main(int argc, char** argv) {
         config.sim.generatedChests =
             game::combineChestSources(game::structureChestSource(structures), game::hellChestSource(hell));
         config.sim.spawners = game::hellSpawnerRules(blocks);
-        config.sim.bossLair = hell->lair(config.sim.generator);
+        config.sim.bossLair = hell->lair(config.sim.seed, config.sim.generator);
         config.sim.settlements = game::makeTownSettlements(towns, blocks, config.sim.seed, config.sim.generator);
     }
     if (!creative) {

@@ -3,8 +3,9 @@
 //
 // * Hell has nine circles. Under the ninth lies abyss stone, unbreakable, all
 //   the way down: hell has a floor.
-// * The Hollow King's lair sits on that floor straight under the world's
-//   origin (where new players start): a round hall 30 m across the radius,
+// * The Hollow King's lair sits on that floor somewhere 600..1000 m (XZ) from
+//   the world's origin, in a direction picked from the seed (fortress signs
+//   give its coordinates): a round hall 30 m across the radius,
 //   ringed with a lava channel, pillars with hell lanterns to hide behind from
 //   fireballs, and four sealed gate corridors (north, east, south, west).
 //   The sim runs the fight there (SimConfig::bossLair, dc/sim/boss.hpp).
@@ -38,6 +39,8 @@ struct HellParams {
     i32 lairRadius = 30;          // arena radius (XZ), metres
     i32 lairHeight = 14;          // arena air above the floor
     i32 lairKeepClear = 80;       // no fortresses in the last circle within this of the lair (XZ)
+    i32 lairMinDistance = 600;    // the lair's centre lies this far (XZ) from the origin...
+    i32 lairMaxDistance = 1000;   // ...to this far, in a direction picked from the seed
 };
 
 // One planned fortress (tests, tools and the sim's chest and sign hooks).
@@ -61,10 +64,11 @@ public:
 
     // The top row of abyss stone: every voxel at or below it is abyss stone.
     i32 abyssTop(const worldgen::GeneratorParams& params) const;
-    // The lair for SimConfig::bossLair (its centre is the floor voxel under the boss).
-    sim::BossLair lair(const worldgen::GeneratorParams& params) const;
+    // The lair for SimConfig::bossLair (its centre is the floor voxel under the
+    // boss). Its place depends on the world seed: pass SimConfig::seed.
+    sim::BossLair lair(worldgen::Seed seed, const worldgen::GeneratorParams& params) const;
     // Inclusive bounds of everything the lair writes.
-    std::pair<ivec3, ivec3> lairBounds(const worldgen::GeneratorParams& params) const;
+    std::pair<ivec3, ivec3> lairBounds(worldgen::Seed seed, const worldgen::GeneratorParams& params) const;
 
     // Every fortress whose bounds overlap the box [lo, hi] (inclusive).
     std::vector<FortressInfo> fortressesIn(const worldgen::Generator& generator, ivec3 lo, ivec3 hi) const;

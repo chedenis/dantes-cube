@@ -171,7 +171,7 @@ int main(int argc, char** argv) {
         args.look = vec3(focus) + vec3(4.0f, 0.5f, 4.5f);
     }
     if (args.structure == "lair") {
-        const sim::BossLair lair = hell->lair(gen.params());
+        const sim::BossLair lair = hell->lair(gen.seed(), gen.params());
         const vec3 c = vec3(lair.centre) + vec3(0.5f, 1.0f, 0.5f);
         args.eye = c + vec3(lair.radius - 1.5f, 7.0f, 6.0f);
         args.look = c + vec3(-4.0f, 1.0f, -2.0f);

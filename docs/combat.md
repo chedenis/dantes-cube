@@ -58,7 +58,9 @@ Darker with depth: `gloomling` (stone caves, packs of 2-4, 8 health),
 * `CombatView` (`engine/client/src/combat_view.*`): floating damage numbers
   (gold on monsters), hurt flash, predicted cooldown and draw, crosshair target.
 * `game/client/combat_hud.*`: hearts above the hotbar (shake when hit, pulse
-  when low), red edge vignette, cooldown/draw bar under the crosshair, and the
+  when low), air bubbles over the food while under water, red edge vignette,
+  weapon cooldown / bow draw / eating bar under the crosshair (fists and tools
+  show no cooldown bar), and the
   target's name and health bar at the top.
 * Held weapons use the shared held-item renderer (`held_item.*`); bows have a
   raised draw pose. Arrows are drawn as small boxes.

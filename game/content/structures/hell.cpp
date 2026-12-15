@@ -19,6 +19,7 @@ namespace {
 
 constexpr u64 kSaltFortress = 0x466F727472657331ull; // "Fortres1"
 constexpr u64 kSaltVoxel = 0x48656C6C566F786Cull;    // "HellVoxl"
+constexpr u64 kSaltLair = 0x4C61697253697465ull;     // "LairSite"
 
 struct Rng {
     u64 s;
@@ -137,7 +138,29 @@ i32 abyssTopOf(const worldgen::GeneratorParams& gp, const HellParams& hp) {
 
 // ---- the lair ----------------------------------------------------------------
 
-Plan planLair(const Impl& im, const HellParams& hp, const worldgen::GeneratorParams& gp) {
+// The lair's centre (floor voxel under the boss): lairMinDistance..lairMaxDistance
+// (XZ) from the origin, in a direction picked from the seed. Integer maths only,
+// so every platform agrees. (Playtest 2026-12-15: straight under spawn made
+// "dig down where you woke" the whole route; fortress signs now give the way.)
+ivec3 lairCentreOf(u64 seed, const worldgen::GeneratorParams& gp, const HellParams& hp) {
+    Rng rng{hashCombine(seed, kSaltLair)};
+    const i64 lo = hp.lairMinDistance, hi = std::max(hp.lairMinDistance, hp.lairMaxDistance);
+    const i32 r = static_cast<i32>(hi);
+    i32 x = r, z = 0;
+    for (u32 tries = 0; tries < 64; ++tries) {
+        const i32 cx = rng.range(-r, r), cz = rng.range(-r, r);
+        const i64 d2 = i64{cx} * cx + i64{cz} * cz;
+        if (d2 >= lo * lo && d2 <= hi * hi) {
+            x = cx;
+            z = cz;
+            break;
+        }
+    }
+    return ivec3(x, abyssTopOf(gp, hp), z);
+}
+
+// The lair is planned round the origin, then moved to its centre.
+Plan planLair(const Impl& im, const HellParams& hp, const worldgen::GeneratorParams& gp, ivec3 centre) {
     const i32 A = abyssTopOf(gp, hp); // floor (abyss stone)
     const i32 R = hp.lairRadius, H = hp.lairHeight;
     const ivec2 c(0, 0);
@@ -187,6 +210,16 @@ Plan planLair(const Impl& im, const HellParams& hp, const worldgen::GeneratorPar
             p.add(dir * (R - 1) + lat * s + ivec3(0, A + 4, 0), dir * (R - 1) + lat * s + ivec3(0, A + 4, 0),
                   im.lantern);
     }
+    const ivec3 shift(centre.x, 0, centre.z);
+    for (std::vector<Op>* list : {&p.ops, &p.last})
+        for (Op& op : *list) {
+            op.lo += shift;
+            op.hi += shift;
+            op.centre += ivec2(shift.x, shift.z);
+        }
+    p.info.origin += shift;
+    p.info.lo += shift;
+    p.info.hi += shift;
     return p;
 }
 
@@ -205,7 +238,9 @@ std::optional<Plan> planFortress(const Impl& im, const HellParams& hp, const wor
     const i32 circleTop = gp.hellStart - 1 - (cell.y - 1) * T;
     const ivec3 c(cell.x * F + rng.range(margin, F - margin - 1), circleTop - rng.range(24, std::clamp(T - 40, 24, 56)),
                   cell.z * F + rng.range(margin, F - margin - 1));
-    if (cell.y == hp.circles && std::abs(c.x) < hp.lairKeepClear + margin && std::abs(c.z) < hp.lairKeepClear + margin)
+    const ivec3 lair = lairCentreOf(g.seed().value, gp, hp);
+    if (cell.y == hp.circles && std::abs(c.x - lair.x) < hp.lairKeepClear + margin &&
+        std::abs(c.z - lair.z) < hp.lairKeepClear + margin)
         return std::nullopt;
 
     Plan p;
@@ -293,7 +328,8 @@ std::optional<Plan> planFortress(const Impl& im, const HellParams& hp, const wor
         p.place(at, Mat{im.sign});
         world::SignText t;
         t.voxel = at;
-        t.lines = {"THE HOLLOW KING", "sleeps below,", "X 0  Z 0", std::format("Y {}", abyssTopOf(gp, hp) + 1)};
+        t.lines = {"THE HOLLOW KING", "sleeps below,", std::format("X {}  Z {}", lair.x, lair.z),
+                   std::format("Y {}", lair.y + 1)};
         p.info.signs.push_back(t);
     }
     return p;
@@ -326,28 +362,29 @@ HellPass::~HellPass() = default;
 
 i32 HellPass::abyssTop(const worldgen::GeneratorParams& gp) const { return abyssTopOf(gp, m_params); }
 
-sim::BossLair HellPass::lair(const worldgen::GeneratorParams& gp) const {
+sim::BossLair HellPass::lair(worldgen::Seed seed, const worldgen::GeneratorParams& gp) const {
     sim::BossLair l;
-    l.centre = ivec3(0, abyssTop(gp), 0);
+    l.centre = lairCentreOf(seed.value, gp, m_params);
     l.radius = static_cast<f32>(m_params.lairRadius);
     l.height = static_cast<f32>(m_params.lairHeight);
     return l;
 }
 
-std::pair<ivec3, ivec3> HellPass::lairBounds(const worldgen::GeneratorParams& gp) const {
-    const Plan p = planLair(*m_impl, m_params, gp);
+std::pair<ivec3, ivec3> HellPass::lairBounds(worldgen::Seed seed, const worldgen::GeneratorParams& gp) const {
+    const Plan p = planLair(*m_impl, m_params, gp, lairCentreOf(seed.value, gp, m_params));
     return {p.info.lo, p.info.hi};
 }
 
 void HellPass::plansIn(const worldgen::Generator& g, ivec3 lo, ivec3 hi, std::vector<Plan>& out) const {
     const worldgen::GeneratorParams& gp = g.params();
     const i32 A = abyssTop(gp);
-    // The lair: only chunks near the bottom under the origin.
+    // The lair: only chunks near the bottom round its centre.
     {
+        const ivec3 L = lairCentreOf(g.seed().value, gp, m_params);
         const i32 reach = m_params.lairRadius + 16;
-        if (lo.x <= reach && hi.x >= -reach && lo.z <= reach && hi.z >= -reach && lo.y <= A + m_params.lairHeight + 4 &&
-            hi.y >= A) {
-            Plan p = planLair(*m_impl, m_params, gp);
+        if (lo.x <= L.x + reach && hi.x >= L.x - reach && lo.z <= L.z + reach && hi.z >= L.z - reach &&
+            lo.y <= A + m_params.lairHeight + 4 && hi.y >= A) {
+            Plan p = planLair(*m_impl, m_params, gp, L);
             if (overlaps(p.info.lo, p.info.hi, lo, hi))
                 out.push_back(std::move(p));
         }
@@ -389,7 +426,9 @@ void HellPass::apply(const worldgen::Generator& g, world::ChunkCoord coord, worl
     // Hell's floor: abyss stone in every voxel at or below A.
     if (o.y + S - 1 <= A) {
         chunk.fill(abyss);
-        if (std::abs(o.x) > 2 * S && std::abs(o.z) > 2 * S)
+        const ivec3 L = lairCentreOf(g.seed().value, g.params(), m_params);
+        constexpr i32 kNear = 2 * S; // past everything the lair writes
+        if (o.x + S - 1 < L.x - kNear || o.x > L.x + kNear || o.z + S - 1 < L.z - kNear || o.z > L.z + kNear)
             return; // nothing else this deep away from the lair
     } else if (o.y <= A) {
         for (i32 y = o.y; y <= A; ++y)

@@ -199,14 +199,6 @@ void placeCaveLava(std::span<BlockId> blocks, ivec3 o, const Generator& gen, con
                 const i32 z = cz * kCaveCellXZ + static_cast<i32>((h >> 28) % static_cast<u64>(kCaveCellXZ));
                 const i32 r = 6 + static_cast<i32>((h >> 40) % static_cast<u64>(kCaveMaxRadius - 5));
                 const i32 r2 = r * r;
-                // Keep pools (and the lava they would spill) clear of the dry descent shafts.
-                {
-                    const i32 gx = floorDiv(x + kDryShaftSpacing / 2, kDryShaftSpacing) * kDryShaftSpacing;
-                    const i32 gz = floorDiv(z + kDryShaftSpacing / 2, kDryShaftSpacing) * kDryShaftSpacing;
-                    const i32 clear = r + kDryShaftRadius + 3;
-                    if ((x - gx) * (x - gx) + (z - gz) * (z - gz) <= clear * clear)
-                        continue;
-                }
                 const i32 y0 = std::max(level - 4, o.y), y1 = std::min(level, o.y + kChunkSize - 1);
                 for (i32 y = y0; y <= y1; ++y)
                     for (i32 lz = std::max(0, z - r - o.z); lz <= std::min(kChunkSize - 1, z + r - o.z); ++lz)

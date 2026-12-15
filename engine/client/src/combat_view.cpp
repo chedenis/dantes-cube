@@ -143,6 +143,7 @@ void CombatView::updateLocal(u32 local, const items::ItemDesc* held, bool attack
     // air too, which is what the hand should do when you click.
     if (attacking && l.cooldown <= 0.0f) {
         l.cooldown = l.cooldownFull = std::max(0.05f, w.cooldown);
+        l.weaponSwing = w.type != items::WeaponClass::None;
         ++l.swings;
     }
 }
@@ -210,7 +211,12 @@ PlayerStatus CombatView::status(u32 local) const {
     s.xpBar = l.xpBar;
     s.eating = l.eatSeconds > 0.0f ? std::min(1.0f, l.eatSeconds / l.eatFull) : 0.0f;
     s.hurt = l.hurt;
-    s.attackReady = l.cooldownFull > 0.0f ? 1.0f - std::clamp(l.cooldown / l.cooldownFull, 0.0f, 1.0f) : 1.0f;
+    // Only weapon swings show their cooldown: a fist or tool swung at the air
+    // (holding left click at the sky or water) blinked a bar under the
+    // crosshair that read as a loading bar (playtest 2026-12-15).
+    s.attackReady = l.weaponSwing && l.cooldownFull > 0.0f
+                        ? 1.0f - std::clamp(l.cooldown / l.cooldownFull, 0.0f, 1.0f)
+                        : 1.0f;
     s.draw = l.drawSeconds > 0.0f ? std::min(1.0f, l.drawSeconds / l.drawFull) : 0.0f;
     if (const std::optional<EntityPick>& t = l.target ? l.target : l.boss) {
         s.targetArchetype = t->archetype;

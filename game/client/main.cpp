@@ -346,7 +346,7 @@ std::unique_ptr<Session> startSession(const SessionPlan& plan, const world::Bloc
             sc.sim.featurePasses.push_back(hell);
             sc.sim.generatedChests = game::combineChestSources(sc.sim.generatedChests, game::hellChestSource(hell));
             sc.sim.generatedSigns = game::combineSignSources(sc.sim.generatedSigns, game::hellSignSource(hell));
-            sc.sim.bossLair = hell->lair(sc.sim.generator);
+            sc.sim.bossLair = hell->lair(sc.sim.seed, sc.sim.generator);
         }
         sc.sim.spawners = game::hellSpawnerRules(blocks);
         if (plan.save)
