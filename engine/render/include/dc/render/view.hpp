@@ -27,6 +27,9 @@ struct View {
     // sky turns fogColor and everything fades to it, fully at fogDistance metres.
     vec3 fogColor{0.0f};       // linear RGB
     f32 fogDistance = 0.0f;
+    // Night vision (status effect), 0..1: lifts the dark so caves and night
+    // read as if lit (fades in and out at the effect's ends).
+    f32 nightVision = 0.0f;
     // Day and night (dc/world/day_cycle.hpp): 0 sunrise, 0.25 noon, 0.5
     // sunset, 0.75 midnight. Negative = no cycle (the fixed afternoon). Sets
     // the surface sky colour and how much daylight lights the blocks; deep

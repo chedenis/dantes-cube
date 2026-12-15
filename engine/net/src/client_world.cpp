@@ -76,7 +76,25 @@ void ClientWorld::apply(const ServerUpdate& u) {
         if (c.kind != ContainerKind::None)
             m_containers.push_back(c);
     }
+    for (const EffectsSnapshot& e : u.effects) {
+        std::erase_if(m_effects, [&](const EffectsSnapshot& x) { return x.player == e.player; });
+        m_effects.push_back(e);
+    }
+    // Homes and map tiles arrive reliably, in order: the latest wins.
+    for (const PlayerHome& h : u.homes) {
+        std::erase_if(m_homes, [&](const PlayerHome& x) { return x.player == h.player; });
+        m_homes.push_back(h);
+    }
+    for (const world::MapTile& t : u.mapTiles)
+        m_map.apply(t);
     m_lastTick = std::max(m_lastTick, u.tick);
+}
+
+const PlayerHome* ClientWorld::home(PlayerId player) const {
+    for (const PlayerHome& h : m_homes)
+        if (h.player == player)
+            return &h;
+    return nullptr;
 }
 
 std::optional<CommandAck> ClientWorld::latestAck(PlayerId player) const {
@@ -88,6 +106,13 @@ std::optional<CommandAck> ClientWorld::latestAck(PlayerId player) const {
 
 const InventorySnapshot* ClientWorld::inventory(PlayerId player) const {
     for (const InventorySnapshot& s : m_inventories)
+        if (s.player == player)
+            return &s;
+    return nullptr;
+}
+
+const EffectsSnapshot* ClientWorld::effects(PlayerId player) const {
+    for (const EffectsSnapshot& s : m_effects)
         if (s.player == player)
             return &s;
     return nullptr;

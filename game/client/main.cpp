@@ -60,6 +60,7 @@
 #include "combat_hud.hpp"
 #include "inventory_ui.hpp"
 #include "sign_ui.hpp"
+#include "chat_ui.hpp"
 #include "item_content.hpp"
 #include "menus.hpp"
 #include "music_zone.hpp"
@@ -255,6 +256,8 @@ struct Session {
     std::unique_ptr<game::InventoryUi> inventoryUi;
     std::unique_ptr<game::ClientSignAccess> signAccess;
     std::unique_ptr<game::SignUi> signUi; // sign text editor (survival and creative)
+    std::unique_ptr<game::ClientChatAccess> chatAccess;
+    std::unique_ptr<game::ChatUi> chatUi; // chat box and command line
     std::vector<std::string> names;
     bool save = false;
     bool online = false;    // other machines share the world (hosting or joined): never paused
@@ -301,6 +304,8 @@ std::unique_ptr<Session> startSession(const SessionPlan& plan, const world::Bloc
             sc.sim.seed.value = o.seed;
         sc.sim.generator = o.generator;
         sc.sim.spawnCreatures = o.creatures;
+        sc.sim.difficulty = o.difficulty;
+        sc.sim.cheats = o.cheats;
         sc.sim.viewRadiusChunks = static_cast<i32>(plan.renderDistance);
         sc.sim.growth = game::makeGameGrowth(blocks); // saplings grow into trees, crops ripen
         // Nature first (keeping off town ground), then towns; their villagers live there.
@@ -383,6 +388,8 @@ std::unique_ptr<Session> startSession(const SessionPlan& plan, const world::Bloc
     s->signAccess = std::make_unique<game::ClientSignAccess>(*s->client);
     s->signUi = std::make_unique<game::SignUi>(*s->signAccess, s->players());
     s->signUi->setTextures(blocks);
+    s->chatAccess = std::make_unique<game::ClientChatAccess>(*s->client);
+    s->chatUi = std::make_unique<game::ChatUi>(*s->chatAccess, s->players());
     return s;
 }
 
@@ -669,7 +676,8 @@ int main(int argc, char** argv) {
             }
         } else {
             // Writing on a sign takes typed text too.
-            window->setTextInput(session && session->signUi && session->signUi->keyboardTyping());
+            window->setTextInput(session && ((session->signUi && session->signUi->keyboardTyping()) ||
+                                             (session->chatUi && session->chatUi->keyboardTyping())));
         }
 
         if (pendingPlan && pendingFrames >= 2) {
@@ -715,6 +723,15 @@ int main(int argc, char** argv) {
                     hudModes[i] = static_cast<HudMode>((static_cast<u8>(hudModes[i]) + 1) % 3);
                 if (in.device == platform::DeviceKind::KeyboardMouse && interactive)
                     mousePlayer = i;
+                // The chat line takes everything while it is open (Esc closes it, Enter sends).
+                if (s.chatUi && !(s.signUi && s.signUi->isOpen(i)) && !(s.inventoryUi && s.inventoryUi->isOpen(i))) {
+                    const bool keys = in.device == platform::DeviceKind::KeyboardMouse;
+                    const bool wasOpen = s.chatUi->isOpen(i);
+                    s.chatUi->handleInput(i, in, keys ? window->textInput() : std::string_view{},
+                                          keys ? window->lastPressedControl() : platform::Control{});
+                    if (wasOpen || s.chatUi->isOpen(i))
+                        continue;
+                }
                 if (s.signUi) { // the sign editor takes everything while it is open (Esc closes it)
                     const bool keys = in.device == platform::DeviceKind::KeyboardMouse;
                     s.signUi->handleInput(i, in, keys ? window->textInput() : std::string_view{},
@@ -849,6 +866,11 @@ int main(int argc, char** argv) {
         }
         if (session && session->signUi && !session->loading && !menus.isOpen())
             session->signUi->build(fb, fdt, uiQuads);
+        if (session && session->chatUi && !session->loading) {
+            session->chatUi->update(menus.isOpen() ? 0.0f : fdt);
+            if (!menus.isOpen())
+                session->chatUi->build(fb, uiQuads);
+        }
         uiQuads.insert(uiQuads.end(), menuQuads.begin(), menuQuads.end());
         renderer->setUiQuads(uiQuads);
         if (!session) { // nothing of a world to draw behind the menus

@@ -4,8 +4,20 @@
 //     --ticks N   stop after N sim ticks (0 = run forever)
 //     --fast      do not sleep between ticks (tests)
 //     --creative  no inventories: players place any block
+//     --cheats    players may run cheat commands (/give, /tp, /gamerule ...)
+//     --difficulty peaceful|easy|normal|hard   (a new world; saved worlds keep theirs)
+//
+// Lines typed on stdin run as server commands (/help lists them; the console
+// may always cheat). Chat is printed to the log.
 
 #include <charconv>
+#include <iostream>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+#include <cstdio>
 #include <cstdlib>
 #include <string_view>
 
@@ -45,6 +57,10 @@ int main(int argc, char** argv) {
             fast = true;
         } else if (k == "--creative") {
             creative = true;
+        } else if (k == "--cheats") {
+            config.sim.cheats = true;
+        } else if (k == "--difficulty" && i + 1 < argc && world::parseDifficulty(argv[i + 1])) {
+            config.sim.difficulty = *world::parseDifficulty(argv[++i]);
         } else if (k == "--save" && i + 1 < argc) {
             config.sim.saveDir = argv[++i];
         } else {
@@ -85,22 +101,59 @@ int main(int argc, char** argv) {
     if (!transport)
         DC_LOG_WARN("no network transport; running the simulation without clients");
 
-    sim::Server server(blocks, config, std::move(transport));
-    DC_LOG_INFO("Dante's Cube server running at {} Hz on port {}", config.sim.tickRateHz, port);
+    int code = EXIT_SUCCESS;
+    {
+        sim::Server server(blocks, config, std::move(transport));
+        DC_LOG_INFO("Dante's Cube server running at {} Hz on port {}", config.sim.tickRateHz, port);
 
-    const f64 step = 1.0 / config.sim.tickRateHz;
-    Stopwatch clock;
-    while (ticks == 0 || server.sim().currentTick() < ticks) {
-        if (fast) {
-            server.update(step);
-        } else {
-            server.update(clock.elapsedSeconds());
-            clock.reset();
-            sleepFor(step * 0.5);
+        // Console: a reader thread queues stdin lines; the loop runs them between ticks.
+        // Shared with the (detached) reader, so it stays valid if a line arrives during shutdown.
+        struct Console {
+            std::mutex mutex;
+            std::vector<std::string> lines;
+        };
+        auto console = std::make_shared<Console>();
+        std::thread([console] {
+            std::string line;
+            while (std::getline(std::cin, line)) {
+                const std::lock_guard lock(console->mutex);
+                console->lines.push_back(line);
+            }
+        }).detach();
+
+        const f64 step = 1.0 / config.sim.tickRateHz;
+        Stopwatch clock;
+        while (ticks == 0 || server.sim().currentTick() < ticks) {
+            std::vector<std::string> lines;
+            {
+                const std::lock_guard lock(console->mutex);
+                lines.swap(console->lines);
+            }
+            for (const std::string& line : lines) {
+                if (line.find_first_not_of(' ') == std::string::npos)
+                    continue;
+                const sim::CommandResult r = server.sim().runCommand(net::kInvalidPlayer, line);
+                for (const std::string& t : r.replies)
+                    DC_LOG_INFO("{}", t);
+                for (const std::string& t : r.errors)
+                    DC_LOG_WARN("{}", t);
+            }
+            if (fast) {
+                server.update(step);
+            } else {
+                server.update(clock.elapsedSeconds());
+                clock.reset();
+                sleepFor(step * 0.5);
+            }
+            DC_PROFILE_FRAME();
         }
-        DC_PROFILE_FRAME();
-    }
 
-    DC_LOG_INFO("server stopped at tick {}", server.sim().currentTick());
-    return server.sim().save() ? EXIT_SUCCESS : EXIT_FAILURE;
+        DC_LOG_INFO("server stopped at tick {}", server.sim().currentTick());
+        code = server.sim().save() ? EXIT_SUCCESS : EXIT_FAILURE;
+    } // the server tells clients goodbye here
+    // The console reader may be blocked in getline holding stdin's lock,
+    // which a normal exit() would wait on forever: leave without it.
+    std::fflush(stdout);
+    std::fflush(stderr);
+    std::_Exit(code);
 }

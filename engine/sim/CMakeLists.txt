@@ -8,8 +8,10 @@ dc_add_module(sim
         src/structure_sim.cpp
         src/boss_sim.cpp
         src/combat.cpp
+        src/husbandry.cpp
         src/server.cpp
         src/commands.cpp
+        src/builtin_commands.cpp
     DEPS
         core
         world

@@ -987,11 +987,248 @@ ArchetypeDesc hollowKing() {
 
 } // namespace
 
+
+namespace {
+
+// ---- Husbandry (workstream J; appended, wire ids are append-only) ---------
+// Farm animals to breed, shear and milk, and two companions to tame.
+
+// Wool colours: the sheep's variant, the cloth its shearing drops and the dye
+// that turns it that colour share one index.
+constexpr const char* kWoolNames[] = {"white", "red", "blue", "yellow", "pink", "purple", "green", "black"};
+constexpr u32 kWool[] = {rgba(246, 243, 236), rgba(214, 78, 72), rgba(78, 116, 204), rgba(244, 208, 82),
+                         rgba(246, 166, 196), rgba(150, 98, 196), rgba(104, 160, 78), rgba(52, 48, 56)};
+
+ArchetypeDesc sheep() {
+    ArchetypeDesc a;
+    a.name = "sheep";
+    a.locomotion = Locomotion::Walker;
+    a.temperament = Temperament::Docile;
+    a.halfWidth = 0.32f;
+    a.height = 0.95f;
+    a.bodyRadius = 0.4f;
+    a.walkSpeed = 1.1f;
+    a.runSpeed = 3.2f;
+    a.maxHealth = 8;
+    a.wanderRadius = 10.0f;
+    a.behaviours = weights({{Behaviour::Idle, 0.7f}, {Behaviour::Wander, 0.8f}, {Behaviour::Graze, 1.2f},
+                            {Behaviour::Flee, 1.0f}, {Behaviour::Escape, 1.0f}});
+    SpawnRule r = rule(SpawnCategory::Ground, {Stratum::Surface}, {"grass", "snowy_grass"}, 2, 4, 0.9f);
+    r.needsSky = true;
+    r.biomes = {Biome::Meadow, Biome::FlowerField, Biome::CherryGrove, Biome::SnowyPlains, Biome::Taiga};
+    a.spawns = {r};
+    const vec3 head(0.0f, 0.75f, -0.36f);
+    const u32 skin = rgba(238, 214, 190), face = rgba(250, 230, 214), hoof = rgba(96, 78, 70);
+    a.model = ModelBuilder{}
+                  .box({-0.22f, 0.42f, -0.36f}, {0.22f, 0.74f, 0.36f}, skin)                 // shorn body
+                  .slot({-0.3f, 0.36f, -0.42f}, {0.3f, 0.86f, 0.42f}, 1)                     // fleece
+                  .box({-0.15f, 0.6f, -0.62f}, {0.15f, 0.9f, -0.36f}, face, Bone::Head, head) // head
+                  .box({-0.08f, 0.62f, -0.66f}, {0.08f, 0.72f, -0.6f}, rgba(240, 170, 170), Bone::Head, head) // nose
+                  .eyes(0.79f, -0.625f, 0.15f, 0.07f, Bone::Head, head)
+                  .slot({-0.17f, 0.84f, -0.58f}, {0.17f, 0.96f, -0.4f}, 1, Bone::Head, head) // woolly cap
+                  .box({-0.25f, 0.78f, -0.52f}, {-0.15f, 0.84f, -0.44f}, face, Bone::Head, head) // ears
+                  .box({0.15f, 0.78f, -0.52f}, {0.25f, 0.84f, -0.44f}, face, Bone::Head, head)
+                  .slot({-0.07f, 0.66f, 0.42f}, {0.07f, 0.8f, 0.5f}, 1, Bone::Tail, {0.0f, 0.76f, 0.42f})
+                  .legs(0.15f, -0.26f, 0.26f, 0.42f, 0.06f, skin)
+                  .build();
+    for (ModelPart& p : a.model.parts)
+        if (p.paletteSlot == 1)
+            p.fleece = true; // shears take the coat, cap and tail tuft
+    for (ModelPart& p : a.model.parts)
+        if (p.bone >= Bone::LegFrontLeft && p.bone <= Bone::LegBackRight)
+            p.color = hoof;
+    for (u32 c : kWool)
+        a.model.palettes.push_back({c, c, c});
+    Husbandry& h = a.husbandry;
+    h.breedItems = {"wheat"};
+    h.growSeconds = 1200.0f;
+    for (const char* n : kWoolNames) {
+        h.shearItems.push_back(std::string("cloth_") + n);
+        h.dyeItems.push_back(std::string(n) + "_dye");
+    }
+    h.regrowSeconds = 90.0f;
+    return a;
+}
+
+ArchetypeDesc cow() {
+    ArchetypeDesc a;
+    a.name = "cow";
+    a.locomotion = Locomotion::Walker;
+    a.temperament = Temperament::Docile;
+    a.halfWidth = 0.42f;
+    a.height = 1.3f;
+    a.bodyRadius = 0.5f;
+    a.walkSpeed = 1.0f;
+    a.runSpeed = 3.0f;
+    a.maxHealth = 10;
+    a.wanderRadius = 10.0f;
+    a.knockbackResistance = 0.3f;
+    a.behaviours = weights({{Behaviour::Idle, 0.8f}, {Behaviour::Wander, 0.7f}, {Behaviour::Graze, 1.3f},
+                            {Behaviour::Flee, 1.0f}, {Behaviour::Escape, 1.0f}});
+    SpawnRule r = rule(SpawnCategory::Ground, {Stratum::Surface}, {"grass"}, 2, 3, 0.8f);
+    r.needsSky = true;
+    r.biomes = {Biome::Meadow, Biome::FlowerField, Biome::Forest, Biome::Savanna, Biome::Swamp};
+    a.spawns = {r};
+    const vec3 head(0.0f, 1.05f, -0.5f);
+    const u32 horn = rgba(238, 228, 204), muzzle = rgba(240, 180, 172), hoof = rgba(70, 56, 50);
+    a.model = ModelBuilder{}
+                  .slot({-0.32f, 0.55f, -0.55f}, {0.32f, 1.12f, 0.55f}, 1)                       // body
+                  .slot({-0.2f, 0.95f, -0.25f}, {0.12f, 1.13f, 0.12f}, 2)                         // patches
+                  .slot({0.1f, 0.7f, 0.15f}, {0.33f, 0.98f, 0.45f}, 2)
+                  .slot({-0.33f, 0.62f, -0.4f}, {-0.2f, 0.9f, -0.1f}, 2)
+                  .slot({-0.2f, 0.88f, -0.85f}, {0.2f, 1.26f, -0.5f}, 1, Bone::Head, head)        // head
+                  .slot({-0.21f, 1.1f, -0.8f}, {0.0f, 1.27f, -0.6f}, 2, Bone::Head, head)          // face patch
+                  .box({-0.15f, 0.86f, -0.93f}, {0.15f, 1.02f, -0.84f}, muzzle, Bone::Head, head)  // muzzle
+                  .box({-0.09f, 0.94f, -0.935f}, {-0.05f, 0.98f, -0.93f}, rgba(150, 90, 90), Bone::Head, head)
+                  .box({0.05f, 0.94f, -0.935f}, {0.09f, 0.98f, -0.93f}, rgba(150, 90, 90), Bone::Head, head)
+                  .eyes(1.12f, -0.855f, 0.2f, 0.08f, Bone::Head, head)
+                  .box({-0.27f, 1.22f, -0.72f}, {-0.2f, 1.34f, -0.65f}, horn, Bone::Head, head)   // horns
+                  .box({0.2f, 1.22f, -0.72f}, {0.27f, 1.34f, -0.65f}, horn, Bone::Head, head)
+                  .box({-0.32f, 1.12f, -0.62f}, {-0.2f, 1.18f, -0.55f}, rgba(120, 90, 70), Bone::Head, head) // ears
+                  .box({0.2f, 1.12f, -0.62f}, {0.32f, 1.18f, -0.55f}, rgba(120, 90, 70), Bone::Head, head)
+                  .box({-0.12f, 0.5f, 0.05f}, {0.12f, 0.58f, 0.3f}, muzzle)                       // udder
+                  .slot({-0.04f, 0.6f, 0.55f}, {0.04f, 1.05f, 0.6f}, 1, Bone::Tail, {0.0f, 1.05f, 0.55f})
+                  .legs(0.2f, -0.38f, 0.38f, 0.58f, 0.08f, hoof, 1)
+                  .build();
+    for (ModelPart& p : a.model.parts)
+        if (p.bone >= Bone::LegFrontLeft && p.bone <= Bone::LegBackRight)
+            p.min.y = 0.1f; // hooves below
+    for (const vec3 at : {vec3(-0.2f, 0, -0.38f), vec3(0.2f, 0, -0.38f), vec3(-0.2f, 0, 0.38f), vec3(0.2f, 0, 0.38f)}) {
+        const Bone b = at.z < 0 ? (at.x < 0 ? Bone::LegFrontLeft : Bone::LegFrontRight)
+                                : (at.x < 0 ? Bone::LegBackLeft : Bone::LegBackRight);
+        a.model.parts.push_back({at + vec3(-0.085f, 0.0f, -0.085f), at + vec3(0.085f, 0.1f, 0.085f),
+                                 vec3(at.x, 0.58f, at.z), hoof, b, 0, 0.0f});
+    }
+    a.model.palettes = {{rgba(246, 240, 228), rgba(70, 58, 54), rgba(0, 0, 0)},     // black and white
+                        {rgba(170, 104, 66), rgba(246, 238, 222), rgba(0, 0, 0)},   // brown and white
+                        {rgba(226, 190, 130), rgba(196, 150, 96), rgba(0, 0, 0)}};  // golden
+    Husbandry& h = a.husbandry;
+    h.breedItems = {"wheat"};
+    h.milkFrom = "copper_bucket";
+    h.milkInto = "milk_bucket";
+    return a;
+}
+
+// Foxes: shy hunters of the cold woods. Win one over with berries or meat and
+// it follows you, sits on command and goes for whatever fights you.
+ArchetypeDesc fox() {
+    ArchetypeDesc a;
+    a.name = "fox";
+    a.locomotion = Locomotion::Walker;
+    a.temperament = Temperament::Docile;
+    a.halfWidth = 0.22f;
+    a.height = 0.6f;
+    a.walkSpeed = 1.6f;
+    a.runSpeed = 5.5f;
+    a.maxHealth = 12;
+    a.attackReach = 1.4f;
+    a.attackDamage = 4;
+    a.attackCooldown = 0.8f;
+    a.attackKnockback = 3.0f;
+    a.wanderRadius = 12.0f;
+    a.behaviours = weights({{Behaviour::Idle, 0.6f}, {Behaviour::Wander, 1.0f}, {Behaviour::Graze, 0.4f},
+                            {Behaviour::Flee, 1.0f}, {Behaviour::Escape, 1.0f}});
+    SpawnRule r = rule(SpawnCategory::Ground, {Stratum::Surface}, {"grass", "podzol", "snowy_grass", "snow"}, 1, 2, 0.5f);
+    r.needsSky = true;
+    r.biomes = {Biome::Taiga, Biome::SnowyPlains, Biome::Forest, Biome::BirchForest};
+    a.spawns = {r};
+    const vec3 head(0.0f, 0.42f, -0.24f);
+    const u32 dark = rgba(52, 40, 40);
+    a.model = ModelBuilder{}
+                  .slot({-0.15f, 0.22f, -0.28f}, {0.15f, 0.46f, 0.26f}, 1)                         // body
+                  .slot({-0.1f, 0.21f, -0.26f}, {0.1f, 0.3f, -0.05f}, 2)                           // chest
+                  .slot({-0.14f, 0.3f, -0.5f}, {0.14f, 0.56f, -0.24f}, 1, Bone::Head, head)        // head
+                  .slot({-0.07f, 0.3f, -0.62f}, {0.07f, 0.42f, -0.48f}, 2, Bone::Head, head)       // snout
+                  .box({-0.025f, 0.38f, -0.63f}, {0.025f, 0.42f, -0.62f}, dark, Bone::Head, head)  // nose
+                  .eyes(0.48f, -0.505f, 0.14f, 0.055f, Bone::Head, head)
+                  .slot({-0.14f, 0.56f, -0.36f}, {-0.05f, 0.68f, -0.3f}, 1, Bone::Head, head)      // ears
+                  .slot({0.05f, 0.56f, -0.36f}, {0.14f, 0.68f, -0.3f}, 1, Bone::Head, head)
+                  .slot({-0.08f, 0.24f, 0.26f}, {0.08f, 0.4f, 0.56f}, 1, Bone::Tail, {0.0f, 0.36f, 0.26f}) // brush
+                  .slot({-0.06f, 0.25f, 0.56f}, {0.06f, 0.37f, 0.64f}, 2, Bone::Tail, {0.0f, 0.36f, 0.26f})
+                  .legs(0.09f, -0.18f, 0.18f, 0.24f, 0.04f, dark)
+                  .build();
+    a.model.palettes = {{rgba(232, 126, 54), rgba(250, 244, 234), rgba(0, 0, 0)},  // red fox
+                        {rgba(240, 240, 246), rgba(226, 232, 244), rgba(0, 0, 0)}}; // snow fox
+    Husbandry& h = a.husbandry;
+    h.tameItems = {"glowberry", "raw_chicken", "raw_rabbit"};
+    h.tameChance = 0.34f;
+    h.breedItems = {"glowberry", "raw_chicken", "raw_rabbit", "cooked_chicken", "cooked_rabbit"};
+    h.guards = true;
+    return a;
+}
+
+// Cats: town strays. Tame one with fish and it follows you home.
+ArchetypeDesc cat() {
+    ArchetypeDesc a;
+    a.name = "cat";
+    a.locomotion = Locomotion::Walker;
+    a.temperament = Temperament::Docile;
+    a.halfWidth = 0.18f;
+    a.height = 0.5f;
+    a.walkSpeed = 1.3f;
+    a.runSpeed = 4.5f;
+    a.maxHealth = 10;
+    a.wanderRadius = 8.0f;
+    a.behaviours = weights({{Behaviour::Idle, 1.0f}, {Behaviour::Wander, 0.8f}, {Behaviour::Graze, 0.3f},
+                            {Behaviour::Flee, 1.0f}, {Behaviour::Escape, 1.0f}});
+    SpawnRule r = rule(SpawnCategory::Ground, {Stratum::Surface}, {"grass"}, 1, 1, 0.15f);
+    r.needsSky = true;
+    r.biomes = {Biome::Meadow, Biome::FlowerField};
+    a.spawns = {r}; // and one stray in every town (CreatureSystem settlements)
+    const vec3 head(0.0f, 0.34f, -0.2f);
+    a.model = ModelBuilder{}
+                  .slot({-0.11f, 0.17f, -0.22f}, {0.11f, 0.36f, 0.22f}, 1)                         // body
+                  .slot({-0.08f, 0.33f, -0.2f}, {0.08f, 0.37f, 0.18f}, 2)                          // stripe
+                  .slot({-0.13f, 0.26f, -0.42f}, {0.13f, 0.48f, -0.2f}, 1, Bone::Head, head)       // head
+                  .slot({-0.06f, 0.26f, -0.45f}, {0.06f, 0.33f, -0.41f}, 3, Bone::Head, head)      // muzzle
+                  .box({-0.02f, 0.32f, -0.455f}, {0.02f, 0.345f, -0.45f}, kNosePink, Bone::Head, head)
+                  .eyes(0.4f, -0.425f, 0.12f, 0.055f, Bone::Head, head, rgba(70, 150, 70))
+                  .slot({-0.13f, 0.48f, -0.34f}, {-0.05f, 0.57f, -0.28f}, 1, Bone::Head, head)     // ears
+                  .slot({0.05f, 0.48f, -0.34f}, {0.13f, 0.57f, -0.28f}, 1, Bone::Head, head)
+                  .slot({-0.03f, 0.32f, 0.22f}, {0.03f, 0.6f, 0.28f}, 2, Bone::Tail, {0.0f, 0.34f, 0.22f}) // tail up
+                  .legs(0.07f, -0.15f, 0.15f, 0.18f, 0.035f, 0, 3)
+                  .build();
+    a.model.palettes = {{rgba(240, 160, 80), rgba(206, 116, 50), rgba(252, 236, 214)},   // ginger tabby
+                        {rgba(150, 150, 160), rgba(100, 100, 112), rgba(240, 240, 240)}, // grey
+                        {rgba(56, 52, 60), rgba(40, 36, 44), rgba(246, 246, 246)},       // tuxedo
+                        {rgba(250, 248, 242), rgba(236, 226, 210), rgba(250, 248, 242)}}; // white
+    Husbandry& h = a.husbandry;
+    h.tameItems = {"raw_fish", "cooked_fish"};
+    h.tameChance = 0.34f;
+    h.breedItems = {"raw_fish", "cooked_fish"};
+    return a;
+}
+
+void addHusbandry(ArchetypeDesc& a) {
+    Husbandry& h = a.husbandry;
+    if (a.name == "rabbit") {
+        h.breedItems = {"carrot", "flower_gold"};
+        h.growSeconds = 900.0f;
+    } else if (a.name == "fawn") {
+        h.breedItems = {"wheat", "apple"};
+    } else if (a.name == "chicken") {
+        h.breedItems = {"wheat_seeds"};
+        h.layItem = "egg";
+    } else if (a.name == "duck") {
+        h.breedItems = {"wheat_seeds"};
+        h.layItem = "egg";
+        h.layMinSeconds = 400.0f;
+        h.layMaxSeconds = 800.0f;
+    }
+}
+
+ArchetypeDesc withHusbandry(ArchetypeDesc a) {
+    addHusbandry(a);
+    return a;
+}
+
+} // namespace
+
 void registerDefaultCreatures(Catalog& c) {
     // Order is the wire id: append only.
-    c.add(rabbit());
-    c.add(fawn());
-    c.add(duck());
+    c.add(withHusbandry(rabbit()));
+    c.add(withHusbandry(fawn()));
+    c.add(withHusbandry(duck()));
     c.add(hedgehog());
     c.add(frog());
     c.add(crab());
@@ -1005,11 +1242,15 @@ void registerDefaultCreatures(Catalog& c) {
     c.add(emberEel());
     c.add(villager());
     c.add(ashImp());
-    c.add(chicken()); // appended: wire ids are append-only
+    c.add(withHusbandry(chicken())); // appended: wire ids are append-only
     c.add(gloomling());
     c.add(boneKnight());
     c.add(shade());        // night monsters (day/night thread)
     c.add(brambleHound());
+    c.add(sheep()); // husbandry (workstream J)
+    c.add(cow());
+    c.add(fox());
+    c.add(cat());
     c.add(cinderKnight()); // hell fortresses (workstream M, Phase 4)
     c.add(hollowKing());   // the final boss
 }

@@ -75,6 +75,8 @@ std::string serializeWorldOptions(const WorldOptions& o) {
     line("structures", b(o.structures));
     line("creatures", b(o.creatures));
     line("nature", b(o.nature));
+    line("difficulty", std::string(world::difficultyName(o.difficulty)));
+    line("cheats", b(o.cheats));
     line("biomes", b(g.biomes));
     line("biome_scale", std::format("{}", g.biomeScale));
     line("surface_amplitude", std::to_string(g.surfaceAmplitude));
@@ -113,6 +115,13 @@ WorldOptions parseWorldOptions(std::string_view text) {
         else if (k == "structures") ok = parseBool(v, o.structures);
         else if (k == "creatures") ok = parseBool(v, o.creatures);
         else if (k == "nature") ok = parseBool(v, o.nature);
+        else if (k == "difficulty") {
+            const auto d = world::parseDifficulty(v);
+            ok = d.has_value();
+            if (d)
+                o.difficulty = *d;
+        }
+        else if (k == "cheats") ok = parseBool(v, o.cheats);
         else if (k == "biomes") ok = parseBool(v, g.biomes);
         else if (k == "biome_scale") ok = parseNum(v, g.biomeScale);
         else if (k == "surface_amplitude") ok = parseNum(v, g.surfaceAmplitude);

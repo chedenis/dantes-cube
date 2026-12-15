@@ -19,6 +19,7 @@
 #include "dc/platform/input.hpp"
 #include "dc/render/renderer.hpp"
 #include "dc/world/block.hpp"
+#include "dc/world/map.hpp"
 #include "dc/world/signs.hpp"
 
 namespace dc::client {
@@ -62,12 +63,22 @@ struct PlayerStatus {
     f32 hurt = 0.0f;        // 1 right after losing health, fading to 0 (screen flash, heart shake)
     f32 attackReady = 1.0f; // 0 just after a swing .. 1 ready (predicted locally)
     f32 draw = 0.0f;        // bow draw 0..1 (0 = not drawing)
+    // Status effects with levels and whole seconds left (server copy), and
+    // the shield: worn (offhand item id, 0 = none) and raised now.
+    std::vector<net::EffectInfo> effects;
+    u16 shield = 0;
+    bool blocking = false;
     // The creature under the crosshair (within weapon reach + a little), for
     // the Diablo-style name and health bar; archetype 0 = none.
     u16 targetArchetype = 0;
     net::EntityKind targetKind = net::EntityKind::Creature;
     u16 targetHealth = 0;
     u16 targetMaxHealth = 0;
+    // Where this player respawns and their compass points (net::PlayerHome):
+    // their bed, or the world spawn. hasHome is false until the server says.
+    bool hasHome = false;
+    ivec3 home{0};
+    bool homeIsBed = false;
 };
 
 // A sign a local player should write on: they just placed it, or used
@@ -105,6 +116,9 @@ enum class SoundKind : u8 {
     ContainerOpen,  // block: the container (furnace, chest)
     ContainerClose, // block
     ToolBreak,      // a local player's tool wore out
+    Drink,          // a local player drank a potion
+    PotionSplash,   // a splash potion broke (position)
+    ShieldBlock,    // a raised shield stopped a hit (local: whose)
 };
 
 inline constexpr u32 kNoLocalPlayer = ~0u;
@@ -169,6 +183,10 @@ public:
 
     // Health, breath and combat timers for local player `local`.
     PlayerStatus status(u32 local) const;
+
+    // The world map the server has sent (tiles under chunks this client has
+    // held; dc/world/map.hpp), for drawing held maps.
+    const world::MapStore& map() const;
 
     // Sounds raised by the last frame(); valid until the next frame().
     std::span<const SoundEvent> soundEvents() const;

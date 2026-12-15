@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "dc/core/types.hpp"
+#include "dc/world/rules.hpp"
 #include "dc/worldgen/generator.hpp"
 
 namespace dc::game {
@@ -29,6 +30,10 @@ struct WorldOptions {
     bool structures = true;       // dungeons, mineshafts, ruins, catacombs (docs/structures.md)
     bool creatures = true;
     bool nature = true;           // trees, flowers, tall grass, gravel and clay pockets
+    // Starting values for the server; afterwards the world's rules.dcr (changed
+    // with /difficulty and /gamerule) is what counts.
+    world::Difficulty difficulty = world::Difficulty::Normal;
+    bool cheats = false;          // chat commands like /give and /tp
     worldgen::GeneratorParams generator; // biomes on/off, terrain, caves, ores, water, lava
 };
 
