@@ -29,7 +29,11 @@ public:
         std::function<void(vec3 at, vec3 velocity, items::ItemStack, f32 pickupDelaySeconds)> spawnDropped;
         std::function<void(net::PlayerId)> inventoryChanged;
         std::function<bool(ivec3)> solid; // unloaded chunks count as solid
+        // Statistics for advancements: "tamed" per pet, "bred" per pair the
+        // player put in love (two of one kind within kPairSeconds).
+        std::function<void(net::PlayerId, std::string_view key)> stat;
     };
+    static constexpr f32 kPairSeconds = 30.0f;
 
     Husbandry(const SimConfig& config, creatures::CreatureSystem& creatures, Hooks hooks, u64 seed);
 
@@ -54,10 +58,15 @@ private:
         net::PlayerId id = net::kInvalidPlayer;
         bool usePrev = false;
         bool spent = false; // this press went to a creature
+        // The last animal this player put in love, to credit a bred pair.
+        net::EntityId lover = net::kInvalidEntity;
+        creatures::ArchetypeId loverKind = creatures::kNoArchetype;
+        u64 loverTick = 0;
     };
     PerPlayer& per(net::PlayerId id);
     net::EntityId aimed(const PlayerInfo& p, f32 yaw);
     bool interact(PlayerInfo& p, net::EntityId target);
+    void noteFed(const PlayerInfo& p, net::EntityId target, creatures::FeedResult r);
     void consumeOne(PlayerInfo& p);
     void giveOrDrop(PlayerInfo& p, items::ItemStack stack);
     u16 roll(u16 lo, u16 hi);
@@ -66,6 +75,7 @@ private:
     creatures::CreatureSystem& m_creatures;
     Hooks m_hooks;
     u64 m_rng;
+    u64 m_tick = 0;
     std::vector<PerPlayer> m_players;
     std::vector<creatures::Target> m_targets; // scratch
     std::vector<creatures::Laid> m_laid;      // scratch

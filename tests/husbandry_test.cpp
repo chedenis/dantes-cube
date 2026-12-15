@@ -397,3 +397,28 @@ TEST(HusbandrySim, MilkIsDrinkableAndEggsFry) {
     EXPECT_EQ(f.content->items.info(f.item("egg")).food.points, 0) << "raw eggs are an ingredient";
     EXPECT_GT(f.content->items.info(f.item("fried_egg")).food.points, 0);
 }
+
+// Integration pass: taming and breeding count towards advancements.
+TEST(HusbandrySim, TamingAndBreedingCountAsStatistics) {
+    Farm f;
+    const net::EntityId fox = f.spawnAhead("fox");
+    f.s->give(f.p, {f.item("raw_chicken"), 60, 0});
+    for (int i = 0; i < 60 && !(f.s->creatureSystem().info(fox)->state.creatureFlags & net::kCreatureTamed); ++i)
+        f.click();
+    ASSERT_TRUE(f.s->creatureSystem().info(fox)->state.creatureFlags & net::kCreatureTamed);
+    EXPECT_EQ(f.s->player(f.p)->stats.get("tamed"), 1u);
+
+    // Two sheep of the player's put in love make a pair: one "bred".
+    Farm g;
+    g.s->give(g.p, {g.item("wheat"), 4, 0});
+    const net::EntityId first = g.spawnAhead("sheep");
+    g.click();
+    ASSERT_TRUE(g.s->creatureSystem().info(first)->state.creatureFlags & net::kCreatureInLove);
+    EXPECT_EQ(g.s->player(g.p)->stats.get("bred"), 0u) << "one in love is not a pair yet";
+    g.s->creatureSystem().despawn(first);
+    g.step(false);
+    const net::EntityId second = g.spawnAhead("sheep");
+    g.click();
+    ASSERT_TRUE(g.s->creatureSystem().info(second)->state.creatureFlags & net::kCreatureInLove);
+    EXPECT_EQ(g.s->player(g.p)->stats.get("bred"), 1u);
+}

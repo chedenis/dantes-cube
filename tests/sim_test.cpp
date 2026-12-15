@@ -427,7 +427,7 @@ TEST(Sim, SpawnPrefersADryPlazaAtTheOrigin) {
 namespace {
 // Builds a stone pillar `height` blocks tall at x = 5, stands the player on it,
 // then walks them off the +x side and lets them land. Returns health lost.
-int fallFromPillar(i32 height, bool fallDamage = true) {
+int fallFromPillar(i32 height, bool fallDamage = true, bool creativeUntilAirborne = false) {
     world::BlockRegistry r;
     const world::CoreBlocks b = world::registerCoreBlocks(r);
     SimConfig c;
@@ -462,8 +462,14 @@ int fallFromPillar(i32 height, bool fallDamage = true) {
     const int before = sim.player(p)->health;
     world::MoveInput walk;
     walk.move = {1.0f, 0.0f}; // strafe right = +x at yaw 0
+    if (creativeUntilAirborne)
+        sim.setGameMode(p, world::GameMode::Creative);
     for (int i = 0; i < 20; ++i)
         send({}, walk);
+    if (creativeUntilAirborne) {
+        EXPECT_FALSE(sim.player(p)->move.onGround) << "still falling";
+        sim.setGameMode(p, world::GameMode::Survival);
+    }
     for (int i = 0; i < 60; ++i)
         send({}, {});
     EXPECT_NEAR(sim.player(p)->move.position.y, static_cast<f32>(y + 1), 1e-3f) << "landed on the ground";
@@ -479,6 +485,8 @@ TEST(Sim, FallDamageStartsPastThreeMetres) {
 
 TEST(Sim, FallDamageRuleOffAndTeleportsDoNotHurt) {
     EXPECT_EQ(fallFromPillar(10, false), 0);
+    // A fall that began in creative (flying, or switched mid-air) never counts.
+    EXPECT_EQ(fallFromPillar(10, true, true), 0);
     // A teleport into the air (/tp, respawn) is not a fall.
     SimFixture f;
     f.settle();

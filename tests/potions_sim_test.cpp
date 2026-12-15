@@ -237,7 +237,9 @@ TEST(PotionSim, BrewingStandsBrewThreeBottlesWithFuel) {
     s.send({}, PotionSim::move(s.slotOf("brimstone_dust"), kStand + items::kBrewFuel));
     s.idle(10.0f);
     EXPECT_EQ(s.sim->brewingStand(s.at)->slots[0].item, s.g.item("water_bottle")); // halfway
+    EXPECT_EQ(s.sim->player(s.p)->stats.get("brewed"), 0u);
     s.idle(11.0f);
+    EXPECT_EQ(s.sim->player(s.p)->stats.get("brewed"), 1u); // the advancement's statistic
     const items::BrewingState& b = *s.sim->brewingStand(s.at);
     for (u32 i = 0; i < 3; ++i)
         EXPECT_EQ(b.slots[i].item, s.g.item("murky_potion")) << i;

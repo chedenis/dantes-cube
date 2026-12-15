@@ -156,11 +156,37 @@ bool Husbandry::interact(PlayerInfo& p, net::EntityId target) {
         const creatures::FeedResult r = m_creatures.feed(target, held, feeder);
         if (r != creatures::FeedResult::Refused) {
             consumeOne(p);
+            noteFed(p, target, r);
             return true;
         }
     }
     // Anything else: the owner's pet sits or stands.
     return m_creatures.toggleSitting(target, key).has_value();
+}
+
+void Husbandry::noteFed(const PlayerInfo& p, net::EntityId target, creatures::FeedResult r) {
+    if (!m_hooks.stat)
+        return;
+    if (r == creatures::FeedResult::Tamed) {
+        m_hooks.stat(p.id, "tamed");
+        return;
+    }
+    if (r != creatures::FeedResult::InLove)
+        return;
+    const std::optional<creatures::CreatureInfo> info = m_creatures.info(target);
+    if (!info)
+        return;
+    const auto kind = static_cast<creatures::ArchetypeId>(info->state.archetype);
+    PerPlayer& pp = per(p.id);
+    const u64 window = static_cast<u64>(kPairSeconds * static_cast<f32>(m_config.tickRateHz));
+    if (pp.lover != net::kInvalidEntity && pp.lover != target && pp.loverKind == kind && m_tick - pp.loverTick <= window) {
+        m_hooks.stat(p.id, "bred"); // a pair: they find each other and make a baby
+        pp.lover = net::kInvalidEntity;
+        return;
+    }
+    pp.lover = target;
+    pp.loverKind = kind;
+    pp.loverTick = m_tick;
 }
 
 bool Husbandry::command(PlayerInfo& p, f32 yaw, const net::PlayerCommand& c) {
@@ -178,6 +204,7 @@ bool Husbandry::command(PlayerInfo& p, f32 yaw, const net::PlayerCommand& c) {
 }
 
 void Husbandry::tick() {
+    ++m_tick;
     m_laid.clear();
     m_creatures.drainLaid(m_laid);
     if (!m_config.content || !m_hooks.spawnDropped)

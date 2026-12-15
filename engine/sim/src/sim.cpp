@@ -665,6 +665,8 @@ struct Sim::Impl {
     std::filesystem::path brewingFile() const { return config->saveDir / "brewing.dcb"; }
     // Brewing stands by voxel, like furnaces (dc/items/brewing.hpp).
     std::unordered_map<ivec3, items::BrewingState, VoxelHash> brewing;
+    // Who last had each stand open: credited with the "brewed" statistic.
+    std::unordered_map<ivec3, net::PlayerId, VoxelHash> brewer;
     std::filesystem::path creaturesFile() const { return config->saveDir / "creatures.dck"; }
     std::filesystem::path campfiresFile() const { return config->saveDir / "campfires.dcf"; }
 
@@ -1309,6 +1311,7 @@ void Sim::Impl::dropBrewing(ivec3 voxel) {
         if (!st.empty())
             spawnDropped(vec3(voxel) + vec3(0.5f, 0.3f, 0.5f), breakPopVelocity(voxel), st, kBreakPickupDelaySeconds);
     brewing.erase(it);
+    brewer.erase(voxel);
 }
 
 void Sim::Impl::tickBrewing(f32 dt) {
@@ -1323,12 +1326,25 @@ void Sim::Impl::tickBrewing(f32 dt) {
             it = brewing.begin();
             continue;
         }
-        items::stepBrewing(content, it->second, dt, config->brewSeconds);
+        for (const PlayerInfo& p : players)
+            if (p.containerOpen && p.container == v)
+                brewer[v] = p.id;
+        const auto bottles = [](const items::BrewingState& b) {
+            return std::array<items::ItemStack, 3>{b.slots[0], b.slots[1], b.slots[2]};
+        };
+        const std::array<items::ItemStack, 3> before = bottles(it->second);
+        // A finished brew changes the bottles (starting one only spends fuel).
+        if (items::stepBrewing(content, it->second, dt, config->brewSeconds) && bottles(it->second) != before)
+            if (const auto who = brewer.find(v); who != brewer.end())
+                if (PlayerInfo* p = findPlayer(who->second))
+                    p->stats.add("brewed");
         const bool idle = it->second.empty() && it->second.fuel == 0;
         const bool open = std::any_of(players.begin(), players.end(),
                                       [&](const PlayerInfo& p) { return p.containerOpen && p.container == v; });
-        if (idle && !open)
+        if (idle && !open) {
+            brewer.erase(v);
             it = brewing.erase(it);
+        }
         else
             ++it;
     }
@@ -1424,6 +1440,10 @@ void Sim::Impl::movementExhaustion(PlayerInfo& p, const world::MoveState& before
 }
 
 void Sim::Impl::trackFall(PlayerInfo& p, const world::MoveState& before) {
+    if (p.mode != world::GameMode::Survival) {
+        fallPeak.erase(p.id); // flying or noclip: back in survival, the next landing starts fresh
+        return;
+    }
     const auto it = fallPeak.find(p.id);
     const f32 y = p.move.position.y;
     if (p.move.onGround) {
@@ -2579,6 +2599,7 @@ Sim::Sim(const world::BlockRegistry& registry, const SimConfig& config) : m_conf
         };
         h.inventoryChanged = [impl](net::PlayerId id) { impl->markInventory(id); };
         h.solid = [impl](ivec3 v) { return impl->solid(v); };
+        h.stat = [this](net::PlayerId id, std::string_view key) { addStat(id, key); };
         m_impl->husbandry =
             std::make_unique<Husbandry>(m_config, *m_impl->creatureSystem, std::move(h), m_config.seed.value);
     }
