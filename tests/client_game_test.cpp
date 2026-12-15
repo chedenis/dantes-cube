@@ -274,6 +274,20 @@ TEST(ClientGame, RejectedEditRollsBack) {
     EXPECT_NE(views[0].highlightVoxel, ground); // and the bot's dig arrived
 }
 
+TEST(ClientGame, StationNearLooksAroundTheEyeInTheClientWorld) {
+    Game g(1);
+    EXPECT_FALSE(g.client->stationNear(0, g.blocks.stone)) << "no world yet";
+    g.run(120);
+    // Flat ground right under the feet (eye 1.62 m up); hell rock is far below.
+    const world::BlockId ground = g.server->sim().world().getBlock({0, -1, 0});
+    ASSERT_NE(ground, world::kAir);
+    EXPECT_TRUE(g.client->stationNear(0, ground));
+    EXPECT_FALSE(g.client->stationNear(0, g.blocks.hellrock));
+    EXPECT_FALSE(g.client->stationNear(0, ground, 0.5f)) << "out of a short reach";
+    EXPECT_FALSE(g.client->stationNear(0, world::kInvalidBlock));
+    EXPECT_FALSE(g.client->stationNear(3, ground)) << "no such local player";
+}
+
 TEST(ClientGame, DrawsCreaturesButNotLocalPlayers) {
     Game g(2);
     g.run(60);

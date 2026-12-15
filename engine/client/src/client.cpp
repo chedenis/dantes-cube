@@ -1364,6 +1364,30 @@ void Client::requestDrop(u32 local, u8 slot, u8 count) {
     m_impl->sounds.raiseLater(e);
 }
 
+bool Client::stationNear(u32 local, world::BlockId station, f32 reach) const {
+    const Impl& s = *m_impl;
+    if (local >= s.players.size() || station == world::kInvalidBlock || !s.players[local].hasState)
+        return false;
+    const world::MoveState& m = s.players[local].state;
+    const vec3 eye = m.position + vec3(0.0f, eyeHeight(m), 0.0f);
+    const world::World& w = s.world.world();
+    const ivec3 lo = world::voxelAt(eye - vec3(reach)), hi = world::voxelAt(eye + vec3(reach));
+    for (i32 y = lo.y; y <= hi.y; ++y)
+        for (i32 z = lo.z; z <= hi.z; ++z)
+            for (i32 x = lo.x; x <= hi.x; ++x) {
+                const ivec3 v(x, y, z);
+                if (!w.hasChunk(world::chunkOf(v)))
+                    continue;
+                const world::BlockId b = w.getBlock(v);
+                if ((s.deps.content ? s.deps.content->familyOf(b) : b) != station)
+                    continue;
+                const vec3 closest = glm::clamp(eye, vec3(v), vec3(v) + vec3(1.0f));
+                if (glm::distance(eye, closest) <= reach)
+                    return true;
+            }
+    return false;
+}
+
 void Client::requestMoveSlot(u32 local, u8 from, u8 to, u8 count) {
     if (local >= m_impl->players.size())
         return;
