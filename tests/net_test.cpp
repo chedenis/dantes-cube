@@ -373,7 +373,8 @@ TEST(Protocol, PlayerEntitiesCarryWornArmour) {
     ServerUpdate onlyPlayer, onlyCreature;
     onlyPlayer.entities = {p};
     onlyCreature.entities = {c};
-    EXPECT_EQ(encodeMessage(Message{onlyPlayer}).size(), encodeMessage(Message{onlyCreature}).size() + 12u); // armour + food + xp
+    // Players send armour + food + shield + xp; creatures send growth + flags (2).
+    EXPECT_EQ(encodeMessage(Message{onlyPlayer}).size(), encodeMessage(Message{onlyCreature}).size() + 13u);
 }
 
 TEST(Protocol, PlayerEntitiesCarryTheFoodBar) {
@@ -456,4 +457,31 @@ TEST(Protocol, EnchantOpRoundTrips) {
     ASSERT_EQ(got.commands.size(), 1u);
     EXPECT_EQ(got.commands[0].inventory.op, InventoryOp::Enchant);
     EXPECT_EQ(got.commands[0].inventory.to, 2);
+}
+
+TEST(Protocol, CreaturesCarryGrowthAndFlags) {
+    ServerUpdate u;
+    EntityState baby;
+    baby.id = 5;
+    baby.kind = EntityKind::Creature;
+    baby.growth = 40;
+    baby.creatureFlags = kCreatureTamed | kCreatureSitting;
+    baby.owner = 2;
+    EntityState p;
+    p.id = 3;
+    p.kind = EntityKind::Player;
+    p.growth = 7; // not sent for players
+    p.creatureFlags = kCreatureInLove;
+    EntityState item;
+    item.id = 6;
+    item.kind = EntityKind::Item;
+    u.entities = {baby, p, item};
+    const auto decoded = roundTrip(u);
+    ASSERT_EQ(decoded.entities.size(), 3u);
+    EXPECT_EQ(decoded.entities[0].growth, 40);
+    EXPECT_EQ(decoded.entities[0].creatureFlags, kCreatureTamed | kCreatureSitting);
+    EXPECT_EQ(decoded.entities[0].owner, 2u);
+    EXPECT_EQ(decoded.entities[1].growth, 255);
+    EXPECT_EQ(decoded.entities[1].creatureFlags, 0);
+    EXPECT_EQ(decoded.entities[2].growth, 255);
 }

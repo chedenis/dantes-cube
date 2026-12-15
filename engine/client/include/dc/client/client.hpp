@@ -65,6 +65,11 @@ struct PlayerStatus {
     f32 draw = 0.0f;        // bow draw 0..1 (0 = not drawing)
     u16 xpLevel = 0;        // experience level and progress to the next, 0..255 (EntityState)
     u8 xpBar = 0;
+    // Status effects with levels and whole seconds left (server copy), and
+    // the shield: worn (offhand item id, 0 = none) and raised now.
+    std::vector<net::EffectInfo> effects;
+    u16 shield = 0;
+    bool blocking = false;
     // The creature under the crosshair (within weapon reach + a little), for
     // the Diablo-style name and health bar; archetype 0 = none.
     u16 targetArchetype = 0;
@@ -113,6 +118,9 @@ enum class SoundKind : u8 {
     ContainerOpen,  // block: the container (furnace, chest)
     ContainerClose, // block
     ToolBreak,      // a local player's tool wore out
+    Drink,          // a local player drank a potion
+    PotionSplash,   // a splash potion broke (position)
+    ShieldBlock,    // a raised shield stopped a hit (local: whose)
 };
 
 inline constexpr u32 kNoLocalPlayer = ~0u;
