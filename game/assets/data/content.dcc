@@ -31,6 +31,8 @@ blocks = copper_ore azurite_ore jade_ore
 # Fluids are not items (buckets may come later); every level and the falling form.
 blocks = lava lava_falling lava_1 lava_2 lava_3
 blocks = water water_falling water_1 water_2 water_3 water_4 water_5 water_6 water_7
+# Grassy soils break into dirt (see [drop grass]); only a Gentle tool keeps them whole.
+blocks = grass snowy_grass podzol
 
 # ---------------------------------------------------------------------------
 # Drops. A block not listed here drops one of itself.
@@ -38,6 +40,17 @@ blocks = water water_falling water_1 water_2 water_3 water_4 water_5 water_6 wat
 
 [drop stone]
 item = cobblestone
+
+# Grassy soils drop dirt: the grass stays behind and grows back over bare dirt
+# next to grass (the Sim spreads it). A Gentle tool keeps the block whole.
+[drop grass]
+item = dirt
+
+[drop snowy_grass]
+item = dirt
+
+[drop podzol]
+item = dirt
 
 # Leaves (tree and leaf drops, docs/gameplay-plan.md section 6 F): broken by
 # hand or with any tool but shears they drop no leaves, only a chance of a

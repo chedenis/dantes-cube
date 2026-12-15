@@ -109,6 +109,10 @@ vec3 breakPopVelocity(ivec3 v, u32 index = 0) {
     const f32 angle = static_cast<f32>(h & 0xFFFFu) * (6.2831853f / 65536.0f) + static_cast<f32>(index) * 2.3999632f;
     return {std::cos(angle) * 1.2f, 3.5f, std::sin(angle) * 1.2f};
 }
+constexpr f32 kGrassSpreadMinSeconds = 10.0f; // bare dirt beside grass turns green after 10..40 s
+constexpr f32 kGrassSpreadMaxSeconds = 40.0f;
+constexpr f32 kGrassDieMinSeconds = 4.0f; // grass under a block or water turns to dirt after 4..12 s
+constexpr f32 kGrassDieMaxSeconds = 12.0f;
 constexpr u32 kGrowScansPerTick = 4;     // saved chunks searched for saplings per tick
 constexpr u32 kFluidScansPerTick = 8;    // newly loaded chunks checked for exposed fluid per tick
 constexpr u32 kDrownIntervalTicks = 30;  // one drowning hit per second at zero breath
@@ -219,6 +223,19 @@ struct Sim::Impl {
     std::vector<bool> growable;               // per block id, from GrowthRules::grows
     u64 growRng = 0;
     std::vector<std::pair<ivec3, world::BlockId>> grown; // scratch
+    // Grass regrowth (found by block name, so worlds without grass skip it):
+    // bare dirt beside grass turns to grass after a while, grass under an
+    // opaque block or a fluid turns back to dirt. Only soil next to changes
+    // (player edits, grass that just spread) is watched, so untouched
+    // generated terrain stays as it was made. Not saved, like growth timers.
+    struct SoilWatch {
+        ivec3 voxel;
+        net::Tick due = 0;
+    };
+    std::vector<SoilWatch> soil;
+    world::BlockId dirtId = world::kInvalidBlock;
+    world::BlockId grassId = world::kInvalidBlock;
+    u64 soilRng = 0;
     std::vector<PlayerInfo> players;
     std::unordered_map<net::PlayerId, f32> yaw;
     std::unordered_map<net::PlayerId, f32> damageCarry; // armour: damage fraction not yet taken
@@ -927,6 +944,24 @@ struct Sim::Impl {
         return std::max(1u, ticksFor(seconds * 3.0f / static_cast<f32>(speed)));
     }
     void scanForGrowing(world::ChunkCoord c);
+    // Grass regrowth (see SoilWatch).
+    bool openAbove(ivec3 v) const {
+        const world::BlockId b = blockAt(v + ivec3(0, 1, 0));
+        return b != world::kInvalidBlock && b < registry.size() && !registry.isOpaque(b) &&
+               registry.info(b).fluid == world::Fluid::None;
+    }
+    bool coveredAbove(ivec3 v) const {
+        const world::BlockId b = blockAt(v + ivec3(0, 1, 0));
+        return b != world::kInvalidBlock && b < registry.size() &&
+               (registry.isOpaque(b) || registry.info(b).fluid != world::Fluid::None);
+    }
+    bool bareDirt(ivec3 v) const { return dirtId != world::kInvalidBlock && blockAt(v) == dirtId && openAbove(v); }
+    bool coveredGrass(ivec3 v) const {
+        return grassId != world::kInvalidBlock && blockAt(v) == grassId && coveredAbove(v);
+    }
+    void watchSoil(ivec3 v, bool spreading);
+    void noteSoil(ivec3 v);
+    void stepSoil(std::vector<net::BlockEdit>& edits);
     void stepGrowth(std::vector<net::BlockEdit>& edits);
     // The world for GrowthRules (kInvalidBlock where no chunk is loaded).
     world::BlockId blockAt(ivec3 v) const {
@@ -987,6 +1022,77 @@ void Sim::Impl::breakUnsupported(ivec3 v, std::vector<net::BlockEdit>& edits) {
                 spawnDropped(vec3(v) + vec3(0.5f, 0.3f, 0.5f), breakPopVelocity(v, static_cast<u32>(i)), drops[i],
                              kBreakPickupDelaySeconds);
         }
+    }
+}
+
+// Watches `v` (bare dirt that may turn to grass, or covered grass that turns
+// to dirt): spreading waits 10..40 s, covered grass dies in 4..12 s, both
+// scaled by randomTickSpeed like growth (0 stops it: checked each minute).
+void Sim::Impl::watchSoil(ivec3 v, bool spreading) {
+    if (std::any_of(soil.begin(), soil.end(), [&](const SoilWatch& w) { return w.voxel == v; }))
+        return;
+    soilRng = mix64(soilRng + 0x9E3779B97F4A7C15ull);
+    const f32 roll = static_cast<f32>(soilRng >> 40) * (1.0f / 16777216.0f);
+    const f32 seconds = spreading ? kGrassSpreadMinSeconds + roll * (kGrassSpreadMaxSeconds - kGrassSpreadMinSeconds)
+                                  : kGrassDieMinSeconds + roll * (kGrassDieMaxSeconds - kGrassDieMinSeconds);
+    const i32 speed = config->rules.randomTickSpeed;
+    const u32 ticks = speed <= 0 ? ticksFor(60.0f) : ticksFor(seconds * 3.0f / static_cast<f32>(speed));
+    soil.push_back({v, tick + std::max(1u, ticks)});
+}
+
+// After the block at `v` changed: the soil there and just below it (dirt a
+// broken grass block left bare, grass a placed block covered), and, when `v`
+// is now grass, the bare dirt around it that it can spread to.
+void Sim::Impl::noteSoil(ivec3 v) {
+    if (dirtId == world::kInvalidBlock || grassId == world::kInvalidBlock)
+        return;
+    for (const ivec3 q : {v, v - ivec3(0, 1, 0)}) {
+        if (bareDirt(q))
+            watchSoil(q, true);
+        else if (coveredGrass(q))
+            watchSoil(q, false);
+    }
+    if (blockAt(v) != grassId)
+        return;
+    for (i32 dy = -1; dy <= 1; ++dy)
+        for (i32 dz = -1; dz <= 1; ++dz)
+            for (i32 dx = -1; dx <= 1; ++dx)
+                if ((dx | dy | dz) != 0 && bareDirt(v + ivec3(dx, dy, dz)))
+                    watchSoil(v + ivec3(dx, dy, dz), true);
+}
+
+// Due watches: bare dirt with grass in the 3x3x3 around it becomes grass (no
+// grass near: stop watching; grass spreading next to it watches it again),
+// covered grass becomes dirt. Anything else changed meanwhile and is dropped.
+void Sim::Impl::stepSoil(std::vector<net::BlockEdit>& edits) {
+    for (usize i = 0; i < soil.size();) {
+        const SoilWatch w = soil[i];
+        if (w.due > tick) {
+            ++i;
+            continue;
+        }
+        soil[i] = soil.back();
+        soil.pop_back();
+        world::BlockId to = world::kInvalidBlock;
+        if (bareDirt(w.voxel)) {
+            bool grassNear = false;
+            for (i32 dy = -1; dy <= 1 && !grassNear; ++dy)
+                for (i32 dz = -1; dz <= 1 && !grassNear; ++dz)
+                    for (i32 dx = -1; dx <= 1 && !grassNear; ++dx)
+                        grassNear = (dx | dy | dz) != 0 && blockAt(w.voxel + ivec3(dx, dy, dz)) == grassId &&
+                                    openAbove(w.voxel + ivec3(dx, dy, dz));
+            if (grassNear)
+                to = grassId;
+            else
+                continue;
+        } else if (coveredGrass(w.voxel)) {
+            to = dirtId;
+        } else {
+            continue;
+        }
+        world.setBlock(w.voxel, to);
+        edits.push_back({w.voxel, to, net::kInvalidPlayer});
+        editedChunks.insert(world::chunkOf(w.voxel));
     }
 }
 
@@ -2509,6 +2615,7 @@ void Sim::Impl::unloadFarChunks(i32 radius) {
         std::erase(fluidScan, c);
         std::erase(growScan, c);
         std::erase_if(growing, [&](const Growing& g) { return world::chunkOf(g.voxel) == c; });
+        std::erase_if(soil, [&](const SoilWatch& w) { return world::chunkOf(w.voxel) == c; });
         if (store && data && editedChunks.erase(c) > 0)
             store->saveChunk(c, *data);
     }
@@ -2656,6 +2763,11 @@ Sim::Sim(const world::BlockRegistry& registry, const SimConfig& config) : m_conf
         registerBuiltinCommands(*this, m_impl->commands, std::move(bh));
         registerProgressCommands(*this, m_impl->commands);
     }
+    if (const std::optional<world::BlockId> dirt = registry.find("dirt"), grass = registry.find("grass"); dirt && grass) {
+        m_impl->dirtId = *dirt;
+        m_impl->grassId = *grass;
+    }
+    m_impl->soilRng = mix64(m_config.seed.value ^ 0x50117ull);
     if (m_config.growth) {
         m_impl->growable.assign(registry.size(), false);
         for (usize b = 1; b < registry.size(); ++b)
@@ -3136,6 +3248,11 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
             s.breakUnsupportedAround(r.edits[i].voxel, r.edits);
     }
     s.dropStaleSigns(std::span(r.edits).subspan(firstFluidEdit));
+    // Grass regrowth: due soil first, then every change this tick (its own
+    // included, so grass spreads on from where it just grew).
+    s.stepSoil(r.edits);
+    for (usize i = 0; i < r.edits.size(); ++i)
+        s.noteSoil(r.edits[i].voxel);
     r.signs = std::move(s.signChanges);
     s.signChanges.clear();
     if (s.tick % kUnloadIntervalTicks == 0)
