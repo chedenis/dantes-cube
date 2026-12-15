@@ -10,6 +10,7 @@
 #include "shaped_blocks.hpp"
 #include "sign_blocks.hpp"
 #include "storage_blocks.hpp"
+#include "hell_blocks.hpp"
 #include "structure_blocks.hpp"
 #include "surface_blocks.hpp"
 #include "town_blocks.hpp"
@@ -29,7 +30,8 @@ struct GameBlocks {
     SignBlocks signs;                  // oak/pine/birch/blackwood signs (after everything: ids stay put)
     CropBlocks crops;                  // farm crops, a block per growth stage
     StorageBlocks storage;             // chest, beds, carpets, paintings
-    StructureBlocks structures;        // monster spawners (newest: last)
+    StructureBlocks structures;        // monster spawners
+    HellBlocks hell;                   // hell fortresses and the boss lair (newest: last)
 };
 
 GameBlocks registerGameBlocks(world::BlockRegistry& registry);

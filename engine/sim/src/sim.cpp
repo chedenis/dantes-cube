@@ -22,6 +22,7 @@
 
 #include "chests.hpp"
 #include "structure_sim.hpp"
+#include "boss_sim.hpp"
 #include "combat.hpp"
 #include "fluid_sim.hpp"
 
@@ -160,6 +161,7 @@ struct Sim::Impl {
     std::unique_ptr<creatures::CreatureSystem> creatureSystem; // after the world it reads
     std::unique_ptr<Combat> combat;                            // made in Sim::Sim (needs the config)
     std::unique_ptr<StructureSim> structures;                  // loot chests and spawners; made in Sim::Sim
+    std::unique_ptr<BossSim> boss;                             // the final boss fight; made in Sim::Sim
     std::vector<creatures::Observer> observers;               // scratch
 
     mutable std::optional<vec3> spawnCache;
@@ -331,6 +333,7 @@ struct Sim::Impl {
     std::filesystem::path furnacesFile() const { return config->saveDir / "furnaces.dcf"; }
     std::filesystem::path chestsFile() const { return config->saveDir / "chests.dcc"; }
     std::filesystem::path structuresFile() const { return config->saveDir / "structures.dcs"; }
+    std::filesystem::path bossFile() const { return config->saveDir / "boss.dcb"; }
 
     // Furnaces by voxel (made when first opened), ticked whether or not their
     // chunk is loaded; what each player was last sent about their open one.
@@ -1335,6 +1338,33 @@ Sim::Sim(const world::BlockRegistry& registry, const SimConfig& config) : m_conf
     hooks.solid = [impl](ivec3 v) { return impl->solid(v); };
     m_impl->combat = std::make_unique<Combat>(m_impl->world, m_config, *m_impl->creatureSystem, std::move(hooks),
                                               m_config.seed.value);
+    {
+        BossSim::Hooks bh;
+        bh.damagePlayer = [impl](PlayerInfo& p, u16 amount, creatures::DamageCause cause) {
+            impl->damagePlayer(p, amount, cause);
+        };
+        bh.push = [](PlayerInfo& p, vec3 impulse) { // like a creature's knockback (CreatureEnv::pushPlayer)
+            p.move.velocity.x = impulse.x;
+            p.move.velocity.z = impulse.z;
+            p.move.velocity.y = std::max(p.move.velocity.y, impulse.y);
+        };
+        bh.allocateId = [impl] { return impl->nextEntity++; };
+        bh.solid = [impl](ivec3 v) { return impl->solid(v); };
+        bh.announce = [this](std::string text) {
+            net::ChatMessage m;
+            m.kind = net::ChatKind::System;
+            m.text = std::move(text);
+            say(std::move(m));
+        };
+        m_impl->boss = std::make_unique<BossSim>(m_config, *m_impl->creatureSystem, std::move(bh), m_config.seed.value);
+        if (m_impl->store)
+            if (std::optional<std::string> text = fs::readText(m_impl->bossFile())) {
+                if (std::optional<bool> defeated = decodeBossState(*text))
+                    m_impl->boss->setDefeated(*defeated);
+                else
+                    DC_LOG_WARN("sim: boss.dcb is damaged; the boss is not defeated");
+            }
+    }
     if (m_impl->store)
         if (std::optional<std::vector<std::byte>> bytes = fs::readBinary(m_impl->signsFile())) {
             if (std::optional<std::vector<world::SignText>> list = world::decodeSigns(*bytes)) {
@@ -1415,12 +1445,12 @@ const items::CampfireState* Sim::campfire(ivec3 voxel) const {
 }
 
 std::vector<Sim::Projectile> Sim::projectiles() const {
-    return m_impl->combat->projectiles();
+    std::vector<Projectile> out = m_impl->combat->projectiles();
+    m_impl->boss->appendProjectiles(out);
+    return out;
 }
 
-BossStatus Sim::bossStatus() const {
-    return {}; // TODO(M): the boss fight (workstream M, Phase 4)
-}
+BossStatus Sim::bossStatus() const { return m_impl->boss->status(); }
 
 std::vector<Sim::DroppedItem> Sim::droppedItems() const {
     std::vector<DroppedItem> out;
@@ -1532,6 +1562,7 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
     s.creatureSystem->tick(s.tick, dt, s.observers);
     s.structures->tick(dt, s.players);
     s.combat->tick(s.players, s.tick, dt);
+    s.boss->tick(s.players, s.combat->deaths(), dt);
 
     for (const PlayerInfo& p : s.players) {
         net::EntityState e;
@@ -1566,6 +1597,7 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
     }
     s.creatureSystem->appendStates(r.entities);
     s.combat->appendStates(r.entities);
+    s.boss->appendStates(r.entities);
     s.tickFurnaces(dt);
     if (s.tick % 64 == 0)
         s.sweepChests();
@@ -1591,6 +1623,7 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
     s.pendingDespawn.clear();
     s.creatureSystem->drainDespawned(r.despawned);
     s.combat->drainDespawned(r.despawned);
+    s.boss->drainDespawned(r.despawned);
     return r;
 }
 
@@ -1670,6 +1703,8 @@ bool Sim::save() {
         });
         ok &= fs::writeTextAtomic(s.chestsFile(), encodeChests(chests, m_config.content->items));
     }
+    if (m_config.bossLair)
+        ok &= fs::writeTextAtomic(s.bossFile(), encodeBossState(s.boss->defeated()));
     if (m_config.generatedChests) {
         const std::vector<ivec3> filled = s.structures->filled();
         ok &= fs::writeTextAtomic(s.structuresFile(), encodeFilledChests(filled));

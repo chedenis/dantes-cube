@@ -781,6 +781,103 @@ ArchetypeDesc boneKnight() {
     return a;
 }
 
+// ---- Hell fortresses and the final boss (workstream M, Phase 4) -------------
+
+// Armoured guard of the hell fortresses: slow, heavy, hits hard.
+ArchetypeDesc cinderKnight() {
+    ArchetypeDesc a;
+    a.name = "cinder_knight";
+    a.kind = net::EntityKind::Monster;
+    a.locomotion = Locomotion::Walker;
+    a.temperament = Temperament::Hostile;
+    a.fireproof = true;
+    a.halfWidth = 0.35f;
+    a.height = 2.1f;
+    a.walkSpeed = 1.2f;
+    a.runSpeed = 3.4f;
+    a.maxHealth = 36;
+    a.senseRadius = 20.0f;
+    a.attackReach = 2.1f;
+    a.attackDamage = 6;
+    a.attackCooldown = 1.6f;
+    a.attackKnockback = 7.0f;
+    a.knockbackResistance = 0.6f;
+    a.behaviours = weights({{Behaviour::Idle, 0.8f}, {Behaviour::Wander, 0.5f}, {Behaviour::Hunt, 1.5f},
+                            {Behaviour::Attack, 2.0f}});
+    // Walks the fortress halls (their spawners make most of them).
+    SpawnRule r = rule(SpawnCategory::Monster, {Stratum::Hell}, {"hell_brick", "cracked_hell_brick"}, 1, 2, 2.0f);
+    r.needsCover = true;
+    a.spawns = {r};
+    const u32 char_ = rgba(46, 38, 40), plate = rgba(58, 52, 58), ember = rgba(255, 132, 40);
+    Model m = humanoid(1, 2, 3, 1.2f);
+    m.palettes = {{char_, plate, char_}, {char_, rgba(86, 40, 34), char_}};
+    monsterFace(m, char_, ember);
+    const vec3 head(0.0f, 1.2f, 0.0f);
+    // Visored helm with glowing slits, pauldrons and a glowing greatsword.
+    m.parts.push_back({{-0.29f, 1.2f, -0.29f}, {0.29f, 1.8f, 0.29f}, head, plate, Bone::Head, 0, 0.0f});
+    m.parts.push_back({{-0.2f, 1.42f, -0.3f}, {0.2f, 1.46f, -0.29f}, head, ember, Bone::Head, 0, 1.0f});
+    m.parts.push_back({{-0.42f, 1.06f, -0.16f}, {-0.2f, 1.24f, 0.16f}, {-0.29f, 1.14f, 0.0f}, plate, Bone::ArmLeft, 0, 0.0f});
+    m.parts.push_back({{0.2f, 1.06f, -0.16f}, {0.42f, 1.24f, 0.16f}, {0.29f, 1.14f, 0.0f}, plate, Bone::ArmRight, 0, 0.0f});
+    m.parts.push_back({{0.26f, 0.64f, -1.15f}, {0.33f, 0.74f, -0.05f}, {0.29f, 1.14f, 0.0f}, ember, Bone::ArmRight, 0, 0.8f});
+    a.model = std::move(m);
+    return a;
+}
+
+// The Hollow King, the final boss at the bottom of hell. Never spawns on its
+// own: the Sim makes it when a player enters its lair (dc/sim/boss.hpp) and
+// adds its fireballs, summons and slams.
+ArchetypeDesc hollowKing() {
+    ArchetypeDesc a;
+    a.name = "hollow_king";
+    a.kind = net::EntityKind::Monster;
+    a.locomotion = Locomotion::Walker;
+    a.temperament = Temperament::Hostile;
+    a.fireproof = true;
+    a.halfWidth = 0.9f;
+    a.height = 4.2f;
+    a.bodyRadius = 1.1f;
+    a.walkSpeed = 1.4f;
+    a.runSpeed = 2.8f;
+    a.jumpVelocity = 9.0f;
+    a.turnRate = 3.0f;
+    a.maxHealth = 400;
+    a.thinkHz = 6.0f;
+    a.wanderRadius = 6.0f;
+    a.senseRadius = 48.0f;
+    a.attackReach = 3.4f;
+    a.attackDamage = 9;
+    a.attackCooldown = 1.8f;
+    a.attackKnockback = 9.0f;
+    a.knockbackResistance = 0.95f;
+    a.behaviours = weights({{Behaviour::Idle, 0.4f}, {Behaviour::Hunt, 2.0f}, {Behaviour::Attack, 2.5f}});
+    const u32 husk = rgba(40, 30, 34), robe = rgba(92, 22, 30), robeDark = rgba(52, 14, 20);
+    const u32 gold = rgba(214, 168, 64), ember = rgba(255, 110, 30), flame = rgba(255, 180, 60);
+    Model m = humanoid(1, 2, 3, 2.4f);
+    m.palettes = {{husk, robe, robeDark}};
+    monsterFace(m, husk, ember);
+    const vec3 head(0.0f, 1.2f, 0.0f);
+    // A hollow face: the head is dark, the eyes and a jagged mouth burn.
+    m.parts.push_back({{-0.12f, 1.28f, -0.266f}, {0.12f, 1.32f, -0.262f}, head, ember, Bone::Head, 0, 1.0f});
+    // Crown: a gold band with five spikes.
+    m.parts.push_back({{-0.28f, 1.7f, -0.28f}, {0.28f, 1.78f, 0.28f}, head, gold, Bone::Head, 0, 0.2f});
+    for (f32 x : {-0.22f, -0.11f, 0.0f, 0.11f, 0.22f}) {
+        const f32 tall = x == 0.0f ? 0.16f : 0.1f;
+        m.parts.push_back({{x - 0.03f, 1.78f, -0.29f}, {x + 0.03f, 1.78f + tall, -0.23f}, head, gold, Bone::Head, 0, 0.2f});
+    }
+    // Horns curling up from the temples.
+    m.parts.push_back({{-0.36f, 1.5f, -0.06f}, {-0.26f, 1.6f, 0.04f}, head, rgba(220, 206, 180), Bone::Head, 0, 0.0f});
+    m.parts.push_back({{-0.42f, 1.58f, -0.05f}, {-0.34f, 1.84f, 0.03f}, head, rgba(220, 206, 180), Bone::Head, 0, 0.0f});
+    m.parts.push_back({{0.26f, 1.5f, -0.06f}, {0.36f, 1.6f, 0.04f}, head, rgba(220, 206, 180), Bone::Head, 0, 0.0f});
+    m.parts.push_back({{0.34f, 1.58f, -0.05f}, {0.42f, 1.84f, 0.03f}, head, rgba(220, 206, 180), Bone::Head, 0, 0.0f});
+    // A long robe over the legs, a burning heart and burning hands.
+    m.parts.push_back({{-0.25f, 0.05f, -0.16f}, {0.25f, 0.66f, 0.16f}, vec3(0.0f), robeDark, Bone::Body, 0, 0.0f});
+    m.parts.push_back({{-0.08f, 0.86f, -0.14f}, {0.08f, 1.0f, -0.13f}, vec3(0.0f), flame, Bone::Body, 0, 1.0f});
+    m.parts.push_back({{-0.37f, 0.62f, -0.09f}, {-0.21f, 0.72f, 0.09f}, {-0.29f, 1.14f, 0.0f}, flame, Bone::ArmLeft, 0, 1.0f});
+    m.parts.push_back({{0.21f, 0.62f, -0.09f}, {0.37f, 0.72f, 0.09f}, {0.29f, 1.14f, 0.0f}, flame, Bone::ArmRight, 0, 1.0f});
+    a.model = std::move(m);
+    return a;
+}
+
 } // namespace
 
 void registerDefaultCreatures(Catalog& c) {
@@ -804,6 +901,8 @@ void registerDefaultCreatures(Catalog& c) {
     c.add(chicken()); // appended: wire ids are append-only
     c.add(gloomling());
     c.add(boneKnight());
+    c.add(cinderKnight()); // hell fortresses (workstream M, Phase 4)
+    c.add(hollowKing());   // the final boss
 }
 
 const Model& playerModel() {

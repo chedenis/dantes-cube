@@ -38,6 +38,10 @@ struct EntityPick {
 std::optional<EntityPick> pickEntity(std::span<const creatures::SmoothedEntity> entities, vec3 origin, vec3 dir,
                                      f32 maxDistance);
 
+// The final boss (dc/sim/boss.hpp) if it is alive within `radius` of
+// `position`: its health bar stays up all fight, not only under the crosshair.
+std::optional<EntityPick> nearestBoss(std::span<const creatures::SmoothedEntity> entities, vec3 position, f32 radius);
+
 class CombatView {
 public:
     void setLocalPlayers(std::span<const net::PlayerId> ids);
@@ -49,6 +53,8 @@ public:
     void updateLocal(u32 local, const items::ItemDesc* held, bool attacking, bool drawing,
                      const std::optional<EntityPick>& target, f32 dt);
     void update(f32 dt);
+    // The boss nearby (nearestBoss), shown when nothing is under the crosshair.
+    void setBoss(u32 local, const std::optional<EntityPick>& boss);
 
     PlayerStatus status(u32 local) const;
     // Swings predicted locally since start (held-item animation).
@@ -71,6 +77,7 @@ private:
         f32 drawFull = 1.0f;
         u32 swings = 0;
         std::optional<EntityPick> target;
+        std::optional<EntityPick> boss;
     };
     struct Number {
         vec3 pos{0.0f};

@@ -12,7 +12,9 @@
 // rows of every crop at every growth stage (docs/farming.md).
 // --structure KIND (dungeon, mineshaft, ruin, catacomb) frames the nearest
 // structure of that kind to --at from inside (docs/structures.md). Chunks are
-// meshed without light, so rooms underground show fully lit.
+// meshed without light, so rooms underground show fully lit. --structure
+// fortress frames the nearest hell fortress from one of its bridges, and
+// --structure lair the Hollow King's hall from its east gate (docs/hell.md).
 
 #include <algorithm>
 #include <array>
@@ -29,7 +31,9 @@
 #include "dc/world/world.hpp"
 #include "dc/worldgen/generator.hpp"
 #include "nature_features.hpp"
+#include "hell.hpp"
 #include "structures.hpp"
+#include "atmosphere.hpp"
 #include "render_internal.hpp"
 #include "test_scene.hpp"
 #include "towns.hpp"
@@ -143,6 +147,8 @@ int main(int argc, char** argv) {
     gen.addFeaturePass(game::makeNatureFeatures(reg, game::worldReservedGround(towns, structures)));
     gen.addFeaturePass(towns);
     gen.addFeaturePass(structures);
+    auto hell = std::make_shared<game::HellPass>(reg);
+    gen.addFeaturePass(hell);
 
     ivec2 at = args.at;
     if (!args.biome.empty() && !findBiome(gen, args.biome, args.at, at)) {
@@ -163,7 +169,37 @@ int main(int argc, char** argv) {
         args.eye = vec3(focus) + vec3(-3.0f, 7.0f, -4.5f);
         args.look = vec3(focus) + vec3(4.0f, 0.5f, 4.5f);
     }
-    if (!args.structure.empty()) {
+    if (args.structure == "lair") {
+        const sim::BossLair lair = hell->lair(gen.params());
+        const vec3 c = vec3(lair.centre) + vec3(0.5f, 1.0f, 0.5f);
+        args.eye = c + vec3(lair.radius - 1.5f, 7.0f, 6.0f);
+        args.look = c + vec3(-4.0f, 1.0f, -2.0f);
+        args.hasEye = true;
+        DC_LOG_INFO("lair at {},{},{}", lair.centre.x, lair.centre.y, lair.centre.z);
+    } else if (args.structure == "fortress") {
+        std::optional<game::FortressInfo> best;
+        i64 bestD = 0;
+        const ivec3 c(args.at.x, 0, args.at.y);
+        const i32 top = gen.params().hellStart;
+        for (game::FortressInfo& f : hell->fortressesIn(gen, ivec3(c.x - 800, top - 200, c.z - 800), ivec3(c.x + 800, top, c.z + 800))) {
+            const i64 dx = f.origin.x - c.x, dz = f.origin.z - c.z;
+            if (!best || dx * dx + dz * dz < bestD) {
+                bestD = dx * dx + dz * dz;
+                best = std::move(f);
+            }
+        }
+        if (!best) {
+            DC_LOG_ERROR("no fortress found near {},{}", args.at.x, args.at.y);
+            return EXIT_FAILURE;
+        }
+        const vec3 o = vec3(best->origin) + vec3(0.5f);
+        // From a corner of the keep's hall, toward the spawner and the far gate.
+        args.eye = o + vec3(-6.5f, 6.0f, 6.5f);
+        args.look = o + vec3(3.0f, 1.0f, -4.0f);
+        args.hasEye = true;
+        DC_LOG_INFO("fortress at {},{},{} ({} bridges, {} chests, {} spawners)", best->origin.x, best->origin.y,
+                    best->origin.z, best->bridges, best->chests.size(), best->spawners.size());
+    } else if (!args.structure.empty()) {
         // Nearest structure of the kind, framed from inside.
         std::optional<game::StructureInfo> best;
         i64 bestD = 0;
@@ -261,6 +297,18 @@ int main(int argc, char** argv) {
         DC_LOG_WARN("textures missing in {}", texDir.string());
     if (args.tint)
         r->setClimateTint(client::makeClimateTint(gen.climateField()));
+    if (args.structure == "lair" || args.structure == "fortress") {
+        // Chunks here are meshed without voxel light and deep hell keeps almost
+        // no daylight, so the shot would be black: light it like a hell band
+        // with daylight turned up (a layout view, not the in-game lighting).
+        static render::AtmosphereBand band = render::defaultDepthBands()[5]; // "hell"
+        band.daylight = 0.6f;
+        band.sunColor = vec3(1.0f, 0.62f, 0.45f);
+        band.fogDensity = 0.004f;
+        band.fogStart = 0.4f;
+        band.vignette = 0.3f;
+        r->setDepthBands(std::span<const render::AtmosphereBand>(&band, 1));
+    }
 
     w.forEachChunk([&](world::ChunkCoord c, const world::ChunkData&) {
         const meshing::MeshData m = meshing::meshChunk(w.gatherNeighborhood(c), reg);
