@@ -92,5 +92,4 @@ when the screen closes, like Minecraft.
 * Featherfall has nothing to act on until fall damage exists.
 * Anvils never wear down and there is no renaming.
 * Mend only comes from loot and trades (workstreams K and M should offer it).
-* Furnace saves keep only item, count and wear (chests keep enchantments; use
-  `items::encodeStackExtras` there to keep enchantments).
+* Furnace saves keep only item, count and wear (chests keep enchantments).
