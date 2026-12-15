@@ -41,11 +41,14 @@ RUBY = ["3a0610", "7a0c1e", "c01a30", "f05a5a"]
 
 def brick_cell(p):
     """(row, column index, u, v) of the brick under p: 4 rows of 8, 16 wide, odd rows offset 8."""
-    row = p.iy // 8
+    # The pattern is offset 4 px so the tile edges cut through bricks, not
+    # mortar: the wrap is then as calm as the inside (texgen.painted_source).
+    x, y = (p.ix + 4) % 32, (p.iy + 4) % 32
+    row = y // 8
     shift = 8 if row % 2 else 0
-    col = (p.ix + shift) // 16
-    u = (p.ix + shift) % 16
-    v = p.iy % 8
+    col = (x + shift) // 16 % 2  # wraps: the brick cut by the tile edge is one brick
+    u = (x + shift) % 16
+    v = y % 8
     return row, col, u, v
 
 
@@ -63,7 +66,7 @@ def hell_brick_fn(cracked):
             tone -= 0.8
         if cracked:
             # A crack zig-zagging down through the middle.
-            cx = 15 + int(3 * math.sin(p.iy * 0.55)) + (2 if p.iy > 18 else 0)
+            cx = 11 + int(3 * math.sin(p.iy * 0.55)) + (2 if p.iy > 18 else 0)
             if p.ix == cx and 3 < p.iy < 29:
                 return ("obsidian", 0, None)
             if p.ix == cx + 1 and 3 < p.iy < 29:
@@ -75,10 +78,12 @@ def hell_brick_fn(cracked):
 
 def abyss(p):
     # Big flat slabs with thin seams and a faint violet sheen on the top-left of each.
-    sx, sy = p.ix % 16, p.iy % 16
+    # Seams sit 8 px in from the tile edge so the wrap edge falls inside a slab
+    # (tiles seamlessly; the slab index wraps mod 2).
+    sx, sy = (p.ix + 8) % 16, (p.iy + 8) % 16
     if sx == 0 or sy == 0:
         return ("obsidian", 0, None)
-    tone = 1.2 + (art.hsh(p.ix // 16, p.iy // 16, 23) - 0.5) * 0.5
+    tone = 1.2 + (art.hsh((p.ix + 8) // 16 % 2, (p.iy + 8) // 16 % 2, 23) - 0.5) * 0.5
     if sx == 1 or sy == 1:
         tone += 0.9
     return ("obsidian", float(round(tone)) if p.pixel else tone, None)
