@@ -420,7 +420,7 @@ struct Sim::Impl {
         if (!rules.keepInventory) {
             dropInventory(p);
             if (p.xp > 0)
-                dropXp(p.move.position + vec3(0.0f, 0.5f, 0.0f), items::xpDroppedOnDeath(p.xp));
+                dropXp(deathDropSpot(p), items::xpDroppedOnDeath(p.xp));
             p.xp = 0;
         }
         if (config->hardcore) {
@@ -443,6 +443,7 @@ struct Sim::Impl {
         p.eatSeconds = 0.0f;
         p.move = world::MoveState{};
         fallPeak.erase(p.id);
+        lastSafe.erase(p.id);
         p.move.position = spawnPoint();
         p.sleeping = false;
         if (p.hasBed) {
@@ -519,17 +520,35 @@ struct Sim::Impl {
 
     // Death without keepInventory: everything (worn armour too) spills where
     // the player died, like a broken chest.
+    // Where a dying player's things spill: where they fell, unless that is in
+    // lava; then the last solid ground they stood on out of the lava (within
+    // kSafeDropReach metres), so the drops can be walked back to.
+    vec3 deathDropSpot(const PlayerInfo& p) const {
+        constexpr f32 kSafeDropReach = 48.0f;
+        const vec3 here = p.move.position + vec3(0.0f, 0.5f, 0.0f);
+        const world::Immersion imm = world::playerImmersion(p.move, [this](ivec3 v) { return fluid(v); });
+        if (imm.fluid != world::Fluid::Lava && fluid(world::voxelAt(p.move.position)) != world::Fluid::Lava)
+            return here;
+        const auto it = lastSafe.find(p.id);
+        if (it == lastSafe.end() || glm::distance(it->second, p.move.position) > kSafeDropReach)
+            return here;
+        return it->second + vec3(0.0f, 0.5f, 0.0f);
+    }
+
     void dropInventory(PlayerInfo& p) {
         if (!config->content)
             return;
-        const vec3 at = p.move.position + vec3(0.0f, 0.5f, 0.0f);
+        const vec3 at = deathDropSpot(p);
+        const bool safe = at != p.move.position + vec3(0.0f, 0.5f, 0.0f);
         u32 n = 0;
         for (u32 i = 0; i < items::kTotalSlots; ++i) {
             const items::ItemStack st = p.inventory.slot(i);
             if (st.empty())
                 continue;
             const f32 a = static_cast<f32>(n++) * 2.399963f; // golden angle: spread around the spot
-            spawnDropped(at, vec3(std::cos(a) * 1.5f, 3.0f, std::sin(a) * 1.5f), st, config->dropPickupDelaySeconds);
+            const f32 spread = safe ? 0.0f : 1.5f; // on the safe spot they stay put (no rolling back in)
+            spawnDropped(at, vec3(std::cos(a) * spread, safe ? 0.0f : 3.0f, std::sin(a) * spread), st,
+                         config->dropPickupDelaySeconds);
             p.inventory.setSlot(i, {});
         }
         if (n > 0)
@@ -712,6 +731,11 @@ struct Sim::Impl {
     // that have touched the ground since joining, respawning or a teleport are
     // tracked, so a spawn drop or /tp never hurts.
     std::unordered_map<net::PlayerId, f32> fallPeak;
+    // Where each player last stood on solid ground out of lava: a death in
+    // lava spills the inventory there instead (playtest 2026-12-15: items
+    // sank into the lava and were lost).
+    std::unordered_map<net::PlayerId, vec3> lastSafe;
+    void trackSafeSpot(const PlayerInfo& p);
     void trackFall(PlayerInfo& p, const world::MoveState& before);
     void stepEating(PlayerInfo& p, bool use, f32 dt);
     void tickHunger(PlayerInfo& p, f32 dt);
@@ -1633,6 +1657,15 @@ void Sim::Impl::trackFall(PlayerInfo& p, const world::MoveState& before) {
         it->second = y; // water, ladders and slow falling break a fall
     else
         it->second = std::max(it->second, y);
+}
+
+void Sim::Impl::trackSafeSpot(const PlayerInfo& p) {
+    if (!p.move.onGround || !world::touchesWorld(p.mode))
+        return;
+    const world::Immersion imm = world::playerImmersion(p.move, [this](ivec3 v) { return fluid(v); });
+    if (imm.fluid == world::Fluid::Lava)
+        return;
+    lastSafe[p.id] = p.move.position;
 }
 
 void Sim::Impl::giveOrDrop(PlayerInfo& p, items::ItemStack st) {
@@ -2988,6 +3021,7 @@ void Sim::removePlayer(net::PlayerId id) {
     }
     m_impl->tracker->leave(id);
     m_impl->fallPeak.erase(id);
+    m_impl->lastSafe.erase(id);
     std::erase_if(m_impl->players, [&](const PlayerInfo& p) { return p.id == id; });
     m_impl->combat->forget(id);
     m_impl->alchemy->forget(id);
@@ -3176,6 +3210,7 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
         s.movementExhaustion(*p, before, move);
         s.tracker->moved(*p, before, move, !move.noclip && world::playerImmersion(p->move, world::FluidQuery(fluid)).waist);
         s.trackFall(*p, before);
+        s.trackSafeSpot(*p);
         p->pitch = glm::clamp(c.pitch, -1.5707964f, 1.5707964f);
         s.yaw[p->id] = c.move.yaw;
         p->selectedSlot = static_cast<u8>(std::min<u32>(c.selectedSlot, items::kHotbarSlots - 1));

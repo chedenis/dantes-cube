@@ -5,6 +5,7 @@
 #include "blocks.hpp"
 #include "dc/core/file.hpp"
 #include "dc/items/content.hpp"
+#include "dc/sim/sim.hpp"
 #include "item_content.hpp"
 #include "structures/structures.hpp"
 #include "towns/towns.hpp"
@@ -14,6 +15,7 @@
 #include <glm/glm.hpp>
 
 #include <algorithm>
+#include <cstdlib>
 #include <map>
 #include <tuple>
 #include <memory>
@@ -146,5 +148,116 @@ TEST(PlaytestFixes, CatacombHallOpensOffItsCorridor) {
             }
         }
         EXPECT_TRUE(reached) << "seed " << seed << ": the hall cannot be walked into from the gate";
+    }
+}
+
+// ---- a dry way down through hell -----------------------------------------------
+
+// Hell's lava seas fill each circle's lowest fifth wherever its caverns open,
+// and cave lava pools flooded caves right down onto the hell crust. A shaft
+// dug straight down from spawn (or from any point of the 64 m grid through
+// it) now meets no lava from the surface to the abyss floor.
+TEST(PlaytestFixes, ShaftFromSpawnToTheAbyssIsDry) {
+    world::BlockRegistry r;
+    game::registerGameBlocks(r);
+    const world::BlockId lava = r.find("lava").value_or(world::kInvalidBlock);
+    ASSERT_NE(lava, world::kInvalidBlock);
+    for (u64 seed : {1ull, 0xC0FFEEull}) {
+        worldgen::Generator g(r, worldgen::Seed{seed});
+        const i32 bottom = g.params().hellStart - 9 * g.params().hellCircleThickness;
+        for (ivec2 shaft : {ivec2(0, 0), ivec2(64, -128)}) {
+            u32 lavaInShaft = 0, lavaNearby = 0;
+            for (i32 cy = world::chunkOf(ivec3(0, bottom, 0)).v.y; cy <= 0; ++cy) {
+                for (ivec2 c : {ivec2(shaft.x - 2, shaft.y - 2), ivec2(shaft.x + 2, shaft.y + 2)}) {
+                    const world::ChunkCoord cc = world::chunkOf(ivec3(c.x, cy * world::kChunkSize, c.y));
+                    const world::ChunkData chunk = g.generate(cc);
+                    for (i32 ly = 0; ly < world::kChunkSize; ++ly)
+                        for (i32 lz = 0; lz < world::kChunkSize; ++lz)
+                            for (i32 lx = 0; lx < world::kChunkSize; ++lx) {
+                                if (chunk.get(ivec3(lx, ly, lz)) != lava)
+                                    continue;
+                                const ivec3 v = cc.origin() + ivec3(lx, ly, lz);
+                                const i32 dx = v.x - shaft.x, dz = v.z - shaft.y;
+                                if (std::abs(dx) <= 2 && std::abs(dz) <= 2)
+                                    ++lavaInShaft;
+                                else
+                                    ++lavaNearby;
+                            }
+                }
+            }
+            EXPECT_EQ(lavaInShaft, 0u) << "seed " << seed << " shaft " << shaft.x << "," << shaft.y;
+            EXPECT_GT(lavaNearby, 0u) << "seed " << seed << ": hell still has its lava seas";
+        }
+    }
+}
+
+// ---- death in lava -------------------------------------------------------------
+
+namespace {
+
+// A 5 x 5 lava pit, 3 deep, east of the origin of a flat world.
+class LavaPit final : public worldgen::FeaturePass {
+public:
+    explicit LavaPit(world::BlockId lava) : m_lava(lava) {}
+    void apply(const worldgen::Generator& g, world::ChunkCoord c, world::ChunkData& chunk) const override {
+        const i32 h = g.surfaceHeight(0, 0);
+        for (i32 y = h - 2; y <= h; ++y)
+            for (i32 z = -2; z <= 2; ++z)
+                for (i32 x = 6; x <= 10; ++x)
+                    if (world::chunkOf(ivec3(x, y, z)) == c)
+                        chunk.set(ivec3(x, y, z) - c.origin(), m_lava);
+    }
+
+private:
+    world::BlockId m_lava;
+};
+
+} // namespace
+
+// Dying in lava used to spill everything into the lava, where it sank out of
+// reach until it despawned. Now it spills on the last solid ground the player
+// stood on, at the pit's edge.
+TEST(PlaytestFixes, DeathInLavaDropsOnTheLastSafeGround) {
+    world::BlockRegistry r;
+    game::registerGameBlocks(r);
+    auto content = game::loadGameContent(r, DC_CONTENT_FILE);
+    ASSERT_NE(content, nullptr);
+    sim::SimConfig c;
+    c.checkBreakTime = false;
+    c.viewRadiusChunks = 2;
+    c.generator.surfaceAmplitude = 0;
+    c.generator.caveDensity = 0.0f;
+    c.generator.biomes = false;
+    c.generator.lakeDensity = 0.0f;
+    c.generator.lavaPoolDensity = 0.0f;
+    c.spawnCreatures = false;
+    c.content = content;
+    c.featurePasses.push_back(std::make_shared<LavaPit>(*r.find("lava")));
+    sim::Sim sim(r, c);
+    const net::PlayerId p = sim.addPlayer("Dante");
+    u32 seq = 0;
+    auto run = [&](u32 ticks) {
+        for (u32 i = 0; i < ticks; ++i) {
+            net::PlayerCommand cmd;
+            cmd.player = p;
+            cmd.sequence = ++seq;
+            sim.tick(std::span(&cmd, 1));
+        }
+    };
+    run(30); // stands on the ground at spawn
+    const vec3 safe = sim.player(p)->move.position;
+    ASSERT_TRUE(sim.player(p)->move.onGround);
+    sim.give(p, {*content->items.find("cobblestone"), 20, 0});
+    const i32 h = sim.generator().surfaceHeight(0, 0);
+    sim.teleport(p, vec3(8.5f, static_cast<f32>(h - 2), 0.5f));
+    const u32 deaths = sim.player(p)->deaths;
+    for (u32 i = 0; i < 30 * 60 && sim.player(p)->deaths == deaths; ++i)
+        run(1);
+    ASSERT_GT(sim.player(p)->deaths, deaths) << "lava should kill";
+    const std::vector<sim::Sim::DroppedItem> drops = sim.droppedItems();
+    ASSERT_FALSE(drops.empty());
+    for (const sim::Sim::DroppedItem& d : drops) {
+        EXPECT_LT(glm::distance(vec2(d.position.x, d.position.z), vec2(safe.x, safe.z)), 1.5f);
+        EXPECT_GT(d.position.y, static_cast<f32>(h)); // on the ground, not in the pit
     }
 }

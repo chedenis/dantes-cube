@@ -233,7 +233,7 @@ ChunkData Generator::generate(ChunkCoord coord) const {
     //   colBlocks  = top | sub << 16          (surface block, soil under it)
     //   colBlocks2 = sub2 | band << 16        (second soil band; band 1 = row's mesa terracotta)
     //   colSoils   = soil | soil2 << 8 | wet << 16 (band depths; wet 1 = keep shallow rock by the sea)
-    ColArray colH, colDeepY, colHellY, colFloor, colLava;
+    ColArray colH, colDeepY, colHellY, colFloor, colLava, colDry;
     ColArray colBlocks, colBlocks2, colSoils;
     const i32 sea = P.seaLevel;
     const BlockId seaFill = pal.water;          // what open space at or below sea level holds
@@ -266,6 +266,7 @@ ChunkData Generator::generate(ChunkCoord coord) const {
         colSoils[i] = std::min(L.soil, 255) | (std::min(L.soil2, 255) << 8) | (wet << 16);
         colFloor[i] = T - (2 + (j > 0.3f ? 1 : 0));                        // obsidian floor between circles
         colLava[i] = T - T / 5 + floorToInt(j * 3.0f);  // lava in each circle's lowest fifth
+        colDry[i] = detail::inDryShaft(o.x + (static_cast<i32>(i) & (kChunkSize - 1)), o.z + static_cast<i32>(i) / kChunkSize) ? 1 : 0;
         minH = std::min(minH, h);
         maxH = std::max(maxH, h);
         minBuried = std::min(minBuried, h - std::max(kSoilFade, L.soil2 + 1));
@@ -321,8 +322,9 @@ ChunkData Generator::generate(ChunkCoord coord) const {
         if (buried && y < minHellY) {
             for (u32 i = 0; i < kChunkArea; ++i) {
                 const f32 a = lerpY(a0, a1, i), b = lerpY(b0, b1, i);
-                const bool open = (a * a + b * b < tunnelR2[2]) | (lerpY(h0, h1, i) > hellThr);
-                const BlockId fluid = intoCircle >= colLava[i] ? pal.lava : kAir;
+                const bool lavaZone = intoCircle >= colLava[i];
+                const bool open = ((a * a + b * b < tunnelR2[2]) | (lerpY(h0, h1, i) > hellThr)) && !(lavaZone && colDry[i]);
+                const BlockId fluid = lavaZone ? pal.lava : kAir;
                 const BlockId rock = intoCircle >= colFloor[i] ? pal.obsidian : hellRock;
                 row[i] = open ? fluid : rock;
             }
@@ -402,6 +404,8 @@ ChunkData Generator::generate(ChunkCoord coord) const {
                     open = lerpY(c0, c1, i) > cheeseThr[zone] + fade;
                 }
             }
+            if (open && zone == 2 && intoCircle >= colLava[i] && colDry[i])
+                open = false; // a dry shaft's pillar through the lava sea
             if (open)
                 m = zone == 2 && intoCircle >= colLava[i] ? pal.lava : kAir;
             row[i] = m;
