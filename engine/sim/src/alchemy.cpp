@@ -200,13 +200,13 @@ void Alchemy::consumeHeld(PlayerInfo& p, items::ItemId leftover) {
 }
 
 void Alchemy::finishDrink(PlayerInfo& p, const items::ItemDesc& d) {
-    if (d.drink.clearsEffects)
-        items::clearEffects(p.effects);
     applyItemEffects(p, d);
     consumeHeld(p, d.drink.leftover);
 }
 
 void Alchemy::applyItemEffects(PlayerInfo& p, const items::ItemDesc& d) {
+    if (d.drink.clearsEffects) // milk: clears first, then any effects of its own
+        items::clearEffects(p.effects);
     for (const items::EffectGrant& g : d.effects)
         if (g.chance >= 1.0f || roll() < g.chance)
             applyToPlayer(p, g, 1.0f);

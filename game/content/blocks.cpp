@@ -19,7 +19,7 @@ GameBlocks registerGameBlocks(world::BlockRegistry& registry) {
     b.signs = registerSignBlocks(registry);      // no new layers; after older blocks so saved ids keep their meaning
     b.crops = registerCropBlocks(registry);       // after the signs: saved ids keep their meaning
     b.food = registerFoodBlocks(registry);       // campfire
-    b.crops = registerCropBlocks(registry);       // newest blocks go at the end
+    b.husbandry = registerHusbandryBlocks(registry); // wool colours (docs/husbandry.md)
     b.brewing = registerBrewingBlocks(registry);  // last: newest blocks go at the end
     return b;
 }

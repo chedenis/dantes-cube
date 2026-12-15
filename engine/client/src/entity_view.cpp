@@ -148,7 +148,23 @@ std::span<const render::EntityBox> EntityView::build(f32 dt, f32 tickRateHz, std
                 continue;
             }
         }
+        pose.growth = static_cast<f32>(e.growth) / 255.0f;
+        pose.sheared = (e.creatureFlags & net::kCreatureSheared) != 0;
+        const usize first = m_posed.size();
         creatures::poseModel(catalog.get(e.archetype).model, pose, m_posed);
+        if ((e.creatureFlags & net::kCreatureInLove) != 0 && m_posed.size() > first) {
+            // A small bobbing heart above an animal that is ready to breed.
+            f32 top = e.position.y;
+            for (usize i = first; i < m_posed.size(); ++i)
+                top = std::max(top, m_posed[i].center.y + m_posed[i].halfExtents.y);
+            const f32 bob = 0.08f * std::sin(pose.time * 3.0f);
+            creatures::PosedBox heart;
+            heart.center = vec3(e.position.x, top + 0.35f + bob, e.position.z);
+            heart.halfExtents = vec3(0.09f);
+            heart.color = 0xFF5A4AE8u; // ABGR: warm pink-red
+            heart.emissive = 0.6f;
+            m_posed.push_back(heart);
+        }
     }
     m_boxes.resize(m_posed.size());
     for (usize i = 0; i < m_posed.size(); ++i) {
