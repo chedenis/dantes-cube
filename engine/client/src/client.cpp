@@ -826,8 +826,12 @@ void Client::Impl::handleSurvivalClicks(LocalPlayer& p) {
                 return;
             }
         }
-        // Using a furnace opens it (crouch to place a block against it instead).
-        if (deps.content && deps.content->isFurnace(hit.id) && !in.isDown(platform::Action::Crouch)) {
+        // Using a furnace or a station (enchanting table, anvil, grindstone,
+        // smithing table) opens it (crouch to place a block against it instead).
+        if (deps.content && (deps.content->isFurnace(hit.id) || deps.content->isEnchantingTable(hit.id) ||
+                             deps.content->isAnvil(hit.id) || deps.content->isGrindstone(hit.id) ||
+                             deps.content->isSmithingTable(hit.id)) &&
+            !in.isDown(platform::Action::Crouch)) {
             net::InventoryRequest open;
             open.op = net::InventoryOp::OpenContainer;
             open.container = hit.block;

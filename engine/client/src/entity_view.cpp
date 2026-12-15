@@ -77,6 +77,28 @@ void EntityView::addArrow(const creatures::SmoothedEntity& s) {
     part(vec3(0.0f, 0.0f, 0.33f), vec3(0.008f, 0.06f, 0.07f), rgba(200, 60, 56));
 }
 
+// An experience orb: a small glowing green-gold gem that bobs and spins,
+// bigger for more points (`count`).
+void EntityView::addXpOrb(const creatures::SmoothedEntity& s) {
+    using creatures::rgba;
+    const net::EntityState& e = s.state;
+    const f32 t = m_time + static_cast<f32>(e.id % 61) * 0.41f;
+    const f32 size = std::min(0.06f + 0.012f * std::log2(1.0f + static_cast<f32>(e.count)), 0.14f);
+    const quat q = glm::angleAxis(t * 2.2f, vec3(0.0f, 1.0f, 0.0f)) * glm::angleAxis(0.6f, vec3(1.0f, 0.0f, 1.0f) * 0.7071f);
+    const vec3 centre = e.position + vec3(0.0f, 0.18f + 0.05f * std::sin(t * 3.0f), 0.0f);
+    const f32 pulse = 0.5f + 0.5f * std::sin(t * 5.0f);
+    creatures::PosedBox b;
+    b.rotation = vec4(q.x, q.y, q.z, q.w);
+    b.center = centre;
+    b.halfExtents = vec3(size);
+    b.color = pulse > 0.5f ? rgba(178, 240, 70) : rgba(226, 236, 90);
+    b.emissive = 1.0f;
+    m_posed.push_back(b);
+    b.halfExtents = vec3(size * 0.45f);
+    b.color = rgba(250, 255, 200);
+    m_posed.push_back(b);
+}
+
 void EntityView::push(const net::ServerUpdate& u) { m_interp.push(u.tick, u.entities, u.despawned); }
 
 std::span<const render::EntityBox> EntityView::build(f32 dt, f32 tickRateHz, std::span<const net::PlayerId> localPlayers,
@@ -107,6 +129,10 @@ std::span<const render::EntityBox> EntityView::build(f32 dt, f32 tickRateHz, std
             continue;
         if (e.kind == net::EntityKind::Projectile) {
             addArrow(s);
+            continue;
+        }
+        if (e.kind == net::EntityKind::XpOrb) {
+            addXpOrb(s);
             continue;
         }
         if (e.kind == net::EntityKind::Item) {

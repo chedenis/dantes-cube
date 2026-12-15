@@ -72,6 +72,8 @@ private:
         u16 health = 0, maxHealth = 0;
         u8 breath = 255;
         u8 food = 0;
+        u16 xpLevel = 0;
+        u8 xpBar = 0;
         f32 eatSeconds = 0.0f;   // eating the held food (predicted)
         f32 eatFull = 1.6f;
         f32 hurt = 0.0f;
