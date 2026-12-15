@@ -17,6 +17,7 @@
 //     [item bread]            kind = consumable, food = 5 0.6 (points, saturation), eat_seconds = 1.6,
 //                             always_edible = true, leftover = bowl (given back after eating)
 //     [fuel]                  coal charcoal = 8, tag:wood = 0.5  (smelts per item, or per tagged item)
+//     [exploration]           map = map, compass = compass, clock = clock, spyglass = spyglass
 //     [item wheat_seeds]      block = wheat_crop  (a non-block item that plants or places a block)
 //     [item iron_sword]       enchantability = 14, repair = iron_ingot (or tag:planks)
 //     [enchanting]            table = enchanting_table, fuel = azurite, bookshelf = bookshelf,
@@ -180,7 +181,7 @@ std::optional<i32> parseTier(std::string_view s) {
 }
 
 struct Section {
-    enum class Kind { None, Item, Drop, Natural, Unobtainable, Recipe, Loot, Mining, Till, Fuel, Storage, Beds, Buckets, Brew, Brewing, Profession, Enchanting } kind = Kind::None;
+    enum class Kind { None, Item, Drop, Natural, Unobtainable, Recipe, Loot, Mining, Till, Fuel, Storage, Beds, Buckets, Brew, Brewing, Profession, Enchanting, Exploration } kind = Kind::None;
     std::string name;
     usize line = 0;
     std::vector<std::pair<std::string, std::string>> keys;
@@ -259,6 +260,7 @@ public:
                     : kind == "storage" ? K::Storage
                     : kind == "beds" ? K::Beds
                     : kind == "buckets" ? K::Buckets
+                    : kind == "exploration" ? K::Exploration
                     : kind == "enchanting" ? K::Enchanting
                     : K::None;
                 if (cur.kind == K::None)
@@ -298,6 +300,8 @@ public:
                 brewing(s);
             else if (s.kind == Section::Kind::Buckets)
                 buckets(s);
+            else if (s.kind == Section::Kind::Exploration)
+                exploration(s);
             else if (s.kind == Section::Kind::Profession)
                 profession(s);
             else
@@ -360,7 +364,8 @@ private:
         case K::Fuel:
         case K::Brew:
         case K::Brewing: m_deferred.push_back(s); break;
-        case K::Buckets: m_deferred.push_back(s); break;
+        case K::Buckets:
+        case K::Exploration: m_deferred.push_back(s); break;
         case K::Enchanting:
             enchantingBlocks(s);
             m_deferred.push_back(s);
@@ -971,6 +976,27 @@ private:
                 }
                 m_out.fuel[*item] = *smelts;
             }
+        }
+    }
+
+    // [exploration]  map = map, compass = compass, clock = clock, spyglass = spyglass
+    void exploration(const Section& s) {
+        for (const auto& [k, v] : s.keys) {
+            ItemId* slot = k == "map" ? &m_out.mapItem
+                : k == "compass"      ? &m_out.compassItem
+                : k == "clock"        ? &m_out.clockItem
+                : k == "spyglass"     ? &m_out.spyglassItem
+                                      : nullptr;
+            if (!slot) {
+                error(s.line, "unknown exploration key '" + k + "'");
+                continue;
+            }
+            auto item = m_out.items.find(v);
+            if (!item || *item == kNoItem) {
+                warn(s.line, "unknown item '" + v + "'");
+                continue;
+            }
+            *slot = *item;
         }
     }
 

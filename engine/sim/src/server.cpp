@@ -195,6 +195,7 @@ void Server::Impl::replicate(const TickResult& result) {
     std::vector<net::CommandAck> acks;
     std::vector<net::InventorySnapshot> inventories;
     std::vector<net::ContainerSnapshot> containers;
+    std::vector<net::PlayerHome> homes;
     std::vector<net::EffectsSnapshot> effects;
     std::vector<net::ChatMessage> chat;
     std::vector<net::ProgressSnapshot> progress;
@@ -265,11 +266,17 @@ void Server::Impl::replicate(const TickResult& result) {
         in.progress = progress;
         in.dayClock = sim.dayClock();
         in.dayLength = sim.dayLengthTicks();
+        homes.clear();
+        for (net::PlayerId p : conn.players)
+            homes.push_back(sim.home(p));
+        in.homes = homes;
+        in.map = &sim.map();
         net::ServerUpdate full = replicator.buildUpdate(connection, in);
 
         if (!full.chunks.empty() || !full.unloadChunks.empty() || !full.edits.empty() ||
             !full.despawned.empty() || !full.inventories.empty() || !full.containers.empty() || !full.effects.empty() ||
-            !full.signs.empty() || !full.chat.empty() || !full.progress.empty()) {
+            !full.signs.empty() || !full.chat.empty() || !full.progress.empty() ||
+            !full.homes.empty() || !full.mapTiles.empty()) {
             net::ServerUpdate ordered;
             ordered.tick = full.tick;
             ordered.edits = std::move(full.edits);
@@ -284,6 +291,8 @@ void Server::Impl::replicate(const TickResult& result) {
             ordered.progress = std::move(full.progress);
             ordered.dayClock = full.dayClock;
             ordered.dayLength = full.dayLength;
+            ordered.homes = std::move(full.homes);
+            ordered.mapTiles = std::move(full.mapTiles);
             send(connection, net::Channel::Reliable, ordered);
         }
         net::ServerUpdate latest;

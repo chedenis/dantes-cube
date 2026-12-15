@@ -21,7 +21,10 @@ add_executable(dc_benchmarks
     audio_bench.cpp
     client_sounds_bench.cpp
     sound_names_bench.cpp
-    ${PROJECT_SOURCE_DIR}/game/client/sound_events.cpp)
+    map_bench.cpp
+    ${PROJECT_SOURCE_DIR}/game/client/sound_events.cpp
+    ${PROJECT_SOURCE_DIR}/game/client/explore_hud.cpp
+    ${PROJECT_SOURCE_DIR}/game/client/inventory_ui.cpp)
 target_include_directories(dc_benchmarks PRIVATE ${PROJECT_SOURCE_DIR}/tests ${PROJECT_SOURCE_DIR}/game/content
     ${PROJECT_SOURCE_DIR}/game/client)
 target_link_libraries(dc_benchmarks PRIVATE

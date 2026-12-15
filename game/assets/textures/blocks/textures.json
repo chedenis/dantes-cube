@@ -388,7 +388,11 @@
     "splash_long_stoneskin_potion",
     "splash_strong_stoneskin_potion",
     "fireball",
-    "hollow_crown"
+    "hollow_crown",
+    "compass",
+    "clock",
+    "map",
+    "spyglass"
   ],
   "tint": {
     "grass_top": "grass",
@@ -651,7 +655,11 @@
     "splash_long_stoneskin_potion",
     "splash_strong_stoneskin_potion",
     "fireball",
-    "hollow_crown"
+    "hollow_crown",
+    "compass",
+    "clock",
+    "map",
+    "spyglass"
   ],
   "translucent": [
     "water",
@@ -2233,6 +2241,10 @@
     "splash_long_stoneskin_potion",
     "splash_strong_stoneskin_potion",
     "fireball",
-    "hollow_crown"
+    "hollow_crown",
+    "compass",
+    "clock",
+    "map",
+    "spyglass"
   ]
 }
