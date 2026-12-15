@@ -196,6 +196,11 @@ struct EntityState {
     // EntityKind::Player: worn armour items (items::ItemId; head, chest, legs,
     // feet; 0 = none), so every client draws the gear on the avatar.
     std::array<u16, 4> armor{};
+    // Creatures (Creature, Npc, Monster): how grown it is, 0 = newborn .. 255
+    // = adult (babies are drawn smaller), and kCreature* flags. A tamed
+    // creature's `owner` is its owner's PlayerId while they are connected.
+    u8 growth = 255;
+    u8 creatureFlags = 0;
     // Status effects active on this entity (players and creatures): bits
     // items::effectBit(items::EffectType). Clients tint, hide invisible
     // avatars and draw effect particles from it.
@@ -204,11 +209,6 @@ struct EntityState {
     // none) and whether it is raised now (blocking).
     u16 shield = 0;
     bool blocking = false;
-    // Creatures (Creature, Npc, Monster): how grown it is, 0 = newborn .. 255
-    // = adult (babies are drawn smaller), and kCreature* flags. A tamed
-    // creature's `owner` is its owner's PlayerId while they are connected.
-    u8 growth = 255;
-    u8 creatureFlags = 0;
 };
 
 inline constexpr u8 kCreatureTamed = 0x01;   // has an owner (a pet)

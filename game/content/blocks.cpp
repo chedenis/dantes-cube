@@ -20,6 +20,8 @@ GameBlocks registerGameBlocks(world::BlockRegistry& registry) {
     b.crops = registerCropBlocks(registry);       // after the signs: saved ids keep their meaning
     b.food = registerFoodBlocks(registry);       // campfire
     b.husbandry = registerHusbandryBlocks(registry); // wool colours (docs/husbandry.md)
+    b.storage = registerStorageBlocks(registry); // after the wool
+    b.structures = registerStructureBlocks(registry);
     b.brewing = registerBrewingBlocks(registry);  // last: newest blocks go at the end
     return b;
 }

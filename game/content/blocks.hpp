@@ -12,6 +12,8 @@
 #include "sapling_blocks.hpp"
 #include "shaped_blocks.hpp"
 #include "sign_blocks.hpp"
+#include "storage_blocks.hpp"
+#include "structure_blocks.hpp"
 #include "surface_blocks.hpp"
 #include "town_blocks.hpp"
 
@@ -31,7 +33,9 @@ struct GameBlocks {
     CropBlocks crops;                  // farm crops, a block per growth stage
     FoodBlocks food;                   // campfire
     HusbandryBlocks husbandry;         // wool colours
-    BrewingBlocks brewing;             // brewing stand (potions)
+    StorageBlocks storage;             // chest, beds, carpets, paintings
+    StructureBlocks structures;        // monster spawners
+    BrewingBlocks brewing;             // brewing stand (potions; newest: last)
 };
 
 GameBlocks registerGameBlocks(world::BlockRegistry& registry);

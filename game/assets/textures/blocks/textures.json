@@ -270,6 +270,24 @@
     "green_dye",
     "black_dye",
     "fried_egg",
+    "chest_top",
+    "chest_side",
+    "bed_red_top",
+    "bed_blue_top",
+    "bed_white_top",
+    "bed_red_side",
+    "bed_blue_side",
+    "bed_white_side",
+    "painting_meadow",
+    "painting_sea",
+    "painting_peaks",
+    "painting_sunset",
+    "water_bucket",
+    "lava_bucket",
+    "spawner_top",
+    "spawner_gloomling",
+    "spawner_bone_knight",
+    "spawner_ash_imp",
     "glass_bottle",
     "water_bottle",
     "murky_potion",
@@ -525,6 +543,8 @@
     "green_dye",
     "black_dye",
     "fried_egg",
+    "water_bucket",
+    "lava_bucket",
     "brewing_stand",
     "glass_bottle",
     "water_bottle",
@@ -1845,6 +1865,94 @@
       "cloth_black",
       "cloth_black"
     ],
+    "chest": [
+      "chest_side",
+      "chest_side",
+      "chest_top",
+      "chest_top",
+      "chest_side",
+      "chest_side"
+    ],
+    "bed_red": [
+      "bed_red_side",
+      "bed_red_side",
+      "bed_red_top",
+      "oak_planks",
+      "bed_red_side",
+      "bed_red_side"
+    ],
+    "bed_blue": [
+      "bed_blue_side",
+      "bed_blue_side",
+      "bed_blue_top",
+      "oak_planks",
+      "bed_blue_side",
+      "bed_blue_side"
+    ],
+    "bed_white": [
+      "bed_white_side",
+      "bed_white_side",
+      "bed_white_top",
+      "oak_planks",
+      "bed_white_side",
+      "bed_white_side"
+    ],
+    "painting_meadow": [
+      "painting_meadow",
+      "painting_meadow",
+      "painting_meadow",
+      "painting_meadow",
+      "painting_meadow",
+      "painting_meadow"
+    ],
+    "painting_sea": [
+      "painting_sea",
+      "painting_sea",
+      "painting_sea",
+      "painting_sea",
+      "painting_sea",
+      "painting_sea"
+    ],
+    "painting_peaks": [
+      "painting_peaks",
+      "painting_peaks",
+      "painting_peaks",
+      "painting_peaks",
+      "painting_peaks",
+      "painting_peaks"
+    ],
+    "painting_sunset": [
+      "painting_sunset",
+      "painting_sunset",
+      "painting_sunset",
+      "painting_sunset",
+      "painting_sunset",
+      "painting_sunset"
+    ],
+    "spawner_gloomling": [
+      "spawner_gloomling",
+      "spawner_gloomling",
+      "spawner_top",
+      "spawner_top",
+      "spawner_gloomling",
+      "spawner_gloomling"
+    ],
+    "spawner_bone_knight": [
+      "spawner_bone_knight",
+      "spawner_bone_knight",
+      "spawner_top",
+      "spawner_top",
+      "spawner_bone_knight",
+      "spawner_bone_knight"
+    ],
+    "spawner_ash_imp": [
+      "spawner_ash_imp",
+      "spawner_ash_imp",
+      "spawner_top",
+      "spawner_top",
+      "spawner_ash_imp",
+      "spawner_ash_imp"
+    ],
     "brewing_stand": [
       "brewing_stand",
       "brewing_stand",
@@ -1935,6 +2043,8 @@
     "green_dye",
     "black_dye",
     "fried_egg",
+    "water_bucket",
+    "lava_bucket",
     "brewing_stand",
     "glass_bottle",
     "water_bottle",

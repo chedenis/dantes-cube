@@ -37,6 +37,12 @@
 //     closes the furnace (it keeps burning). A brewing stand opens the same
 //     way: fuel and ingredient on top, the three bottles below.
 //   * The offhand slot (a shield) sits under the armour column.
+//   * Chest screen: using a chest or barrel opens the same screen with the
+//     chest's slots (3 rows, 6 for a double chest) above the inventory grid
+//     and no recipe list. Up from the top backpack row (or RB) moves the pad
+//     frame into the chest, down from its bottom row (or LB) back out.
+//     Shift-click or Y moves a stack between the chest and the inventory,
+//     topping up matching stacks first. Closing the screen closes the chest.
 //     While it is open the player's input does nothing else. Closed, Q drops
 //     one of the selected hotbar item.
 //
@@ -111,6 +117,8 @@ public:
     bool brewingOpen(u32 local) const {
         return isOpen(local) && m_players[local].furnace && m_players[local].paneKind == net::ContainerKind::BrewingStand;
     }
+    // Rows of the chest the open screen shows (3, or 6 for a double chest); 0 = none.
+    u32 chestRows(u32 local) const { return isOpen(local) ? m_players[local].chestRows : 0u; }
 
     // Where the cursor is (for tests and tools).
     struct Cursor {
@@ -162,6 +170,11 @@ private:
         net::ContainerKind paneKind = net::ContainerKind::Furnace;
         u32 furnaceSlot = 0;      // pad cursor in the pane (a container slot index)
         f32 ignoreContainer = 0.0f; // after closing: seconds to ignore the server's stale copy
+        // Chest screen: the open chest's rows (3, or 6 for a double chest) above
+        // the inventory grid; 0 = no chest.
+        u32 chestRows = 0;
+        bool inChest = false;      // cursor in the chest grid (chestRow, col)
+        u32 chestRow = 0;
     };
     void navigate(PlayerUi& p, ivec2 dir);
     void padInput(u32 local, PlayerUi& p, const platform::InputSnapshot& in);
@@ -171,6 +184,8 @@ private:
     void quickMove(u32 local, u32 slot);
     void takeHeld(PlayerUi& p, u32 n);
     u32 slotUnderCursor(const PlayerUi& p) const {
+        if (p.chestRows > 0 && p.inChest)
+            return net::kContainerSlotBase + p.chestRow * items::kHotbarSlots + p.col;
         if (p.furnace && p.inRecipes)
             return net::kContainerSlotBase + p.furnaceSlot;
         if (p.inArmor)
