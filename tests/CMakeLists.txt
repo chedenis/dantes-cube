@@ -59,6 +59,7 @@ add_executable(dc_tests
     mining_tools_test.cpp
     progression_test.cpp
     leaf_drops_test.cpp
+    grass_regrowth_test.cpp
     farming_test.cpp
     menus_test.cpp
     sound_names_test.cpp
