@@ -1,12 +1,13 @@
 #pragma once
 // A player's inventory: 9 hotbar slots, 27 backpack slots, then 4 armour
-// slots (head, chest, legs, feet). Pure data plus rules; the sim owns the
-// authoritative copy and replicates it.
+// slots (head, chest, legs, feet) and the offhand slot. Pure data plus
+// rules; the sim owns the authoritative copy and replicates it.
 //
-// The armour slots are worn gear, not storage: add(), room(), count(),
-// remove() and crafting only see the first kInventorySlots, and move() /
-// moveCount() refuse anything that would leave an armour slot holding
-// something other than a piece for that slot.
+// The armour and offhand slots are worn gear, not storage: add(), room(),
+// count(), remove() and crafting only see the first kInventorySlots, and
+// move() / moveCount() refuse anything that would leave an armour slot
+// holding something other than a piece for that slot, or the offhand slot
+// holding anything but a shield.
 
 #include <array>
 #include <span>
@@ -20,19 +21,23 @@ inline constexpr u32 kHotbarSlots = 9;
 inline constexpr u32 kInventorySlots = 36; // hotbar + backpack (storage)
 inline constexpr u32 kArmorSlots = kArmorSlotCount;
 inline constexpr u32 kFirstArmorSlot = kInventorySlots; // 36 head, 37 chest, 38 legs, 39 feet
-inline constexpr u32 kTotalSlots = kInventorySlots + kArmorSlots;
+inline constexpr u32 kOffhandSlot = kInventorySlots + kArmorSlots; // 40: a shield
+inline constexpr u32 kTotalSlots = kOffhandSlot + 1;
 
 // The armour slot index for a piece's slot kind, or kTotalSlots for None.
+// (Armour slots end before the offhand slot.)
 constexpr u32 armorSlot(ArmorSlot s) {
     return s == ArmorSlot::None ? kTotalSlots : kFirstArmorSlot + static_cast<u32>(s) - 1u;
 }
-constexpr bool isArmorSlot(u32 index) { return index >= kFirstArmorSlot && index < kTotalSlots; }
+constexpr bool isArmorSlot(u32 index) { return index >= kFirstArmorSlot && index < kOffhandSlot; }
+// Armour or offhand: worn, not storage.
+constexpr bool isWornSlot(u32 index) { return index >= kFirstArmorSlot && index < kTotalSlots; }
 
 struct Recipe;
 
 class Inventory {
 public:
-    // Every slot, storage then armour.
+    // Every slot: storage, armour, offhand.
     std::span<const ItemStack, kTotalSlots> slots() const { return m_slots; }
     // The worn armour, head first.
     std::span<const ItemStack, kArmorSlots> armor() const {
@@ -64,8 +69,11 @@ public:
     // (armour slots take one matching piece).
     bool moveCount(const ItemRegistry& items, u32 from, u32 to, u32 count);
 
-    // Puts the armour piece in `from` on, swapping out whatever was worn in
-    // its slot. False if `from` holds no armour.
+    // The shield in the offhand slot (may be empty).
+    const ItemStack& offhand() const { return m_slots[kOffhandSlot]; }
+
+    // Puts the armour piece (or shield) in `from` on, swapping out whatever
+    // was worn in its slot. False if `from` holds neither.
     bool equip(const ItemRegistry& items, u32 from);
 
     // Whether the inputs are here and the output fits after taking them.

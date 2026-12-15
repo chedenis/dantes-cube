@@ -232,16 +232,21 @@ void read(Reader& r, world::MoveInput& m) {
 void write(Writer& w, const world::MoveState& s) {
     w.vec3v(s.position);
     w.vec3v(s.velocity);
-    w.u8v(static_cast<u8>((s.onGround ? 1u : 0u) | (s.crouching ? 2u : 0u)));
+    w.u8v(static_cast<u8>((s.onGround ? 1u : 0u) | (s.crouching ? 2u : 0u) | (s.slowFalling ? 4u : 0u)));
+    w.f32v(s.speedScale);
+    w.f32v(s.jumpScale);
 }
 void read(Reader& r, world::MoveState& s) {
     s.position = r.vec3v();
     s.velocity = r.vec3v();
     const u8 flags = r.u8v();
-    if (flags > 3)
+    if (flags > 7)
         r.fail();
     s.onGround = (flags & 1u) != 0;
     s.crouching = (flags & 2u) != 0;
+    s.slowFalling = (flags & 4u) != 0;
+    s.speedScale = r.f32v();
+    s.jumpScale = r.f32v();
 }
 
 void write(Writer& w, const PlayerCommand& c) {
@@ -347,17 +352,20 @@ void write(Writer& w, const EntityState& e) {
     w.u8v(e.breath);
     w.u16v(e.item);
     w.u16v(e.count);
+    w.u32v(e.effects);
     if (e.kind == EntityKind::Player) {
         for (u16 a : e.armor)
             w.u16v(a);
         w.u8v(e.food);
+        w.u16v(e.shield);
+        w.u8v(e.blocking ? 1u : 0u);
     }
     if (e.kind == EntityKind::Creature || e.kind == EntityKind::Npc || e.kind == EntityKind::Monster) {
         w.u8v(e.growth);
         w.u8v(e.creatureFlags);
     }
 }
-constexpr usize kEntityStateBytes = 4 + 1 + 4 + 12 + 12 + 4 + 4 + 1 + 2 + 1 + 1 + 2 + 2 + 1 + 2 + 2;
+constexpr usize kEntityStateBytes = 4 + 1 + 4 + 12 + 12 + 4 + 4 + 1 + 2 + 1 + 1 + 2 + 2 + 1 + 2 + 2 + 4;
 void read(Reader& r, EntityState& e) {
     e.id = r.u32v();
     e.kind = r.enumv<EntityKind>(static_cast<u8>(EntityKind::Projectile));
@@ -379,10 +387,16 @@ void read(Reader& r, EntityState& e) {
     e.breath = r.u8v();
     e.item = r.u16v();
     e.count = r.u16v();
+    e.effects = r.u32v();
     if (e.kind == EntityKind::Player) {
         for (u16& a : e.armor)
             a = r.u16v();
         e.food = r.u8v();
+        e.shield = r.u16v();
+        const u8 blocking = r.u8v();
+        if (blocking > 1)
+            r.fail();
+        e.blocking = blocking != 0;
     }
     if (e.kind == EntityKind::Creature || e.kind == EntityKind::Npc || e.kind == EntityKind::Monster) {
         e.growth = r.u8v();
@@ -407,7 +421,7 @@ void write(Writer& w, const CommandAck& a) {
     w.u32v(a.lastSequence);
     write(w, a.state);
 }
-constexpr usize kCommandAckBytes = 4 + 4 + 25;
+constexpr usize kCommandAckBytes = 4 + 4 + 33;
 void read(Reader& r, CommandAck& a) {
     a.player = r.u32v();
     a.lastSequence = r.u32v();
@@ -453,7 +467,7 @@ void write(Writer& w, const ContainerSnapshot& s) {
 constexpr usize kContainerSnapshotBytes = 4 + 1 + 12 + 4 + 1 + 1;
 void read(Reader& r, ContainerSnapshot& s) {
     s.player = r.u32v();
-    s.kind = r.enumv<ContainerKind>(static_cast<u8>(ContainerKind::Chest));
+    s.kind = r.enumv<ContainerKind>(static_cast<u8>(ContainerKind::BrewingStand));
     s.voxel = r.ivec3v();
     s.slots.resize(r.count(10));
     for (SlotState& slot : s.slots) {
@@ -464,6 +478,26 @@ void read(Reader& r, ContainerSnapshot& s) {
     }
     s.burn = r.u8v();
     s.cook = r.u8v();
+}
+
+void write(Writer& w, const EffectsSnapshot& s) {
+    w.u32v(s.player);
+    w.count(s.effects.size());
+    for (const EffectInfo& e : s.effects) {
+        w.u8v(e.type);
+        w.u8v(e.amplifier);
+        w.u16v(e.seconds);
+    }
+}
+constexpr usize kEffectsSnapshotBytes = 4 + 4;
+void read(Reader& r, EffectsSnapshot& s) {
+    s.player = r.u32v();
+    s.effects.resize(r.count(4));
+    for (EffectInfo& e : s.effects) {
+        e.type = r.u8v();
+        e.amplifier = r.u8v();
+        e.seconds = r.u16v();
+    }
 }
 
 template <class T> void writeVec(Writer& w, const std::vector<T>& v) {
@@ -547,6 +581,7 @@ void writeBody(Writer& w, const ServerUpdate& m) {
         w.ivec3v(c.v);
     writeVec(w, m.inventories);
     writeVec(w, m.containers);
+    writeVec(w, m.effects);
     writeVec(w, m.signs);
     writeVec(w, m.chat);
     w.u32v(m.dayClock);
@@ -581,6 +616,7 @@ bool readBody(Reader& r, ServerUpdate& m) {
         c.v = r.ivec3v();
     readVec(r, m.inventories, kInventorySnapshotBytes);
     readVec(r, m.containers, kContainerSnapshotBytes);
+    readVec(r, m.effects, kEffectsSnapshotBytes);
     readVec(r, m.signs, kSignTextBytes);
     readVec(r, m.chat, kChatMessageBytes);
     m.dayClock = r.u32v();

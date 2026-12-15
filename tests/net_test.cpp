@@ -373,8 +373,8 @@ TEST(Protocol, PlayerEntitiesCarryWornArmour) {
     ServerUpdate onlyPlayer, onlyCreature;
     onlyPlayer.entities = {p};
     onlyCreature.entities = {c};
-    // Players send armour + food (9 bytes); creatures send growth + flags (2).
-    EXPECT_EQ(encodeMessage(Message{onlyPlayer}).size(), encodeMessage(Message{onlyCreature}).size() + 7u);
+    // Players send armour + food + shield; creatures send growth + flags (2).
+    EXPECT_EQ(encodeMessage(Message{onlyPlayer}).size(), encodeMessage(Message{onlyCreature}).size() + 10u);
 }
 
 TEST(Protocol, PlayerEntitiesCarryTheFoodBar) {
