@@ -1269,6 +1269,13 @@ std::vector<net::ChatMessage> Client::takeChat(u32 local) {
     return std::exchange(m_impl->players[local].chatIn, {});
 }
 
+// TODO(Q2): statistics, advancements and the creative palette.
+std::span<const std::string> Client::advancements(u32) const { return {}; }
+std::vector<std::string> Client::takeNewAdvancements(u32) { return {}; }
+void Client::requestStats(u32) {}
+std::span<const net::StatValue> Client::stats(u32) const { return {}; }
+void Client::requestCreativeTake(u32, items::ItemId, u8, u8) {}
+
 PlayerStatus Client::status(u32 local) const {
     return m_impl->combat.status(local);
 }

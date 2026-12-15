@@ -126,6 +126,17 @@ void moveHorizontal(MoveState& s, const PlayerShape& shape, const CollisionQuery
 
 MoveState stepImpl(const MoveState& state, const MoveInput& input, const CollisionQuery& query,
                    const FluidQuery& fluidAt, f32 dt, const PlayerShape& shape, const MoveTuning& tuning) {
+    if (input.noclip) {
+        // Spectators: plain flying with nothing to collide with or swim in.
+        MoveInput flying = input;
+        flying.fly = true;
+        flying.noclip = false; // jump flies up, crouch flies down
+        MoveState s = stepImpl(state, flying, [](ivec3) { return VoxelCollision{}; }, FluidQuery{}, dt, shape, tuning);
+        s.onGround = false;
+        s.onLadder = false;
+        s.crouching = false;
+        return s;
+    }
     MoveState s = state;
     if (!(dt > 0.0f))
         return s;

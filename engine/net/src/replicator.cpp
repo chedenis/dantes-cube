@@ -73,6 +73,7 @@ ServerUpdate Replicator::buildUpdate(ConnectionId client, const ReplicationInput
     u.inventories.assign(in.inventories.begin(), in.inventories.end());
     u.containers.assign(in.containers.begin(), in.containers.end());
     u.chat.assign(in.chat.begin(), in.chat.end());
+    u.progress.assign(in.progress.begin(), in.progress.end());
 
     // Edits first, against the chunks held before this update.
     for (const BlockEdit& e : in.edits)

@@ -19,6 +19,7 @@
 #include "dc/platform/input.hpp"
 #include "dc/render/renderer.hpp"
 #include "dc/world/block.hpp"
+#include "dc/world/rules.hpp"
 #include "dc/world/signs.hpp"
 
 namespace dc::client {
@@ -68,6 +69,10 @@ struct PlayerStatus {
     net::EntityKind targetKind = net::EntityKind::Creature;
     u16 targetHealth = 0;
     u16 targetMaxHealth = 0;
+    // Game mode from the server (the HUD hides hearts and food for creative
+    // and spectator players), and whether the world is hardcore (hardcore hearts).
+    world::GameMode mode = world::GameMode::Survival;
+    bool hardcore = false;
 };
 
 // A sign a local player should write on: they just placed it, or used
@@ -166,6 +171,21 @@ public:
     // addressed to them), oldest first, once.
     void sendChat(u32 local, std::string text);
     std::vector<net::ChatMessage> takeChat(u32 local);
+
+    // Statistics and advancements (workstream Q2). advancements() is the
+    // server's list of what this player has earned (empty before it arrives).
+    // takeNewAdvancements() returns names earned since the last call, once,
+    // for toasts; what was earned before joining is never reported as new.
+    // requestStats() asks for fresh statistics with the next command (send it
+    // while the statistics screen is open; the client sends at most two a
+    // second); stats() is the latest answer, sorted by key.
+    std::span<const std::string> advancements(u32 local) const;
+    std::vector<std::string> takeNewAdvancements(u32 local);
+    void requestStats(u32 local);
+    std::span<const net::StatValue> stats(u32 local) const;
+    // Creative mode: puts `count` of `item` into inventory slot `slot` (the
+    // creative palette). The server ignores it in other modes.
+    void requestCreativeTake(u32 local, items::ItemId item, u8 slot, u8 count);
 
     // Health, breath and combat timers for local player `local`.
     PlayerStatus status(u32 local) const;

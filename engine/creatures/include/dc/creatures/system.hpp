@@ -49,6 +49,10 @@ struct Observer {
     net::PlayerId player = net::kInvalidPlayer;
     net::EntityId entity = net::kInvalidEntity;
     vec3 position{0.0f}; // feet
+    // False for creative and spectator players: hostiles never pick them as a
+    // target (and drop them if they were chasing). They still keep creatures
+    // near them active and count for spawning.
+    bool targetable = true;
 };
 
 struct CreatureEnv {

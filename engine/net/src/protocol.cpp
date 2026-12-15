@@ -255,13 +255,14 @@ void write(Writer& w, const PlayerCommand& c) {
     w.u16v(c.edit.block);
     w.u8v(c.selectedSlot);
     w.u8v(static_cast<u8>((c.attack ? 1u : 0u) | (c.use ? 2u : 0u) | (c.sign.set ? 4u : 0u) |
-                          (c.chat.empty() ? 0u : 8u)));
+                          (c.chat.empty() ? 0u : 8u) | (c.wantStats ? 16u : 0u)));
     w.u8v(static_cast<u8>(c.inventory.op));
     w.u16v(c.inventory.recipe);
     w.u8v(c.inventory.times);
     w.u8v(c.inventory.from);
     w.u8v(c.inventory.to);
     w.ivec3v(c.inventory.container);
+    w.u16v(c.inventory.item);
     if (c.sign.set) { // only commands that carry sign text pay for it
         w.ivec3v(c.sign.voxel);
         for (const std::string& line : c.sign.lines)
@@ -270,7 +271,7 @@ void write(Writer& w, const PlayerCommand& c) {
     if (!c.chat.empty())
         w.str(c.chat);
 }
-constexpr usize kPlayerCommandBytes = 4 + 4 + (8 + 4 + 1) + 4 + 1 + 12 + 12 + 2 + 1 + 1 + (1 + 2 + 1 + 1 + 1 + 12);
+constexpr usize kPlayerCommandBytes = 4 + 4 + (8 + 4 + 1) + 4 + 1 + 12 + 12 + 2 + 1 + 1 + (1 + 2 + 1 + 1 + 1 + 12 + 2);
 void read(Reader& r, PlayerCommand& c) {
     c.player = r.u32v();
     c.sequence = r.u32v();
@@ -282,17 +283,19 @@ void read(Reader& r, PlayerCommand& c) {
     c.edit.block = r.u16v();
     c.selectedSlot = r.u8v();
     const u8 actions = r.u8v();
-    if (actions > 15)
+    if (actions > 31)
         r.fail();
     c.attack = (actions & 1u) != 0;
     c.use = (actions & 2u) != 0;
     c.sign.set = (actions & 4u) != 0;
-    c.inventory.op = r.enumv<InventoryOp>(static_cast<u8>(InventoryOp::CloseContainer));
+    c.wantStats = (actions & 16u) != 0;
+    c.inventory.op = r.enumv<InventoryOp>(static_cast<u8>(InventoryOp::CreativeTake));
     c.inventory.recipe = r.u16v();
     c.inventory.times = r.u8v();
     c.inventory.from = r.u8v();
     c.inventory.to = r.u8v();
     c.inventory.container = r.ivec3v();
+    c.inventory.item = r.u16v();
     if (c.sign.set) {
         c.sign.voxel = r.ivec3v();
         for (std::string& line : c.sign.lines)
@@ -351,6 +354,7 @@ void write(Writer& w, const EntityState& e) {
         for (u16 a : e.armor)
             w.u16v(a);
         w.u8v(e.food);
+        w.u8v(e.mode);
     }
 }
 constexpr usize kEntityStateBytes = 4 + 1 + 4 + 12 + 12 + 4 + 4 + 1 + 2 + 1 + 1 + 2 + 2 + 1 + 2 + 2;
@@ -379,6 +383,9 @@ void read(Reader& r, EntityState& e) {
         for (u16& a : e.armor)
             a = r.u16v();
         e.food = r.u8v();
+        e.mode = r.u8v();
+        if (e.mode > 2)
+            r.fail();
     }
 }
 
@@ -458,6 +465,44 @@ void read(Reader& r, ContainerSnapshot& s) {
     s.cook = r.u8v();
 }
 
+void write(Writer& w, const ProgressSnapshot& s) {
+    w.u32v(s.player);
+    w.u8v(static_cast<u8>((s.hasAdvancements ? 1u : 0u) | (s.hasStats ? 2u : 0u)));
+    if (s.hasAdvancements) {
+        w.count(s.advancements.size());
+        for (const std::string& a : s.advancements)
+            w.str(a);
+    }
+    if (s.hasStats) {
+        w.count(s.stats.size());
+        for (const StatValue& v : s.stats) {
+            w.str(v.key);
+            w.u64v(v.value);
+        }
+    }
+}
+constexpr usize kProgressSnapshotBytes = 4 + 1;
+void read(Reader& r, ProgressSnapshot& s) {
+    s.player = r.u32v();
+    const u8 flags = r.u8v();
+    if (flags > 3)
+        r.fail();
+    s.hasAdvancements = (flags & 1u) != 0;
+    s.hasStats = (flags & 2u) != 0;
+    if (s.hasAdvancements) {
+        s.advancements.resize(r.count(4));
+        for (std::string& a : s.advancements)
+            a = r.str();
+    }
+    if (s.hasStats) {
+        s.stats.resize(r.count(4 + 8));
+        for (StatValue& v : s.stats) {
+            v.key = r.str();
+            v.value = r.u64v();
+        }
+    }
+}
+
 template <class T> void writeVec(Writer& w, const std::vector<T>& v) {
     w.count(v.size());
     for (const T& x : v)
@@ -496,6 +541,7 @@ void writeBody(Writer& w, const ServerWelcome& m) {
     w.u32v(m.tickRateHz);
     w.u64v(m.worldSeed);
     w.u64v(m.contentHash);
+    w.boolv(m.hardcore);
     w.count(m.players.size());
     for (PlayerId p : m.players)
         w.u32v(p);
@@ -506,6 +552,7 @@ bool readBody(Reader& r, ServerWelcome& m) {
     m.tickRateHz = r.u32v();
     m.worldSeed = r.u64v();
     m.contentHash = r.u64v();
+    m.hardcore = r.boolv();
     const u32 n = r.count(4);
     m.players.resize(n);
     for (PlayerId& p : m.players)
@@ -543,6 +590,7 @@ void writeBody(Writer& w, const ServerUpdate& m) {
     writeVec(w, m.chat);
     w.u32v(m.dayClock);
     w.u32v(m.dayLength);
+    writeVec(w, m.progress);
 }
 bool readBody(Reader& r, ServerUpdate& m) {
     m.tick = r.u32v();
@@ -568,6 +616,7 @@ bool readBody(Reader& r, ServerUpdate& m) {
     readVec(r, m.chat, kChatMessageBytes);
     m.dayClock = r.u32v();
     m.dayLength = r.u32v();
+    readVec(r, m.progress, kProgressSnapshotBytes);
     return r.ok();
 }
 

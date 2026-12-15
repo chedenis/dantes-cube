@@ -29,6 +29,7 @@ struct ReplicationInput {
     u32 dayClock = 0;                               // ServerUpdate::dayClock
     u32 dayLength = 0;                              // ServerUpdate::dayLength (0 = no cycle)
     std::span<const ChatMessage> chat;              // chat for this client's players (and broadcasts)
+    std::span<const ProgressSnapshot> progress;     // statistics/advancements of this client's players
 };
 
 struct ReplicatorSettings {

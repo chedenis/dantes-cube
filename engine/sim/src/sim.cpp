@@ -684,6 +684,8 @@ bool Sim::Impl::applyInventory(PlayerInfo& p, const net::InventoryRequest& req) 
     case net::InventoryOp::CloseContainer:
         p.containerOpen = false;
         return false;
+    case net::InventoryOp::CreativeTake:
+        return false; // TODO(Q2): creative palette
     case net::InventoryOp::MoveSlot:
         if (req.from >= net::kContainerSlotBase || req.to >= net::kContainerSlotBase)
             return containerMove(p, req.from, req.to, 0);
@@ -1596,6 +1598,19 @@ const items::CampfireState* Sim::campfire(ivec3 voxel) const {
     auto it = m_impl->campfires.find(voxel);
     return it == m_impl->campfires.end() ? nullptr : &it->second;
 }
+
+// TODO(Q2): game modes, statistics and advancements.
+bool Sim::hardcore() const { return m_config.hardcore; }
+void Sim::setGameMode(net::PlayerId id, world::GameMode mode) {
+    if (PlayerInfo* p = m_impl->findPlayer(id))
+        p->mode = mode;
+}
+void Sim::addStat(net::PlayerId id, std::string_view key, u64 amount) {
+    if (PlayerInfo* p = m_impl->findPlayer(id))
+        p->stats.add(key, amount);
+}
+bool Sim::grantAdvancement(net::PlayerId, std::string_view) { return false; }
+bool Sim::revokeAdvancement(net::PlayerId, std::string_view) { return false; }
 
 std::vector<Sim::Projectile> Sim::projectiles() const {
     return m_impl->combat->projectiles();
