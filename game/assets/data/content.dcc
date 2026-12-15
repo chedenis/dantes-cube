@@ -104,6 +104,7 @@ wood = sandstone red_sandstone terracotta orange_terracotta white_terracotta bro
 wood = stone_stairs stone_slab cobblestone_stairs cobblestone_slab stone_bricks_stairs stone_bricks_slab
 wood = coral_block_red coral_block_yellow coral_block_blue coral_block_pink
 wood = furnace iron_bars lantern soul_lantern bell copper_lantern
+wood = enchanting_table anvil grindstone
 hand = plaster glass glass_pane
 stone = iron_ore copper_ore azurite_ore
 iron = gold_ore garnet_ore jade_ore
@@ -120,6 +121,7 @@ hand = stained_planks wood_shingles timber_frame timber_frame_cross workbench ba
 hand = bamboo cactus
 hand = oak_sign pine_sign birch_sign blackwood_sign
 hand = campfire
+hand = bookshelf smithing_table
 
 [mining hoe]
 hand = hay_bale thatch
@@ -602,81 +604,97 @@ stick bamboo = 0.5
 in = oak_log
 out = charcoal
 station = furnace
+xp = 0.15
 
 [recipe charcoal_from_pine_log]
 in = pine_log
 out = charcoal
 station = furnace
+xp = 0.15
 
 [recipe charcoal_from_blackwood_log]
 in = blackwood_log
 out = charcoal
 station = furnace
+xp = 0.15
 
 [recipe charcoal_from_birch_log]
 in = birch_log
 out = charcoal
 station = furnace
+xp = 0.15
 
 [recipe charcoal_from_jungle_log]
 in = jungle_log
 out = charcoal
 station = furnace
+xp = 0.15
 
 [recipe charcoal_from_acacia_log]
 in = acacia_log
 out = charcoal
 station = furnace
+xp = 0.15
 
 [recipe charcoal_from_dark_oak_log]
 in = dark_oak_log
 out = charcoal
 station = furnace
+xp = 0.15
 
 [recipe charcoal_from_cherry_log]
 in = cherry_log
 out = charcoal
 station = furnace
+xp = 0.15
 
 [recipe coal]
 in = coal_ore
 out = 2 coal
 station = furnace
+xp = 0.1
 
 [recipe stone]
 in = cobblestone
 out = stone
 station = furnace
+xp = 0.1
 
 [recipe iron_ingot]
 in = iron_ore
 out = iron_ingot
 station = furnace
+xp = 0.7
 
 [recipe gold_ingot]
 in = gold_ore
 out = gold_ingot
 station = furnace
+xp = 1.0
 
 [recipe hellfire_shard]
 in = hellfire_ore
 out = hellfire_shard
 station = furnace
+xp = 2.0
 
 [recipe glass]
 in = sand
 out = glass
 station = furnace
+xp = 0.1
 
 [recipe clay_tiles]
 in = clay
 out = clay_tiles
 station = furnace
+xp = 0.35
 
 [recipe cracked_stone_bricks]
 in = stone_bricks
 out = cracked_stone_bricks
 station = furnace
+xp = 0.1
 
 # ---------------------------------------------------------------------------
 # Tools (docs/crafting.md, "Tools"). tier: wood < stone < iron < garnet <
@@ -691,6 +709,8 @@ tier = wood
 speed = 2
 durability = 60
 tags = tool wooden
+enchantability = 15
+repair = oak_planks pine_planks birch_planks jungle_planks acacia_planks dark_oak_planks cherry_planks blackwood_planks
 
 [item wooden_shovel]
 kind = tool
@@ -699,6 +719,8 @@ tier = wood
 speed = 2
 durability = 60
 tags = tool wooden
+enchantability = 15
+repair = oak_planks pine_planks birch_planks jungle_planks acacia_planks dark_oak_planks cherry_planks blackwood_planks
 
 [item wooden_axe]
 kind = tool
@@ -707,6 +729,8 @@ tier = wood
 speed = 2
 durability = 60
 tags = tool wooden
+enchantability = 15
+repair = oak_planks pine_planks birch_planks jungle_planks acacia_planks dark_oak_planks cherry_planks blackwood_planks
 
 [item wooden_hoe]
 kind = tool
@@ -715,7 +739,8 @@ tier = wood
 speed = 2
 durability = 60
 tags = tool wooden
-
+enchantability = 15
+repair = oak_planks pine_planks birch_planks jungle_planks acacia_planks dark_oak_planks cherry_planks blackwood_planks
 
 [item stone_pickaxe]
 kind = tool
@@ -724,6 +749,8 @@ tier = stone
 speed = 4
 durability = 132
 tags = tool stone
+enchantability = 5
+repair = cobblestone
 
 [item stone_shovel]
 kind = tool
@@ -732,6 +759,8 @@ tier = stone
 speed = 4
 durability = 132
 tags = tool stone
+enchantability = 5
+repair = cobblestone
 
 [item stone_axe]
 kind = tool
@@ -740,6 +769,8 @@ tier = stone
 speed = 4
 durability = 132
 tags = tool stone
+enchantability = 5
+repair = cobblestone
 
 [item stone_hoe]
 kind = tool
@@ -748,7 +779,8 @@ tier = stone
 speed = 4
 durability = 132
 tags = tool stone
-
+enchantability = 5
+repair = cobblestone
 
 [item iron_pickaxe]
 kind = tool
@@ -757,6 +789,8 @@ tier = iron
 speed = 6
 durability = 250
 tags = tool iron
+enchantability = 14
+repair = iron_ingot
 
 [item iron_shovel]
 kind = tool
@@ -765,6 +799,8 @@ tier = iron
 speed = 6
 durability = 250
 tags = tool iron
+enchantability = 14
+repair = iron_ingot
 
 [item iron_axe]
 kind = tool
@@ -773,6 +809,8 @@ tier = iron
 speed = 6
 durability = 250
 tags = tool iron
+enchantability = 14
+repair = iron_ingot
 
 [item iron_hoe]
 kind = tool
@@ -781,7 +819,8 @@ tier = iron
 speed = 6
 durability = 250
 tags = tool iron
-
+enchantability = 14
+repair = iron_ingot
 
 [item golden_pickaxe]
 kind = tool
@@ -790,6 +829,8 @@ tier = stone
 speed = 12
 durability = 33
 tags = tool gold
+enchantability = 22
+repair = gold_ingot
 
 [item golden_shovel]
 kind = tool
@@ -798,6 +839,8 @@ tier = stone
 speed = 12
 durability = 33
 tags = tool gold
+enchantability = 22
+repair = gold_ingot
 
 [item golden_axe]
 kind = tool
@@ -806,6 +849,8 @@ tier = stone
 speed = 12
 durability = 33
 tags = tool gold
+enchantability = 22
+repair = gold_ingot
 
 [item golden_hoe]
 kind = tool
@@ -814,7 +859,8 @@ tier = stone
 speed = 12
 durability = 33
 tags = tool gold
-
+enchantability = 22
+repair = gold_ingot
 
 [item garnet_pickaxe]
 kind = tool
@@ -823,6 +869,8 @@ tier = garnet
 speed = 8
 durability = 900
 tags = tool garnet
+enchantability = 10
+repair = garnet
 
 [item garnet_shovel]
 kind = tool
@@ -831,6 +879,8 @@ tier = garnet
 speed = 8
 durability = 900
 tags = tool garnet
+enchantability = 10
+repair = garnet
 
 [item garnet_axe]
 kind = tool
@@ -839,6 +889,8 @@ tier = garnet
 speed = 8
 durability = 900
 tags = tool garnet
+enchantability = 10
+repair = garnet
 
 [item garnet_hoe]
 kind = tool
@@ -847,7 +899,8 @@ tier = garnet
 speed = 8
 durability = 900
 tags = tool garnet
-
+enchantability = 10
+repair = garnet
 
 [item hellfire_pickaxe]
 kind = tool
@@ -856,6 +909,8 @@ tier = hellfire
 speed = 9
 durability = 1600
 tags = tool hellfire
+enchantability = 15
+repair = hellfire_shard
 
 [item hellfire_shovel]
 kind = tool
@@ -864,6 +919,8 @@ tier = hellfire
 speed = 9
 durability = 1600
 tags = tool hellfire
+enchantability = 15
+repair = hellfire_shard
 
 [item hellfire_axe]
 kind = tool
@@ -872,6 +929,8 @@ tier = hellfire
 speed = 9
 durability = 1600
 tags = tool hellfire
+enchantability = 15
+repair = hellfire_shard
 
 [item hellfire_hoe]
 kind = tool
@@ -880,6 +939,8 @@ tier = hellfire
 speed = 9
 durability = 1600
 tags = tool hellfire
+enchantability = 15
+repair = hellfire_shard
 
 [item shears]
 kind = tool
@@ -893,6 +954,7 @@ tags = tool iron
 # Tools, at a workbench. Wooden tools are made of sticks (from any wood);
 # the others take their material plus sticks for the handle.
 # ---------------------------------------------------------------------------
+repair = iron_ingot
 
 [recipe wooden_pickaxe]
 in = 5 stick
@@ -995,24 +1057,28 @@ out = garnet_hoe
 station = workbench
 
 [recipe hellfire_pickaxe]
-in = 3 hellfire_shard, 2 stick, obsidian
+# Smithing (docs/enchanting.md): the base keeps its enchantments and wear.
+in = garnet_pickaxe, 2 hellfire_shard
 out = hellfire_pickaxe
-station = workbench
+station = smithing_table
 
 [recipe hellfire_shovel]
-in = hellfire_shard, 2 stick, obsidian
+# Smithing (docs/enchanting.md): the base keeps its enchantments and wear.
+in = garnet_shovel, 2 hellfire_shard
 out = hellfire_shovel
-station = workbench
+station = smithing_table
 
 [recipe hellfire_axe]
-in = 3 hellfire_shard, 2 stick, obsidian
+# Smithing (docs/enchanting.md): the base keeps its enchantments and wear.
+in = garnet_axe, 2 hellfire_shard
 out = hellfire_axe
-station = workbench
+station = smithing_table
 
 [recipe hellfire_hoe]
-in = 2 hellfire_shard, 2 stick, obsidian
+# Smithing (docs/enchanting.md): the base keeps its enchantments and wear.
+in = garnet_hoe, 2 hellfire_shard
 out = hellfire_hoe
-station = workbench
+station = smithing_table
 
 [recipe shears]
 in = 2 iron_ingot
@@ -1043,6 +1109,8 @@ damage = 2-3
 cooldown = 0.55
 reach = 3
 knockback = 3.5
+enchantability = 15
+repair = oak_planks pine_planks birch_planks jungle_planks acacia_planks dark_oak_planks cherry_planks blackwood_planks
 
 [item stone_sword]
 kind = weapon
@@ -1053,6 +1121,8 @@ damage = 3-4
 cooldown = 0.55
 reach = 3
 knockback = 3.5
+enchantability = 5
+repair = cobblestone
 
 [item iron_sword]
 kind = weapon
@@ -1063,6 +1133,8 @@ damage = 4-6
 cooldown = 0.55
 reach = 3
 knockback = 4
+enchantability = 14
+repair = iron_ingot
 
 [item garnet_sword]
 kind = weapon
@@ -1074,6 +1146,8 @@ damage = 6-8
 cooldown = 0.5
 reach = 3.2
 knockback = 4
+enchantability = 10
+repair = garnet
 
 [item hellfire_sword]
 kind = weapon
@@ -1085,6 +1159,8 @@ damage = 8-11
 cooldown = 0.5
 reach = 3.2
 knockback = 4.5
+enchantability = 15
+repair = hellfire_shard
 
 [item stone_war_axe]
 kind = weapon
@@ -1097,6 +1173,8 @@ cooldown = 1.0
 reach = 3
 knockback = 5
 arc = 110
+enchantability = 5
+repair = cobblestone
 
 [item iron_war_axe]
 kind = weapon
@@ -1109,6 +1187,8 @@ cooldown = 1.0
 reach = 3
 knockback = 5.5
 arc = 110
+enchantability = 14
+repair = iron_ingot
 
 [item hellfire_war_axe]
 kind = weapon
@@ -1121,6 +1201,8 @@ cooldown = 0.95
 reach = 3.2
 knockback = 6
 arc = 120
+enchantability = 15
+repair = hellfire_shard
 
 [item wooden_club]
 kind = weapon
@@ -1132,6 +1214,8 @@ damage = 2-4
 cooldown = 0.9
 reach = 2.8
 knockback = 8
+enchantability = 15
+repair = oak_planks pine_planks birch_planks jungle_planks acacia_planks dark_oak_planks cherry_planks blackwood_planks
 
 [item bone_club]
 kind = weapon
@@ -1143,6 +1227,8 @@ damage = 4-6
 cooldown = 0.9
 reach = 2.8
 knockback = 9
+enchantability = 10
+repair = bone
 
 [item iron_mace]
 kind = weapon
@@ -1154,6 +1240,8 @@ damage = 6-8
 cooldown = 1.0
 reach = 3
 knockback = 10
+enchantability = 14
+repair = iron_ingot
 
 [item hunting_bow]
 kind = weapon
@@ -1164,6 +1252,7 @@ damage = 4-7
 cooldown = 0.9
 knockback = 3
 ammo = arrow
+enchantability = 1
 
 [recipe wooden_club]
 in = oak_log, stick
@@ -1190,9 +1279,10 @@ out = garnet_sword
 station = workbench
 
 [recipe hellfire_sword]
-in = 2 hellfire_shard, garnet, stick
+# Smithing (docs/enchanting.md): the base keeps its enchantments and wear.
+in = garnet_sword, 2 hellfire_shard
 out = hellfire_sword
-station = workbench
+station = smithing_table
 
 [recipe stone_war_axe]
 in = 3 cobblestone, 2 stick
@@ -1205,9 +1295,10 @@ out = iron_war_axe
 station = workbench
 
 [recipe hellfire_war_axe]
-in = 3 hellfire_shard, obsidian, 2 stick
+# Smithing (docs/enchanting.md): the base keeps its enchantments and wear.
+in = iron_war_axe, 2 hellfire_shard
 out = hellfire_war_axe
-station = workbench
+station = smithing_table
 
 [recipe bone_club]
 in = 2 bone, stick
@@ -1262,6 +1353,8 @@ durability = 55
 armor = head
 defense = 1
 tags = armor leather
+enchantability = 15
+repair = leather
 
 [item leather_tunic]
 kind = armor
@@ -1270,6 +1363,8 @@ durability = 80
 armor = chest
 defense = 3
 tags = armor leather
+enchantability = 15
+repair = leather
 
 [item leather_trousers]
 kind = armor
@@ -1278,6 +1373,8 @@ durability = 75
 armor = legs
 defense = 2
 tags = armor leather
+enchantability = 15
+repair = leather
 
 [item leather_boots]
 kind = armor
@@ -1286,6 +1383,8 @@ durability = 65
 armor = feet
 defense = 1
 tags = armor leather
+enchantability = 15
+repair = leather
 
 [item iron_helmet]
 kind = armor
@@ -1294,6 +1393,8 @@ durability = 165
 armor = head
 defense = 2
 tags = armor iron
+enchantability = 9
+repair = iron_ingot
 
 [item iron_chestplate]
 kind = armor
@@ -1302,6 +1403,8 @@ durability = 240
 armor = chest
 defense = 6
 tags = armor iron
+enchantability = 9
+repair = iron_ingot
 
 [item iron_leggings]
 kind = armor
@@ -1310,6 +1413,8 @@ durability = 225
 armor = legs
 defense = 5
 tags = armor iron
+enchantability = 9
+repair = iron_ingot
 
 [item iron_boots]
 kind = armor
@@ -1318,6 +1423,8 @@ durability = 195
 armor = feet
 defense = 2
 tags = armor iron
+enchantability = 9
+repair = iron_ingot
 
 [item garnet_helmet]
 kind = armor
@@ -1327,6 +1434,8 @@ armor = head
 defense = 3
 toughness = 2
 tags = armor garnet
+enchantability = 10
+repair = garnet
 
 [item garnet_chestplate]
 kind = armor
@@ -1336,6 +1445,8 @@ armor = chest
 defense = 8
 toughness = 2
 tags = armor garnet
+enchantability = 10
+repair = garnet
 
 [item garnet_leggings]
 kind = armor
@@ -1345,6 +1456,8 @@ armor = legs
 defense = 6
 toughness = 2
 tags = armor garnet
+enchantability = 10
+repair = garnet
 
 [item garnet_boots]
 kind = armor
@@ -1354,6 +1467,8 @@ armor = feet
 defense = 3
 toughness = 2
 tags = armor garnet
+enchantability = 10
+repair = garnet
 
 [item hellfire_helmet]
 kind = armor
@@ -1364,6 +1479,8 @@ defense = 3
 toughness = 3
 fire_protection = 0.2
 tags = armor hellfire
+enchantability = 15
+repair = hellfire_shard
 
 [item hellfire_chestplate]
 kind = armor
@@ -1374,6 +1491,8 @@ defense = 8
 toughness = 3
 fire_protection = 0.2
 tags = armor hellfire
+enchantability = 15
+repair = hellfire_shard
 
 [item hellfire_leggings]
 kind = armor
@@ -1384,6 +1503,8 @@ defense = 6
 toughness = 3
 fire_protection = 0.2
 tags = armor hellfire
+enchantability = 15
+repair = hellfire_shard
 
 [item hellfire_boots]
 kind = armor
@@ -1394,6 +1515,8 @@ defense = 3
 toughness = 3
 fire_protection = 0.2
 tags = armor hellfire
+enchantability = 15
+repair = hellfire_shard
 
 [recipe leather_cap]
 in = 5 leather
@@ -1456,24 +1579,28 @@ out = garnet_boots
 station = workbench
 
 [recipe hellfire_helmet]
-in = 5 hellfire_shard
+# Smithing (docs/enchanting.md): the base keeps its enchantments and wear.
+in = garnet_helmet, 2 hellfire_shard
 out = hellfire_helmet
-station = workbench
+station = smithing_table
 
 [recipe hellfire_chestplate]
-in = 8 hellfire_shard
+# Smithing (docs/enchanting.md): the base keeps its enchantments and wear.
+in = garnet_chestplate, 2 hellfire_shard
 out = hellfire_chestplate
-station = workbench
+station = smithing_table
 
 [recipe hellfire_leggings]
-in = 7 hellfire_shard
+# Smithing (docs/enchanting.md): the base keeps its enchantments and wear.
+in = garnet_leggings, 2 hellfire_shard
 out = hellfire_leggings
-station = workbench
+station = smithing_table
 
 [recipe hellfire_boots]
-in = 4 hellfire_shard
+# Smithing (docs/enchanting.md): the base keeps its enchantments and wear.
+in = garnet_boots, 2 hellfire_shard
 out = hellfire_boots
-station = workbench
+station = smithing_table
 
 # Loot: what a creature drops when a player kills it. "drop = item [n or
 # min-max] [chance%]"; each line rolls on its own.
@@ -1488,6 +1615,7 @@ drop = feather 0-2
 drop = coal 0-2
 drop = stick 1 50%
 drop = iron_ingot 1 5%
+drop = gloom_eye 1 35%
 
 [loot bone_knight]
 drop = bone 1-2
@@ -1497,6 +1625,7 @@ drop = garnet 1 10%
 [loot ash_imp]
 drop = ash 1-2
 drop = hellfire_shard 1 20%
+drop = imp_tear 1 35%
 
 [loot fawn]
 drop = leather 0-2
@@ -1548,6 +1677,7 @@ tags = bucket
 in = copper_ore
 out = copper_ingot
 station = furnace
+xp = 0.7
 
 [recipe azurite]
 in = azurite_ore
@@ -1723,6 +1853,7 @@ kind = consumable
 display = Raw chicken
 tags = food meat raw
 food = 2 0.3
+effect = hunger 0 30 30%
 
 [item roast_chicken]
 kind = consumable
@@ -1797,6 +1928,7 @@ display = Gilded apple
 tags = food fruit
 food = 4 1.2
 always_edible = true
+effect = regeneration 1 5
 
 # Meat from animal loot. A second [loot <creature>] section adds to the first.
 [loot chicken]
@@ -1962,6 +2094,7 @@ tags = food
 food = 1 0.1
 eat_seconds = 1.6
 always_edible = true
+clears_effects = true
 leftover = copper_bucket
 
 [item white_dye]
@@ -2370,6 +2503,939 @@ offer = 1 jade -> 16 arrow
 offer = 3 jade -> 1 hunting_bow uses 3
 offer = 2 jade -> 1 lantern
 offer = 1 jade -> 4 glass
+
+# ---- Experience, enchanting, anvils, smithing (workstream I, docs/enchanting.md) ----
+# Stations and the items they use. The table spends azurite.
+[enchanting]
+table = enchanting_table
+bookshelf = bookshelf
+anvil = anvil
+grindstone = grindstone
+smithing = smithing_table
+fuel = azurite
+book = book
+enchanted_book = enchanted_book
+
+# Ores give experience when mined with the right tool (not with Gentle);
+# Bounty multiplies what they drop.
+[drop coal_ore]
+xp = 0-2
+[drop garnet_ore]
+xp = 3-7
+[drop azurite_ore]
+xp = 2-5
+[drop jade_ore]
+xp = 3-7
+[drop brimstone]
+xp = 1-5
+
+[item paper]
+kind = material
+
+[item book]
+kind = material
+enchantability = 1
+
+[item enchanted_book]
+kind = material
+max_stack = 1
+display = Enchanted book
+
+[recipe paper]
+in = 3 bamboo
+out = 3 paper
+
+[recipe book]
+in = 3 paper, leather
+out = book
+
+[recipe enchanting_table]
+in = book, 2 garnet, 4 obsidian
+out = enchanting_table
+station = workbench
+
+[recipe anvil]
+in = 31 iron_ingot
+out = anvil
+station = workbench
+
+[recipe grindstone]
+in = 2 stick, stone_slab, 2 cobblestone
+out = grindstone
+station = workbench
+
+[recipe bookshelf]
+in = 6 oak_planks, 3 book
+out = bookshelf
+station = workbench
+
+[recipe smithing_table]
+in = 2 iron_ingot, 4 oak_planks
+out = smithing_table
+station = workbench
+
+[recipe bookshelf_pine]
+in = 6 pine_planks, 3 book
+out = bookshelf
+station = workbench
+
+[recipe smithing_table_pine]
+in = 2 iron_ingot, 4 pine_planks
+out = smithing_table
+station = workbench
+
+[recipe bookshelf_birch]
+in = 6 birch_planks, 3 book
+out = bookshelf
+station = workbench
+
+[recipe smithing_table_birch]
+in = 2 iron_ingot, 4 birch_planks
+out = smithing_table
+station = workbench
+
+[recipe bookshelf_jungle]
+in = 6 jungle_planks, 3 book
+out = bookshelf
+station = workbench
+
+[recipe smithing_table_jungle]
+in = 2 iron_ingot, 4 jungle_planks
+out = smithing_table
+station = workbench
+
+[recipe bookshelf_acacia]
+in = 6 acacia_planks, 3 book
+out = bookshelf
+station = workbench
+
+[recipe smithing_table_acacia]
+in = 2 iron_ingot, 4 acacia_planks
+out = smithing_table
+station = workbench
+
+[recipe bookshelf_dark_oak]
+in = 6 dark_oak_planks, 3 book
+out = bookshelf
+station = workbench
+
+[recipe smithing_table_dark_oak]
+in = 2 iron_ingot, 4 dark_oak_planks
+out = smithing_table
+station = workbench
+
+[recipe bookshelf_cherry]
+in = 6 cherry_planks, 3 book
+out = bookshelf
+station = workbench
+
+[recipe smithing_table_cherry]
+in = 2 iron_ingot, 4 cherry_planks
+out = smithing_table
+station = workbench
+
+[recipe bookshelf_blackwood]
+in = 6 blackwood_planks, 3 book
+out = bookshelf
+station = workbench
+
+[recipe smithing_table_blackwood]
+in = 2 iron_ingot, 4 blackwood_planks
+out = smithing_table
+station = workbench
+
+# Bookshelves break into books, like Minecraft (Gentle keeps the shelf).
+[drop bookshelf]
+item = 3 book
+
+# Brewing, potions and shields (workstream L, docs/potions.md).
+# A glass bottle fills at water (hold use while looking at it); brimstone
+# dust fuels the brewing stand and turns water into the murky base.
+[item glass_bottle]
+max_stack = 16
+
+[item water_bottle]
+kind = consumable
+max_stack = 1
+drink = 1.6
+empty = glass_bottle
+
+[item murky_potion]
+kind = consumable
+max_stack = 1
+drink = 1.6
+empty = glass_bottle
+
+[item brimstone_dust]
+tags = brewing
+
+# Brewing ingredients that are not found elsewhere.
+[item golden_glowberry]
+[item imp_tear]
+[item gloom_eye]
+
+[item shield]
+kind = shield
+durability = 336
+shield = 0.25 180 5
+enchantability = 1
+repair = oak_planks pine_planks birch_planks jungle_planks acacia_planks dark_oak_planks cherry_planks blackwood_planks
+
+[recipe glass_bottle]
+in = 3 glass
+out = 3 glass_bottle
+station = workbench
+
+[recipe brimstone_dust]
+in = brimstone
+out = 4 brimstone_dust
+
+[recipe golden_glowberry]
+in = glowberry, gold_ingot
+out = golden_glowberry
+station = workbench
+
+[recipe brewing_stand]
+in = brimstone, 3 cobblestone
+out = brewing_stand
+station = workbench
+
+[brewing]
+stand = brewing_stand
+fuel = brimstone_dust 20
+
+[recipe shield_oak]
+in = 6 oak_planks, iron_ingot
+out = shield
+station = workbench
+
+[recipe shield_pine]
+in = 6 pine_planks, iron_ingot
+out = shield
+station = workbench
+
+[recipe shield_birch]
+in = 6 birch_planks, iron_ingot
+out = shield
+station = workbench
+
+[recipe shield_blackwood]
+in = 6 blackwood_planks, iron_ingot
+out = shield
+station = workbench
+
+[recipe shield_jungle]
+in = 6 jungle_planks, iron_ingot
+out = shield
+station = workbench
+
+[recipe shield_acacia]
+in = 6 acacia_planks, iron_ingot
+out = shield
+station = workbench
+
+[recipe shield_dark_oak]
+in = 6 dark_oak_planks, iron_ingot
+out = shield
+station = workbench
+
+[recipe shield_cherry]
+in = 6 cherry_planks, iron_ingot
+out = shield
+station = workbench
+
+# ---------------------------------------------------------------------------
+# Potions (workstream L, docs/potions.md). Generated by
+# tools/potions/gen_potion_content.py: edit the table there, not here.
+
+[item swiftness_potion]
+kind = consumable
+max_stack = 1
+display = Potion of swiftness
+drink = 1.6
+empty = glass_bottle
+effect = speed 0 180
+
+[item long_swiftness_potion]
+kind = consumable
+max_stack = 1
+display = Potion of swiftness +
+drink = 1.6
+empty = glass_bottle
+effect = speed 0 480
+
+[item strong_swiftness_potion]
+kind = consumable
+max_stack = 1
+display = Potion of swiftness II
+drink = 1.6
+empty = glass_bottle
+effect = speed 1 90
+
+[item splash_swiftness_potion]
+kind = consumable
+max_stack = 1
+display = Splash potion of swiftness
+splash = true
+effect = speed 0 180
+
+[item splash_long_swiftness_potion]
+kind = consumable
+max_stack = 1
+display = Splash potion of swiftness +
+splash = true
+effect = speed 0 480
+
+[item splash_strong_swiftness_potion]
+kind = consumable
+max_stack = 1
+display = Splash potion of swiftness II
+splash = true
+effect = speed 1 90
+
+[item slowness_potion]
+kind = consumable
+max_stack = 1
+display = Potion of slowness
+drink = 1.6
+empty = glass_bottle
+effect = slowness 0 90
+
+[item long_slowness_potion]
+kind = consumable
+max_stack = 1
+display = Potion of slowness +
+drink = 1.6
+empty = glass_bottle
+effect = slowness 0 240
+
+[item strong_slowness_potion]
+kind = consumable
+max_stack = 1
+display = Potion of slowness II
+drink = 1.6
+empty = glass_bottle
+effect = slowness 3 20
+
+[item splash_slowness_potion]
+kind = consumable
+max_stack = 1
+display = Splash potion of slowness
+splash = true
+effect = slowness 0 90
+
+[item splash_long_slowness_potion]
+kind = consumable
+max_stack = 1
+display = Splash potion of slowness +
+splash = true
+effect = slowness 0 240
+
+[item splash_strong_slowness_potion]
+kind = consumable
+max_stack = 1
+display = Splash potion of slowness II
+splash = true
+effect = slowness 3 20
+
+[item leaping_potion]
+kind = consumable
+max_stack = 1
+display = Potion of leaping
+drink = 1.6
+empty = glass_bottle
+effect = jump_boost 0 180
+
+[item long_leaping_potion]
+kind = consumable
+max_stack = 1
+display = Potion of leaping +
+drink = 1.6
+empty = glass_bottle
+effect = jump_boost 0 480
+
+[item strong_leaping_potion]
+kind = consumable
+max_stack = 1
+display = Potion of leaping II
+drink = 1.6
+empty = glass_bottle
+effect = jump_boost 1 90
+
+[item splash_leaping_potion]
+kind = consumable
+max_stack = 1
+display = Splash potion of leaping
+splash = true
+effect = jump_boost 0 180
+
+[item splash_long_leaping_potion]
+kind = consumable
+max_stack = 1
+display = Splash potion of leaping +
+splash = true
+effect = jump_boost 0 480
+
+[item splash_strong_leaping_potion]
+kind = consumable
+max_stack = 1
+display = Splash potion of leaping II
+splash = true
+effect = jump_boost 1 90
+
+[item healing_potion]
+kind = consumable
+max_stack = 1
+display = Potion of healing
+drink = 1.6
+empty = glass_bottle
+effect = instant_health 0 0
+
+[item strong_healing_potion]
+kind = consumable
+max_stack = 1
+display = Potion of healing II
+drink = 1.6
+empty = glass_bottle
+effect = instant_health 1 0
+
+[item splash_healing_potion]
+kind = consumable
+max_stack = 1
+display = Splash potion of healing
+splash = true
+effect = instant_health 0 0
+
+[item splash_strong_healing_potion]
+kind = consumable
+max_stack = 1
+display = Splash potion of healing II
+splash = true
+effect = instant_health 1 0
+
+[item harming_potion]
+kind = consumable
+max_stack = 1
+display = Potion of harming
+drink = 1.6
+empty = glass_bottle
+effect = instant_damage 0 0
+
+[item strong_harming_potion]
+kind = consumable
+max_stack = 1
+display = Potion of harming II
+drink = 1.6
+empty = glass_bottle
+effect = instant_damage 1 0
+
+[item splash_harming_potion]
+kind = consumable
+max_stack = 1
+display = Splash potion of harming
+splash = true
+effect = instant_damage 0 0
+
+[item splash_strong_harming_potion]
+kind = consumable
+max_stack = 1
+display = Splash potion of harming II
+splash = true
+effect = instant_damage 1 0
+
+[item regeneration_potion]
+kind = consumable
+max_stack = 1
+display = Potion of regeneration
+drink = 1.6
+empty = glass_bottle
+effect = regeneration 0 45
+
+[item long_regeneration_potion]
+kind = consumable
+max_stack = 1
+display = Potion of regeneration +
+drink = 1.6
+empty = glass_bottle
+effect = regeneration 0 90
+
+[item strong_regeneration_potion]
+kind = consumable
+max_stack = 1
+display = Potion of regeneration II
+drink = 1.6
+empty = glass_bottle
+effect = regeneration 1 22
+
+[item splash_regeneration_potion]
+kind = consumable
+max_stack = 1
+display = Splash potion of regeneration
+splash = true
+effect = regeneration 0 45
+
+[item splash_long_regeneration_potion]
+kind = consumable
+max_stack = 1
+display = Splash potion of regeneration +
+splash = true
+effect = regeneration 0 90
+
+[item splash_strong_regeneration_potion]
+kind = consumable
+max_stack = 1
+display = Splash potion of regeneration II
+splash = true
+effect = regeneration 1 22
+
+[item poison_potion]
+kind = consumable
+max_stack = 1
+display = Potion of poison
+drink = 1.6
+empty = glass_bottle
+effect = poison 0 45
+
+[item long_poison_potion]
+kind = consumable
+max_stack = 1
+display = Potion of poison +
+drink = 1.6
+empty = glass_bottle
+effect = poison 0 90
+
+[item strong_poison_potion]
+kind = consumable
+max_stack = 1
+display = Potion of poison II
+drink = 1.6
+empty = glass_bottle
+effect = poison 1 21
+
+[item splash_poison_potion]
+kind = consumable
+max_stack = 1
+display = Splash potion of poison
+splash = true
+effect = poison 0 45
+
+[item splash_long_poison_potion]
+kind = consumable
+max_stack = 1
+display = Splash potion of poison +
+splash = true
+effect = poison 0 90
+
+[item splash_strong_poison_potion]
+kind = consumable
+max_stack = 1
+display = Splash potion of poison II
+splash = true
+effect = poison 1 21
+
+[item strength_potion]
+kind = consumable
+max_stack = 1
+display = Potion of strength
+drink = 1.6
+empty = glass_bottle
+effect = strength 0 180
+
+[item long_strength_potion]
+kind = consumable
+max_stack = 1
+display = Potion of strength +
+drink = 1.6
+empty = glass_bottle
+effect = strength 0 480
+
+[item strong_strength_potion]
+kind = consumable
+max_stack = 1
+display = Potion of strength II
+drink = 1.6
+empty = glass_bottle
+effect = strength 1 90
+
+[item splash_strength_potion]
+kind = consumable
+max_stack = 1
+display = Splash potion of strength
+splash = true
+effect = strength 0 180
+
+[item splash_long_strength_potion]
+kind = consumable
+max_stack = 1
+display = Splash potion of strength +
+splash = true
+effect = strength 0 480
+
+[item splash_strong_strength_potion]
+kind = consumable
+max_stack = 1
+display = Splash potion of strength II
+splash = true
+effect = strength 1 90
+
+[item weakness_potion]
+kind = consumable
+max_stack = 1
+display = Potion of weakness
+drink = 1.6
+empty = glass_bottle
+effect = weakness 0 90
+
+[item long_weakness_potion]
+kind = consumable
+max_stack = 1
+display = Potion of weakness +
+drink = 1.6
+empty = glass_bottle
+effect = weakness 0 240
+
+[item splash_weakness_potion]
+kind = consumable
+max_stack = 1
+display = Splash potion of weakness
+splash = true
+effect = weakness 0 90
+
+[item splash_long_weakness_potion]
+kind = consumable
+max_stack = 1
+display = Splash potion of weakness +
+splash = true
+effect = weakness 0 240
+
+[item night_vision_potion]
+kind = consumable
+max_stack = 1
+display = Potion of night vision
+drink = 1.6
+empty = glass_bottle
+effect = night_vision 0 180
+
+[item long_night_vision_potion]
+kind = consumable
+max_stack = 1
+display = Potion of night vision +
+drink = 1.6
+empty = glass_bottle
+effect = night_vision 0 480
+
+[item splash_night_vision_potion]
+kind = consumable
+max_stack = 1
+display = Splash potion of night vision
+splash = true
+effect = night_vision 0 180
+
+[item splash_long_night_vision_potion]
+kind = consumable
+max_stack = 1
+display = Splash potion of night vision +
+splash = true
+effect = night_vision 0 480
+
+[item invisibility_potion]
+kind = consumable
+max_stack = 1
+display = Potion of invisibility
+drink = 1.6
+empty = glass_bottle
+effect = invisibility 0 180
+
+[item long_invisibility_potion]
+kind = consumable
+max_stack = 1
+display = Potion of invisibility +
+drink = 1.6
+empty = glass_bottle
+effect = invisibility 0 480
+
+[item splash_invisibility_potion]
+kind = consumable
+max_stack = 1
+display = Splash potion of invisibility
+splash = true
+effect = invisibility 0 180
+
+[item splash_long_invisibility_potion]
+kind = consumable
+max_stack = 1
+display = Splash potion of invisibility +
+splash = true
+effect = invisibility 0 480
+
+[item water_breathing_potion]
+kind = consumable
+max_stack = 1
+display = Potion of water breathing
+drink = 1.6
+empty = glass_bottle
+effect = water_breathing 0 180
+
+[item long_water_breathing_potion]
+kind = consumable
+max_stack = 1
+display = Potion of water breathing +
+drink = 1.6
+empty = glass_bottle
+effect = water_breathing 0 480
+
+[item splash_water_breathing_potion]
+kind = consumable
+max_stack = 1
+display = Splash potion of water breathing
+splash = true
+effect = water_breathing 0 180
+
+[item splash_long_water_breathing_potion]
+kind = consumable
+max_stack = 1
+display = Splash potion of water breathing +
+splash = true
+effect = water_breathing 0 480
+
+[item fire_resistance_potion]
+kind = consumable
+max_stack = 1
+display = Potion of fire resistance
+drink = 1.6
+empty = glass_bottle
+effect = fire_resistance 0 180
+
+[item long_fire_resistance_potion]
+kind = consumable
+max_stack = 1
+display = Potion of fire resistance +
+drink = 1.6
+empty = glass_bottle
+effect = fire_resistance 0 480
+
+[item splash_fire_resistance_potion]
+kind = consumable
+max_stack = 1
+display = Splash potion of fire resistance
+splash = true
+effect = fire_resistance 0 180
+
+[item splash_long_fire_resistance_potion]
+kind = consumable
+max_stack = 1
+display = Splash potion of fire resistance +
+splash = true
+effect = fire_resistance 0 480
+
+[item slow_falling_potion]
+kind = consumable
+max_stack = 1
+display = Potion of slow falling
+drink = 1.6
+empty = glass_bottle
+effect = slow_falling 0 90
+
+[item long_slow_falling_potion]
+kind = consumable
+max_stack = 1
+display = Potion of slow falling +
+drink = 1.6
+empty = glass_bottle
+effect = slow_falling 0 240
+
+[item splash_slow_falling_potion]
+kind = consumable
+max_stack = 1
+display = Splash potion of slow falling
+splash = true
+effect = slow_falling 0 90
+
+[item splash_long_slow_falling_potion]
+kind = consumable
+max_stack = 1
+display = Splash potion of slow falling +
+splash = true
+effect = slow_falling 0 240
+
+[item stoneskin_potion]
+kind = consumable
+max_stack = 1
+display = Potion of stoneskin
+drink = 1.6
+empty = glass_bottle
+effect = resistance 0 90
+
+[item long_stoneskin_potion]
+kind = consumable
+max_stack = 1
+display = Potion of stoneskin +
+drink = 1.6
+empty = glass_bottle
+effect = resistance 0 240
+
+[item strong_stoneskin_potion]
+kind = consumable
+max_stack = 1
+display = Potion of stoneskin II
+drink = 1.6
+empty = glass_bottle
+effect = resistance 1 45
+
+[item splash_stoneskin_potion]
+kind = consumable
+max_stack = 1
+display = Splash potion of stoneskin
+splash = true
+effect = resistance 0 90
+
+[item splash_long_stoneskin_potion]
+kind = consumable
+max_stack = 1
+display = Splash potion of stoneskin +
+splash = true
+effect = resistance 0 240
+
+[item splash_strong_stoneskin_potion]
+kind = consumable
+max_stack = 1
+display = Splash potion of stoneskin II
+splash = true
+effect = resistance 1 45
+
+[brew]
+water_bottle + brimstone_dust = murky_potion
+water_bottle + coal = weakness_potion
+murky_potion + cornflower = swiftness_potion
+murky_potion + rabbit_hide = leaping_potion
+murky_potion + golden_glowberry = healing_potion
+murky_potion + imp_tear = regeneration_potion
+murky_potion + gloom_eye = poison_potion
+murky_potion + hellfire_shard = strength_potion
+murky_potion + glowberry = night_vision_potion
+murky_potion + seaweed = water_breathing_potion
+murky_potion + obsidian = fire_resistance_potion
+murky_potion + feather = slow_falling_potion
+murky_potion + iron_ingot = stoneskin_potion
+swiftness_potion + azurite = long_swiftness_potion
+swiftness_potion + copper_ingot = strong_swiftness_potion
+swiftness_potion + coal = slowness_potion
+long_swiftness_potion + coal = long_slowness_potion
+strong_swiftness_potion + coal = strong_slowness_potion
+slowness_potion + azurite = long_slowness_potion
+slowness_potion + copper_ingot = strong_slowness_potion
+leaping_potion + azurite = long_leaping_potion
+leaping_potion + copper_ingot = strong_leaping_potion
+leaping_potion + coal = slowness_potion
+long_leaping_potion + coal = long_slowness_potion
+strong_leaping_potion + coal = strong_slowness_potion
+healing_potion + copper_ingot = strong_healing_potion
+healing_potion + coal = harming_potion
+strong_healing_potion + coal = strong_harming_potion
+harming_potion + copper_ingot = strong_harming_potion
+regeneration_potion + azurite = long_regeneration_potion
+regeneration_potion + copper_ingot = strong_regeneration_potion
+regeneration_potion + coal = weakness_potion
+long_regeneration_potion + coal = long_weakness_potion
+strong_regeneration_potion + coal = weakness_potion
+poison_potion + azurite = long_poison_potion
+poison_potion + copper_ingot = strong_poison_potion
+poison_potion + coal = harming_potion
+long_poison_potion + coal = harming_potion
+strong_poison_potion + coal = strong_harming_potion
+strength_potion + azurite = long_strength_potion
+strength_potion + copper_ingot = strong_strength_potion
+strength_potion + coal = weakness_potion
+long_strength_potion + coal = long_weakness_potion
+strong_strength_potion + coal = weakness_potion
+weakness_potion + azurite = long_weakness_potion
+night_vision_potion + azurite = long_night_vision_potion
+night_vision_potion + coal = invisibility_potion
+long_night_vision_potion + coal = long_invisibility_potion
+invisibility_potion + azurite = long_invisibility_potion
+water_breathing_potion + azurite = long_water_breathing_potion
+fire_resistance_potion + azurite = long_fire_resistance_potion
+slow_falling_potion + azurite = long_slow_falling_potion
+stoneskin_potion + azurite = long_stoneskin_potion
+stoneskin_potion + copper_ingot = strong_stoneskin_potion
+splash_swiftness_potion + azurite = splash_long_swiftness_potion
+splash_swiftness_potion + copper_ingot = splash_strong_swiftness_potion
+splash_swiftness_potion + coal = splash_slowness_potion
+splash_long_swiftness_potion + coal = splash_long_slowness_potion
+splash_strong_swiftness_potion + coal = splash_strong_slowness_potion
+splash_slowness_potion + azurite = splash_long_slowness_potion
+splash_slowness_potion + copper_ingot = splash_strong_slowness_potion
+splash_leaping_potion + azurite = splash_long_leaping_potion
+splash_leaping_potion + copper_ingot = splash_strong_leaping_potion
+splash_leaping_potion + coal = splash_slowness_potion
+splash_long_leaping_potion + coal = splash_long_slowness_potion
+splash_strong_leaping_potion + coal = splash_strong_slowness_potion
+splash_healing_potion + copper_ingot = splash_strong_healing_potion
+splash_healing_potion + coal = splash_harming_potion
+splash_strong_healing_potion + coal = splash_strong_harming_potion
+splash_harming_potion + copper_ingot = splash_strong_harming_potion
+splash_regeneration_potion + azurite = splash_long_regeneration_potion
+splash_regeneration_potion + copper_ingot = splash_strong_regeneration_potion
+splash_regeneration_potion + coal = splash_weakness_potion
+splash_long_regeneration_potion + coal = splash_long_weakness_potion
+splash_strong_regeneration_potion + coal = splash_weakness_potion
+splash_poison_potion + azurite = splash_long_poison_potion
+splash_poison_potion + copper_ingot = splash_strong_poison_potion
+splash_poison_potion + coal = splash_harming_potion
+splash_long_poison_potion + coal = splash_harming_potion
+splash_strong_poison_potion + coal = splash_strong_harming_potion
+splash_strength_potion + azurite = splash_long_strength_potion
+splash_strength_potion + copper_ingot = splash_strong_strength_potion
+splash_strength_potion + coal = splash_weakness_potion
+splash_long_strength_potion + coal = splash_long_weakness_potion
+splash_strong_strength_potion + coal = splash_weakness_potion
+splash_weakness_potion + azurite = splash_long_weakness_potion
+splash_night_vision_potion + azurite = splash_long_night_vision_potion
+splash_night_vision_potion + coal = splash_invisibility_potion
+splash_long_night_vision_potion + coal = splash_long_invisibility_potion
+splash_invisibility_potion + azurite = splash_long_invisibility_potion
+splash_water_breathing_potion + azurite = splash_long_water_breathing_potion
+splash_fire_resistance_potion + azurite = splash_long_fire_resistance_potion
+splash_slow_falling_potion + azurite = splash_long_slow_falling_potion
+splash_stoneskin_potion + azurite = splash_long_stoneskin_potion
+splash_stoneskin_potion + copper_ingot = splash_strong_stoneskin_potion
+swiftness_potion + ash = splash_swiftness_potion
+long_swiftness_potion + ash = splash_long_swiftness_potion
+strong_swiftness_potion + ash = splash_strong_swiftness_potion
+slowness_potion + ash = splash_slowness_potion
+long_slowness_potion + ash = splash_long_slowness_potion
+strong_slowness_potion + ash = splash_strong_slowness_potion
+leaping_potion + ash = splash_leaping_potion
+long_leaping_potion + ash = splash_long_leaping_potion
+strong_leaping_potion + ash = splash_strong_leaping_potion
+healing_potion + ash = splash_healing_potion
+strong_healing_potion + ash = splash_strong_healing_potion
+harming_potion + ash = splash_harming_potion
+strong_harming_potion + ash = splash_strong_harming_potion
+regeneration_potion + ash = splash_regeneration_potion
+long_regeneration_potion + ash = splash_long_regeneration_potion
+strong_regeneration_potion + ash = splash_strong_regeneration_potion
+poison_potion + ash = splash_poison_potion
+long_poison_potion + ash = splash_long_poison_potion
+strong_poison_potion + ash = splash_strong_poison_potion
+strength_potion + ash = splash_strength_potion
+long_strength_potion + ash = splash_long_strength_potion
+strong_strength_potion + ash = splash_strong_strength_potion
+weakness_potion + ash = splash_weakness_potion
+long_weakness_potion + ash = splash_long_weakness_potion
+night_vision_potion + ash = splash_night_vision_potion
+long_night_vision_potion + ash = splash_long_night_vision_potion
+invisibility_potion + ash = splash_invisibility_potion
+long_invisibility_potion + ash = splash_long_invisibility_potion
+water_breathing_potion + ash = splash_water_breathing_potion
+long_water_breathing_potion + ash = splash_long_water_breathing_potion
+fire_resistance_potion + ash = splash_fire_resistance_potion
+long_fire_resistance_potion + ash = splash_long_fire_resistance_potion
+slow_falling_potion + ash = splash_slow_falling_potion
+long_slow_falling_potion + ash = splash_long_slow_falling_potion
+stoneskin_potion + ash = splash_stoneskin_potion
+long_stoneskin_potion + ash = splash_long_stoneskin_potion
+strong_stoneskin_potion + ash = splash_strong_stoneskin_potion
 
 # ---------------------------------------------------------------------------
 # The bottom of hell (workstream M, Phase 4, docs/hell.md): hell fortresses,

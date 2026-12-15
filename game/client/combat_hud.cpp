@@ -7,6 +7,7 @@
 
 #include "dc/creatures/catalog.hpp"
 #include "dc/items/armor.hpp"
+#include "dc/items/effects.hpp"
 #include "dc/items/inventory.hpp"
 #include "dc/items/item.hpp"
 #include "dc/render/view.hpp"
@@ -232,6 +233,18 @@ void CombatHud::build(uvec2 fb, f32 dt, std::span<const client::PlayerStatus> st
             }
         }
 
+        // Experience: a thin green bar under the hotbar (progress to the next
+        // level) and the level beside its left end, once there is any.
+        if (s.xpLevel > 0 || s.xpBar > 0) {
+            const vec2 lo = barLo + vec2(0.0f, 21.0f * u);
+            bar(out, lo, vec2(barW, 2.0f * u), u, static_cast<f32>(s.xpBar) / 255.0f, rgba(128, 226, 70),
+                rgba(30, 40, 26, 170));
+            if (s.xpLevel > 0) {
+                const std::string level = std::to_string(s.xpLevel);
+                appendText(out, barLo + vec2(-textWidth(level, u) - 4.0f * u, 6.0f * u), level, u, rgba(150, 240, 90));
+            }
+        }
+
         // Armour: a row of shields over the hearts.
         if (i < armorPoints.size() && armorPoints[i] > 0) {
             const u32 points = std::min<u32>(armorPoints[i], static_cast<u32>(items::kMaxArmorPoints));
@@ -254,6 +267,32 @@ void CombatHud::build(uvec2 fb, f32 dt, std::span<const client::PlayerStatus> st
             const vec2 size(16.0f * u, 2.0f * u);
             bar(out, centre + vec2(-size.x * 0.5f, 9.0f * u), size, u, s.attackReady, rgba(230, 230, 230, 220),
                 rgba(40, 36, 40, 160));
+        }
+
+        // Top right: status effects, one row each (colour chip, name and level,
+        // time left); the row blinks in its last ten seconds.
+        f32 rowY = vpLo.y + 6.0f * u;
+        for (const net::EffectInfo& e : s.effects) {
+            if (e.type == 0 || e.type >= items::kEffectCount)
+                continue;
+            const auto type = static_cast<items::EffectType>(e.type);
+            if (e.seconds <= 10 && std::fmod(m_time * 2.0f, 1.0f) < 0.3f) {
+                rowY += 10.0f * u;
+                continue;
+            }
+            const std::string text = items::effectDisplayName(type, e.amplifier) + "  " + std::to_string(e.seconds / 60) +
+                                     ":" + (e.seconds % 60 < 10 ? "0" : "") + std::to_string(e.seconds % 60);
+            const f32 w = textWidth(text, u);
+            const f32 right = vpLo.x + vpSize.x - 6.0f * u;
+            out.push_back(rect({right - w - 13.0f * u, rowY - 1.0f * u}, {right + 1.0f * u, rowY + 9.0f * u},
+                               rgba(24, 20, 28, 150)));
+            const u32 hex = items::effectColor(type);
+            const u32 c = rgba((hex >> 16) & 255u, (hex >> 8) & 255u, hex & 255u);
+            out.push_back(rect({right - w - 11.0f * u, rowY + 1.0f * u}, {right - w - 4.0f * u, rowY + 7.0f * u}, kOutline));
+            out.push_back(rect({right - w - 10.0f * u, rowY + 2.0f * u}, {right - w - 5.0f * u, rowY + 6.0f * u}, c));
+            appendText(out, {right - w, rowY}, text, u,
+                       items::isHarmful(type) ? rgba(255, 170, 160) : rgba(240, 236, 228));
+            rowY += 10.0f * u;
         }
 
         // Top centre: the target's name and health.

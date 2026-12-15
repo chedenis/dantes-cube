@@ -91,6 +91,8 @@ public:
 
     void setLocalPlayers(std::span<const net::PlayerId> ids);
     void setTickSeconds(f32 seconds) { m_tickSeconds = seconds; }
+    // Items (splash potions burst with PotionSplash); may stay null.
+    void setContent(const items::Content* content) { m_content = content; }
 
     // A server update, after the client world applied it. Stale updates
     // (older than the newest seen) are ignored.
@@ -157,6 +159,7 @@ private:
         world::BlockId containerBlock = world::kAir;
         std::vector<net::SlotState> slots; // last inventory seen
     };
+    const items::Content* m_content = nullptr;
 
     void walk(Walker& w, vec3 feet, vec3 velocity, bool onGround, f32 dt, u32 local, net::EntityKind kind);
     void seen(Tracked& t, const net::EntityState& now, f32 dt);

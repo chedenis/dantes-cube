@@ -34,7 +34,9 @@
 //     inventory and the furnace with the same clicks and buttons; shift-click
 //     or Y sends an item to the input if it can be smelted, else to the fuel
 //     slot, and from the furnace back into the inventory. Closing the screen
-//     closes the furnace (it keeps burning).
+//     closes the furnace (it keeps burning). A brewing stand opens the same
+//     way: fuel and ingredient on top, the three bottles below.
+//   * The offhand slot (a shield) sits under the armour column.
 //   * Chest screen: using a chest or barrel opens the same screen with the
 //     chest's slots (3 rows, 6 for a double chest) above the inventory grid
 //     and no recipe list. Up from the top backpack row (or RB) moves the pad
@@ -81,6 +83,8 @@ public:
     // The container (furnace) the player has open, or null; closing it.
     virtual const net::ContainerSnapshot* container(u32 /*local*/) const { return nullptr; }
     virtual void requestCloseContainer(u32 /*local*/) {}
+    // Enchanting table: take offer 0..2.
+    virtual void requestEnchant(u32 /*local*/, u8 /*offer*/) {}
     // Buys offer `offer` of the open trader `times` times.
     virtual void requestTrade(u32 /*local*/, u16 /*offer*/, u8 /*times*/) {}
 };
@@ -96,6 +100,7 @@ public:
     void requestDrop(u32 local, u8 slot, u8 count) override;
     const net::ContainerSnapshot* container(u32 local) const override;
     void requestCloseContainer(u32 local) override;
+    void requestEnchant(u32 local, u8 offer) override;
     void requestTrade(u32 local, u16 offer, u8 times) override;
 
 private:
@@ -116,8 +121,14 @@ public:
     void build(uvec2 framebuffer, f32 dt, std::vector<render::UiQuad>& out);
 
     bool isOpen(u32 local) const { return local < m_players.size() && m_players[local].open; }
-    // Whether the open screen shows a furnace.
+    // Whether the open screen shows a furnace or station, and which.
     bool furnaceOpen(u32 local) const { return isOpen(local) && m_players[local].furnace; }
+    net::ContainerKind paneKind(u32 local) const {
+        return furnaceOpen(local) ? m_players[local].pane : net::ContainerKind::None;
+    }
+    // Framebuffer-pixel centre of enchanting table offer 0..2 (tests, tools).
+    vec2 offerCentre(u32 local, u32 offer) const;
+    bool brewingOpen(u32 local) const { return paneKind(local) == net::ContainerKind::BrewingStand; }
     // Rows of the chest the open screen shows (3, or 6 for a double chest); 0 = none.
     u32 chestRows(u32 local) const { return isOpen(local) ? m_players[local].chestRows : 0u; }
     // Whether the open screen shows a trader's offers.
@@ -127,7 +138,9 @@ public:
     struct Cursor {
         bool inRecipes = false;  // in the right-hand pane (recipes, or the furnace)
         // Slot under the cursor: 0..8 hotbar, 9..35 backpack, 36..39 armour,
-        // and from net::kContainerSlotBase the furnace's input, fuel and output.
+        // 40 the offhand (shield), and from net::kContainerSlotBase the open
+        // container's slots (furnace input, fuel, output; brewing stand
+        // bottles, ingredient, fuel).
         u32 slot = 0;
         items::RecipeId recipe = 0; // recipe, or trade offer on the trade screen
         i32 heldSlot = -1;       // mouse: slot the stack on the pointer comes from
@@ -144,7 +157,7 @@ public:
     static u32 scaleFor(uvec2 viewportPx);
 
 private:
-    enum class Hover : u8 { Outside, Panel, Slot, Recipe };
+    enum class Hover : u8 { Outside, Panel, Slot, Recipe, Offer };
     struct PlayerUi {
         bool open = false;
         // Mouse: the pointer, what is under it and the stack it carries. The
@@ -166,8 +179,11 @@ private:
         u32 lastSelected = ~0u;   // for the item-name popup
         f32 nameSeconds = 0.0f;
         // Furnace screen: the right pane shows the open furnace.
+        // Also the station screens (enchanting table, anvil, grindstone,
+        // smithing table) and the brewing stand: `pane` says which.
         bool furnace = false;
-        u32 furnaceSlot = 0;      // pad cursor in the furnace pane (input, fuel, output)
+        net::ContainerKind pane = net::ContainerKind::None;
+        u32 furnaceSlot = 0;      // pad cursor in the pane: its slots, then (table) offers 0..2
         f32 ignoreContainer = 0.0f; // after closing: seconds to ignore the server's stale copy
         // Chest screen: the open chest's rows (3, or 6 for a double chest) above
         // the inventory grid; 0 = no chest.
@@ -189,11 +205,18 @@ private:
     void quickMove(u32 local, u32 slot);
     void takeHeld(PlayerUi& p, u32 n);
     u32 slotUnderCursor(const PlayerUi& p) const {
+        if (p.furnace && p.inRecipes && onOffer(p))
+            return ~0u;
         if (p.chestRows > 0 && p.inChest)
             return net::kContainerSlotBase + p.chestRow * items::kHotbarSlots + p.col;
         if (p.furnace && p.inRecipes)
             return net::kContainerSlotBase + p.furnaceSlot;
-        return p.inArmor ? items::kFirstArmorSlot + p.row : p.row < 3 ? 9 + p.row * 9 + p.col : p.col;
+        if (p.inArmor)
+            return p.row >= items::kArmorSlots ? items::kOffhandSlot : items::kFirstArmorSlot + p.row;
+        return p.row < 3 ? 9 + p.row * 9 + p.col : p.col;
+    }
+    static bool onOffer(const PlayerUi& p) {
+        return p.pane == net::ContainerKind::EnchantingTable && p.furnaceSlot >= 2;
     }
     // Whether `item` may go in `slot` (armour slots take their own piece only).
     bool fitsSlot(u32 slot, u16 item) const;

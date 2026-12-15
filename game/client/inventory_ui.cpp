@@ -1,5 +1,7 @@
 #include "inventory_ui.hpp"
 
+#include "dc/items/brewing.hpp"
+#include "dc/items/enchant.hpp"
 #include "dc/items/furnace.hpp"
 #include "dc/items/tools.hpp"
 
@@ -131,6 +133,7 @@ items::Inventory toInventory(const net::InventorySnapshot* snap) {
         return inv;
     for (u32 i = 0; i < items::kTotalSlots && i < snap->slots.size(); ++i)
         inv.setSlot(i, {snap->slots[i].item, snap->slots[i].count, snap->slots[i].instance, snap->slots[i].wear});
+    // (Enchantments do not matter to crafting or armour totals.)
     return inv;
 }
 
@@ -174,7 +177,85 @@ struct Layout {
             return {x, fuelY};
         return {listLo.x + std::floor(listW * 0.68f), std::floor((top + fuelY) * 0.5f)};
     }
+    // Brewing stand pane: fuel and ingredient on top, the three bottles below.
+    vec2 brewingSlotLo(u32 i) const {
+        const f32 centre = listLo.x + std::floor(listW * 0.5f - slot * 0.5f), top = listLo.y + 8.0f * u;
+        if (i == items::kBrewFuel)
+            return {listLo.x + std::floor(listW * 0.1f), top};
+        if (i == items::kBrewIngredient)
+            return {centre, top};
+        const f32 y = top + slot + 22.0f * u;
+        if (i == 0)
+            return {centre - slot - 6.0f * u, y};
+        if (i == 1)
+            return {centre, y + 4.0f * u};
+        return {centre + slot + 6.0f * u, y};
+    }
+    // The offhand (shield) slot, under the armour column.
+    vec2 offhandSlotLo() const { return armorLo + vec2(0.0f, gridH + pad); }
+    // Station panes. Enchanting table: the item over the azurite on the left,
+    // the three offers to the right. Anvil, grindstone, smithing table: left
+    // + right -> output in a row.
+    vec2 paneSlotLo(net::ContainerKind kind, u32 i) const {
+        using K = net::ContainerKind;
+        const f32 top = listLo.y + 8.0f * u;
+        if (kind == K::BrewingStand)
+            return brewingSlotLo(i);
+        if (kind == K::EnchantingTable)
+            return {listLo.x + 4.0f * u, top + static_cast<f32>(i) * (slot + 8.0f * u)};
+        if (kind == K::Anvil || kind == K::Grindstone || kind == K::SmithingTable) {
+            constexpr f32 kX[3] = {0.04f, 0.34f, 0.72f};
+            return {listLo.x + std::floor(listW * kX[std::min(i, 2u)]), top + 8.0f * u};
+        }
+        return furnaceSlotLo(i);
+    }
+    vec2 offerLo(u32 k) const {
+        return listLo + vec2(slot + 10.0f * u, 6.0f * u + static_cast<f32>(k) * (offerSize().y + 3.0f * u));
+    }
+    vec2 offerSize() const { return {listW - slot - 12.0f * u, 18.0f * u}; }
 };
+
+u32 paneSlotCount(net::ContainerKind kind) {
+    using K = net::ContainerKind;
+    switch (kind) {
+    case K::Furnace: return items::kFurnaceSlots;
+    case K::BrewingStand: return items::kBrewSlots;
+    case K::EnchantingTable: return items::kEnchantTableSlots;
+    case K::Anvil:
+    case K::Grindstone:
+    case K::SmithingTable: return items::kStationSlots;
+    default: return 0;
+    }
+}
+
+bool isPaneKind(net::ContainerKind kind) { return paneSlotCount(kind) > 0; }
+
+const char* paneTitle(net::ContainerKind kind) {
+    using K = net::ContainerKind;
+    switch (kind) {
+    case K::Furnace: return "Furnace";
+    case K::BrewingStand: return "Brewing stand";
+    case K::EnchantingTable: return "Enchanting table";
+    case K::Anvil: return "Anvil";
+    case K::Grindstone: return "Grindstone";
+    case K::SmithingTable: return "Smithing table";
+    default: return "Crafting";
+    }
+}
+
+// Enchantments on a slot from the server, as text ("Keen III, Sturdy I").
+std::string enchantText(const net::SlotState& s) {
+    std::string t;
+    for (u32 k = 0; k + 1 < s.enchants.size(); k += 2) {
+        if (s.enchants[k] == 0)
+            continue;
+        if (!t.empty())
+            t += ", ";
+        t += items::enchantLabel({s.enchants[k], s.enchants[k + 1]});
+    }
+    return t;
+}
+bool enchanted(const net::SlotState& s) { return s.enchants[0] != 0; }
 
 Layout layoutFor(uvec2 fb, const render::Viewport& v, u32 chestRows = 0) {
     Layout L{};
@@ -230,6 +311,7 @@ void ClientInventoryAccess::requestMoveSlot(u32 local, u8 from, u8 to, u8 count)
 void ClientInventoryAccess::requestDrop(u32 local, u8 slot, u8 count) { m_client.requestDrop(local, slot, count); }
 const net::ContainerSnapshot* ClientInventoryAccess::container(u32 local) const { return m_client.container(local); }
 void ClientInventoryAccess::requestCloseContainer(u32 local) { m_client.requestCloseContainer(local); }
+void ClientInventoryAccess::requestEnchant(u32 local, u8 offer) { m_client.requestEnchant(local, offer); }
 void ClientInventoryAccess::requestTrade(u32 local, u16 offer, u8 times) { m_client.requestTrade(local, offer, times); }
 
 // ---- Drawing helpers ----------------------------------------------------------
@@ -400,14 +482,25 @@ vec2 InventoryUi::slotCentre(u32 local, u32 slot) const {
             return vec2(-1.0f);
         return L.chestSlotLo(i / kHotbar, i % kHotbar) + vec2(L.slot * 0.5f);
     }
-    if (slot >= net::kContainerSlotBase && slot < net::kContainerSlotBase + items::kFurnaceSlots)
-        return L.furnaceSlotLo(slot - net::kContainerSlotBase) + vec2(L.slot * 0.5f);
+    const net::ContainerKind kind = m_players[local].furnace ? m_players[local].pane : net::ContainerKind::Furnace;
+    if (slot >= net::kContainerSlotBase && slot < net::kContainerSlotBase + paneSlotCount(kind))
+        return L.paneSlotLo(kind, slot - net::kContainerSlotBase) + vec2(L.slot * 0.5f);
     if (slot >= items::kTotalSlots)
         return vec2(-1.0f);
+    if (slot == items::kOffhandSlot)
+        return L.offhandSlotLo() + vec2(L.slot * 0.5f);
     if (items::isArmorSlot(slot))
         return L.armorSlotLo(slot - items::kFirstArmorSlot) + vec2(L.slot * 0.5f);
     const u32 r = slot < kHotbar ? 3 : (slot - kHotbar) / kHotbar, c = slot % kHotbar;
     return L.gridSlotLo(r, c) + vec2(L.slot * 0.5f);
+}
+
+vec2 InventoryUi::offerCentre(u32 local, u32 offer) const {
+    const std::vector<render::Viewport> vps = render::splitScreenLayout(static_cast<u32>(m_players.size()));
+    if (local >= vps.size())
+        return vec2(-1.0f);
+    const Layout L = layoutFor(m_framebuffer, vps[local]);
+    return L.offerLo(offer) + L.offerSize() * 0.5f;
 }
 
 vec2 InventoryUi::recipeRowCentre(u32 local, u32 visibleRow) const {
@@ -459,6 +552,59 @@ void InventoryUi::navigate(PlayerUi& p, ivec2 d) {
             return;
         }
     }
+    if (p.furnace && p.pane == net::ContainerKind::BrewingStand) {
+        if (!p.inRecipes) {
+            if (d.x > 0 && p.col == kHotbar - 1 && !p.inArmor) {
+                p.inRecipes = true;
+                p.furnaceSlot = items::kBrewIngredient;
+                return;
+            }
+        } else {
+            // Top row: fuel, ingredient. Bottom row: the three bottles.
+            const u32 at = p.furnaceSlot;
+            const bool top = at == items::kBrewFuel || at == items::kBrewIngredient;
+            if (d.y != 0)
+                p.furnaceSlot = top ? (at == items::kBrewFuel ? 0u : 1u) : (at == 0 ? items::kBrewFuel : items::kBrewIngredient);
+            else if (d.x < 0 && (at == items::kBrewFuel || at == 0)) {
+                p.inRecipes = false;
+                p.col = kHotbar - 1;
+            } else if (d.x < 0)
+                p.furnaceSlot = top ? items::kBrewFuel : at - 1;
+            else if (d.x > 0)
+                p.furnaceSlot = top ? items::kBrewIngredient : std::min(at + 1, 2u);
+            return;
+        }
+    } else if (p.furnace && p.pane != net::ContainerKind::Furnace) {
+        if (!p.inRecipes) {
+            if (d.x > 0 && p.col == kHotbar - 1 && !p.inArmor) {
+                p.inRecipes = true;
+                p.furnaceSlot = 0;
+                return;
+            }
+        } else if (p.pane == net::ContainerKind::EnchantingTable) {
+            // Column of two slots, column of three offers (2..4).
+            const bool offer = p.furnaceSlot >= 2;
+            if (d.x < 0 && offer)
+                p.furnaceSlot = 0;
+            else if (d.x < 0) {
+                p.inRecipes = false;
+                p.col = kHotbar - 1;
+            } else if (d.x > 0 && !offer)
+                p.furnaceSlot = 2;
+            else if (d.y != 0 && offer)
+                p.furnaceSlot = 2 + static_cast<u32>((static_cast<i32>(p.furnaceSlot) - 2 + d.y + 3) % 3);
+            else if (d.y != 0)
+                p.furnaceSlot = 1 - p.furnaceSlot;
+            return;
+        } else {
+            if (d.x < 0 && p.furnaceSlot == 0) {
+                p.inRecipes = false;
+                p.col = kHotbar - 1;
+            } else if (d.x != 0)
+                p.furnaceSlot = static_cast<u32>(std::clamp(static_cast<i32>(p.furnaceSlot) + d.x, 0, 2));
+            return;
+        }
+    }
     if (p.furnace) {
         if (!p.inRecipes) {
             if (d.x > 0 && p.col == kHotbar - 1 && !p.inArmor) {
@@ -489,12 +635,15 @@ void InventoryUi::navigate(PlayerUi& p, ivec2 d) {
         }
         return;
     }
-    if (p.inArmor) {
+    if (p.inArmor) { // head, chest, legs, feet, then the offhand below
+        constexpr i32 kColumn = static_cast<i32>(items::kArmorSlots) + 1;
         if (d.x > 0) {
             p.inArmor = false;
             p.col = 0;
+            p.row = std::min(p.row, kRows - 1);
+            return;
         }
-        p.row = static_cast<u32>((static_cast<i32>(p.row) + d.y + static_cast<i32>(kRows)) % static_cast<i32>(kRows));
+        p.row = static_cast<u32>((static_cast<i32>(p.row) + d.y + kColumn) % kColumn);
         return;
     }
     if (d.x < 0 && p.col == 0) {
@@ -534,6 +683,11 @@ void InventoryUi::padInput(u32 local, PlayerUi& p, const platform::InputSnapshot
             useRow(local, p, y);
         return;
     }
+    if (p.inRecipes && p.furnace && onOffer(p)) {
+        if (a || y)
+            m_access.requestEnchant(local, static_cast<u8>(p.furnaceSlot - 2));
+        return;
+    }
     const u32 slot = slotUnderCursor(p);
     if (a || x)
         clickSlot(local, p, slot, a, false);
@@ -568,6 +722,35 @@ void InventoryUi::quickMove(u32 local, u32 slot) {
     if (!inv || s.count == 0)
         return;
     const bool furnace = m_players[local].furnace && m_access.container(local);
+    const net::ContainerKind pane = m_players[local].pane;
+    if (furnace && pane != net::ContainerKind::Furnace && slot < net::kContainerSlotBase) {
+        // Table: azurite to its slot, anything else onto the table (one).
+        // Stations: the left slot, else the right one.
+        u32 target = ~0u;
+        if (pane == net::ContainerKind::EnchantingTable) {
+            const bool fuel = s.item == m_content.enchantFuel;
+            target = fuel ? items::kEnchantFuelSlot : items::kEnchantItemSlot;
+            const net::SlotState t = stackAt(local, net::kContainerSlotBase + target);
+            if (fuel && t.count > 0 && t.item == s.item) {
+                const u32 max = m_content.items.maxStack(s.item);
+                if (t.count < max)
+                    m_access.requestMoveSlot(local, static_cast<u8>(slot), static_cast<u8>(net::kContainerSlotBase + target),
+                                             static_cast<u8>(std::min<u32>(s.count, max - t.count)));
+                return;
+            }
+            if (t.count > 0)
+                return;
+            m_access.requestMoveSlot(local, static_cast<u8>(slot), static_cast<u8>(net::kContainerSlotBase + target),
+                                     fuel ? 0 : 1);
+            return;
+        }
+        for (u32 i = items::kStationLeft; i <= items::kStationRight && target == ~0u; ++i)
+            if (stackAt(local, net::kContainerSlotBase + i).count == 0)
+                target = i;
+        if (target != ~0u)
+            m_access.requestMoveSlot(local, static_cast<u8>(slot), static_cast<u8>(net::kContainerSlotBase + target), 0);
+        return;
+    }
     const net::ContainerSnapshot* chest = m_players[local].chestRows > 0 ? m_access.container(local) : nullptr;
     if (chest && slot < net::kContainerSlotBase) {
         // Into the chest: top up matching stacks first, then the first empty slot.
@@ -592,6 +775,27 @@ void InventoryUi::quickMove(u32 local, u32 slot) {
             }
         return;
     }
+    if (furnace && slot < net::kContainerSlotBase && m_players[local].pane == net::ContainerKind::BrewingStand) {
+        // Fuel, then the ingredient, then the first empty bottle slot.
+        const items::ItemStack st{s.item, s.count, s.instance, s.wear};
+        u32 target = ~0u;
+        for (u32 i : {items::kBrewFuel, items::kBrewIngredient, 0u, 1u, 2u}) {
+            const net::SlotState t = stackAt(local, net::kContainerSlotBase + i);
+            const bool bottle = i < items::kBrewBottles;
+            if (items::brewingAccepts(m_content, i, st) &&
+                (t.count == 0 || (!bottle && t.item == s.item && t.count < m_content.items.maxStack(s.item)))) {
+                target = i;
+                break;
+            }
+        }
+        if (target == ~0u)
+            return;
+        const net::SlotState t = stackAt(local, net::kContainerSlotBase + target);
+        const u32 max = target < items::kBrewBottles ? 1u : m_content.items.maxStack(s.item);
+        m_access.requestMoveSlot(local, static_cast<u8>(slot), static_cast<u8>(net::kContainerSlotBase + target),
+                                 static_cast<u8>(std::min<u32>(s.count, max - std::min<u32>(t.count, max))));
+        return;
+    }
     if (furnace && slot < net::kContainerSlotBase) {
         const items::ItemStack st{s.item, s.count, s.instance, s.wear};
         u32 target = ~0u;
@@ -610,8 +814,8 @@ void InventoryUi::quickMove(u32 local, u32 slot) {
             m_access.requestMoveSlot(local, static_cast<u8>(slot), to, static_cast<u8>(std::min<u32>(s.count, max - t.count)));
         return;
     }
-    // Armour: off into the backpack (else the hotbar), or on when its slot is free.
-    if (items::isArmorSlot(slot)) {
+    // Armour and the shield: off into the backpack (else the hotbar), or on when its slot is free.
+    if (items::isWornSlot(slot)) {
         for (u32 pass = 0; pass < 2; ++pass)
             for (u32 i = pass == 0 ? kHotbar : 0; i < (pass == 0 ? items::kInventorySlots : kHotbar); ++i)
                 if (i < inv->slots.size() && inv->slots[i].count == 0) {
@@ -621,7 +825,8 @@ void InventoryUi::quickMove(u32 local, u32 slot) {
         return;
     }
     if (m_content.items.valid(s.item)) {
-        const u32 wear = items::armorSlot(m_content.items.info(s.item).armor.slot);
+        const items::ItemDesc& d = m_content.items.info(s.item);
+        const u32 wear = d.isShield() ? items::kOffhandSlot : items::armorSlot(d.armor.slot);
         if (wear < inv->slots.size() && inv->slots[wear].count == 0) {
             m_access.requestMoveSlot(local, static_cast<u8>(slot), static_cast<u8>(wear), 0);
             return;
@@ -652,6 +857,8 @@ void InventoryUi::quickMove(u32 local, u32 slot) {
 }
 
 void InventoryUi::clickSlot(u32 local, PlayerUi& p, u32 slot, bool left, bool shift) {
+    if (slot == ~0u)
+        return;
     const auto stackAt = [&](u32 i) { return this->stackAt(local, i); };
     const net::SlotState s = stackAt(slot);
     if (p.heldSlot < 0) {
@@ -675,14 +882,26 @@ void InventoryUi::clickSlot(u32 local, PlayerUi& p, u32 slot, bool left, bool sh
     }
     // Furnace slots take only what they accept (nothing goes into the output);
     // armour slots take their own piece only, and a swap must suit both slots.
+    const bool brewing = p.pane == net::ContainerKind::BrewingStand;
     const auto accepts = [&](u32 i, items::ItemId item) {
-        return i < net::kContainerSlotBase || item == items::kNoItem || !p.furnace ||
-               items::furnaceAccepts(m_content, i - net::kContainerSlotBase, {item, 1, 0, 0});
+        if (i < net::kContainerSlotBase || item == items::kNoItem || !p.furnace)
+            return true;
+        const u32 k = i - net::kContainerSlotBase;
+        switch (p.pane) {
+        case net::ContainerKind::EnchantingTable:
+            return k == items::kEnchantFuelSlot ? item == m_content.enchantFuel : k == items::kEnchantItemSlot;
+        case net::ContainerKind::Anvil:
+        case net::ContainerKind::Grindstone:
+        case net::ContainerKind::SmithingTable: return k != items::kStationOutput;
+        case net::ContainerKind::BrewingStand: return items::brewingAccepts(m_content, k, {item, 1, 0, 0});
+        default: return items::furnaceAccepts(m_content, k, {item, 1, 0, 0});
+        }
     };
     if (!accepts(slot, p.heldItem) || !fitsSlot(slot, p.heldItem) ||
         (s.count > 0 && s.item != p.heldItem && !fitsSlot(from, s.item)))
         return;
-    const u32 max = m_content.items.maxStack(p.heldItem);
+    const bool bottleSlot = brewing && slot >= net::kContainerSlotBase && slot - net::kContainerSlotBase < items::kBrewBottles;
+    const u32 max = bottleSlot ? 1u : m_content.items.maxStack(p.heldItem);
     const bool fits = s.count == 0 || (s.item == p.heldItem && s.instance == 0 && stackAt(from).instance == 0);
     if (fits) {
         const u32 room = max - std::min<u32>(s.count, max);
@@ -704,6 +923,8 @@ void InventoryUi::clickSlot(u32 local, PlayerUi& p, u32 slot, bool left, bool sh
 }
 
 bool InventoryUi::fitsSlot(u32 slot, u16 item) const {
+    if (slot == items::kOffhandSlot && item != items::kNoItem) // shields only
+        return m_content.items.valid(item) && m_content.items.info(item).isShield();
     if (!items::isArmorSlot(slot) || item == items::kNoItem)
         return true;
     return m_content.items.valid(item) && items::armorSlot(m_content.items.info(item).armor.slot) == slot;
@@ -760,6 +981,21 @@ void InventoryUi::handleMouse(u32 local, PlayerUi& p, const platform::InputSnaps
             p.row = r;
             hoverSlot = items::kFirstArmorSlot + r;
         }
+    if (inside(p.pointer, L.offhandSlotLo(), vec2(L.slot))) {
+        p.hover = Hover::Slot;
+        p.inRecipes = false;
+        p.inArmor = true;
+        p.row = items::kArmorSlots;
+        hoverSlot = items::kOffhandSlot;
+    }
+    if (p.furnace && p.pane == net::ContainerKind::EnchantingTable)
+        for (u32 k = 0; k < items::kEnchantOffers; ++k)
+            if (inside(p.pointer, L.offerLo(k), L.offerSize())) {
+                p.hover = Hover::Offer;
+                p.inRecipes = true;
+                p.inArmor = false;
+                p.furnaceSlot = 2 + k;
+            }
     for (u32 r = 0; r < L.chestRows; ++r)
         for (u32 c = 0; c < kHotbar; ++c)
             if (inside(p.pointer, L.chestSlotLo(r, c), vec2(L.slot))) {
@@ -772,8 +1008,8 @@ void InventoryUi::handleMouse(u32 local, PlayerUi& p, const platform::InputSnaps
                 hoverSlot = net::kContainerSlotBase + r * kHotbar + c;
             }
     if (p.furnace)
-        for (u32 i = 0; i < items::kFurnaceSlots; ++i)
-            if (inside(p.pointer, L.furnaceSlotLo(i), vec2(L.slot))) {
+        for (u32 i = 0; i < paneSlotCount(p.pane); ++i)
+            if (inside(p.pointer, L.paneSlotLo(p.pane, i), vec2(L.slot))) {
                 p.hover = Hover::Slot;
                 p.inRecipes = true;
                 p.inArmor = false;
@@ -817,6 +1053,10 @@ void InventoryUi::handleMouse(u32 local, PlayerUi& p, const platform::InputSnaps
         break;
     case Hover::Panel:
         break;
+    case Hover::Offer:
+        if (left && p.heldSlot < 0)
+            m_access.requestEnchant(local, static_cast<u8>(p.furnaceSlot - 2));
+        break;
     case Hover::Recipe:
         if (p.heldSlot < 0)
             useRow(local, p, left && shift);
@@ -838,7 +1078,9 @@ void InventoryUi::handleInput(u32 local, platform::InputSnapshot& in, f32 dt) {
     if (!container)
         p.ignoreContainer = 0.0f;
     const bool live = container && p.ignoreContainer <= 0.0f;
-    const bool furnaceUp = live && container->kind == net::ContainerKind::Furnace;
+    const bool furnaceUp = live && isPaneKind(container->kind);
+    if (furnaceUp && p.open && p.furnace)
+        p.pane = container->kind;
     const bool traderUp = live && container->kind == net::ContainerKind::Trader;
     const bool chestUp = live && container->kind == net::ContainerKind::Chest;
     const u32 chestRows =
@@ -868,13 +1110,14 @@ void InventoryUi::handleInput(u32 local, platform::InputSnapshot& in, f32 dt) {
         if ((in.wasPressed(Action::Inventory) || openFurnace || openTrader || openChest) && m_access.inventory(local)) {
             p.open = true;
             p.furnace = openFurnace;
+            p.pane = openFurnace ? container->kind : net::ContainerKind::None;
+            p.furnaceSlot = p.pane == net::ContainerKind::BrewingStand ? items::kBrewIngredient : 0u;
             p.trader = openTrader;
             p.recipeRow = 0;
             p.recipeScroll = 0;
             p.chestRows = openChest ? chestRows : 0u;
             p.inChest = false;
             p.chestRow = 0;
-            p.furnaceSlot = items::kFurnaceInput;
             p.mouse = in.hasCursor && in.device == platform::DeviceKind::KeyboardMouse;
             p.pointer = in.cursor;
             p.heldSlot = -1;
@@ -949,6 +1192,7 @@ void InventoryUi::closeScreen(u32 local, PlayerUi& p) {
         m_access.requestCloseContainer(local);
         p.ignoreContainer = 1.0f;
         p.furnace = false;
+        p.pane = net::ContainerKind::None;
         p.trader = false;
         p.chestRows = 0;
         p.inChest = false;
@@ -986,6 +1230,10 @@ void InventoryUi::build(uvec2 fb, f32 dt, std::vector<UiQuad>& out) {
             if (s.count == 0)
                 return;
             appendItemIcon(out, m_content, m_registry, s.item, lo + vec2(slot * 0.5f), slot - 6.0f * u, alpha);
+            if (enchanted(s)) { // glint: a violet sheen and a bright corner spark
+                out.push_back(rect(lo + vec2(u), lo + vec2(slot - u), withAlpha(rgba(170, 110, 255, 56), alpha)));
+                out.push_back(rect(lo + vec2(2.0f * u), lo + vec2(4.0f * u), withAlpha(rgba(236, 210, 255, 220), alpha)));
+            }
             if (s.count > 1) {
                 const std::string c = std::to_string(s.count);
                 appendText(out, lo + vec2(slot - textWidth(c, u) - u, slot - 9.0f * u), c, u, withAlpha(kText, alpha));
@@ -1042,7 +1290,7 @@ void InventoryUi::build(uvec2 fb, f32 dt, std::vector<UiQuad>& out) {
         const net::ContainerSnapshot* trader = p.trader ? m_access.container(local) : nullptr;
         if (trader && trader->kind != net::ContainerKind::Trader)
             trader = nullptr;
-        std::string title = p.furnace ? "Furnace" : "Crafting";
+        std::string title = p.furnace ? paneTitle(p.pane) : "Crafting";
         if (p.trader) {
             title = "Trading";
             if (trader && trader->profession < m_content.professions.size())
@@ -1081,7 +1329,100 @@ void InventoryUi::build(uvec2 fb, f32 dt, std::vector<UiQuad>& out) {
 
         // Furnace pane: input, flame, fuel, arrow, output.
         const net::ContainerSnapshot* furnace = p.furnace ? m_access.container(local) : nullptr;
-        if (furnace) {
+        const bool brewingPane = furnace && p.pane == net::ContainerKind::BrewingStand;
+        if (brewingPane) {
+            // Brewing pane: fuel with its gauge, the ingredient, a drip line
+            // filling down with the brew, and the three bottles.
+            const bool inPane = hoverSlot && p.inRecipes;
+            for (u32 i = 0; i < items::kBrewSlots; ++i) {
+                const vec2 lo = L.brewingSlotLo(i);
+                drawSlot(lo, net::kContainerSlotBase + i, i < items::kBrewBottles ? rgba(52, 60, 78, 220) : kSlotBg, 1.0f);
+                if (inPane && p.furnaceSlot == i) {
+                    if (mouse)
+                        out.push_back(rect(lo, lo + vec2(slot), rgba(255, 244, 214, 32)));
+                    frame(out, lo - vec2(u), lo + vec2(slot + u), u, kFrame);
+                }
+            }
+            const vec2 fuelLo = L.brewingSlotLo(items::kBrewFuel) + vec2(0.0f, slot + 3.0f * u);
+            out.push_back(rect(fuelLo, fuelLo + vec2(slot, 3.0f * u), rgba(50, 40, 44, 220)));
+            const f32 burn = static_cast<f32>(furnace->burn) / 255.0f;
+            if (burn > 0.0f)
+                out.push_back(rect(fuelLo, fuelLo + vec2(slot * burn, 3.0f * u), rgba(236, 196, 72)));
+            const vec2 ing = L.brewingSlotLo(items::kBrewIngredient);
+            const f32 x = ing.x + slot * 0.5f - 2.0f * u, y0 = ing.y + slot + 3.0f * u;
+            const f32 y1 = L.brewingSlotLo(1).y - 3.0f * u;
+            out.push_back(rect({x, y0}, {x + 4.0f * u, y1}, rgba(50, 40, 44, 220)));
+            const f32 cook = static_cast<f32>(furnace->cook) / 255.0f;
+            if (cook > 0.0f)
+                out.push_back(rect({x, y0}, {x + 4.0f * u, y0 + (y1 - y0) * cook}, rgba(150, 210, 255)));
+        }
+        const net::ContainerSnapshot* station = furnace && !brewingPane && p.pane != net::ContainerKind::Furnace ? furnace : nullptr;
+        if (station) {
+            const bool inPane = hoverSlot && p.inRecipes;
+            const u32 paneSlots = paneSlotCount(p.pane);
+            for (u32 i = 0; i < paneSlots; ++i) {
+                const vec2 lo = L.paneSlotLo(p.pane, i);
+                if (i == items::kStationOutput) // the output slot framed larger, like the furnace's
+                    out.push_back(rect(lo - vec2(3.0f * u), lo + vec2(slot + 3.0f * u), rgba(60, 46, 34, 200)));
+                drawSlot(lo, net::kContainerSlotBase + i, kSlotBg, 1.0f);
+                if (inPane && p.furnaceSlot == i) {
+                    if (mouse)
+                        out.push_back(rect(lo, lo + vec2(slot), rgba(255, 244, 214, 32)));
+                    frame(out, lo - vec2(u), lo + vec2(slot + u), u, kFrame);
+                }
+            }
+            if (p.pane == net::ContainerKind::EnchantingTable) {
+                const bool hasItem = station->slots.size() > 0 && station->slots[0].count > 0;
+                const u32 azurite = station->slots.size() > 1 && station->slots[1].item == m_content.enchantFuel
+                                        ? station->slots[1].count : 0u;
+                for (u32 k = 0; k < items::kEnchantOffers; ++k) {
+                    const net::EnchantOfferState& o = station->enchantOffers[k];
+                    const vec2 lo = L.offerLo(k), size = L.offerSize();
+                    const bool live = hasItem && o.cost > 0;
+                    const bool affordable = live && azurite >= k + 1;
+                    out.push_back(rect(lo, lo + size, live ? rgba(66, 46, 86, 230) : rgba(40, 32, 46, 200)));
+                    if (p.inRecipes && p.furnaceSlot == 2 + k && (hoverRecipe || p.hover == Hover::Offer || !mouse))
+                        frame(out, lo - vec2(u), lo + size + vec2(u), u, kFrame);
+                    if (!live)
+                        continue;
+                    // The hint (one enchantment it gives, like Minecraft's "...?").
+                    std::string hint = items::enchantLabel({o.enchant, o.level}) + "?";
+                    const u32 maxChars = static_cast<u32>((size.x - 16.0f * u) / (8.0f * u));
+                    if (hint.size() > maxChars)
+                        hint.resize(maxChars);
+                    appendText(out, lo + vec2(3.0f * u, 5.0f * u), hint, u, affordable ? kText : kTextDim);
+                    // Level cost in green, and the azurite it takes (1..3 pips).
+                    const std::string c = std::to_string(o.cost);
+                    appendText(out, lo + vec2(size.x - textWidth(c, u) - 3.0f * u, 5.0f * u), c, u,
+                               affordable ? rgba(150, 240, 90) : kTextDim);
+                    for (u32 d = 0; d <= k; ++d)
+                        out.push_back(rect(lo + vec2(3.0f * u + static_cast<f32>(d) * 4.0f * u, size.y - 4.0f * u),
+                                           lo + vec2(6.0f * u + static_cast<f32>(d) * 4.0f * u, size.y - 2.0f * u),
+                                           affordable ? rgba(70, 110, 230) : rgba(70, 70, 90)));
+                }
+            } else {
+                // Plus between the inputs, arrow to the output, and the cost.
+                const vec2 a = L.paneSlotLo(p.pane, 0), b = L.paneSlotLo(p.pane, 1), o = L.paneSlotLo(p.pane, 2);
+                const f32 cy = a.y + slot * 0.5f;
+                const f32 px = std::floor((a.x + slot + b.x) * 0.5f);
+                out.push_back(rect({px - 3.0f * u, cy - u}, {px + 3.0f * u, cy + u}, rgba(200, 190, 200)));
+                out.push_back(rect({px - u, cy - 3.0f * u}, {px + u, cy + 3.0f * u}, rgba(200, 190, 200)));
+                const f32 ax0 = b.x + slot + 4.0f * u, ax1 = o.x - 8.0f * u;
+                const bool ready = station->slots.size() > 2 && station->slots[2].count > 0;
+                const bool tooMuch = station->levelCost == 255;
+                const u32 ac = ready ? rgba(255, 244, 214) : tooMuch ? rgba(210, 70, 60) : rgba(70, 60, 74);
+                out.push_back(rect({ax0, cy - 2.0f * u}, {ax1, cy + 2.0f * u}, ac));
+                for (u32 k = 0; k < 4; ++k) {
+                    const f32 dx = static_cast<f32>(k) * u, h = static_cast<f32>(4 - k) * u;
+                    out.push_back(rect({ax1 + dx, cy - h}, {ax1 + dx + u, cy + h}, ac));
+                }
+                if (p.pane == net::ContainerKind::Anvil && (ready || tooMuch)) {
+                    const std::string cost = tooMuch ? "Too expensive!" : std::format("Cost: {} levels", station->levelCost);
+                    appendText(out, a + vec2(0.0f, slot + 10.0f * u), cost, u, tooMuch ? rgba(240, 90, 80) : rgba(150, 240, 90));
+                }
+            }
+        }
+        if (furnace && !station && !brewingPane) {
             const bool inPane = hoverSlot && p.inRecipes;
             for (u32 i = 0; i < items::kFurnaceSlots; ++i) {
                 const vec2 lo = L.furnaceSlotLo(i);
@@ -1131,6 +1472,17 @@ void InventoryUi::build(uvec2 fb, f32 dt, std::vector<UiQuad>& out) {
             if (shownAt(i).count == 0)
                 appendArmorHint(out, static_cast<items::ArmorSlot>(r + 1), lo + vec2(slot * 0.5f), slot - 8.0f * u);
             if (hoverSlot && !p.inRecipes && !p.inChest && p.inArmor && r == p.row) {
+                if (mouse)
+                    out.push_back(rect(lo, lo + vec2(slot), rgba(255, 244, 214, 32)));
+                frame(out, lo - vec2(u), lo + vec2(slot + u), u, kFrame);
+            }
+        }
+        { // Offhand: a shield, with a faint shield outline while empty.
+            const vec2 lo = L.offhandSlotLo();
+            drawSlot(lo, items::kOffhandSlot, kSlotBg, 1.0f);
+            if (shownAt(items::kOffhandSlot).count == 0)
+                appendShield(out, lo + vec2(slot * 0.5f - 4.0f * u, slot * 0.5f - 4.0f * u), u, rgba(255, 255, 255, 40));
+            if (hoverSlot && !p.inRecipes && p.inArmor && p.row >= items::kArmorSlots) {
                 if (mouse)
                     out.push_back(rect(lo, lo + vec2(slot), rgba(255, 244, 214, 32)));
                 frame(out, lo - vec2(u), lo + vec2(slot + u), u, kFrame);
@@ -1225,7 +1577,7 @@ void InventoryUi::build(uvec2 fb, f32 dt, std::vector<UiQuad>& out) {
         }
 
         // Details: the selected recipe's inputs and station, or the slot's item.
-        const vec2 detailLo = L.armorLo + vec2(0.0f, gridH + pad);
+        const vec2 detailLo = L.armorLo + vec2(slot + pad, gridH + pad); // right of the offhand
         if (trader && hoverRecipe && p.inRecipes && p.recipeRow < recipes) {
             const net::TradeOfferState& o = trader->offers[p.recipeRow];
             const auto [soldOut, afford] = offerState(p.recipeRow);
@@ -1269,19 +1621,34 @@ void InventoryUi::build(uvec2 fb, f32 dt, std::vector<UiQuad>& out) {
                     if (d.armor.fireProtection > 0.0f)
                         line += std::format("  Fire -{}%", static_cast<u32>(d.armor.fireProtection * 100.0f + 0.5f));
                 }
+                for (const items::EffectGrant& g : d.effects) // potions: what they give
+                    if (g.chance >= 1.0f)
+                        line += "   " + items::effectDisplayName(g.type, g.amplifier) +
+                                (g.seconds > 0.0f ? std::format(" {}:{:02}", static_cast<u32>(g.seconds) / 60,
+                                                                static_cast<u32>(g.seconds) % 60)
+                                                  : std::string());
                 appendText(out, detailLo + vec2(0.0f, 2.0f * u), line, u, kText);
-                // What a furnace does with it.
-                std::string use;
+                // What a furnace does with it, or the enchantments on it.
+                std::string use = enchantText(s);
                 const items::RecipeId smelt = items::smeltingRecipeFor(m_content, {s.item, 0xFFFF, 0, 0});
                 if (smelt != items::kNoRecipe)
                     use = "smelts into " + displayName(m_content, m_content.recipes.get(smelt).output.item);
-                if (const f32 fuel = m_content.fuelSmelts(s.item); fuel > 0.0f)
+                if (const f32 fuel = m_content.fuelSmelts(s.item); fuel > 0.0f && use.empty())
                     use += std::format("{}burns for {:g} smelt{}", use.empty() ? "" : ", ", fuel, fuel == 1.0f ? "" : "s");
                 if (!use.empty())
                     appendText(out, detailLo + vec2(0.0f, rowH + 2.0f * u), use, u, kTextDim);
             }
+        } else if (station) {
+            const char* help = p.pane == net::ContainerKind::EnchantingTable
+                                   ? "A tool, weapon, armour or book on top, azurite below. Bookshelves around make it stronger"
+                               : p.pane == net::ContainerKind::Anvil      ? "Repair, combine or add an enchanted book (costs levels)"
+                               : p.pane == net::ContainerKind::Grindstone ? "Strip enchantments for some experience"
+                                                                          : "Garnet gear and hellfire shards make hellfire gear";
+            appendText(out, detailLo + vec2(0.0f, 2.0f * u), help, u, kTextDim);
         } else if (furnace) {
-            appendText(out, detailLo + vec2(0.0f, 2.0f * u), "Ore or logs on top, fuel below", u, kTextDim);
+            appendText(out, detailLo + vec2(0.0f, 2.0f * u),
+                       brewingPane ? "Brimstone dust fuel, an ingredient, bottles below" : "Ore or logs on top, fuel below", u,
+                       kTextDim);
         }
         appendText(out, panelLo + vec2(pad, panelH - pad - 8.0f * hintScale),
                    p.trader ? (mouse ? "Click: buy   Shift+click: buy all you can   Q: drop   E: close"
@@ -1290,6 +1657,13 @@ void InventoryUi::build(uvec2 fb, f32 dt, std::vector<UiQuad>& out) {
                                               "Q: drop   E: close"
                                             : "A: take/put   X: half/one   Y: to/from chest   LB/RB: inventory/chest   "
                                               "LT/RT: throw one/all   B: back")
+                   :
+                   p.furnace && p.pane == net::ContainerKind::EnchantingTable
+                       ? (mouse ? "Click: take/put, enchant   Shift+click: to/from table   Q: drop   E: close"
+                                : "A: take/put, enchant   Y: to/from table   LB/RB: inventory/table   B: back")
+                   : p.furnace && p.pane != net::ContainerKind::Furnace
+                       ? (mouse ? "Click: take/put   Shift+click: to/from station   Q: drop   E: close"
+                                : "A: take/put   Y: to/from station   LB/RB: inventory/station   B: back")
                    : p.furnace ? (mouse ? "Click: take/put   Right click: half/one   Shift+click: to/from furnace   "
                                         "Q: drop   E: close"
                                       : "A: take/put   X: half/one   Y: to/from furnace   LB/RB: inventory/furnace   "
@@ -1304,7 +1678,7 @@ void InventoryUi::build(uvec2 fb, f32 dt, std::vector<UiQuad>& out) {
             // Controller: the stack in hand floats over the selection frame.
             if (p.heldSlot >= 0 && p.heldCount > 0) {
                 const vec2 at = p.inChest ? L.chestSlotLo(p.chestRow, p.col) + vec2(slot * 0.8f, slot * 0.2f)
-                                : p.inRecipes && p.furnace ? L.furnaceSlotLo(p.furnaceSlot) + vec2(slot * 0.8f, slot * 0.2f)
+                                : p.inRecipes && p.furnace ? L.paneSlotLo(p.pane, p.pane == net::ContainerKind::BrewingStand ? p.furnaceSlot : std::min(p.furnaceSlot, 2u)) + vec2(slot * 0.8f, slot * 0.2f)
                                 : p.inRecipes ? L.listLo + vec2(L.listW - slot * 0.5f, -slot * 0.25f)
                                             : L.gridSlotLo(p.row, p.col) + vec2(slot * 0.8f, slot * 0.2f);
                 appendItemIcon(out, m_content, m_registry, p.heldItem, at, slot - 4.0f * u);
@@ -1328,6 +1702,14 @@ void InventoryUi::build(uvec2 fb, f32 dt, std::vector<UiQuad>& out) {
                 const net::SlotState s = stackAt(slotUnderCursor(p));
                 if (s.count > 0)
                     tip = displayName(m_content, s.item);
+                if (s.count > 0 && enchanted(s))
+                    tip += " (" + enchantText(s) + ")";
+            } else if (p.hover == Hover::Offer) {
+                const net::ContainerSnapshot* c = m_access.container(local);
+                const u32 k = p.furnaceSlot - 2;
+                if (c && k < items::kEnchantOffers && c->enchantOffers[k].cost > 0)
+                    tip = std::format("Enchant: needs level {}, uses {} level{} and {} azurite", c->enchantOffers[k].cost, k + 1,
+                                      k == 0 ? "" : "s", k + 1);
             } else if (trader && p.hover == Hover::Recipe && p.recipeRow < recipes) {
                 const net::TradeOfferState& o = trader->offers[p.recipeRow];
                 const auto [soldOut, afford] = offerState(p.recipeRow);

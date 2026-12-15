@@ -33,6 +33,9 @@ public:
         std::function<void(net::PlayerId)> inventoryChanged;
         std::function<net::EntityId()> allocateId;
         std::function<bool(ivec3)> solid; // unloaded chunks count as solid
+        // A player's raised shield stops a blow from `from` (true = no damage, no knockback).
+        std::function<bool(PlayerInfo&, vec3 from, u16 amount, bool axe)> shieldStops;
+        std::function<void(vec3 at, u32 points)> dropXp; // experience orbs (kills)
     };
 
     Combat(const world::World& world, const SimConfig& config, creatures::CreatureSystem& creatures, Hooks hooks,

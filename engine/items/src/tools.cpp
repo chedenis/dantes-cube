@@ -3,6 +3,10 @@
 #include "dc/items/tools.hpp"
 
 #include <algorithm>
+#include <atomic>
+
+#include "dc/core/hash.hpp"
+#include "dc/items/enchant.hpp"
 
 namespace dc::items {
 
@@ -40,8 +44,19 @@ std::vector<ItemStack> harvestDrops(const Content& content, world::BlockId block
     }
     if (!canHarvest(content, block, held))
         return out;
-    if (const ItemStack d = content.dropFor(block); !d.empty())
+    // Gentle: the block itself, like shears on leaves (when it has an item).
+    if (enchantLevel(held, EnchantId::Gentle) > 0) {
+        if (const ItemId self = content.items.itemForBlock(content.familyOf(block)); self != kNoItem) {
+            out.push_back({self, 1});
+            return out;
+        }
+    }
+    if (ItemStack d = content.dropFor(block); !d.empty()) {
+        // Bounty multiplies what ores (blocks whose drop gives XP) give.
+        if (rule && rule->givesXp())
+            d.count = static_cast<u16>(std::min<u32>(0xFFFF, bountyCount(held, d.count, mix64(seed ^ 0xB0))));
         out.push_back(d);
+    }
     if (!rule)
         return out;
     u64 h = seed;
@@ -73,8 +88,10 @@ f32 breakSeconds(const Content& content, const world::BlockRegistry& blocks, wor
     if (hardness <= 0.0f)
         return hardness;
     f32 seconds = hardness;
-    if (isRightTool(content, block, held))
-        seconds /= std::max(0.01f, toolOf(content, held)->speed);
+    if (isRightTool(content, block, held)) {
+        const f32 speed = std::max(0.01f, toolOf(content, held)->speed);
+        seconds /= speed * swiftSpeedFactor(held, speed);
+    }
     if (!canHarvest(content, block, held))
         seconds *= kUnharvestablePenalty;
     return seconds;
@@ -86,7 +103,14 @@ bool addWear(const Content& content, ItemStack& held, u16 uses) {
     const u16 durability = content.items.info(held.item).durability;
     if (durability == 0)
         return false;
-    held.wear = static_cast<u16>(std::min<u32>(durability, u32{held.wear} + uses));
+    // Sturdy skips some uses. Only the server wears items, so a process-wide
+    // roll counter keeps the rolls varied and repeatable for a given run.
+    static std::atomic<u64> rolls{0x57D1};
+    const bool armor = content.items.info(held.item).isArmor();
+    const bool sturdy = enchantLevel(held, EnchantId::Sturdy) > 0;
+    for (u16 i = 0; i < uses && held.wear < durability; ++i)
+        if (!sturdy || sturdyWears(held, armor, mix64(rolls.fetch_add(1, std::memory_order_relaxed))))
+            ++held.wear;
     return held.wear >= durability;
 }
 

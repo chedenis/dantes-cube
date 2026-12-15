@@ -6,7 +6,9 @@
 
 #include "blocks.hpp"
 #include "dc/items/content.hpp"
+#include "dc/items/brewing.hpp"
 #include "dc/items/campfire.hpp"
+#include "dc/items/effects.hpp"
 #include "dc/items/furnace.hpp"
 #include "dc/items/hunger.hpp"
 #include "dc/items/inventory.hpp"
@@ -245,5 +247,58 @@ void BM_CampfireStep(benchmark::State& state) {
     state.SetItemsProcessed(state.iterations());
 }
 BENCHMARK(BM_CampfireStep);
+
+// Every player's (and affected creature's) effects step every tick: a
+// handful of active effects, regeneration and poison ticking.
+void BM_EffectsStep(benchmark::State& state) {
+    items::EffectState fx;
+    items::applyEffect(fx, {items::EffectType::Speed, 1, 1e9f, 1.0f});
+    items::applyEffect(fx, {items::EffectType::Regeneration, 0, 1e9f, 1.0f});
+    items::applyEffect(fx, {items::EffectType::Poison, 0, 1e9f, 1.0f});
+    items::applyEffect(fx, {items::EffectType::NightVision, 0, 1e9f, 1.0f});
+    u16 health = 10;
+    for (auto _ : state) {
+        items::EffectStep step = items::stepEffects(fx, 1.0f / 30.0f, health);
+        f32 speed = items::moveSpeedScale(fx);
+        benchmark::DoNotOptimize(step);
+        benchmark::DoNotOptimize(speed);
+    }
+    state.SetItemsProcessed(state.iterations());
+}
+BENCHMARK(BM_EffectsStep);
+
+// A brewing stand mid-brew, stepped every tick.
+void BM_BrewingStep(benchmark::State& state) {
+    world::BlockRegistry r;
+    game::registerGameBlocks(r);
+    items::Content c;
+    const std::string text = R"(
+[item water_bottle]
+kind = consumable
+[item swiftness_potion]
+kind = consumable
+[item feather]
+kind = material
+[item brimstone_dust]
+kind = material
+[brew]
+water_bottle + feather = swiftness_potion
+[brewing]
+fuel = brimstone_dust 20
+)";
+    items::loadContent(text, r, c);
+    items::BrewingState stand;
+    const items::ItemId water = *c.items.find("water_bottle");
+    for (u32 i = 0; i < items::kBrewBottles; ++i)
+        stand.slots[i] = {water, 1, 0, 0};
+    stand.slots[items::kBrewIngredient] = {*c.items.find("feather"), 64, 0, 0};
+    stand.fuel = 60000;
+    for (auto _ : state) {
+        items::stepBrewing(c, stand, 1.0f / 30.0f, 1e9f); // never finishes: the hot path is the check
+        benchmark::DoNotOptimize(stand.brewSeconds);
+    }
+    state.SetItemsProcessed(state.iterations());
+}
+BENCHMARK(BM_BrewingStep);
 
 } // namespace

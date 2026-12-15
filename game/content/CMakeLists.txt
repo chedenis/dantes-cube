@@ -15,9 +15,11 @@ add_library(dc_game_content STATIC
     sign_blocks.cpp
     crop_blocks.cpp
     food_blocks.cpp
+    enchanting_blocks.cpp
     husbandry_blocks.cpp
     storage_blocks.cpp
     structure_blocks.cpp
+    brewing_blocks.cpp
     hell_blocks.cpp
     nature_features.cpp
     item_content.cpp)
