@@ -57,6 +57,7 @@ constexpr std::array kBoolRules{
     BoolRule{"naturalRegeneration", &GameRules::naturalRegeneration},
     BoolRule{"doDaylightCycle", &GameRules::doDaylightCycle},
     BoolRule{"pvp", &GameRules::pvp},
+    BoolRule{"announceAdvancements", &GameRules::announceAdvancements},
 };
 constexpr std::array kIntRules{
     IntRule{"randomTickSpeed", &GameRules::randomTickSpeed, 0, 1000},
@@ -94,6 +95,34 @@ std::optional<Difficulty> parseDifficulty(std::string_view text) {
     }
     return std::nullopt;
 }
+
+std::string_view gameModeName(GameMode m) {
+    switch (m) {
+    case GameMode::Survival: return "survival";
+    case GameMode::Creative: return "creative";
+    case GameMode::Spectator: return "spectator";
+    }
+    return "survival";
+}
+
+std::optional<GameMode> parseGameMode(std::string_view text) {
+    for (u32 i = 0; i < kGameModeCount; ++i) {
+        const GameMode m = static_cast<GameMode>(i);
+        if (equalsNoCase(text, gameModeName(m)) || (text.size() == 1 && text[0] == static_cast<char>('0' + i)))
+            return m;
+    }
+    if (equalsNoCase(text, "s"))
+        return GameMode::Survival;
+    if (equalsNoCase(text, "c"))
+        return GameMode::Creative;
+    if (equalsNoCase(text, "sp"))
+        return GameMode::Spectator;
+    return std::nullopt;
+}
+
+bool canBeHurt(GameMode m) { return m == GameMode::Survival; }
+
+bool touchesWorld(GameMode m) { return m != GameMode::Spectator; }
 
 u16 monsterDamage(Difficulty d, u16 base) {
     switch (d) {

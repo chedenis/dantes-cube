@@ -17,6 +17,7 @@
 
 #include "dc/core/profile.hpp"
 
+#include <algorithm>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -29,7 +30,14 @@ struct ClientState {
     // Chunk -> last tick it was wanted.
     std::unordered_map<world::ChunkCoord, Tick, world::ChunkCoordHash> held;
     std::unordered_set<EntityId> knownEntities;
+    // Map tiles sent (tile -> revision) and homes sent, to send only changes.
+    std::unordered_map<world::MapTileCoord, u32, world::MapTileCoordHash> mapSent;
+    std::vector<PlayerHome> homesSent;
+    bool mapBacklog = true; // the last check hit the cap (or none ran yet): check again next tick
 };
+
+// How often the held chunks are checked for new or changed map tiles.
+constexpr Tick kMapCheckTicks = 10;
 
 } // namespace
 
@@ -39,6 +47,7 @@ struct Replicator::Impl {
     // Scratch, reused across calls.
     std::unordered_set<world::ChunkCoord, world::ChunkCoordHash> wanted;
     std::unordered_set<EntityId> visible;
+    std::unordered_set<world::MapTileCoord, world::MapTileCoordHash> tiles;
 };
 
 Replicator::Replicator(const ReplicatorSettings& settings) : m_impl(std::make_unique<Impl>()) {
@@ -72,7 +81,9 @@ ServerUpdate Replicator::buildUpdate(ConnectionId client, const ReplicationInput
 
     u.inventories.assign(in.inventories.begin(), in.inventories.end());
     u.containers.assign(in.containers.begin(), in.containers.end());
+    u.effects.assign(in.effects.begin(), in.effects.end());
     u.chat.assign(in.chat.begin(), in.chat.end());
+    u.progress.assign(in.progress.begin(), in.progress.end());
 
     // Edits first, against the chunks held before this update.
     for (const BlockEdit& e : in.edits)
@@ -138,6 +149,41 @@ ServerUpdate Replicator::buildUpdate(ConnectionId client, const ReplicationInput
         }
     }
     cs.knownEntities.insert(visible.begin(), visible.end());
+
+    for (const PlayerHome& h : in.homes) {
+        auto it = std::find_if(cs.homesSent.begin(), cs.homesSent.end(),
+                               [&](const PlayerHome& x) { return x.player == h.player; });
+        if (it != cs.homesSent.end() && *it == h)
+            continue;
+        if (it == cs.homesSent.end())
+            cs.homesSent.push_back(h);
+        else
+            *it = h;
+        u.homes.push_back(h);
+    }
+
+    // Map tiles under the chunks the client holds: new ones and newer
+    // revisions, a few per update. Tiles stay with the client after their
+    // chunks unload (the map remembers where you have been).
+    if (in.map && in.map->tileCount() > 0 && (in.tick % kMapCheckTicks == 0 || cs.mapBacklog)) {
+        auto& tiles = m_impl->tiles;
+        tiles.clear();
+        for (const auto& [c, t] : cs.held)
+            tiles.insert(world::MapTileCoord{c.v.x, c.v.z});
+        for (const world::MapTileCoord& tc : tiles) {
+            if (u.mapTiles.size() >= m_impl->settings.maxMapTilesPerUpdate)
+                break;
+            const world::MapTile* t = in.map->tile(tc);
+            if (!t)
+                continue;
+            auto [it, fresh] = cs.mapSent.try_emplace(tc, t->revision);
+            if (!fresh && it->second == t->revision)
+                continue;
+            it->second = t->revision;
+            u.mapTiles.push_back(*t);
+        }
+        cs.mapBacklog = u.mapTiles.size() >= m_impl->settings.maxMapTilesPerUpdate;
+    }
     return u;
 }
 

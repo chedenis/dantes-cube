@@ -7,6 +7,7 @@
 
 #include "dc/creatures/catalog.hpp"
 #include "dc/items/armor.hpp"
+#include "dc/items/effects.hpp"
 #include "dc/items/inventory.hpp"
 #include "dc/items/item.hpp"
 #include "dc/render/view.hpp"
@@ -70,8 +71,13 @@ bool heartPixel(i32 x, i32 y) {
     return x >= 0 && y >= 0 && x < 9 && y < 8 && kHeart[y][x] == 'X';
 }
 
+// Hardcore hearts: darker blood red in a gold rim, with two white "eyes".
+constexpr u32 kHardcoreRed = rgba(150, 16, 30);
+constexpr u32 kHardcoreRim = rgba(214, 170, 64);
+constexpr u32 kHardcoreEye = rgba(250, 240, 230);
+
 // fill: 0 empty, 1 half (left side), 2 full.
-void heart(std::vector<UiQuad>& out, vec2 lo, f32 u, u32 fill) {
+void heart(std::vector<UiQuad>& out, vec2 lo, f32 u, u32 fill, bool hardcore = false) {
     // Outline: every pixel next to the heart.
     for (i32 y = -1; y <= 8; ++y)
         for (i32 x = -1; x <= 9; ++x) {
@@ -79,15 +85,17 @@ void heart(std::vector<UiQuad>& out, vec2 lo, f32 u, u32 fill) {
                 continue;
             const bool edge = heartPixel(x - 1, y) || heartPixel(x + 1, y) || heartPixel(x, y - 1) || heartPixel(x, y + 1);
             if (edge)
-                out.push_back(rect(lo + vec2(x, y) * u, lo + vec2(x + 1, y + 1) * u, kOutline));
+                out.push_back(rect(lo + vec2(x, y) * u, lo + vec2(x + 1, y + 1) * u, hardcore ? kHardcoreRim : kOutline));
         }
     for (i32 y = 0; y < 8; ++y)
         for (i32 x = 0; x < 9; ++x) {
             if (!heartPixel(x, y))
                 continue;
             const bool red = fill == 2 || (fill == 1 && x <= 4);
-            u32 c = red ? kHeartRed : kHeartEmpty;
-            if (red && ((x == 1 && y == 1) || (x == 2 && y == 1) || (x == 1 && y == 2)))
+            u32 c = red ? (hardcore ? kHardcoreRed : kHeartRed) : kHeartEmpty;
+            if (hardcore && red && y == 2 && (x == 2 || x == 6))
+                c = kHardcoreEye;
+            else if (!hardcore && red && ((x == 1 && y == 1) || (x == 2 && y == 1) || (x == 1 && y == 2)))
                 c = kHeartShine;
             out.push_back(rect(lo + vec2(x, y) * u, lo + vec2(x + 1, y + 1) * u, c));
         }
@@ -153,6 +161,8 @@ std::string CombatHud::creatureName(u16 archetype) {
     const creatures::Catalog& c = creatures::defaultCatalog();
     if (archetype == creatures::kNoArchetype || archetype >= c.size())
         return {};
+    if (c.get(archetype).name == "hollow_king")
+        return "The Hollow King";
     return items::ItemRegistry::defaultDisplayName(c.get(archetype).name);
 }
 
@@ -202,6 +212,10 @@ void CombatHud::build(uvec2 fb, f32 dt, std::span<const client::PlayerStatus> st
             }
         }
 
+        // Creative and spectator players have no hearts, food or armour to watch.
+        if (s.mode != world::GameMode::Survival)
+            continue;
+
         // Hearts: 2 health each.
         const u32 hearts = (s.maxHealth + 1u) / 2u;
         const bool low = s.health <= s.maxHealth / 5;
@@ -213,7 +227,7 @@ void CombatHud::build(uvec2 fb, f32 dt, std::span<const client::PlayerStatus> st
                 lo.y += std::floor(std::sin(m_time * 60.0f + static_cast<f32>(h) * 1.7f) * 1.5f) * u;
             else if (low) // pulse when low
                 lo.y -= (std::fmod(m_time * 3.0f + static_cast<f32>(h) * 0.15f, 1.0f) < 0.2f ? 1.0f : 0.0f) * u;
-            heart(out, lo, u, fill);
+            heart(out, lo, u, fill, s.hardcore);
         }
 
         // Food: ten buns at the right end of the hotbar, 2 points each,
@@ -227,6 +241,18 @@ void CombatHud::build(uvec2 fb, f32 dt, std::span<const client::PlayerStatus> st
                 if (hungry)
                     lo.y += (std::fmod(m_time * 2.0f + static_cast<f32>(k) * 0.37f, 1.0f) < 0.15f ? 1.0f : 0.0f) * u;
                 bun(out, lo, u, fill);
+            }
+        }
+
+        // Experience: a thin green bar under the hotbar (progress to the next
+        // level) and the level beside its left end, once there is any.
+        if (s.xpLevel > 0 || s.xpBar > 0) {
+            const vec2 lo = barLo + vec2(0.0f, 21.0f * u);
+            bar(out, lo, vec2(barW, 2.0f * u), u, static_cast<f32>(s.xpBar) / 255.0f, rgba(128, 226, 70),
+                rgba(30, 40, 26, 170));
+            if (s.xpLevel > 0) {
+                const std::string level = std::to_string(s.xpLevel);
+                appendText(out, barLo + vec2(-textWidth(level, u) - 4.0f * u, 6.0f * u), level, u, rgba(150, 240, 90));
             }
         }
 
@@ -254,6 +280,32 @@ void CombatHud::build(uvec2 fb, f32 dt, std::span<const client::PlayerStatus> st
                 rgba(40, 36, 40, 160));
         }
 
+        // Top right: status effects, one row each (colour chip, name and level,
+        // time left); the row blinks in its last ten seconds.
+        f32 rowY = vpLo.y + 6.0f * u;
+        for (const net::EffectInfo& e : s.effects) {
+            if (e.type == 0 || e.type >= items::kEffectCount)
+                continue;
+            const auto type = static_cast<items::EffectType>(e.type);
+            if (e.seconds <= 10 && std::fmod(m_time * 2.0f, 1.0f) < 0.3f) {
+                rowY += 10.0f * u;
+                continue;
+            }
+            const std::string text = items::effectDisplayName(type, e.amplifier) + "  " + std::to_string(e.seconds / 60) +
+                                     ":" + (e.seconds % 60 < 10 ? "0" : "") + std::to_string(e.seconds % 60);
+            const f32 w = textWidth(text, u);
+            const f32 right = vpLo.x + vpSize.x - 6.0f * u;
+            out.push_back(rect({right - w - 13.0f * u, rowY - 1.0f * u}, {right + 1.0f * u, rowY + 9.0f * u},
+                               rgba(24, 20, 28, 150)));
+            const u32 hex = items::effectColor(type);
+            const u32 c = rgba((hex >> 16) & 255u, (hex >> 8) & 255u, hex & 255u);
+            out.push_back(rect({right - w - 11.0f * u, rowY + 1.0f * u}, {right - w - 4.0f * u, rowY + 7.0f * u}, kOutline));
+            out.push_back(rect({right - w - 10.0f * u, rowY + 2.0f * u}, {right - w - 5.0f * u, rowY + 6.0f * u}, c));
+            appendText(out, {right - w, rowY}, text, u,
+                       items::isHarmful(type) ? rgba(255, 170, 160) : rgba(240, 236, 228));
+            rowY += 10.0f * u;
+        }
+
         // Top centre: the target's name and health.
         if (s.targetArchetype != 0) {
             const std::string name = creatureName(s.targetArchetype);
@@ -263,7 +315,9 @@ void CombatHud::build(uvec2 fb, f32 dt, std::span<const client::PlayerStatus> st
             const f32 top = vpLo.y + 6.0f * u;
             appendText(out, {vpLo.x + std::floor((vpSize.x - textWidth(name, u)) * 0.5f), top}, name, u, nameColor);
             if (!villager && s.targetMaxHealth > 0) {
-                const vec2 size(80.0f * u, 4.0f * u);
+                // The boss gets a long bar (its health stays up all fight, crosshair or not).
+                const bool boss = s.targetMaxHealth >= 200;
+                const vec2 size(boss ? 200.0f * u : 80.0f * u, boss ? 6.0f * u : 4.0f * u);
                 bar(out, {vpLo.x + std::floor((vpSize.x - size.x) * 0.5f), top + 11.0f * u}, size, u,
                     static_cast<f32>(s.targetHealth) / static_cast<f32>(s.targetMaxHealth),
                     monster ? rgba(196, 30, 36) : rgba(120, 190, 90), rgba(40, 20, 24, 200));

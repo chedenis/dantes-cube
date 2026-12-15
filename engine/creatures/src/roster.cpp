@@ -588,7 +588,8 @@ ArchetypeDesc villager() {
     a.thinkHz = 2.0f;
     a.wanderRadius = 12.0f;
     a.behaviours = weights({{Behaviour::Idle, 0.6f}, {Behaviour::Wander, 0.5f}, {Behaviour::Visit, 1.0f},
-                            {Behaviour::Socialize, 0.8f}, {Behaviour::GoHome, 1.0f}, {Behaviour::Escape, 1.0f}});
+                            {Behaviour::Socialize, 0.8f}, {Behaviour::GoHome, 1.0f}, {Behaviour::Escape, 1.0f},
+                            {Behaviour::Sleep, 1.0f}});
     SpawnRule r;
     r.category = SpawnCategory::Settlement;
     a.spawns = {r};
@@ -615,6 +616,61 @@ ArchetypeDesc villager() {
                         {rgba(0xf2, 0xcd, 0xb2), rgba(0xec, 0xe6, 0xda), rgba(0x2c, 0x2f, 0x3d)},  // apothecary
                         {rgba(0xea, 0xb9, 0x96), rgba(0x6e, 0x73, 0x78), rgba(0x3a, 0x3b, 0x40)}}; // mayor
     // Append only: variant i is townsfolk i (game/assets/models/townsfolk).
+    return a;
+}
+
+// ---- Town guardian (workstream K) -------------------------------------------
+
+// Moss guardian: a big, gentle mossy stone keeper, one per town. It strolls the
+// plaza with a flower on its head and pounds any monster that comes into town.
+// Players and villagers are never its business (players cannot hit it either).
+ArchetypeDesc mossGuardian() {
+    ArchetypeDesc a;
+    a.name = "moss_guardian";
+    a.kind = net::EntityKind::Npc;
+    a.locomotion = Locomotion::Walker;
+    a.temperament = Temperament::Guardian;
+    a.halfWidth = 0.45f;
+    a.height = 2.3f;
+    a.bodyRadius = 0.7f;
+    a.walkSpeed = 1.0f;
+    a.runSpeed = 2.8f;
+    a.jumpVelocity = 8.6f;
+    a.turnRate = 4.0f;
+    a.maxHealth = 100;
+    a.thinkHz = 3.0f;
+    a.wanderRadius = 10.0f;
+    a.senseRadius = 20.0f;
+    a.attackReach = 2.2f;
+    a.attackDamage = 12;
+    a.attackCooldown = 1.4f;
+    a.attackKnockback = 7.0f;
+    a.knockbackResistance = 1.0f;
+    a.behaviours = weights({{Behaviour::Idle, 0.8f}, {Behaviour::Wander, 0.6f}, {Behaviour::Visit, 0.5f},
+                            {Behaviour::GoHome, 1.0f}, {Behaviour::Hunt, 1.5f}, {Behaviour::Attack, 2.0f},
+                            {Behaviour::Escape, 1.0f}});
+    SpawnRule r;
+    r.category = SpawnCategory::Settlement;
+    a.spawns = {r};
+    const vec3 head(0.0f, 1.9f, -0.05f);
+    const u32 moss = rgba(110, 160, 80), petal = rgba(250, 210, 90), eye = rgba(255, 220, 140);
+    a.model = ModelBuilder{}
+                  .slot({-0.5f, 0.85f, -0.34f}, {0.5f, 1.95f, 0.34f}, 1)                     // stone torso
+                  .slot({-0.52f, 1.75f, -0.36f}, {0.52f, 1.98f, 0.36f}, 2)                   // moss mantle
+                  .slot({-0.3f, 1.9f, -0.32f}, {0.3f, 2.3f, 0.2f}, 1, Bone::Head, head)       // head
+                  .slot({-0.31f, 2.22f, -0.33f}, {0.31f, 2.32f, 0.21f}, 2, Bone::Head, head)  // mossy cap
+                  .eyes(2.12f, -0.325f, 0.24f, 0.08f, Bone::Head, head, eye, 0.8f)
+                  .box({-0.06f, 2.32f, -0.08f}, {0.06f, 2.42f, 0.04f}, moss, Bone::Head, head)  // flower stem
+                  .box({-0.1f, 2.42f, -0.12f}, {0.1f, 2.48f, 0.08f}, petal, Bone::Head, head)   // flower
+                  .slot({-0.78f, 0.5f, -0.2f}, {-0.5f, 1.9f, 0.2f}, 1, Bone::ArmLeft, {-0.64f, 1.8f, 0.0f})
+                  .slot({0.5f, 0.5f, -0.2f}, {0.78f, 1.9f, 0.2f}, 1, Bone::ArmRight, {0.64f, 1.8f, 0.0f})
+                  .slot({-0.4f, 0.0f, -0.22f}, {-0.08f, 0.85f, 0.22f}, 3, Bone::LegFrontLeft, {-0.24f, 0.85f, 0.0f})
+                  .slot({0.08f, 0.0f, -0.22f}, {0.4f, 0.85f, 0.22f}, 3, Bone::LegFrontRight, {0.24f, 0.85f, 0.0f})
+                  .build();
+    // Stone, moss, legs: grey granite in most towns, sandstone and slate looks for variety.
+    a.model.palettes = {{rgba(150, 150, 140), moss, rgba(120, 118, 110)},
+                        {rgba(206, 184, 140), rgba(140, 170, 90), rgba(176, 152, 110)},
+                        {rgba(96, 102, 112), rgba(90, 140, 96), rgba(78, 82, 92)}};
     return a;
 }
 
@@ -888,13 +944,347 @@ ArchetypeDesc brambleHound() {
     return a;
 }
 
+// ---- Hell fortresses and the final boss (workstream M, Phase 4) -------------
+
+// Armoured guard of the hell fortresses: slow, heavy, hits hard.
+ArchetypeDesc cinderKnight() {
+    ArchetypeDesc a;
+    a.name = "cinder_knight";
+    a.kind = net::EntityKind::Monster;
+    a.locomotion = Locomotion::Walker;
+    a.temperament = Temperament::Hostile;
+    a.fireproof = true;
+    a.halfWidth = 0.35f;
+    a.height = 2.1f;
+    a.walkSpeed = 1.2f;
+    a.runSpeed = 3.4f;
+    a.maxHealth = 36;
+    a.senseRadius = 20.0f;
+    a.attackReach = 2.1f;
+    a.attackDamage = 6;
+    a.attackCooldown = 1.6f;
+    a.attackKnockback = 7.0f;
+    a.knockbackResistance = 0.6f;
+    a.behaviours = weights({{Behaviour::Idle, 0.8f}, {Behaviour::Wander, 0.5f}, {Behaviour::Hunt, 1.5f},
+                            {Behaviour::Attack, 2.0f}});
+    // Walks the fortress halls (their spawners make most of them).
+    SpawnRule r = rule(SpawnCategory::Monster, {Stratum::Hell}, {"hell_brick", "cracked_hell_brick"}, 1, 2, 2.0f);
+    r.needsCover = true;
+    a.spawns = {r};
+    const u32 char_ = rgba(46, 38, 40), plate = rgba(58, 52, 58), ember = rgba(255, 132, 40);
+    Model m = humanoid(1, 2, 3, 1.2f);
+    m.palettes = {{char_, plate, char_}, {char_, rgba(86, 40, 34), char_}};
+    monsterFace(m, char_, ember);
+    const vec3 head(0.0f, 1.2f, 0.0f);
+    // Visored helm with glowing slits, pauldrons and a glowing greatsword.
+    m.parts.push_back({{-0.29f, 1.2f, -0.29f}, {0.29f, 1.8f, 0.29f}, head, plate, Bone::Head, 0, 0.0f});
+    m.parts.push_back({{-0.2f, 1.42f, -0.3f}, {0.2f, 1.46f, -0.29f}, head, ember, Bone::Head, 0, 1.0f});
+    m.parts.push_back({{-0.42f, 1.06f, -0.16f}, {-0.2f, 1.24f, 0.16f}, {-0.29f, 1.14f, 0.0f}, plate, Bone::ArmLeft, 0, 0.0f});
+    m.parts.push_back({{0.2f, 1.06f, -0.16f}, {0.42f, 1.24f, 0.16f}, {0.29f, 1.14f, 0.0f}, plate, Bone::ArmRight, 0, 0.0f});
+    m.parts.push_back({{0.26f, 0.64f, -1.15f}, {0.33f, 0.74f, -0.05f}, {0.29f, 1.14f, 0.0f}, ember, Bone::ArmRight, 0, 0.8f});
+    a.model = std::move(m);
+    return a;
+}
+
+// The Hollow King, the final boss at the bottom of hell. Never spawns on its
+// own: the Sim makes it when a player enters its lair (dc/sim/boss.hpp) and
+// adds its fireballs, summons and slams.
+ArchetypeDesc hollowKing() {
+    ArchetypeDesc a;
+    a.name = "hollow_king";
+    a.kind = net::EntityKind::Monster;
+    a.locomotion = Locomotion::Walker;
+    a.temperament = Temperament::Hostile;
+    a.fireproof = true;
+    a.halfWidth = 0.9f;
+    a.height = 4.2f;
+    a.bodyRadius = 1.1f;
+    a.walkSpeed = 1.4f;
+    a.runSpeed = 2.8f;
+    a.jumpVelocity = 9.0f;
+    a.turnRate = 3.0f;
+    a.maxHealth = 400;
+    a.thinkHz = 6.0f;
+    a.wanderRadius = 6.0f;
+    a.senseRadius = 48.0f;
+    a.attackReach = 3.4f;
+    a.attackDamage = 9;
+    a.attackCooldown = 1.8f;
+    a.attackKnockback = 9.0f;
+    a.knockbackResistance = 0.95f;
+    a.behaviours = weights({{Behaviour::Idle, 0.4f}, {Behaviour::Hunt, 2.0f}, {Behaviour::Attack, 2.5f}});
+    const u32 husk = rgba(40, 30, 34), robe = rgba(92, 22, 30), robeDark = rgba(52, 14, 20);
+    const u32 gold = rgba(214, 168, 64), ember = rgba(255, 110, 30), flame = rgba(255, 180, 60);
+    Model m = humanoid(1, 2, 3, 2.4f);
+    m.palettes = {{husk, robe, robeDark}};
+    monsterFace(m, husk, ember);
+    const vec3 head(0.0f, 1.2f, 0.0f);
+    // A hollow face: the head is dark, the eyes and a jagged mouth burn.
+    m.parts.push_back({{-0.12f, 1.28f, -0.266f}, {0.12f, 1.32f, -0.262f}, head, ember, Bone::Head, 0, 1.0f});
+    // Crown: a gold band with five spikes.
+    m.parts.push_back({{-0.28f, 1.7f, -0.28f}, {0.28f, 1.78f, 0.28f}, head, gold, Bone::Head, 0, 0.2f});
+    for (f32 x : {-0.22f, -0.11f, 0.0f, 0.11f, 0.22f}) {
+        const f32 tall = x == 0.0f ? 0.16f : 0.1f;
+        m.parts.push_back({{x - 0.03f, 1.78f, -0.29f}, {x + 0.03f, 1.78f + tall, -0.23f}, head, gold, Bone::Head, 0, 0.2f});
+    }
+    // Horns curling up from the temples.
+    m.parts.push_back({{-0.36f, 1.5f, -0.06f}, {-0.26f, 1.6f, 0.04f}, head, rgba(220, 206, 180), Bone::Head, 0, 0.0f});
+    m.parts.push_back({{-0.42f, 1.58f, -0.05f}, {-0.34f, 1.84f, 0.03f}, head, rgba(220, 206, 180), Bone::Head, 0, 0.0f});
+    m.parts.push_back({{0.26f, 1.5f, -0.06f}, {0.36f, 1.6f, 0.04f}, head, rgba(220, 206, 180), Bone::Head, 0, 0.0f});
+    m.parts.push_back({{0.34f, 1.58f, -0.05f}, {0.42f, 1.84f, 0.03f}, head, rgba(220, 206, 180), Bone::Head, 0, 0.0f});
+    // A long robe over the legs, a burning heart and burning hands.
+    m.parts.push_back({{-0.25f, 0.05f, -0.16f}, {0.25f, 0.66f, 0.16f}, vec3(0.0f), robeDark, Bone::Body, 0, 0.0f});
+    m.parts.push_back({{-0.08f, 0.86f, -0.14f}, {0.08f, 1.0f, -0.13f}, vec3(0.0f), flame, Bone::Body, 0, 1.0f});
+    m.parts.push_back({{-0.37f, 0.62f, -0.09f}, {-0.21f, 0.72f, 0.09f}, {-0.29f, 1.14f, 0.0f}, flame, Bone::ArmLeft, 0, 1.0f});
+    m.parts.push_back({{0.21f, 0.62f, -0.09f}, {0.37f, 0.72f, 0.09f}, {0.29f, 1.14f, 0.0f}, flame, Bone::ArmRight, 0, 1.0f});
+    a.model = std::move(m);
+    return a;
+}
+
+} // namespace
+
+
+namespace {
+
+// ---- Husbandry (workstream J; appended, wire ids are append-only) ---------
+// Farm animals to breed, shear and milk, and two companions to tame.
+
+// Wool colours: the sheep's variant, the cloth its shearing drops and the dye
+// that turns it that colour share one index.
+constexpr const char* kWoolNames[] = {"white", "red", "blue", "yellow", "pink", "purple", "green", "black"};
+constexpr u32 kWool[] = {rgba(246, 243, 236), rgba(214, 78, 72), rgba(78, 116, 204), rgba(244, 208, 82),
+                         rgba(246, 166, 196), rgba(150, 98, 196), rgba(104, 160, 78), rgba(52, 48, 56)};
+
+ArchetypeDesc sheep() {
+    ArchetypeDesc a;
+    a.name = "sheep";
+    a.locomotion = Locomotion::Walker;
+    a.temperament = Temperament::Docile;
+    a.halfWidth = 0.32f;
+    a.height = 0.95f;
+    a.bodyRadius = 0.4f;
+    a.walkSpeed = 1.1f;
+    a.runSpeed = 3.2f;
+    a.maxHealth = 8;
+    a.wanderRadius = 10.0f;
+    a.behaviours = weights({{Behaviour::Idle, 0.7f}, {Behaviour::Wander, 0.8f}, {Behaviour::Graze, 1.2f},
+                            {Behaviour::Flee, 1.0f}, {Behaviour::Escape, 1.0f}});
+    SpawnRule r = rule(SpawnCategory::Ground, {Stratum::Surface}, {"grass", "snowy_grass"}, 2, 4, 0.9f);
+    r.needsSky = true;
+    r.biomes = {Biome::Meadow, Biome::FlowerField, Biome::CherryGrove, Biome::SnowyPlains, Biome::Taiga};
+    a.spawns = {r};
+    const vec3 head(0.0f, 0.75f, -0.36f);
+    const u32 skin = rgba(238, 214, 190), face = rgba(250, 230, 214), hoof = rgba(96, 78, 70);
+    a.model = ModelBuilder{}
+                  .box({-0.22f, 0.42f, -0.36f}, {0.22f, 0.74f, 0.36f}, skin)                 // shorn body
+                  .slot({-0.3f, 0.36f, -0.42f}, {0.3f, 0.86f, 0.42f}, 1)                     // fleece
+                  .box({-0.15f, 0.6f, -0.62f}, {0.15f, 0.9f, -0.36f}, face, Bone::Head, head) // head
+                  .box({-0.08f, 0.62f, -0.66f}, {0.08f, 0.72f, -0.6f}, rgba(240, 170, 170), Bone::Head, head) // nose
+                  .eyes(0.79f, -0.625f, 0.15f, 0.07f, Bone::Head, head)
+                  .slot({-0.17f, 0.84f, -0.58f}, {0.17f, 0.96f, -0.4f}, 1, Bone::Head, head) // woolly cap
+                  .box({-0.25f, 0.78f, -0.52f}, {-0.15f, 0.84f, -0.44f}, face, Bone::Head, head) // ears
+                  .box({0.15f, 0.78f, -0.52f}, {0.25f, 0.84f, -0.44f}, face, Bone::Head, head)
+                  .slot({-0.07f, 0.66f, 0.42f}, {0.07f, 0.8f, 0.5f}, 1, Bone::Tail, {0.0f, 0.76f, 0.42f})
+                  .legs(0.15f, -0.26f, 0.26f, 0.42f, 0.06f, skin)
+                  .build();
+    for (ModelPart& p : a.model.parts)
+        if (p.paletteSlot == 1)
+            p.fleece = true; // shears take the coat, cap and tail tuft
+    for (ModelPart& p : a.model.parts)
+        if (p.bone >= Bone::LegFrontLeft && p.bone <= Bone::LegBackRight)
+            p.color = hoof;
+    for (u32 c : kWool)
+        a.model.palettes.push_back({c, c, c});
+    Husbandry& h = a.husbandry;
+    h.breedItems = {"wheat"};
+    h.growSeconds = 1200.0f;
+    for (const char* n : kWoolNames) {
+        h.shearItems.push_back(std::string("cloth_") + n);
+        h.dyeItems.push_back(std::string(n) + "_dye");
+    }
+    h.regrowSeconds = 90.0f;
+    return a;
+}
+
+ArchetypeDesc cow() {
+    ArchetypeDesc a;
+    a.name = "cow";
+    a.locomotion = Locomotion::Walker;
+    a.temperament = Temperament::Docile;
+    a.halfWidth = 0.42f;
+    a.height = 1.3f;
+    a.bodyRadius = 0.5f;
+    a.walkSpeed = 1.0f;
+    a.runSpeed = 3.0f;
+    a.maxHealth = 10;
+    a.wanderRadius = 10.0f;
+    a.knockbackResistance = 0.3f;
+    a.behaviours = weights({{Behaviour::Idle, 0.8f}, {Behaviour::Wander, 0.7f}, {Behaviour::Graze, 1.3f},
+                            {Behaviour::Flee, 1.0f}, {Behaviour::Escape, 1.0f}});
+    SpawnRule r = rule(SpawnCategory::Ground, {Stratum::Surface}, {"grass"}, 2, 3, 0.8f);
+    r.needsSky = true;
+    r.biomes = {Biome::Meadow, Biome::FlowerField, Biome::Forest, Biome::Savanna, Biome::Swamp};
+    a.spawns = {r};
+    const vec3 head(0.0f, 1.05f, -0.5f);
+    const u32 horn = rgba(238, 228, 204), muzzle = rgba(240, 180, 172), hoof = rgba(70, 56, 50);
+    a.model = ModelBuilder{}
+                  .slot({-0.32f, 0.55f, -0.55f}, {0.32f, 1.12f, 0.55f}, 1)                       // body
+                  .slot({-0.2f, 0.95f, -0.25f}, {0.12f, 1.13f, 0.12f}, 2)                         // patches
+                  .slot({0.1f, 0.7f, 0.15f}, {0.33f, 0.98f, 0.45f}, 2)
+                  .slot({-0.33f, 0.62f, -0.4f}, {-0.2f, 0.9f, -0.1f}, 2)
+                  .slot({-0.2f, 0.88f, -0.85f}, {0.2f, 1.26f, -0.5f}, 1, Bone::Head, head)        // head
+                  .slot({-0.21f, 1.1f, -0.8f}, {0.0f, 1.27f, -0.6f}, 2, Bone::Head, head)          // face patch
+                  .box({-0.15f, 0.86f, -0.93f}, {0.15f, 1.02f, -0.84f}, muzzle, Bone::Head, head)  // muzzle
+                  .box({-0.09f, 0.94f, -0.935f}, {-0.05f, 0.98f, -0.93f}, rgba(150, 90, 90), Bone::Head, head)
+                  .box({0.05f, 0.94f, -0.935f}, {0.09f, 0.98f, -0.93f}, rgba(150, 90, 90), Bone::Head, head)
+                  .eyes(1.12f, -0.855f, 0.2f, 0.08f, Bone::Head, head)
+                  .box({-0.27f, 1.22f, -0.72f}, {-0.2f, 1.34f, -0.65f}, horn, Bone::Head, head)   // horns
+                  .box({0.2f, 1.22f, -0.72f}, {0.27f, 1.34f, -0.65f}, horn, Bone::Head, head)
+                  .box({-0.32f, 1.12f, -0.62f}, {-0.2f, 1.18f, -0.55f}, rgba(120, 90, 70), Bone::Head, head) // ears
+                  .box({0.2f, 1.12f, -0.62f}, {0.32f, 1.18f, -0.55f}, rgba(120, 90, 70), Bone::Head, head)
+                  .box({-0.12f, 0.5f, 0.05f}, {0.12f, 0.58f, 0.3f}, muzzle)                       // udder
+                  .slot({-0.04f, 0.6f, 0.55f}, {0.04f, 1.05f, 0.6f}, 1, Bone::Tail, {0.0f, 1.05f, 0.55f})
+                  .legs(0.2f, -0.38f, 0.38f, 0.58f, 0.08f, hoof, 1)
+                  .build();
+    for (ModelPart& p : a.model.parts)
+        if (p.bone >= Bone::LegFrontLeft && p.bone <= Bone::LegBackRight)
+            p.min.y = 0.1f; // hooves below
+    for (const vec3 at : {vec3(-0.2f, 0, -0.38f), vec3(0.2f, 0, -0.38f), vec3(-0.2f, 0, 0.38f), vec3(0.2f, 0, 0.38f)}) {
+        const Bone b = at.z < 0 ? (at.x < 0 ? Bone::LegFrontLeft : Bone::LegFrontRight)
+                                : (at.x < 0 ? Bone::LegBackLeft : Bone::LegBackRight);
+        a.model.parts.push_back({at + vec3(-0.085f, 0.0f, -0.085f), at + vec3(0.085f, 0.1f, 0.085f),
+                                 vec3(at.x, 0.58f, at.z), hoof, b, 0, 0.0f});
+    }
+    a.model.palettes = {{rgba(246, 240, 228), rgba(70, 58, 54), rgba(0, 0, 0)},     // black and white
+                        {rgba(170, 104, 66), rgba(246, 238, 222), rgba(0, 0, 0)},   // brown and white
+                        {rgba(226, 190, 130), rgba(196, 150, 96), rgba(0, 0, 0)}};  // golden
+    Husbandry& h = a.husbandry;
+    h.breedItems = {"wheat"};
+    h.milkFrom = "copper_bucket";
+    h.milkInto = "milk_bucket";
+    return a;
+}
+
+// Foxes: shy hunters of the cold woods. Win one over with berries or meat and
+// it follows you, sits on command and goes for whatever fights you.
+ArchetypeDesc fox() {
+    ArchetypeDesc a;
+    a.name = "fox";
+    a.locomotion = Locomotion::Walker;
+    a.temperament = Temperament::Docile;
+    a.halfWidth = 0.22f;
+    a.height = 0.6f;
+    a.walkSpeed = 1.6f;
+    a.runSpeed = 5.5f;
+    a.maxHealth = 12;
+    a.attackReach = 1.4f;
+    a.attackDamage = 4;
+    a.attackCooldown = 0.8f;
+    a.attackKnockback = 3.0f;
+    a.wanderRadius = 12.0f;
+    a.behaviours = weights({{Behaviour::Idle, 0.6f}, {Behaviour::Wander, 1.0f}, {Behaviour::Graze, 0.4f},
+                            {Behaviour::Flee, 1.0f}, {Behaviour::Escape, 1.0f}});
+    SpawnRule r = rule(SpawnCategory::Ground, {Stratum::Surface}, {"grass", "podzol", "snowy_grass", "snow"}, 1, 2, 0.5f);
+    r.needsSky = true;
+    r.biomes = {Biome::Taiga, Biome::SnowyPlains, Biome::Forest, Biome::BirchForest};
+    a.spawns = {r};
+    const vec3 head(0.0f, 0.42f, -0.24f);
+    const u32 dark = rgba(52, 40, 40);
+    a.model = ModelBuilder{}
+                  .slot({-0.15f, 0.22f, -0.28f}, {0.15f, 0.46f, 0.26f}, 1)                         // body
+                  .slot({-0.1f, 0.21f, -0.26f}, {0.1f, 0.3f, -0.05f}, 2)                           // chest
+                  .slot({-0.14f, 0.3f, -0.5f}, {0.14f, 0.56f, -0.24f}, 1, Bone::Head, head)        // head
+                  .slot({-0.07f, 0.3f, -0.62f}, {0.07f, 0.42f, -0.48f}, 2, Bone::Head, head)       // snout
+                  .box({-0.025f, 0.38f, -0.63f}, {0.025f, 0.42f, -0.62f}, dark, Bone::Head, head)  // nose
+                  .eyes(0.48f, -0.505f, 0.14f, 0.055f, Bone::Head, head)
+                  .slot({-0.14f, 0.56f, -0.36f}, {-0.05f, 0.68f, -0.3f}, 1, Bone::Head, head)      // ears
+                  .slot({0.05f, 0.56f, -0.36f}, {0.14f, 0.68f, -0.3f}, 1, Bone::Head, head)
+                  .slot({-0.08f, 0.24f, 0.26f}, {0.08f, 0.4f, 0.56f}, 1, Bone::Tail, {0.0f, 0.36f, 0.26f}) // brush
+                  .slot({-0.06f, 0.25f, 0.56f}, {0.06f, 0.37f, 0.64f}, 2, Bone::Tail, {0.0f, 0.36f, 0.26f})
+                  .legs(0.09f, -0.18f, 0.18f, 0.24f, 0.04f, dark)
+                  .build();
+    a.model.palettes = {{rgba(232, 126, 54), rgba(250, 244, 234), rgba(0, 0, 0)},  // red fox
+                        {rgba(240, 240, 246), rgba(226, 232, 244), rgba(0, 0, 0)}}; // snow fox
+    Husbandry& h = a.husbandry;
+    h.tameItems = {"glowberry", "raw_chicken", "raw_rabbit"};
+    h.tameChance = 0.34f;
+    h.breedItems = {"glowberry", "raw_chicken", "raw_rabbit", "cooked_chicken", "cooked_rabbit"};
+    h.guards = true;
+    return a;
+}
+
+// Cats: town strays. Tame one with fish and it follows you home.
+ArchetypeDesc cat() {
+    ArchetypeDesc a;
+    a.name = "cat";
+    a.locomotion = Locomotion::Walker;
+    a.temperament = Temperament::Docile;
+    a.halfWidth = 0.18f;
+    a.height = 0.5f;
+    a.walkSpeed = 1.3f;
+    a.runSpeed = 4.5f;
+    a.maxHealth = 10;
+    a.wanderRadius = 8.0f;
+    a.behaviours = weights({{Behaviour::Idle, 1.0f}, {Behaviour::Wander, 0.8f}, {Behaviour::Graze, 0.3f},
+                            {Behaviour::Flee, 1.0f}, {Behaviour::Escape, 1.0f}});
+    SpawnRule r = rule(SpawnCategory::Ground, {Stratum::Surface}, {"grass"}, 1, 1, 0.15f);
+    r.needsSky = true;
+    r.biomes = {Biome::Meadow, Biome::FlowerField};
+    a.spawns = {r}; // and one stray in every town (CreatureSystem settlements)
+    const vec3 head(0.0f, 0.34f, -0.2f);
+    a.model = ModelBuilder{}
+                  .slot({-0.11f, 0.17f, -0.22f}, {0.11f, 0.36f, 0.22f}, 1)                         // body
+                  .slot({-0.08f, 0.33f, -0.2f}, {0.08f, 0.37f, 0.18f}, 2)                          // stripe
+                  .slot({-0.13f, 0.26f, -0.42f}, {0.13f, 0.48f, -0.2f}, 1, Bone::Head, head)       // head
+                  .slot({-0.06f, 0.26f, -0.45f}, {0.06f, 0.33f, -0.41f}, 3, Bone::Head, head)      // muzzle
+                  .box({-0.02f, 0.32f, -0.455f}, {0.02f, 0.345f, -0.45f}, kNosePink, Bone::Head, head)
+                  .eyes(0.4f, -0.425f, 0.12f, 0.055f, Bone::Head, head, rgba(70, 150, 70))
+                  .slot({-0.13f, 0.48f, -0.34f}, {-0.05f, 0.57f, -0.28f}, 1, Bone::Head, head)     // ears
+                  .slot({0.05f, 0.48f, -0.34f}, {0.13f, 0.57f, -0.28f}, 1, Bone::Head, head)
+                  .slot({-0.03f, 0.32f, 0.22f}, {0.03f, 0.6f, 0.28f}, 2, Bone::Tail, {0.0f, 0.34f, 0.22f}) // tail up
+                  .legs(0.07f, -0.15f, 0.15f, 0.18f, 0.035f, 0, 3)
+                  .build();
+    a.model.palettes = {{rgba(240, 160, 80), rgba(206, 116, 50), rgba(252, 236, 214)},   // ginger tabby
+                        {rgba(150, 150, 160), rgba(100, 100, 112), rgba(240, 240, 240)}, // grey
+                        {rgba(56, 52, 60), rgba(40, 36, 44), rgba(246, 246, 246)},       // tuxedo
+                        {rgba(250, 248, 242), rgba(236, 226, 210), rgba(250, 248, 242)}}; // white
+    Husbandry& h = a.husbandry;
+    h.tameItems = {"raw_fish", "cooked_fish"};
+    h.tameChance = 0.34f;
+    h.breedItems = {"raw_fish", "cooked_fish"};
+    return a;
+}
+
+void addHusbandry(ArchetypeDesc& a) {
+    Husbandry& h = a.husbandry;
+    if (a.name == "rabbit") {
+        h.breedItems = {"carrot", "flower_gold"};
+        h.growSeconds = 900.0f;
+    } else if (a.name == "fawn") {
+        h.breedItems = {"wheat", "apple"};
+    } else if (a.name == "chicken") {
+        h.breedItems = {"wheat_seeds"};
+        h.layItem = "egg";
+    } else if (a.name == "duck") {
+        h.breedItems = {"wheat_seeds"};
+        h.layItem = "egg";
+        h.layMinSeconds = 400.0f;
+        h.layMaxSeconds = 800.0f;
+    }
+}
+
+ArchetypeDesc withHusbandry(ArchetypeDesc a) {
+    addHusbandry(a);
+    return a;
+}
+
 } // namespace
 
 void registerDefaultCreatures(Catalog& c) {
     // Order is the wire id: append only.
-    c.add(rabbit());
-    c.add(fawn());
-    c.add(duck());
+    c.add(withHusbandry(rabbit()));
+    c.add(withHusbandry(fawn()));
+    c.add(withHusbandry(duck()));
     c.add(hedgehog());
     c.add(frog());
     c.add(crab());
@@ -908,11 +1298,18 @@ void registerDefaultCreatures(Catalog& c) {
     c.add(emberEel());
     c.add(villager());
     c.add(ashImp());
-    c.add(chicken()); // appended: wire ids are append-only
+    c.add(withHusbandry(chicken())); // appended: wire ids are append-only
     c.add(gloomling());
     c.add(boneKnight());
     c.add(shade());        // night monsters (day/night thread)
     c.add(brambleHound());
+    c.add(sheep()); // husbandry (workstream J)
+    c.add(cow());
+    c.add(fox());
+    c.add(cat());
+    c.add(mossGuardian()); // town guardian (trading thread)
+    c.add(cinderKnight()); // hell fortresses (workstream M, Phase 4)
+    c.add(hollowKing());   // the final boss
 }
 
 const Model& playerModel() {

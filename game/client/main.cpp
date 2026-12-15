@@ -58,8 +58,11 @@
 #include "autopilot.hpp"
 #include "blocks.hpp"
 #include "combat_hud.hpp"
+#include "explore_hud.hpp"
 #include "inventory_ui.hpp"
 #include "sign_ui.hpp"
+#include "chat_ui.hpp"
+#include "progress_ui.hpp"
 #include "item_content.hpp"
 #include "menus.hpp"
 #include "music_zone.hpp"
@@ -67,6 +70,8 @@
 #include "settings.hpp"
 #include "settlements.hpp"
 #include "sound_events.hpp"
+#include "hell.hpp"
+#include "structures.hpp"
 #include "town_ground.hpp"
 #include "towns.hpp"
 #include "worlds.hpp"
@@ -253,6 +258,11 @@ struct Session {
     std::unique_ptr<game::InventoryUi> inventoryUi;
     std::unique_ptr<game::ClientSignAccess> signAccess;
     std::unique_ptr<game::SignUi> signUi; // sign text editor (survival and creative)
+    std::unique_ptr<game::ClientChatAccess> chatAccess;
+    std::unique_ptr<game::ChatUi> chatUi; // chat box and command line
+    std::shared_ptr<const items::AdvancementBook> advancements;
+    std::unique_ptr<game::ProgressAccess> progressAccess;
+    std::unique_ptr<game::ProgressUi> progressUi; // advancements and statistics (L), toasts
     std::vector<std::string> names;
     bool save = false;
     bool online = false;    // other machines share the world (hosting or joined): never paused
@@ -288,7 +298,7 @@ std::unique_ptr<Session> startSession(const SessionPlan& plan, const world::Bloc
     s->loading = plan.showLoading;
     const game::WorldOptions& o = plan.options;
     // Items and recipes; without them (creative) blocks are free.
-    if (o.mode == game::GameMode::Survival)
+    if (o.mode != game::GameMode::Creative)
         s->content = gameContent;
 
     std::unique_ptr<net::Transport> clientTransport;
@@ -299,21 +309,46 @@ std::unique_ptr<Session> startSession(const SessionPlan& plan, const world::Bloc
             sc.sim.seed.value = o.seed;
         sc.sim.generator = o.generator;
         sc.sim.spawnCreatures = o.creatures;
+        sc.sim.difficulty = o.difficulty;
+        sc.sim.cheats = o.cheats;
+        sc.sim.hardcore = o.mode == game::GameMode::Hardcore;
+        if (o.mode == game::GameMode::Creative)
+            sc.sim.gameMode = world::GameMode::Creative; // can't be hurt, flies with a double jump
+        s->advancements = game::loadGameAdvancements();
+        sc.sim.advancements = s->advancements;
         sc.sim.viewRadiusChunks = static_cast<i32>(plan.renderDistance);
         sc.sim.growth = game::makeGameGrowth(blocks); // saplings grow into trees, crops ripen
         // Nature first (keeping off town ground), then towns; their villagers live there.
+        // Then structures: dungeons, mineshafts, ruins, catacombs behind the crypt gates.
         std::shared_ptr<game::TownPass> towns;
         if (o.towns)
             towns = std::make_shared<game::TownPass>(blocks);
+        std::shared_ptr<game::StructurePass> structures;
+        if (o.structures)
+            structures = std::make_shared<game::StructurePass>(blocks, towns);
         if (o.nature)
-            sc.sim.featurePasses.push_back(
-                game::makeNatureFeatures(blocks, towns ? game::townReservedGround(towns) : game::ReservedGround{}));
+            sc.sim.featurePasses.push_back(game::makeNatureFeatures(blocks, game::worldReservedGround(towns, structures)));
         if (towns) {
             sc.sim.featurePasses.push_back(towns);
             sc.sim.generatedSigns = game::townSignSource(towns);
             if (o.creatures)
                 sc.sim.settlements = game::makeTownSettlements(towns, blocks, sc.sim.seed, sc.sim.generator);
         }
+        if (structures) {
+            sc.sim.featurePasses.push_back(structures);
+            sc.sim.generatedChests = game::structureChestSource(structures);
+        }
+        { // The bottom of hell (abyss floor and the Hollow King's lair) is always
+          // there; hell fortresses come with the other structures.
+            game::HellParams hp;
+            hp.fortresses = o.structures;
+            auto hell = std::make_shared<game::HellPass>(blocks, hp);
+            sc.sim.featurePasses.push_back(hell);
+            sc.sim.generatedChests = game::combineChestSources(sc.sim.generatedChests, game::hellChestSource(hell));
+            sc.sim.generatedSigns = game::combineSignSources(sc.sim.generatedSigns, game::hellSignSource(hell));
+            sc.sim.bossLair = hell->lair(sc.sim.generator);
+        }
+        sc.sim.spawners = game::hellSpawnerRules(blocks);
         if (plan.save)
             sc.sim.saveDir = plan.worldDir;
         if (plan.host) {
@@ -363,6 +398,13 @@ std::unique_ptr<Session> startSession(const SessionPlan& plan, const world::Bloc
     s->signAccess = std::make_unique<game::ClientSignAccess>(*s->client);
     s->signUi = std::make_unique<game::SignUi>(*s->signAccess, s->players());
     s->signUi->setTextures(blocks);
+    s->chatAccess = std::make_unique<game::ClientChatAccess>(*s->client);
+    s->chatUi = std::make_unique<game::ChatUi>(*s->chatAccess, s->players());
+    if (!s->advancements)
+        s->advancements = game::loadGameAdvancements(); // joining a server: the same file names its advancements
+    s->progressAccess = std::make_unique<game::ClientProgressAccess>(*s->client);
+    s->progressUi = std::make_unique<game::ProgressUi>(*s->progressAccess, s->advancements.get(),
+                                                       s->content.get(), &blocks, s->players());
     return s;
 }
 
@@ -479,6 +521,10 @@ int main(int argc, char** argv) {
     game::MenuInputReader menuInput;
     std::unique_ptr<Session> session;
     game::CombatHud combatHud;
+    // Compass, clock, map and spyglass (explore_hud.hpp).
+    game::ExploreHud exploreHud;
+    const game::MapPalette mapPalette(blocks);
+    std::vector<game::ExplorePlayer> explorePlayers;
     std::vector<u32> armorPoints; // per local player, for the HUD
     std::vector<client::PlayerStatus> statuses;
     std::array<bool, platform::kMaxLocalPlayers> hiddenFlags{};
@@ -649,7 +695,8 @@ int main(int argc, char** argv) {
             }
         } else {
             // Writing on a sign takes typed text too.
-            window->setTextInput(session && session->signUi && session->signUi->keyboardTyping());
+            window->setTextInput(session && ((session->signUi && session->signUi->keyboardTyping()) ||
+                                             (session->chatUi && session->chatUi->keyboardTyping())));
         }
 
         if (pendingPlan && pendingFrames >= 2) {
@@ -695,6 +742,15 @@ int main(int argc, char** argv) {
                     hudModes[i] = static_cast<HudMode>((static_cast<u8>(hudModes[i]) + 1) % 3);
                 if (in.device == platform::DeviceKind::KeyboardMouse && interactive)
                     mousePlayer = i;
+                // The chat line takes everything while it is open (Esc closes it, Enter sends).
+                if (s.chatUi && !(s.signUi && s.signUi->isOpen(i)) && !(s.inventoryUi && s.inventoryUi->isOpen(i))) {
+                    const bool keys = in.device == platform::DeviceKind::KeyboardMouse;
+                    const bool wasOpen = s.chatUi->isOpen(i);
+                    s.chatUi->handleInput(i, in, keys ? window->textInput() : std::string_view{},
+                                          keys ? window->lastPressedControl() : platform::Control{});
+                    if (wasOpen || s.chatUi->isOpen(i))
+                        continue;
+                }
                 if (s.signUi) { // the sign editor takes everything while it is open (Esc closes it)
                     const bool keys = in.device == platform::DeviceKind::KeyboardMouse;
                     s.signUi->handleInput(i, in, keys ? window->textInput() : std::string_view{},
@@ -704,6 +760,12 @@ int main(int argc, char** argv) {
                 }
                 if (s.inventoryUi && s.inventoryUi->isOpen(i))
                     continue; // the inventory screen uses its own keys (Esc closes it)
+                if (s.progressUi) { // advancements and statistics (L); Esc closes it
+                    const bool wasOpen = s.progressUi->isOpen(i);
+                    s.progressUi->handleInput(i, in);
+                    if (wasOpen || s.progressUi->isOpen(i))
+                        continue;
+                }
                 if (interactive && in.wasPressed(platform::Action::Pause)) {
                     menus.showPause(s.online);
                     in.pressed.reset();
@@ -736,6 +798,7 @@ int main(int argc, char** argv) {
             }
 
             const f32 aspect = fb.y > 0 ? static_cast<f32>(fb.x) / static_cast<f32>(fb.y) : 1.0f;
+            exploreHud.scaleLook(inputs); // a raised spyglass slows looking around
             views = s.client->frame(static_cast<f32>(simDt), inputs, aspect);
             if (s.client->state() == client::ClientState::Disconnected && !s.server) {
                 DC_LOG_ERROR("lost the connection to the server");
@@ -798,6 +861,25 @@ int main(int argc, char** argv) {
         // in-process (position, water, what is underfoot), else the camera.
         hudViews.assign(views.begin(), views.end());
         applyFov(hudViews, settings.fovDegrees);
+        explorePlayers.clear();
+        if (session && session->content && !session->loading) {
+            for (u32 i = 0; i < hudViews.size() && i < session->players(); ++i) {
+                game::ExplorePlayer e;
+                e.tool = game::heldExploreTool(*session->content, session->client->inventory(i),
+                                               session->client->selectedSlot(i));
+                e.view = &hudViews[i];
+                e.status = session->client->status(i);
+                if (i < inputs.size()) {
+                    e.usePressed = inputs[i].wasPressed(platform::Action::Place);
+                    e.useDown = inputs[i].isDown(platform::Action::Place);
+                }
+                e.hidden = menus.isOpen() || (session->inventoryUi && session->inventoryUi->isOpen(i)) ||
+                           (session->signUi && session->signUi->isOpen(i));
+                explorePlayers.push_back(e);
+            }
+        }
+        exploreHud.update(fdt, explorePlayers);
+        exploreHud.applyZoom(hudViews);
         if (session && !menus.isOpen()) {
             for (u32 i = 0; i < hudViews.size() && i < hudModes.size(); ++i) {
                 if (hudModes[i] == HudMode::Off)
@@ -822,6 +904,7 @@ int main(int argc, char** argv) {
                                                                                session->client->inventory(i))
                                                        : 0u);
             }
+            exploreHud.build(fb, explorePlayers, session->client->map(), mapPalette, uiQuads);
             combatHud.build(fb, fdt, statuses,
                             std::span<const bool>(hiddenFlags.data(), session->players()),
                             uiQuads, armorPoints);
@@ -829,6 +912,16 @@ int main(int argc, char** argv) {
         }
         if (session && session->signUi && !session->loading && !menus.isOpen())
             session->signUi->build(fb, fdt, uiQuads);
+        if (session && session->progressUi && !session->loading) {
+            session->progressUi->update(menus.isOpen() ? 0.0f : fdt);
+            if (!menus.isOpen())
+                session->progressUi->build(fb, uiQuads);
+        }
+        if (session && session->chatUi && !session->loading) {
+            session->chatUi->update(menus.isOpen() ? 0.0f : fdt);
+            if (!menus.isOpen())
+                session->chatUi->build(fb, uiQuads);
+        }
         uiQuads.insert(uiQuads.end(), menuQuads.begin(), menuQuads.end());
         renderer->setUiQuads(uiQuads);
         if (!session) { // nothing of a world to draw behind the menus

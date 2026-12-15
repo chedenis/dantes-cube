@@ -37,6 +37,25 @@ u16 starvationFloor(Difficulty d);
 // Peaceful heals 1 point every this many seconds without food.
 inline constexpr f32 kPeacefulRegenSeconds = 2.0f;
 
+// How one player plays (workstream Q2). Survival: the normal game. Creative:
+// cannot be hurt, may fly, breaks blocks instantly without drops, places
+// without spending items and takes any item from the creative palette.
+// Spectator: flies through blocks, unseen by other players and ignored by
+// creatures; cannot touch the world (no breaking, placing, attacking,
+// picking up items or opening containers) and takes no damage. Hardcore
+// worlds turn a player who dies into a spectator.
+enum class GameMode : u8 { Survival = 0, Creative, Spectator };
+
+inline constexpr u32 kGameModeCount = 3;
+
+std::string_view gameModeName(GameMode m); // "survival", "creative", "spectator"
+// Accepts the names, "s", "c", "sp" and 0..2; case-insensitive.
+std::optional<GameMode> parseGameMode(std::string_view text);
+// Whether players in this mode can be hurt, and whether creatures may target them.
+bool canBeHurt(GameMode m);
+// Whether the mode may break, place, attack, use items and open containers.
+bool touchesWorld(GameMode m);
+
 // Switches and numbers players change with /gamerule. Every rule has a name
 // (Minecraft's camelCase spelling) in gameRuleNames(); the sim and other
 // modules read the fields directly.
@@ -51,6 +70,7 @@ struct GameRules {
     bool naturalRegeneration = true; // health refills from a full stomach (hunger, workstream D)
     bool doDaylightCycle = true;     // time of day advances (day/night, workstream G)
     bool pvp = false;                // players can hurt each other
+    bool announceAdvancements = true; // chat says when a player earns an advancement (Q2)
     i32 randomTickSpeed = 3;         // growth speed scale, 3 = normal, 0 = nothing grows
     bool operator==(const GameRules&) const = default;
 };

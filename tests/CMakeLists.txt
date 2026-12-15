@@ -36,10 +36,17 @@ add_executable(dc_tests
     mesh_scheduler_test.cpp
     fluid_test.cpp
     creatures_test.cpp
+    husbandry_test.cpp
     items_test.cpp
     crafting_test.cpp
     furnace_test.cpp
+    trading_test.cpp
     food_test.cpp
+    enchanting_test.cpp
+    enchanting_ui_test.cpp
+    storage_test.cpp
+    structures_test.cpp
+    hell_test.cpp
     food_plants_test.cpp
     combat_test.cpp
     armour_test.cpp
@@ -57,23 +64,32 @@ add_executable(dc_tests
     sound_names_test.cpp
     signs_test.cpp
     rules_test.cpp
+    commands_test.cpp
+    progress_test.cpp
+    advancements_test.cpp
     audio_test.cpp
     sfx_test.cpp
+    effects_test.cpp
+    potions_sim_test.cpp
+    map_test.cpp
     ${PROJECT_SOURCE_DIR}/game/client/inventory_ui.cpp
     ${PROJECT_SOURCE_DIR}/game/client/sign_ui.cpp
+    ${PROJECT_SOURCE_DIR}/game/client/chat_ui.cpp
+    ${PROJECT_SOURCE_DIR}/game/client/progress_ui.cpp
     ${PROJECT_SOURCE_DIR}/game/client/menu_ui.cpp
     ${PROJECT_SOURCE_DIR}/game/client/sound_events.cpp
     ${PROJECT_SOURCE_DIR}/game/client/menus.cpp
     ${PROJECT_SOURCE_DIR}/game/client/settings.cpp
     ${PROJECT_SOURCE_DIR}/game/client/worlds.cpp
-    ${PROJECT_SOURCE_DIR}/game/client/combat_hud.cpp)
+    ${PROJECT_SOURCE_DIR}/game/client/combat_hud.cpp
+    ${PROJECT_SOURCE_DIR}/game/client/explore_hud.cpp)
 target_include_directories(dc_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(dc_tests PRIVATE
     dc::build_options
     dc::core dc::platform dc::world dc::items dc::meshing dc::worldgen dc::net dc::creatures dc::sim dc::assets dc::audio dc::render dc::tools dc::client
     dc::game_agent
     dc_camera_sandbox_lib
-    dc::game_towns dc::game_content
+    dc::game_towns dc::game_structures dc::game_content
     GTest::gtest)
 # White-box tests of dc::platform's input router and the renderer (allocator,
 # culling maths, Vulkan offscreen) see the modules' private src/ headers.
@@ -85,6 +101,7 @@ if(DC_WITH_GNS)
 endif()
 target_compile_definitions(dc_tests PRIVATE DC_BLOCK_TEXTURE_DIR="${DC_BLOCK_TEXTURE_DIR}"
     DC_CONTENT_FILE="${PROJECT_SOURCE_DIR}/game/assets/data/content.dcc"
+    DC_ADVANCEMENTS_FILE="${PROJECT_SOURCE_DIR}/game/assets/data/advancements.dca"
     DC_AVATAR_GLB="${PROJECT_SOURCE_DIR}/game/assets/models/my_dude.glb"
     DC_TOWNSFOLK_DIR="${PROJECT_SOURCE_DIR}/game/assets/models/townsfolk"
     DC_MUSIC_DIR="${PROJECT_SOURCE_DIR}/game/assets/music"

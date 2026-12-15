@@ -3,6 +3,7 @@
 //
 //   dc_biome_shot [--seed N] [--biome NAME] [--at X,Z] [--eye X,Y,Z --look X,Y,Z]
 //                 [--radius CHUNKS] [--no-tint] [--size WxH] [--out shot.png] [--textures DIR] [--farm]
+//                 [--structure KIND]
 //
 // --biome searches outward from --at (default 0,0) for the nearest column of
 // that biome (names as worldgen::toString: meadow, cherry_grove, badlands...)
@@ -10,6 +11,11 @@
 // --farm lays a small farm at the focus: a water channel between farmland
 // rows of every crop at every growth stage (docs/farming.md), melon and
 // pumpkin stems with their fruit and sugar cane by the water (docs/food.md).
+// --structure KIND (dungeon, mineshaft, ruin, catacomb) frames the nearest
+// structure of that kind to --at from inside (docs/structures.md). Chunks are
+// meshed without light, so rooms underground show fully lit. --structure
+// fortress frames the nearest hell fortress from one of its bridges, and
+// --structure lair the Hollow King's hall from its east gate (docs/hell.md).
 
 #include <algorithm>
 #include <array>
@@ -26,6 +32,9 @@
 #include "dc/world/world.hpp"
 #include "dc/worldgen/generator.hpp"
 #include "nature_features.hpp"
+#include "hell.hpp"
+#include "structures.hpp"
+#include "atmosphere.hpp"
 #include "render_internal.hpp"
 #include "test_scene.hpp"
 #include "towns.hpp"
@@ -46,6 +55,7 @@ struct Args {
     std::string out = "biome.png";
     std::string textures;
     bool farm = false;
+    std::string structure;
 };
 
 bool parseVec(std::string_view s, f32* out, int n) {
@@ -78,6 +88,8 @@ bool parse(int argc, char** argv, Args& a) {
             a.look = vec3(v[0], v[1], v[2]);
         } else if (k == "--radius") {
             a.radius = std::atoi(std::string(next()).c_str());
+        } else if (k == "--structure") {
+            a.structure = std::string(next());
         } else if (k == "--farm") {
             a.farm = true;
         } else if (k == "--no-tint") {
@@ -131,8 +143,13 @@ int main(int argc, char** argv) {
     world::BlockRegistry reg;
     game::registerGameBlocks(reg);
     worldgen::Generator gen(reg, worldgen::Seed{args.seed});
-    gen.addFeaturePass(game::makeNatureFeatures(reg));
-    gen.addFeaturePass(std::make_shared<game::TownPass>(reg));
+    auto towns = std::make_shared<game::TownPass>(reg);
+    auto structures = std::make_shared<game::StructurePass>(reg, towns);
+    gen.addFeaturePass(game::makeNatureFeatures(reg, game::worldReservedGround(towns, structures)));
+    gen.addFeaturePass(towns);
+    gen.addFeaturePass(structures);
+    auto hell = std::make_shared<game::HellPass>(reg);
+    gen.addFeaturePass(hell);
 
     ivec2 at = args.at;
     if (!args.biome.empty() && !findBiome(gen, args.biome, args.at, at)) {
@@ -152,6 +169,80 @@ int main(int argc, char** argv) {
     if (args.farm && !args.hasEye) {
         args.eye = vec3(focus) + vec3(-3.0f, 7.0f, -4.5f);
         args.look = vec3(focus) + vec3(4.0f, 0.5f, 4.5f);
+    }
+    if (args.structure == "lair") {
+        const sim::BossLair lair = hell->lair(gen.params());
+        const vec3 c = vec3(lair.centre) + vec3(0.5f, 1.0f, 0.5f);
+        args.eye = c + vec3(lair.radius - 1.5f, 7.0f, 6.0f);
+        args.look = c + vec3(-4.0f, 1.0f, -2.0f);
+        args.hasEye = true;
+        DC_LOG_INFO("lair at {},{},{}", lair.centre.x, lair.centre.y, lair.centre.z);
+    } else if (args.structure == "fortress") {
+        std::optional<game::FortressInfo> best;
+        i64 bestD = 0;
+        const ivec3 c(args.at.x, 0, args.at.y);
+        const i32 top = gen.params().hellStart;
+        for (game::FortressInfo& f : hell->fortressesIn(gen, ivec3(c.x - 800, top - 200, c.z - 800), ivec3(c.x + 800, top, c.z + 800))) {
+            const i64 dx = f.origin.x - c.x, dz = f.origin.z - c.z;
+            if (!best || dx * dx + dz * dz < bestD) {
+                bestD = dx * dx + dz * dz;
+                best = std::move(f);
+            }
+        }
+        if (!best) {
+            DC_LOG_ERROR("no fortress found near {},{}", args.at.x, args.at.y);
+            return EXIT_FAILURE;
+        }
+        const vec3 o = vec3(best->origin) + vec3(0.5f);
+        // From a corner of the keep's hall, toward the spawner and the far gate.
+        args.eye = o + vec3(-6.5f, 6.0f, 6.5f);
+        args.look = o + vec3(3.0f, 1.0f, -4.0f);
+        args.hasEye = true;
+        DC_LOG_INFO("fortress at {},{},{} ({} bridges, {} chests, {} spawners)", best->origin.x, best->origin.y,
+                    best->origin.z, best->bridges, best->chests.size(), best->spawners.size());
+    } else if (!args.structure.empty()) {
+        // Nearest structure of the kind, framed from inside.
+        std::optional<game::StructureInfo> best;
+        i64 bestD = 0;
+        const ivec3 c(args.at.x, 0, args.at.y);
+        for (game::StructureInfo& st : structures->structuresIn(gen, c - ivec3(1500, 600, 1500), c + ivec3(1500, 200, 1500))) {
+            if (args.structure != game::toString(st.kind))
+                continue;
+            const i64 dx = st.origin.x - c.x, dz = st.origin.z - c.z;
+            if (!best || dx * dx + dz * dz < bestD) {
+                bestD = dx * dx + dz * dz;
+                best = std::move(st);
+            }
+        }
+        if (!best) {
+            DC_LOG_ERROR("no {} found near {},{}", args.structure, args.at.x, args.at.y);
+            return EXIT_FAILURE;
+        }
+        const vec3 o = vec3(best->origin) + vec3(0.5f);
+        switch (best->kind) {
+        case game::StructureKind::Dungeon:
+            args.look = vec3(best->spawners.empty() ? best->origin : best->spawners.front()) + vec3(0.5f);
+            args.eye = vec3(best->lo) + vec3(1.6f, 4.2f, 1.6f);
+            break;
+        case game::StructureKind::Mineshaft:
+            args.eye = o + vec3(-4.0f, 3.5f, 0.0f);
+            args.look = o + vec3(20.0f, 1.5f, 0.0f);
+            break;
+        case game::StructureKind::Ruin:
+            args.eye = o + vec3(-10.0f, 7.0f, -11.0f);
+            args.look = o;
+            break;
+        case game::StructureKind::Catacomb: {
+            const vec3 sp = vec3(best->spawners.empty() ? best->origin : best->spawners.front()) + vec3(0.5f);
+            const vec3 back = glm::normalize(vec3(o.x - sp.x, 0.0f, o.z - sp.z));
+            args.eye = sp + back * 3.8f + vec3(0.0f, 2.2f, 0.0f);
+            args.look = sp + vec3(0.0f, 0.3f, 0.0f) - back * 3.0f;
+            break;
+        }
+        }
+        args.hasEye = true;
+        DC_LOG_INFO("{} at {},{},{} ({} chests, {} spawners)", args.structure, best->origin.x, best->origin.y,
+                    best->origin.z, best->chests.size(), best->spawners.size());
     }
     DC_LOG_INFO("{} at {},{},{}; eye {:.1f},{:.1f},{:.1f}", args.biome.empty() ? "focus" : args.biome, focus.x,
                 focus.y, focus.z, args.eye.x, args.eye.y, args.eye.z);
@@ -231,6 +322,18 @@ int main(int argc, char** argv) {
         DC_LOG_WARN("textures missing in {}", texDir.string());
     if (args.tint)
         r->setClimateTint(client::makeClimateTint(gen.climateField()));
+    if (args.structure == "lair" || args.structure == "fortress") {
+        // Chunks here are meshed without voxel light and deep hell keeps almost
+        // no daylight, so the shot would be black: light it like a hell band
+        // with daylight turned up (a layout view, not the in-game lighting).
+        static render::AtmosphereBand band = render::defaultDepthBands()[5]; // "hell"
+        band.daylight = 0.6f;
+        band.sunColor = vec3(1.0f, 0.62f, 0.45f);
+        band.fogDensity = 0.004f;
+        band.fogStart = 0.4f;
+        band.vignette = 0.3f;
+        r->setDepthBands(std::span<const render::AtmosphereBand>(&band, 1));
+    }
 
     w.forEachChunk([&](world::ChunkCoord c, const world::ChunkData&) {
         const meshing::MeshData m = meshing::meshChunk(w.gatherNeighborhood(c), reg);

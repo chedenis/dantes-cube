@@ -3,6 +3,7 @@
 // Owns the world, players and entities; validates every edit. Has no
 // graphics or window code, so it runs headless as a dedicated server.
 
+#include <array>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -14,15 +15,23 @@
 #include "dc/core/types.hpp"
 #include "dc/creatures/settlement.hpp"
 #include "dc/creatures/system.hpp"
+#include "dc/items/brewing.hpp"
 #include "dc/items/campfire.hpp"
 #include "dc/items/content.hpp"
+#include "dc/items/enchant.hpp"
+#include "dc/items/effects.hpp"
 #include "dc/items/furnace.hpp"
 #include "dc/items/hunger.hpp"
 #include "dc/items/inventory.hpp"
+#include "dc/items/progress.hpp"
+#include "dc/items/trading.hpp"
 #include "dc/net/protocol.hpp"
+#include "dc/sim/boss.hpp"
 #include "dc/sim/commands.hpp"
 #include "dc/sim/growth.hpp"
+#include "dc/sim/structures.hpp"
 #include "dc/world/rules.hpp"
+#include "dc/world/map.hpp"
 #include "dc/world/signs.hpp"
 #include "dc/world/world.hpp"
 #include "dc/worldgen/generator.hpp"
@@ -52,6 +61,20 @@ struct SimConfig {
     // appending the signs inside that chunk. Text a player already wrote there
     // wins; entries on voxels that are not signs are ignored.
     std::function<void(const worldgen::Generator&, world::ChunkCoord, std::vector<world::SignText>&)> generatedSigns;
+    // Loot chests that generation passes place (dungeons, mineshafts, ruins;
+    // dc/sim/structures.hpp). Called like generatedSigns when a chunk is
+    // generated; each chest listed is filled from its loot table once per world
+    // (the Sim remembers it, so a chest emptied by a player stays empty when an
+    // unedited chunk is generated again). Needs content; entries on voxels that
+    // are not chests or barrels are ignored.
+    GeneratedChestSource generatedChests;
+    // Monster spawner blocks and what they spawn (dc/sim/structures.hpp).
+    std::vector<SpawnerRule> spawners;
+    SpawnerParams spawner;
+    // The final boss (dc/sim/boss.hpp): its lair (set by the pass that carves
+    // it; empty = no boss) and how it fights.
+    std::optional<BossLair> bossLair;
+    BossParams boss;
     // Items, drops and recipes. Null = no inventories: any block may be placed
     // freely (tools and tests). Set = survival rules: breaking gives the drop,
     // placing spends the selected hotbar item, crafting needs inputs and station.
@@ -67,8 +90,18 @@ struct SimConfig {
     // Furnaces: seconds per smelt (fuel values count smelts). A furnace keeps
     // burning while its chunk is unloaded; players open one within maxReach.
     f32 smeltSeconds = 10.0f;
+    // Trading (dc/items/trading.hpp): a villager restocks its sold-out offers
+    // this long after its last restock. Players trade within maxReach.
+    f32 tradeRestockSeconds = 600.0f;
     // Campfires cook one raw food per spot in this many seconds, with no fuel.
     f32 campfireCookSeconds = 30.0f;
+    // Brewing stands (dc/items/brewing.hpp): seconds per brew.
+    f32 brewSeconds = 20.0f;
+    // Splash potions: thrown like arrows (gravity arrowGravity, this speed),
+    // they break on the first block or entity and reach every player and
+    // creature within splashRadius metres (full strength at the centre).
+    f32 splashThrowSpeed = 12.0f;
+    f32 splashRadius = 4.0f;
     // Hunger (dc/items/hunger.hpp): survival only (needs content). Off = the
     // food bar stays full and players never heal from food.
     bool hunger = true;
@@ -88,6 +121,10 @@ struct SimConfig {
     // Night monsters spawn in the dark and burn or fade at dawn.
     f32 dayLengthSeconds = 1200.0f;
     f32 startTimeOfDay = 0.02f;         // new worlds start just after sunrise
+    // Maps (dc/world/map.hpp): players carrying the content's map item survey
+    // the columns within mapRadius metres, a full sweep every mapSweepSeconds.
+    f32 mapRadius = 64.0f;
+    f32 mapSweepSeconds = 2.0f;
     // Difficulty, game rules and cheats (dc/world/rules.hpp, dc/sim/commands.hpp):
     // the starting values for a new world. A saved world keeps its own
     // (rules.dcr in saveDir), changed in play by /difficulty and /gamerule.
@@ -95,6 +132,19 @@ struct SimConfig {
     world::Difficulty difficulty = world::Difficulty::Normal;
     world::GameRules rules;
     bool cheats = false;                // players may run cheat commands (/give, /tp, /gamerule ...)
+    // Experience (dc/items/enchant.hpp). Orbs drift towards players within
+    // xpAttractRadius and are collected within itemPickupRadius.
+    f32 xpAttractRadius = 7.0f;         // metres
+    f32 xpOrbLifetimeSeconds = 300.0f;
+    // Game modes, statistics and advancements (workstream Q2, dc/items/progress.hpp).
+    // gameMode: what a player new to this world starts in (a returning
+    // player keeps their own, saved in progress.dcp). Hardcore: the
+    // difficulty is locked to Hard and a player who dies becomes a spectator
+    // where they fell; saved with the world (rules.dcr), so a hardcore world stays one.
+    world::GameMode gameMode = world::GameMode::Survival;
+    bool hardcore = false;
+    // Advancements players can earn. Null = none (statistics still count).
+    std::shared_ptr<const items::AdvancementBook> advancements;
 };
 
 struct TickResult {
@@ -109,6 +159,10 @@ struct TickResult {
     std::vector<net::ContainerSnapshot> containers;  // players whose open container changed (kind None: closed)
     std::vector<world::SignText> signs;       // sign text changed this tick (empty lines = removed)
     std::vector<net::ChatMessage> chat;       // chat and command replies this tick, in order
+    std::vector<net::EffectsSnapshot> effects; // players whose effects changed (or joined)
+    // Players whose advancements changed (or who joined), and statistics asked
+    // for with PlayerCommand::wantStats; one entry per player at most.
+    std::vector<net::ProgressSnapshot> progress;
 };
 
 inline constexpr u16 kMaxBreathTicks = 300; // 10 s at 30 Hz
@@ -133,14 +187,42 @@ struct PlayerInfo {
     f32 drawSeconds = 0.0f;
     f32 immuneSeconds = 0.0f;
     // Food bar, saturation and exhaustion; eatSeconds is how long the held
-    // food has been eaten (0 = not eating).
+    // food (or drink) has been eaten (0 = not eating).
     items::HungerState hunger;
     f32 eatSeconds = 0.0f;
+    // Experience points (items::xpLevelOf gives the level) and the seed that
+    // fixes enchanting table offers until this player enchants something.
+    u32 xp = 0;
+    u32 enchantSeed = 0;
+    f32 xpCarry = 0.0f;           // fractional smelting XP not given yet
+    // Status effects (dc/items/effects.hpp); kept through saves, cleared on death.
+    items::EffectState effects;
+    // Shield: seconds it has been held up (0 = lowered; it blocks once past
+    // ShieldStats::raiseSeconds) and seconds an axe hit keeps it down.
+    f32 shieldUpSeconds = 0.0f;
+    f32 shieldDisabledSeconds = 0.0f;
     items::Inventory inventory;   // empty unless SimConfig::content is set
     u8 selectedSlot = 0;          // hotbar slot from the latest command
-    // The container (furnace) this player has open, if any.
+    // The container (furnace, chest) or station (enchanting table, anvil,
+    // grindstone, smithing table) this player has open, if any. Station
+    // inputs live with the player while it is open and go back to the
+    // inventory (or the ground) when it closes, like Minecraft.
     bool containerOpen = false;
     ivec3 container{0};
+    std::array<items::ItemStack, 3> station{}; // open station's slots (items::kStationSlots)
+    // Spawn point: the bed this player last slept in (saved with the player).
+    // A player who dies respawns beside it while it is still a bed, else at
+    // the world spawn (and the bed is forgotten).
+    bool hasBed = false;
+    ivec3 bed{0};
+    // Lying in a bed: set by using one, cleared by moving or jumping. The day
+    // clock (workstream G) skips the night when every player is asleep.
+    bool sleeping = false;
+    // Game mode, statistics and earned advancements (names, in the order
+    // earned); saved by name like the inventory.
+    world::GameMode mode = world::GameMode::Survival;
+    items::PlayerStats stats;
+    std::vector<std::string> advancements;
 };
 
 class Sim : NonCopyable {
@@ -161,13 +243,34 @@ public:
     // commands). Returns how many did not fit. Needs SimConfig::content.
     u32 give(net::PlayerId player, items::ItemStack stack);
 
+    // Experience: adds points straight to a player (commands, tests) or drops
+    // orbs worth `points` at `position` that drift to nearby players. A
+    // player's worn or held gear with Mend takes the points as repairs first.
+    void giveXp(net::PlayerId player, u32 points);
+    void dropXp(vec3 position, u32 points);
+    struct XpOrb {
+        net::EntityId entity = net::kInvalidEntity;
+        vec3 position{0.0f};
+        u16 points = 0;
+    };
+    std::vector<XpOrb> xpOrbs() const;
+
     // The furnace at `voxel`, or null (no furnace block there, or never used).
     const items::FurnaceState* furnace(ivec3 voxel) const;
+    // The trades of villager `entity`, or null (not a villager, or nobody
+    // has traded with it yet). Kept while the villager lives.
+    const items::TraderState* trader(net::EntityId entity) const;
     // The campfire at `voxel`, or null (no campfire there, or nothing ever cooked on it).
     const items::CampfireState* campfire(ivec3 voxel) const;
+    // The brewing stand at `voxel`, or null (none there, or never used).
+    const items::BrewingState* brewingStand(ivec3 voxel) const;
     // Text of every sign in the world (loaded with the save, kept while the
     // chunk is unloaded). Breaking a sign removes its text.
     const world::SignStore& signs() const;
+    // The world map: every column a map carrier has surveyed (saved to map.dcm).
+    const world::MapStore& map() const;
+    // Where this player respawns and their compass points (bed or world spawn).
+    net::PlayerHome home(net::PlayerId player) const;
 
     // Chunks a player should have loaded, nearest first.
     std::vector<world::ChunkCoord> chunksNear(net::PlayerId player) const;
@@ -193,9 +296,17 @@ public:
     // to morning; commands set the time). Never runs it backwards.
     void setTimeOfDay(f32 timeOfDay);
 
-    // Hurts a player. At 0 health the player respawns at the world spawn with
-    // full health (deaths counts it). Fluids (drowning, lava) and creatures use this.
+    // Hurts a player. At 0 health the player respawns at their bed (if it is
+    // still there) or the world spawn with full health (deaths counts it). Fluids (drowning, lava) and creatures use this.
     void damagePlayer(net::PlayerId player, u16 amount, creatures::DamageCause cause);
+
+    // Status effects on a player or creature entity. applyEffect returns
+    // false if there is no such living entity (or the grant is None);
+    // instant effects heal or hurt at once. effects() is null for an entity
+    // with none (or that does not exist). /effect uses these.
+    bool applyEffect(net::EntityId target, const items::EffectGrant& grant);
+    const items::EffectState* effects(net::EntityId target) const;
+    void clearEffects(net::EntityId target);
 
     // Difficulty and game rules (dc/world/rules.hpp). Changing them announces
     // the change in chat; Peaceful removes every monster on the next tick.
@@ -221,6 +332,20 @@ public:
     // snaps there through its next ack.
     void teleport(net::PlayerId player, vec3 feet);
 
+    // Game modes, statistics and advancements (workstream Q2).
+    bool hardcore() const;
+    // Switches a player's mode (announced to them; spectators drop any open
+    // container, creative and spectator players are healed and stop drowning).
+    void setGameMode(net::PlayerId player, world::GameMode mode);
+    // Bumps one statistic (dc/items/progress.hpp names); modules call this for
+    // their own events (trades, breeding, brewing ...). Advancements whose
+    // needs are now met are awarded at the end of the tick.
+    void addStat(net::PlayerId player, std::string_view key, u64 amount = 1);
+    // Awards or takes back an advancement by name (/advancement); false if
+    // unknown or nothing changed. Granting skips its needs but not its parent.
+    bool grantAdvancement(net::PlayerId player, std::string_view name);
+    bool revokeAdvancement(net::PlayerId player, std::string_view name);
+
     // Items lying in the world (for tests and debug views).
     struct DroppedItem {
         net::EntityId entity = net::kInvalidEntity;
@@ -242,8 +367,15 @@ public:
     };
     std::vector<Projectile> projectiles() const;
 
-    // Writes dirty chunks, metadata, sign text, furnaces, campfires and players
-    // (inventory, position, hunger; keyed by name, restored by addPlayer) to config.saveDir.
+    // The final boss fight (dc/sim/boss.hpp). Its fireballs are also listed in
+    // projectiles() (owner kInvalidPlayer).
+    BossStatus bossStatus() const;
+
+    // Writes dirty chunks, metadata, sign text, furnaces, campfires, chests,
+    // brewing stands, the boss (defeated or not), kept creatures (pets, bred and fed animals:
+    // creatures::SavedCreature) and players (inventory, position, hunger, bed,
+    // effects; keyed by name, restored by addPlayer; game mode, statistics and
+    // advancements in progress.dcp) to config.saveDir.
     bool save();
 
 private:

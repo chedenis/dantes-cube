@@ -133,8 +133,21 @@ struct LocalPlayer {
     bool drawing = false;   // right click held with a bow (PlayerCommand::use)
     bool loosed = false;    // let go since the last command: the next one must say so
     bool eating = false;    // use held on food (PlayerCommand::use; the server eats)
+    bool aimsAtCreature = false; // a creature within reach under the crosshair (right click uses it)
     std::optional<SignEdit> signEdit;           // waiting for the game's editor (takeSignEdit)
     std::deque<net::SignEditRequest> signOps;   // text to send, one per command
+    std::deque<std::string> chatOut;            // typed lines to send, one per command
+    std::vector<net::ChatMessage> chatIn;       // received, waiting for takeChat
+    // Game mode, statistics and advancements (workstream Q2).
+    world::GameMode mode = world::GameMode::Survival; // from our own player entity
+    bool flying = false;          // creative flight (double-tap jump)
+    f32 sinceJump = 10.0f;        // seconds since jump was last pressed (double tap)
+    std::vector<std::string> advancements;    // the server's earned list
+    bool hasAdvancements = false;             // the first list (on joining) is never "new"
+    std::vector<std::string> newAdvancements; // waiting for takeNewAdvancements
+    std::vector<net::StatValue> stats;        // latest answer to wantStats
+    bool wantStats = false;
+    u32 statsAskedAt = 0;                     // command sequence of the last ask
 };
 
 constexpr f32 kWalkPhasePerMetre = 7.0f; // same cadence as creatures::EntityInterpolator
@@ -166,6 +179,7 @@ struct Client::Impl {
     f32 tickSeconds = 1.0f / 30.0f;
     u32 sequence = 0;
     bool survival = false; // server runs inventories: place from the hotbar slot's item
+    bool hardcore = false; // ServerWelcome::hardcore
     f32 frameDt = 0.0f;
     f64 time = 0.0;        // seconds since start, for item pickups spinning
     std::vector<render::WorldQuad> worldQuads;
@@ -226,18 +240,23 @@ struct Client::Impl {
     struct ArmorDraw {
         render::ModelInstance pose;
         std::array<u16, 4> worn{};
+        u16 shield = 0;
+        bool blocking = false;
     };
     std::vector<ArmorDraw> armorDraws;
-    void noteArmor(const render::ModelInstance& pose, const std::array<u16, 4>& worn) {
-        if (worn != std::array<u16, 4>{})
-            armorDraws.push_back({pose, worn});
+    void noteArmor(const render::ModelInstance& pose, const std::array<u16, 4>& worn, u16 shield, bool blocking) {
+        if (worn != std::array<u16, 4>{} || shield != 0)
+            armorDraws.push_back({pose, worn, shield, blocking});
     }
     void appendArmor() {
         if (!deps.content || !avatar.loaded())
             return;
         const u32 all = views.size() >= 32 ? ~0u : (1u << views.size()) - 1u;
-        for (const ArmorDraw& a : armorDraws)
+        for (const ArmorDraw& a : armorDraws) {
             appendWornArmor(worldQuads, *deps.content, a.worn, a.pose, avatar.height(), all & ~a.pose.hiddenInViews);
+            appendShield(worldQuads, *deps.content, a.shield, a.blocking, a.pose, avatar.height(),
+                         all & ~a.pose.hiddenInViews);
+        }
     }
 
     void buildAvatars(f32 dt, f32 maxDistance) {
@@ -263,14 +282,18 @@ struct Client::Impl {
             pose.crouching = p.state.crouching;
             pose.time = avatarTime + static_cast<f32>(i) * 1.3f;
             std::array<u16, 4> armor{};
+            u16 shield = 0;
+            bool blocking = false;
             for (const PlayerSighting& e : seen)
                 if (e.owner == p.id) {
                     pose.hurt = e.hurt;
                     armor = e.armor;
+                    shield = e.shield;
+                    blocking = e.blocking;
                 }
             const u32 hidden = (p.thirdPerson ? 0u : (1u << i)) | insideMask(p.feet, i);
             avatarInstances.push_back(poseAvatar(avatar.model(), pose, avatar.height(), hidden));
-            noteArmor(avatarInstances.back(), armor);
+            noteArmor(avatarInstances.back(), armor, shield, blocking);
         }
         const f32 max2 = maxDistance * maxDistance;
         for (const PlayerSighting& e : seen) {
@@ -281,7 +304,8 @@ struct Client::Impl {
                 const vec3 d = e.position - c;
                 visible |= glm::dot(d, d) < max2;
             }
-            if (!visible)
+            // Invisible players (status effect) are not drawn at all.
+            if (!visible || (e.effects & items::effectBit(items::EffectType::Invisibility)) != 0)
                 continue;
             AvatarPose pose;
             pose.feet = e.position;
@@ -292,7 +316,7 @@ struct Client::Impl {
             pose.hurt = e.hurt;
             pose.time = avatarTime + static_cast<f32>(e.owner % 17u) * 0.7f;
             avatarInstances.push_back(poseAvatar(avatar.model(), pose, avatar.height(), insideMask(e.position, ~0u)));
-            noteArmor(avatarInstances.back(), e.armor);
+            noteArmor(avatarInstances.back(), e.armor, e.shield, e.blocking);
         }
         avatarInstances.insert(avatarInstances.end(), creatureModels.begin(), creatureModels.end());
         deps.renderer->setModelInstances(avatarInstances);
@@ -349,9 +373,10 @@ struct Client::Impl {
     // under the crosshair (planting a seed, cooking on a campfire, a furnace
     // or a sign) or the food bar is full.
     bool wantsToEat(const LocalPlayer& p, const items::ItemDesc* held, u8 food) const {
-        if (!held || !held->isFood() || !p.input.isDown(platform::Action::Place))
+        const bool drink = held && held->isDrinkable() && !held->isSplash();
+        if (!held || (!held->isFood() && !drink) || !p.input.isDown(platform::Action::Place))
             return false;
-        if (food >= items::kMaxFood && !held->food.alwaysEdible)
+        if (!drink && food >= items::kMaxFood && !held->food.alwaysEdible)
             return false;
         if (p.target) {
             const world::BlockId b = p.target->id;
@@ -423,8 +448,10 @@ void Client::Impl::receive() {
                     break;
                 }
                 survival = w->contentHash != 0;
+                hardcore = w->hardcore;
                 tickSeconds = 1.0f / static_cast<f32>(std::max(1u, w->tickRateHz));
                 sounds.setTickSeconds(tickSeconds);
+                sounds.setContent(deps.content);
                 state = ClientState::Connected;
                 DC_LOG_INFO("client: joined (seed {:#x}, {} Hz)", w->worldSeed, w->tickRateHz);
                 // Biome colours follow the world's climate (default generator params, like the game server).
@@ -466,6 +493,35 @@ void Client::Impl::applyUpdate(const net::ServerUpdate& u) {
     }
     for (const world::ChunkCoord& c : u.unloadChunks)
         mesher->chunkRemoved(c);
+    // Chat: broadcasts go to every local player, the rest to whom they name.
+    for (const net::ChatMessage& m : u.chat)
+        for (LocalPlayer& p : players)
+            if (m.to == net::kInvalidPlayer || m.to == p.id) {
+                p.chatIn.push_back(m);
+                if (p.chatIn.size() > 256) // nobody is reading: keep the newest
+                    p.chatIn.erase(p.chatIn.begin());
+            }
+    // Statistics and advancements: the first list is what we had on joining.
+    for (const net::ProgressSnapshot& snap : u.progress)
+        if (LocalPlayer* p = findPlayer(snap.player)) {
+            if (snap.hasAdvancements) {
+                if (p->hasAdvancements)
+                    for (const std::string& a : snap.advancements)
+                        if (std::find(p->advancements.begin(), p->advancements.end(), a) == p->advancements.end())
+                            p->newAdvancements.push_back(a);
+                p->advancements = snap.advancements;
+                p->hasAdvancements = true;
+            }
+            if (snap.hasStats)
+                p->stats = snap.stats;
+        }
+    for (const net::EntityState& e : u.entities)
+        if (e.kind == net::EntityKind::Player)
+            if (LocalPlayer* p = findPlayer(e.owner)) {
+                p->mode = static_cast<world::GameMode>(std::min<u8>(e.mode, 2));
+                if (p->mode == world::GameMode::Survival)
+                    p->flying = false;
+            }
     combat.observe(u); // before apply: health drops compare against the last update
     world.apply(u);
     sounds.observe(u); // after apply: ground and fluid lookups see this tick's blocks
@@ -613,6 +669,10 @@ void Client::Impl::handleClicks(LocalPlayer& p) {
     const platform::InputSnapshot& in = p.input;
     if (!in.connected || !p.hasState)
         return;
+    if (p.mode == world::GameMode::Spectator) { // spectators only watch
+        p.mining.reset();
+        return;
+    }
     if (survival) {
         handleSurvivalClicks(p);
         return;
@@ -683,7 +743,7 @@ bool Client::Impl::placeBlocked(ivec3 at, world::BlockId block) const {
             if (other.hasState && world::overlapsVoxel(world::playerBounds(other.state), at))
                 return true;
         for (const net::EntityState& e : world.entities()) {
-            if (e.kind != net::EntityKind::Player)
+            if (e.kind != net::EntityKind::Player || e.mode == static_cast<u8>(world::GameMode::Spectator))
                 continue;
             bool local = false;
             for (const LocalPlayer& lp : players)
@@ -711,6 +771,8 @@ items::ItemStack Client::Impl::heldStack(const LocalPlayer& p) const {
 }
 
 f32 Client::Impl::breakSeconds(const LocalPlayer& p, world::BlockId block) const {
+    if (p.mode == world::GameMode::Creative)
+        return 0.0f; // creative breaks at once (the server agrees)
     if (!deps.content)
         return deps.registry->info(block).hardness;
     return items::breakSeconds(*deps.content, *deps.registry, block, heldStack(p));
@@ -741,19 +803,31 @@ void Client::Impl::handleSurvivalClicks(LocalPlayer& p) {
             p.slot = i;
     if (in.wasPressed(platform::Action::PickBlock) && p.target && deps.content) {
         const items::ItemId want = deps.content->items.itemForBlock(deps.content->familyOf(p.target->id));
+        bool found = false;
         if (const net::InventorySnapshot* inv = world.inventory(p.id))
             for (u32 i = 0; i < kSlots && i < inv->slots.size(); ++i)
                 if (want != items::kNoItem && inv->slots[i].item == want && inv->slots[i].count > 0) {
                     p.slot = i;
+                    found = true;
                     break;
                 }
+        // Creative: pick block conjures a stack of it into the selected slot.
+        if (!found && want != items::kNoItem && p.mode == world::GameMode::Creative) {
+            net::InventoryRequest r;
+            r.op = net::InventoryOp::CreativeTake;
+            r.item = want;
+            r.to = static_cast<u8>(p.slot);
+            r.times = static_cast<u8>(std::min<u32>(deps.content->items.maxStack(want), 255));
+            p.inventoryOps.push_back(r);
+        }
     }
-    // Use (right click / RT) with armour in hand puts it on, swapping out
-    // whatever was worn in that slot.
+    // Use (right click / RT) with armour or a shield in hand puts it on,
+    // swapping out whatever was worn in that slot.
     if (in.wasPressed(platform::Action::Place) && deps.content) {
         const items::ItemStack held = heldStack(p);
         if (!held.empty() && deps.content->items.valid(held.item)) {
-            const u32 wear = items::armorSlot(deps.content->items.info(held.item).armor.slot);
+            const items::ItemDesc& d = deps.content->items.info(held.item);
+            const u32 wear = d.isShield() ? items::kOffhandSlot : items::armorSlot(d.armor.slot); // a shield goes in the offhand
             if (wear < items::kTotalSlots) {
                 p.inventoryOps.push_back({net::InventoryOp::MoveSlot, 0, 1, static_cast<u8>(p.slot), static_cast<u8>(wear)});
                 return;
@@ -767,6 +841,25 @@ void Client::Impl::handleSurvivalClicks(LocalPlayer& p) {
     if (in.isDown(platform::Action::Break) && p.target)
         swings.start(p.id); // mining: keeps swinging while held, like the server's counter
                             // (attacks swing at the weapon's own pace: CombatView)
+    // An empty bucket scoops the water or lava source under the crosshair (the
+    // normal ray passes through fluids); the server sends the change back.
+    if (in.wasPressed(platform::Action::Place) && deps.content && deps.content->emptyBucket != items::kNoItem &&
+        heldStack(p).item == deps.content->emptyBucket) {
+        const world::World& cw = world.world();
+        const world::BlockRegistry& reg = *deps.registry;
+        const auto hit = world::raycastVoxels(
+            p.camera.crosshairRay(), kReach,
+            [&](ivec3 v) {
+                const world::BlockInfo& info = reg.info(cw.getBlock(v));
+                return cw.getBlock(v) != world::kAir && (!world::isPureFluid(info) || info.fluidSource);
+            },
+            [&](ivec3 v) { return cw.getBlock(v); });
+        if (hit && reg.info(hit->id).fluidSource && world::isPureFluid(reg.info(hit->id))) {
+            p.edits.push_back({net::EditKind::Place, hit->block, hit->normal, world::kAir});
+            swings.start(p.id, true);
+            return;
+        }
+    }
     if (!p.target)
         return;
     const world::RayHit& hit = *p.target;
@@ -826,16 +919,34 @@ void Client::Impl::handleSurvivalClicks(LocalPlayer& p) {
                 return;
             }
         }
-        // Using a furnace opens it (crouch to place a block against it instead).
-        if (deps.content && deps.content->isFurnace(hit.id) && !in.isDown(platform::Action::Crouch)) {
+        // Using a furnace, chest, barrel or station (enchanting table, anvil,
+        // grindstone, smithing table) opens it; using a bed lies down in
+        // it (crouch to place a block against any of them instead).
+        if (deps.content && deps.content->isBed(hit.id) && !in.isDown(platform::Action::Crouch)) {
+            p.edits.push_back({net::EditKind::Place, hit.block, hit.normal, world::kAir});
+            return;
+        }
+        if (deps.content && (deps.content->isFurnace(hit.id) || deps.content->isStorage(hit.id) ||
+                             deps.content->isEnchantingTable(hit.id) || deps.content->isAnvil(hit.id) ||
+                             deps.content->isGrindstone(hit.id) || deps.content->isSmithingTable(hit.id)) &&
+            !in.isDown(platform::Action::Crouch)) {
             net::InventoryRequest open;
             open.op = net::InventoryOp::OpenContainer;
             open.container = hit.block;
             p.inventoryOps.push_back(open);
             return;
         }
-        // A hoe turns dirt and grass into farmland (from the top).
         const items::ItemStack stack = heldStack(p);
+        // A full bucket pours its source in front of the clicked face (the
+        // server sends the new fluid back).
+        if (deps.content && stack.item != items::kNoItem &&
+            (stack.item == deps.content->waterBucket || stack.item == deps.content->lavaBucket)) {
+            if (!placeBlocked(hit.block + hit.normal, world::kAir))
+                p.edits.push_back({net::EditKind::Place, hit.block, hit.normal, world::kAir});
+            swings.start(p.id, true);
+            return;
+        }
+        // A hoe turns dirt and grass into farmland (from the top).
         if (const items::ToolStats* tool = deps.content ? items::toolOf(*deps.content, stack) : nullptr;
             tool && tool->type == items::ToolType::Hoe) {
             const world::BlockId tilled = deps.content->tilledFrom(hit.id);
@@ -901,8 +1012,33 @@ void Client::Impl::tick() {
             if (deps.content && !items::canSprint(combat.food(static_cast<u32>(&p - players.data()))))
                 c.move.sprint = false;
             c.attack = in.isDown(platform::Action::Break);
-            c.use = (p.drawing && !p.loosed) || p.eating;
+            // Right click on an animal: feed, shear, milk, dye or sit a pet (the server decides).
+            c.use = (p.drawing && !p.loosed) || p.eating || (p.aimsAtCreature && in.isDown(platform::Action::Place));
             p.loosed = false;
+            // Creative: double-tap jump to fly or land. Spectators always fly,
+            // through everything (the server sets the same from the mode).
+            if (in.wasPressed(platform::Action::Jump) && p.mode == world::GameMode::Creative) {
+                if (p.sinceJump < 0.3f) {
+                    p.flying = !p.flying;
+                    p.sinceJump = 10.0f;
+                } else {
+                    p.sinceJump = 0.0f;
+                }
+            }
+            if (p.flying && p.state.onGround && !c.move.jump)
+                p.flying = false; // landing ends creative flight
+            c.move.fly = p.flying;
+        }
+        p.sinceJump += tickSeconds;
+        if (p.mode == world::GameMode::Spectator) {
+            c.move.noclip = true;
+            c.move.fly = true;
+            c.attack = c.use = false;
+        }
+        if (p.wantStats && sequence - p.statsAskedAt >= 15) {
+            c.wantStats = true;
+            p.wantStats = false;
+            p.statsAskedAt = sequence;
         }
         if (!p.inventoryOps.empty()) {
             c.inventory = p.inventoryOps.front();
@@ -911,6 +1047,10 @@ void Client::Impl::tick() {
         if (!p.signOps.empty()) {
             c.sign = p.signOps.front();
             p.signOps.pop_front();
+        }
+        if (!p.chatOut.empty()) {
+            c.chat = std::move(p.chatOut.front());
+            p.chatOut.pop_front();
         }
         if (!p.edits.empty()) {
             c.edit = p.edits.front();
@@ -1027,6 +1167,18 @@ std::span<const render::View> Client::frame(f32 dt, std::span<const platform::In
             if (foe && foe->distance <= kReach && p.target)
                 p.target.reset();
         }
+        p.aimsAtCreature = foe && foe->distance <= kReach;
+        // Using a villager opens its trade screen (the server checks reach and that it is awake).
+        if (foe && foe->distance <= kReach && s.survival && p.input.connected &&
+            p.input.wasPressed(platform::Action::Place) &&
+            creatures::defaultCatalog().get(foe->archetype).temperament == creatures::Temperament::Villager) {
+            net::InventoryRequest open;
+            open.op = net::InventoryOp::OpenTrade;
+            open.entity = foe->id;
+            p.inventoryOps.push_back(open);
+            p.input.down.reset(static_cast<usize>(platform::Action::Place));
+            p.input.pressed.reset(static_cast<usize>(platform::Action::Place));
+        }
         const items::ItemDesc* held = s.heldItem(p);
         const bool bow = held && held->weapon.type == items::WeaponClass::Bow;
         if (bow) { // right click draws the bow instead of placing; left click still mines
@@ -1043,13 +1195,15 @@ std::span<const render::View> Client::frame(f32 dt, std::span<const platform::In
         p.eating = p.input.connected && s.state == ClientState::Connected && s.wantsToEat(p, held, s.combat.food(static_cast<u32>(i)));
         if (s.combat.updateEating(static_cast<u32>(i), held, p.eating, s.frameDt)) {
             SoundEvent bite;
-            bite.kind = SoundKind::Eat;
+            bite.kind = held && held->isDrinkable() ? SoundKind::Drink : SoundKind::Eat;
             bite.position = p.camera.position;
             bite.local = static_cast<u32>(i);
             s.sounds.raiseLater(bite);
         }
         const u32 before = s.combat.localSwings(static_cast<u32>(i));
         s.combat.updateLocal(static_cast<u32>(i), held, attacking, drawing, foe, s.frameDt);
+        s.combat.setBoss(static_cast<u32>(i), p.hasState ? nearestBoss(s.entityView.smoothed(), p.camera.position, 48.0f)
+                                                         : std::nullopt);
         if (s.combat.localSwings(static_cast<u32>(i)) != before)
             s.swings.start(p.id, true);
         s.sounds.localSwings(static_cast<u32>(i), s.combat.localSwings(static_cast<u32>(i)), p.camera.position);
@@ -1116,6 +1270,10 @@ std::span<const render::View> Client::frame(f32 dt, std::span<const platform::In
                                        : p.camera.makeView(vp, vpAspect, dist);
         applyMediumFog(v, w);
         v.timeOfDay = s.world.dayLength() > 0 ? world::timeOfDayAt(s.world.dayClock(), s.world.dayLength()) : -1.0f;
+        if (const net::EffectsSnapshot* fx = s.world.effects(p.id))
+            for (const net::EffectInfo& e : fx->effects)
+                if (e.type == static_cast<u8>(items::EffectType::NightVision)) // fades over its last ten seconds
+                    v.nightVision = std::min(1.0f, static_cast<f32>(e.seconds) / 10.0f);
         if (p.target) {
             v.hasHighlight = true;
             v.highlightVoxel = p.target->block;
@@ -1230,6 +1388,15 @@ void Client::requestOpenContainer(u32 local, ivec3 voxel) {
     m_impl->players[local].inventoryOps.push_back(open);
 }
 
+void Client::requestEnchant(u32 local, u8 offer) {
+    if (local >= m_impl->players.size())
+        return;
+    net::InventoryRequest r;
+    r.op = net::InventoryOp::Enchant;
+    r.to = offer;
+    m_impl->players[local].inventoryOps.push_back(r);
+}
+
 void Client::requestCloseContainer(u32 local) {
     if (local >= m_impl->players.size())
         return;
@@ -1251,17 +1418,96 @@ void Client::requestSignText(u32 local, ivec3 voxel, const world::SignLines& lin
         m_impl->players[local].signOps.push_back({true, voxel, world::sanitizeSignLines(lines)});
 }
 
-// TODO(Q1): chat.
-void Client::sendChat(u32, std::string) {}
-std::vector<net::ChatMessage> Client::takeChat(u32) { return {}; }
+void Client::sendChat(u32 local, std::string text) {
+    if (local >= m_impl->players.size())
+        return;
+    text = net::sanitizeChat(text);
+    if (!text.empty())
+        m_impl->players[local].chatOut.push_back(std::move(text));
+}
+
+std::vector<net::ChatMessage> Client::takeChat(u32 local) {
+    if (local >= m_impl->players.size())
+        return {};
+    return std::exchange(m_impl->players[local].chatIn, {});
+}
+
+std::span<const std::string> Client::advancements(u32 local) const {
+    if (local >= m_impl->players.size())
+        return {};
+    return m_impl->players[local].advancements;
+}
+
+std::vector<std::string> Client::takeNewAdvancements(u32 local) {
+    if (local >= m_impl->players.size())
+        return {};
+    return std::exchange(m_impl->players[local].newAdvancements, {});
+}
+
+void Client::requestStats(u32 local) {
+    if (local < m_impl->players.size())
+        m_impl->players[local].wantStats = true;
+}
+
+std::span<const net::StatValue> Client::stats(u32 local) const {
+    if (local >= m_impl->players.size())
+        return {};
+    return m_impl->players[local].stats;
+}
+
+void Client::requestCreativeTake(u32 local, items::ItemId item, u8 slot, u8 count) {
+    if (local >= m_impl->players.size())
+        return;
+    net::InventoryRequest r;
+    r.op = net::InventoryOp::CreativeTake;
+    r.item = item;
+    r.to = slot;
+    r.times = count;
+    m_impl->players[local].inventoryOps.push_back(r);
+}
 
 PlayerStatus Client::status(u32 local) const {
-    return m_impl->combat.status(local);
+    PlayerStatus st = m_impl->combat.status(local);
+    if (local < m_impl->players.size()) {
+        st.mode = m_impl->players[local].mode;
+        if (const net::PlayerHome* h = m_impl->world.home(m_impl->players[local].id)) {
+            st.hasHome = true;
+            st.home = h->position;
+            st.homeIsBed = h->bed;
+        }
+    }
+    st.hardcore = m_impl->hardcore;
+    return st;
 }
+
+const world::MapStore& Client::map() const { return m_impl->world.map(); }
 
 std::span<const SoundEvent> Client::soundEvents() const { return m_impl->sounds.events(); }
 std::span<const Client::Ear> Client::ears() const { return m_impl->ears; }
 
 u32 Client::localPlayerCount() const { return static_cast<u32>(m_impl->players.size()); }
+
+} // namespace dc::client
+
+namespace dc::client {
+
+void Client::requestOpenTrade(u32 local, net::EntityId villager) {
+    if (local >= m_impl->players.size())
+        return;
+    net::InventoryRequest open;
+    open.op = net::InventoryOp::OpenTrade;
+    open.entity = villager;
+    m_impl->players[local].inventoryOps.push_back(open);
+}
+
+void Client::requestTrade(u32 local, u16 offer, u8 times) {
+    if (local >= m_impl->players.size())
+        return;
+    net::InventoryRequest buy;
+    buy.op = net::InventoryOp::Trade;
+    buy.recipe = offer;
+    buy.times = std::max<u8>(times, 1);
+    m_impl->players[local].inventoryOps.push_back(buy);
+}
 
 } // namespace dc::client

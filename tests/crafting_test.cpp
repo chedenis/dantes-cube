@@ -483,8 +483,8 @@ TEST(Protocol, InventoryFieldsRoundTrip) {
 
     // A bad op is rejected rather than misread.
     std::vector<std::byte> bytes = net::encodeMessage(cmds);
-    const usize opAt = bytes.size() - 18; // op, recipe(2), times, from, to, container(12)
-    bytes[opAt] = std::byte{9};
+    const usize opAt = bytes.size() - 20; // op, recipe(2), times, from, to, container(12), item(2)
+    bytes[opAt] = std::byte{11};
     EXPECT_FALSE(net::decodeMessage(bytes));
 }
 
@@ -724,7 +724,10 @@ TEST(GameContent, ToolsAreCraftableAtAWorkbench) {
             EXPECT_GT(d.durability, 0) << name;
             const std::vector<items::RecipeId> rs = g.content->recipes.producing(id);
             ASSERT_EQ(rs.size(), 1u) << name;
-            EXPECT_EQ(g.content->recipes.get(rs[0]).station, "workbench") << name;
+            // Hellfire gear is a smithing upgrade of garnet gear (docs/enchanting.md).
+            EXPECT_EQ(g.content->recipes.get(rs[0]).station,
+                      std::string(tier) == "hellfire" ? "smithing_table" : "workbench")
+                << name;
         }
     EXPECT_NE(g.item("shears"), items::kNoItem);
     // Tier order: every better material harvests at least as much.

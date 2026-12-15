@@ -13,6 +13,7 @@
 #include "dc/core/hash.hpp"
 #include "dc/core/log.hpp"
 #include "dc/items/armor.hpp"
+#include "dc/items/enchant.hpp"
 #include "dc/items/player_save.hpp"
 #include "dc/items/tools.hpp"
 #include "dc/core/profile.hpp"
@@ -21,10 +22,19 @@
 #include "dc/world/region.hpp"
 #include "dc/world/signs.hpp"
 
+#include "alchemy.hpp"
+#include "builtin_commands.hpp"
+#include "chests.hpp"
+#include "structure_sim.hpp"
+#include "boss_sim.hpp"
 #include "combat.hpp"
+#include "husbandry.hpp"
 #include "fluid_sim.hpp"
+#include "progress_tracker.hpp"
 
 #include <algorithm>
+#include <format>
+#include <sstream>
 #include <tuple>
 #include <optional>
 #include <tuple>
@@ -36,10 +46,56 @@
 namespace dc::sim {
 namespace {
 
+// A line a player typed: '/' runs a command, anything else is chat for everyone.
+void chatFrom(Sim& sim, net::PlayerId player, std::string_view line) {
+    const std::string text = net::sanitizeChat(line);
+    if (text.empty())
+        return;
+    if (text[0] == '/') {
+        sim.runCommand(player, text);
+        return;
+    }
+    sim.say({net::ChatKind::Chat, player, net::kInvalidPlayer, "", text});
+}
+
+// rules.dcr: "difficulty normal", "cheats false" and one "<gamerule> <value>"
+// per line. Unknown lines are ignored (older or newer builds).
+std::string encodeRules(const SimConfig& c) {
+    std::string out = "# Dante's Cube world rules\n";
+    out += std::format("difficulty {}\ncheats {}\nhardcore {}\n", world::difficultyName(c.difficulty),
+                       c.cheats ? "true" : "false", c.hardcore ? "true" : "false");
+    for (std::string_view name : world::gameRuleNames())
+        out += std::format("{} {}\n", name, *world::gameRuleValue(c.rules, name));
+    return out;
+}
+
+void decodeRules(std::string_view text, SimConfig& c) {
+    std::istringstream in{std::string(text)};
+    std::string line;
+    while (std::getline(in, line)) {
+        std::istringstream words(line);
+        std::string key, value;
+        if (!(words >> key >> value) || key[0] == '#')
+            continue;
+        if (key == "difficulty") {
+            if (auto d = world::parseDifficulty(value))
+                c.difficulty = *d;
+        } else if (key == "cheats") {
+            c.cheats = value == "true";
+        } else if (key == "hardcore") {
+            c.hardcore = c.hardcore || value == "true"; // a hardcore world stays one
+        } else {
+            world::setGameRule(c.rules, key, value);
+        }
+    }
+}
+
 constexpr u32 kMaxGeneratePerTick = 64;  // chunk generation budget per tick
 constexpr u32 kUnloadIntervalTicks = 30; // how often far chunks are dropped
 constexpr i32 kUnloadMarginChunks = 1;   // hysteresis beyond the view radius
 constexpr f32 kRestHeight = 0.01f;       // dropped items rest this far above the block below
+constexpr f32 kNightStarts = 0.5f;  // time of day (sunset) from which a bed lets you sleep
+constexpr f32 kSleepSeconds = 3.0f; // everyone asleep this long skips to sunrise
 constexpr f32 kBreakPickupDelaySeconds = 0.6f; // a broken block's drop lies visible this long before pickup
 
 // A small hop out of the broken block, sideways by a direction hashed from
@@ -56,8 +112,18 @@ vec3 breakPopVelocity(ivec3 v, u32 index = 0) {
 constexpr u32 kGrowScansPerTick = 4;     // saved chunks searched for saplings per tick
 constexpr u32 kFluidScansPerTick = 8;    // newly loaded chunks checked for exposed fluid per tick
 constexpr u32 kDrownIntervalTicks = 30;  // one drowning hit per second at zero breath
+constexpr f32 kSafeFallMetres = 3.0f;    // falls up to this far never hurt
+
+// One point per metre past three, rounded up (a 4 m drop costs half a heart).
+u16 fallDamageFor(f32 metres) {
+    const f32 over = metres - kSafeFallMetres;
+    return over > 1e-3f ? static_cast<u16>(std::ceil(over - 1e-3f)) : u16{0};
+}
+
 constexpr u16 kDrownDamage = 1;
 constexpr u32 kLavaIntervalTicks = 15;   // lava burns twice a second
+constexpr i32 kMapLookUp = 96;           // maps survey from this far above a carrier's feet
+constexpr i32 kMapLookDown = 128;        // ... down to this far below
 constexpr u16 kLavaDamage = 2;
 constexpr u16 kBreathRefillPerTick = 10; // a full breath refills in one second
 
@@ -66,6 +132,16 @@ struct NearCache {
     i32 radius = -1;
     std::vector<world::ChunkCoord> chunks;
 };
+
+net::SlotState slotStateOf(const items::ItemStack& st) {
+    net::SlotState s{st.item, st.count, st.instance, st.wear};
+    for (u32 i = 0; i < items::kMaxEnchants && i < net::kSlotEnchants; ++i) {
+        s.enchants[2 * i] = st.enchants[i].id;
+        s.enchants[2 * i + 1] = st.enchants[i].level;
+    }
+    s.repairCost = st.repairCost;
+    return s;
+}
 
 struct VoxelHash {
     usize operator()(ivec3 v) const {
@@ -105,6 +181,8 @@ struct Sim::Impl {
         };
         env.pushPlayer = [this](net::PlayerId id, vec3 impulse) {
             if (PlayerInfo* p = findPlayer(id)) {
+                if (alchemy && alchemy->blocking(*p))
+                    impulse *= 0.5f; // a raised shield takes half the push
                 p->move.velocity.x = impulse.x;
                 p->move.velocity.z = impulse.z;
                 p->move.velocity.y = std::max(p->move.velocity.y, impulse.y);
@@ -122,6 +200,7 @@ struct Sim::Impl {
     const world::BlockRegistry& registry;
     // Day/night clock (ticks) and day length in ticks (0 = no cycle).
     u32 dayClock = 0;
+    u32 sleepTicks = 0; // how long every player has been asleep
     u32 dayLength = 0;
     world::World world;
     worldgen::Generator generator;
@@ -158,6 +237,54 @@ struct Sim::Impl {
         net::Tick expiresAt = 0;
     };
     std::vector<Dropped> dropped;
+    // Experience orbs lying in the world (EntityKind::XpOrb).
+    struct Orb {
+        Sim::XpOrb orb;
+        vec3 velocity{0.0f};
+        net::Tick expiresAt = 0;
+    };
+    std::vector<Orb> orbs;
+    u64 xpRng = 0x5EED;
+    u64 nextXpRoll() { return xpRng = mix64(xpRng + 0x9E3779B97F4A7C15ull); }
+    void dropXp(vec3 at, u32 points) {
+        for (u16 size : items::splitXpOrbs(points)) {
+            const u64 r = nextXpRoll();
+            const f32 ang = static_cast<f32>(r & 0xFFFF) * (6.2831853f / 65536.0f);
+            Orb o;
+            o.orb.entity = nextEntity++;
+            o.orb.position = at;
+            o.orb.points = size;
+            o.velocity = vec3(std::cos(ang) * 1.0f, 3.0f, std::sin(ang) * 1.0f);
+            o.expiresAt = tick + std::max(1u, ticksFor(config->xpOrbLifetimeSeconds));
+            orbs.push_back(o);
+        }
+    }
+    // Points go to Mend gear first (held item, then worn pieces), 2 durability
+    // per point, then to the player's total.
+    void giveXp(PlayerInfo& p, u32 points) {
+        if (points == 0)
+            return;
+        if (config->content) {
+            const items::Content& content = *config->content;
+            const u32 order[] = {p.selectedSlot, items::kFirstArmorSlot, items::kFirstArmorSlot + 1,
+                                 items::kFirstArmorSlot + 2, items::kFirstArmorSlot + 3};
+            for (u32 slot : order) {
+                if (points == 0)
+                    break;
+                items::ItemStack st = p.inventory.slot(slot);
+                if (st.empty() || st.wear == 0 || !items::enchantLevel(st, items::EnchantId::Mend))
+                    continue;
+                (void)content;
+                const u32 fix = std::min<u32>(st.wear, points * items::kMendPerXp);
+                st.wear = static_cast<u16>(st.wear - fix);
+                points -= std::min(points, (fix + items::kMendPerXp - 1) / items::kMendPerXp);
+                p.inventory.setSlot(slot, st);
+                markInventory(p.id);
+            }
+        }
+        p.xp += points;
+    }
+    void stepOrbs(f32 dt);
     // Players who left (or were loaded from the save), by name, waiting to rejoin.
     std::unordered_map<std::string, items::SavedPlayer> savedPlayers;
     net::Tick tick = 0;
@@ -165,7 +292,58 @@ struct Sim::Impl {
     net::EntityId nextEntity = 1;
     std::unique_ptr<creatures::CreatureSystem> creatureSystem; // after the world it reads
     std::unique_ptr<Combat> combat;                            // made in Sim::Sim (needs the config)
+    std::unique_ptr<Alchemy> alchemy;                          // effects, potions, shields (Sim::Sim)
+    std::unique_ptr<Husbandry> husbandry;                      // using items on animals, eggs, kept creatures
+    std::unique_ptr<StructureSim> structures;                  // loot chests and spawners; made in Sim::Sim
+    std::unique_ptr<BossSim> boss;                             // the final boss fight; made in Sim::Sim
     std::vector<creatures::Observer> observers;               // scratch
+
+    // Chat and commands (workstream Q1).
+    std::vector<net::ChatMessage> chat;       // queued for the next TickResult
+    CommandRegistry commands;
+    std::array<u16, creatures::kSpawnCategoryCount> baseCaps{}; // CreatureConfig caps before rules
+    std::unordered_map<net::PlayerId, f32> peacefulRegen;      // seconds towards the next heal
+    std::vector<net::EntityState> creatureScratch;
+    std::filesystem::path rulesFile() const { return config->saveDir / "rules.dcr"; }
+    // Natural spawning caps from the difficulty and doMobSpawning.
+    void applySpawnCaps() {
+        std::array<u16, creatures::kSpawnCategoryCount> caps = baseCaps;
+        if (!config->rules.doMobSpawning)
+            caps.fill(0);
+        if (!world::monstersAllowed(config->difficulty))
+            caps[static_cast<usize>(creatures::SpawnCategory::Monster)] = 0;
+        creatureSystem->setSpawnCaps(caps);
+    }
+    // Peaceful: monsters vanish (checked twice a second) and health refills.
+    void stepPeaceful(f32 dt) {
+        if (world::monstersAllowed(config->difficulty))
+            return;
+        if (tick % 15 == 0) {
+            creatureScratch.clear();
+            creatureSystem->appendStates(creatureScratch);
+            for (const net::EntityState& e : creatureScratch)
+                if (e.kind == net::EntityKind::Monster)
+                    creatureSystem->despawn(e.id);
+        }
+        if (!config->rules.naturalRegeneration)
+            return;
+        for (PlayerInfo& p : players) {
+            if (p.health >= p.maxHealth) {
+                peacefulRegen[p.id] = 0.0f;
+                continue;
+            }
+            f32& t = peacefulRegen[p.id];
+            t += dt;
+            if (t >= world::kPeacefulRegenSeconds) {
+                t -= world::kPeacefulRegenSeconds;
+                ++p.health;
+            }
+        }
+        for (PlayerInfo& p : players) { // and the food bar fills back up
+            if (p.hunger.food < items::kMaxFood && tick % static_cast<net::Tick>(ticksFor(world::kPeacefulRegenSeconds)) == 0)
+                ++p.hunger.food;
+        }
+    }
 
     mutable std::optional<vec3> spawnCache;
     // World spawn: the dry, flat spot nearest the origin (found once, from the
@@ -180,6 +358,23 @@ struct Sim::Impl {
     // The one damage path for players (creatures, fluids, falls). Death respawns
     // at the world spawn with full health; the client snaps to it through its ack.
     void damagePlayer(PlayerInfo& p, u16 amount, creatures::DamageCause cause) {
+        using creatures::DamageCause;
+        const world::GameRules& rules = config->rules;
+        // Creative and spectator players can't be hurt (only /kill reaches them).
+        if (!world::canBeHurt(p.mode) && cause != DamageCause::Generic)
+            return;
+        if ((cause == DamageCause::Fall && !rules.fallDamage) || (cause == DamageCause::Drown && !rules.drowningDamage) ||
+            ((cause == DamageCause::Lava || cause == DamageCause::Fire) && !rules.fireDamage))
+            return;
+        // Monsters hit harder or softer with the difficulty (Normal = their base damage).
+        if (cause == DamageCause::Creature)
+            amount = world::monsterDamage(config->difficulty, amount);
+        if (amount == 0)
+            return;
+        if (cause == creatures::DamageCause::Creature && alchemy && alchemy->shieldStopsCreature(p, amount))
+            return; // a raised shield took it
+        if (alchemy)
+            amount = alchemy->filterDamage(p, amount, cause); // resistance, fire resistance
         if (amount == 0)
             return;
         if (cause == creatures::DamageCause::Creature) {
@@ -188,42 +383,167 @@ struct Sim::Impl {
                 return;
             p.immuneSeconds = config->hurtImmunitySeconds;
         }
+        if (cause == creatures::DamageCause::Creature && config->content)
+            bramble(p);
         amount = armorAbsorb(p, amount, cause);
         if (amount == 0)
             return;
         exhaust(p, items::kExhaustHurt);
+        tracker->hurt(p, std::min(amount, p.health));
         if (amount < p.health) {
             p.health = static_cast<u16>(p.health - amount);
             return;
         }
         ++p.deaths;
         DC_LOG_INFO("sim: player {} died (cause {})", p.id, static_cast<int>(cause));
+        chat.push_back({net::ChatKind::System, net::kInvalidPlayer, net::kInvalidPlayer, "",
+                        p.name + " " + std::string(deathMessage(cause))});
+        tracker->died(p, causeName(cause));
+        returnStation(p); // a station's inputs go back first (and spill with the rest)
+        if (!rules.keepInventory) {
+            dropInventory(p);
+            if (p.xp > 0)
+                dropXp(p.move.position + vec3(0.0f, 0.5f, 0.0f), items::xpDroppedOnDeath(p.xp));
+            p.xp = 0;
+        }
+        if (config->hardcore) {
+            // One life: the player stays where they fell, as a spectator.
+            p.mode = world::GameMode::Spectator;
+            p.containerOpen = false;
+            p.health = p.maxHealth;
+            p.breath = kMaxBreathTicks;
+            p.hunger = items::HungerState{};
+            p.eatSeconds = 0.0f;
+            p.move.velocity = vec3(0.0f);
+            p.attackCooldown = p.drawSeconds = p.immuneSeconds = 0.0f;
+            chat.push_back({net::ChatKind::System, net::kInvalidPlayer, net::kInvalidPlayer, "",
+                            p.name + " has no lives left and now watches as a spectator"});
+            return;
+        }
         p.health = p.maxHealth;
         p.breath = kMaxBreathTicks;
         p.hunger = items::HungerState{};
         p.eatSeconds = 0.0f;
         p.move = world::MoveState{};
+        fallPeak.erase(p.id);
         p.move.position = spawnPoint();
+        p.sleeping = false;
+        if (p.hasBed) {
+            if (const std::optional<vec3> at = bedSpawn(p.bed))
+                p.move.position = *at;
+            else
+                p.hasBed = false; // the bed is gone: back to the world spawn from now on
+        }
         p.attackCooldown = p.drawSeconds = p.immuneSeconds = 0.0f;
+        items::clearEffects(p.effects);
+        p.shieldUpSeconds = p.shieldDisabledSeconds = 0.0f;
+    }
+
+    // Stat names for killed_by.<cause> when no creature is known.
+    static std::string_view causeName(creatures::DamageCause cause) {
+        using creatures::DamageCause;
+        switch (cause) {
+        case DamageCause::Fall: return "fall";
+        case DamageCause::Drown: return "drowning";
+        case DamageCause::Lava: return "lava";
+        case DamageCause::Fire: return "fire";
+        case DamageCause::Creature: return "monster";
+        case DamageCause::Suffocate: return "suffocation";
+        case DamageCause::Melee: return "player";
+        case DamageCause::Projectile: return "arrow";
+        case DamageCause::Generic: break;
+        }
+        return "other";
+    }
+
+    // Bramble on worn armour hurts the nearest monster (the one that hit).
+    std::vector<creatures::Target> brambleTargets; // scratch
+    void bramble(PlayerInfo& p) {
+        const u16 back = items::brambleDamage(p.inventory.armor(), nextXpRoll());
+        if (back == 0)
+            return;
+        const vec3 centre = p.move.position + vec3(0.0f, 0.9f, 0.0f);
+        creatureSystem->query(centre, 3.5f, brambleTargets);
+        const creatures::Target* best = nullptr;
+        f32 bestD = 1e9f;
+        for (const creatures::Target& t : brambleTargets) {
+            const f32 d = glm::distance((t.min + t.max) * 0.5f, centre);
+            if (t.kind == net::EntityKind::Monster && d < bestD) {
+                bestD = d;
+                best = &t;
+            }
+        }
+        if (!best)
+            return;
+        creatures::Hit h;
+        h.amount = back;
+        h.cause = creatures::DamageCause::Melee;
+        h.from = p.move.position;
+        h.knockback = 1.0f;
+        h.attacker = p.id;
+        creatureSystem->hit(best->id, h);
+    }
+
+    static std::string_view deathMessage(creatures::DamageCause cause) {
+        using creatures::DamageCause;
+        switch (cause) {
+        case DamageCause::Fall: return "fell from a high place";
+        case DamageCause::Drown: return "drowned";
+        case DamageCause::Lava: return "tried to swim in lava";
+        case DamageCause::Fire: return "burned to death";
+        case DamageCause::Creature: return "was slain by a monster";
+        case DamageCause::Suffocate: return "suffocated in a wall";
+        case DamageCause::Melee: return "was slain by another player";
+        case DamageCause::Projectile: return "was shot";
+        case DamageCause::Generic: break;
+        }
+        return "died";
+    }
+
+    // Death without keepInventory: everything (worn armour too) spills where
+    // the player died, like a broken chest.
+    void dropInventory(PlayerInfo& p) {
+        if (!config->content)
+            return;
+        const vec3 at = p.move.position + vec3(0.0f, 0.5f, 0.0f);
+        u32 n = 0;
+        for (u32 i = 0; i < items::kTotalSlots; ++i) {
+            const items::ItemStack st = p.inventory.slot(i);
+            if (st.empty())
+                continue;
+            const f32 a = static_cast<f32>(n++) * 2.399963f; // golden angle: spread around the spot
+            spawnDropped(at, vec3(std::cos(a) * 1.5f, 3.0f, std::sin(a) * 1.5f), st, config->dropPickupDelaySeconds);
+            p.inventory.setSlot(i, {});
+        }
+        if (n > 0)
+            markInventory(p.id);
     }
 
     // Worn armour (dc/items/armor.hpp): hits are cut by defense and wear every
     // worn piece; lava and fire by fire protection. The fraction left over is
-    // carried per player, so many small hits still add up. Other causes
-    // (falls, drowning, suffocation) go straight through.
+    // carried per player, so many small hits still add up. Falls go through
+    // armour but Featherfall (and Guard) enchantments cut them; drowning and
+    // suffocation go straight through.
     u16 armorAbsorb(PlayerInfo& p, u16 amount, creatures::DamageCause cause) {
         using creatures::DamageCause;
         const bool hit = cause == DamageCause::Creature || cause == DamageCause::Melee ||
                          cause == DamageCause::Projectile;
         const bool fire = cause == DamageCause::Lava || cause == DamageCause::Fire;
-        if (!config->content || (!hit && !fire))
+        const bool fall = cause == DamageCause::Fall;
+        if (!config->content || (!hit && !fire && !fall))
             return amount;
         const items::Content& content = *config->content;
         const items::ArmorTotals worn = items::wornArmor(content.items, p.inventory);
         if (worn.pieces == 0)
             return amount;
         const f32 raw = static_cast<f32>(amount);
-        const f32 left = hit ? items::armorReducedDamage(raw, worn) : items::fireReducedDamage(raw, worn);
+        f32 left = hit ? items::armorReducedDamage(raw, worn) : fire ? items::fireReducedDamage(raw, worn) : raw;
+        // Enchantments (Guard, Emberward, Arrowward, Featherfall) cut what armour left.
+        const items::HitKind kind = cause == DamageCause::Projectile ? items::HitKind::Projectile
+                                    : hit                            ? items::HitKind::Attack
+                                    : fire                           ? items::HitKind::Fire
+                                                                     : items::HitKind::Fall;
+        left = items::protectionReducedDamage(left, items::protectionFactor(p.inventory.armor(), kind));
         if (hit) {
             const u16 wear = items::armorWearForHit(raw);
             for (u32 i = items::kFirstArmorSlot; i < items::kTotalSlots; ++i) {
@@ -298,10 +618,17 @@ struct Sim::Impl {
     bool applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEdit& out);
     // Sign text: the store (whole world, saved to signs.dcs) and this tick's changes.
     world::SignStore signs;
+    // The world map (workstream P): columns surveyed around players who carry
+    // a map, a few rows of each player's square per tick (mapRow: the next one).
+    world::MapStore map;
+    std::unordered_map<net::PlayerId, i32> mapRow;
+    std::filesystem::path mapFile() const { return config->saveDir / "map.dcm"; }
+    void tickMap();
     std::vector<world::SignText> signChanges;
     std::vector<world::SignText> generatedScratch;
     void applySign(const PlayerInfo& p, const net::SignEditRequest& req);
     void addGeneratedSigns(world::ChunkCoord c);
+    void addGeneratedChests(world::ChunkCoord c);
     // Text on voxels that stopped being signs (broken, replaced, washed away) goes.
     void dropStaleSigns(std::span<const net::BlockEdit> edits) {
         for (const net::BlockEdit& e : edits)
@@ -328,22 +655,47 @@ struct Sim::Impl {
         sp.hasPosition = true;
         sp.position = p.move.position;
         sp.selectedSlot = p.selectedSlot;
+        sp.hasBed = p.hasBed;
+        sp.bed = p.bed;
         sp.inventory = p.inventory;
+        sp.effects = p.effects;
+        sp.xp = p.xp;
+        sp.enchantSeed = p.enchantSeed;
+        // Items left in an open station count as carried.
+        for (u32 i = 0; i < items::kStationOutput; ++i)
+            if (!p.station[i].empty() && config->content)
+                sp.inventory.add(config->content->items, p.station[i]);
         return sp;
     }
     std::filesystem::path playersFile() const { return config->saveDir / "players.dcp"; }
+    // Statistics, advancements and game modes (workstream Q2).
+    std::unique_ptr<ProgressTracker> tracker;
+    std::unordered_map<std::string, items::SavedProgress> savedProgress; // players not here, by name
+    std::filesystem::path progressFile() const { return config->saveDir / "progress.dcp"; }
     std::filesystem::path furnacesFile() const { return config->saveDir / "furnaces.dcf"; }
+    std::filesystem::path brewingFile() const { return config->saveDir / "brewing.dcb"; }
+    // Brewing stands by voxel, like furnaces (dc/items/brewing.hpp).
+    std::unordered_map<ivec3, items::BrewingState, VoxelHash> brewing;
+    // Who last had each stand open: credited with the "brewed" statistic.
+    std::unordered_map<ivec3, net::PlayerId, VoxelHash> brewer;
+    std::filesystem::path creaturesFile() const { return config->saveDir / "creatures.dck"; }
     std::filesystem::path campfiresFile() const { return config->saveDir / "campfires.dcf"; }
 
     // Hunger (dc/items/hunger.hpp): survival only.
     bool hungerOn() const { return config->content && config->hunger; }
     void exhaust(PlayerInfo& p, f32 amount) {
-        if (hungerOn())
-            items::addExhaustion(p.hunger, amount);
+        if (hungerOn() && p.mode == world::GameMode::Survival) // Peaceful: no drain (dc/world/rules.hpp)
+            items::addExhaustion(p.hunger, amount * world::hungerDrainScale(config->difficulty));
     }
     std::unordered_map<net::PlayerId, items::ItemId> eatingItem; // what eatSeconds counts towards
     std::unordered_map<net::PlayerId, f32> fireSeconds;          // standing in a campfire
     void movementExhaustion(PlayerInfo& p, const world::MoveState& before, const world::MoveInput& in);
+    // Fall damage (Minecraft rules): the highest feet height since the player
+    // last stood on the ground, water, a ladder or slow falling. Only players
+    // that have touched the ground since joining, respawning or a teleport are
+    // tracked, so a spawn drop or /tp never hurts.
+    std::unordered_map<net::PlayerId, f32> fallPeak;
+    void trackFall(PlayerInfo& p, const world::MoveState& before);
     void stepEating(PlayerInfo& p, bool use, f32 dt);
     void tickHunger(PlayerInfo& p, f32 dt);
     void giveOrDrop(PlayerInfo& p, items::ItemStack st);
@@ -354,30 +706,170 @@ struct Sim::Impl {
     bool useCampfire(PlayerInfo& p, const net::EditRequest& e);
     void dropCampfire(ivec3 voxel);
     void tickCampfires(f32 dt);
+    std::filesystem::path chestsFile() const { return config->saveDir / "chests.dcc"; }
+    std::filesystem::path structuresFile() const { return config->saveDir / "structures.dcs"; }
+    std::filesystem::path bossFile() const { return config->saveDir / "boss.dcb"; }
 
     // Furnaces by voxel (made when first opened), ticked whether or not their
     // chunk is loaded; what each player was last sent about their open one.
     std::unordered_map<ivec3, items::FurnaceState, VoxelHash> furnaces;
     std::unordered_map<net::PlayerId, net::ContainerSnapshot> containerSent;
+    // Chests and barrels by voxel (made when first opened, forgotten again
+    // once empty and closed), saved to chests.dcc.
+    std::unordered_map<ivec3, ChestSlots, VoxelHash> chests;
+    bool isChestAt(ivec3 v) const {
+        return config->content && world.hasChunk(world::chunkOf(v)) && config->content->isChest(world.getBlock(v));
+    }
+    bool isStorageAt(ivec3 v) const {
+        return config->content && world.hasChunk(world::chunkOf(v)) && config->content->isStorage(world.getBlock(v));
+    }
+    // The halves of the storage opened at `v`: one voxel, or a double chest's
+    // two (lower x, then lower z, first).
+    std::vector<ivec3> storageHalves(ivec3 v) const {
+        std::vector<ivec3> out{v};
+        if (isChestAt(v))
+            if (const std::optional<ivec3> other = chestPartner(v, [this](ivec3 n) { return isChestAt(n); })) {
+                out.push_back(*other);
+                if (other->x < v.x || other->z < v.z)
+                    std::swap(out[0], out[1]);
+            }
+        return out;
+    }
+    void dropChest(ivec3 voxel);
+    void sweepChests();
     // A container slot (net::kContainerSlotBase + i) or an inventory slot.
+    // Stations (enchanting table, anvil, grindstone, smithing table): what
+    // kind the open block is, None for furnaces and anything else.
+    net::ContainerKind stationKind(const PlayerInfo& p) const {
+        if (!p.containerOpen || !config->content || !world.hasChunk(world::chunkOf(p.container)))
+            return net::ContainerKind::None;
+        const items::Content& c = *config->content;
+        const world::BlockId b = world.getBlock(p.container);
+        if (c.isEnchantingTable(b))
+            return net::ContainerKind::EnchantingTable;
+        if (c.isAnvil(b))
+            return net::ContainerKind::Anvil;
+        if (c.isGrindstone(b))
+            return net::ContainerKind::Grindstone;
+        if (c.isSmithingTable(b))
+            return net::ContainerKind::SmithingTable;
+        return net::ContainerKind::None;
+    }
+    u32 bookshelvesAround(ivec3 table) const {
+        const items::Content& c = *config->content;
+        return items::countBookshelves([&](i32 dx, i32 dy, i32 dz) {
+            const ivec3 v = table + ivec3(dx, dy, dz);
+            if (!world.hasChunk(world::chunkOf(v)) || !c.isBookshelf(world.getBlock(v)))
+                return false;
+            // The block between the shelf and the table must be air.
+            const ivec3 gap = table + ivec3(dx / 2, dy, dz / 2);
+            return world.getBlock(gap) == world::kAir;
+        });
+    }
+    items::StationResult stationResult(const PlayerInfo& p, net::ContainerKind kind) {
+        const items::Content& c = *config->content;
+        const items::ItemStack& a = p.station[items::kStationLeft];
+        const items::ItemStack& b = p.station[items::kStationRight];
+        switch (kind) {
+        case net::ContainerKind::Anvil: return items::anvilResult(c, a, b);
+        case net::ContainerKind::Grindstone: return items::grindstoneResult(c, a, b, mix64(p.enchantSeed ^ 0x6121D));
+        case net::ContainerKind::SmithingTable: return items::smithingResult(c, a, b);
+        default: return {};
+        }
+    }
+    u32 stationSlots(net::ContainerKind kind) const {
+        return kind == net::ContainerKind::EnchantingTable ? items::kEnchantTableSlots : items::kStationSlots;
+    }
+    bool enchant(PlayerInfo& p, u32 index);
+    bool closeContainer(PlayerInfo& p);
+    // Items left in a closed station go back to the inventory or fall at the player's feet.
+    void returnStation(PlayerInfo& p) {
+        for (u32 i = 0; i < items::kStationOutput; ++i) {
+            items::ItemStack& st = p.station[i];
+            if (st.empty())
+                continue;
+            const u32 left = config->content ? p.inventory.add(config->content->items, st) : st.count;
+            if (left > 0) {
+                items::ItemStack rest = st;
+                rest.count = static_cast<u16>(left);
+                spawnDropped(p.move.position + vec3(0.0f, 1.2f, 0.0f), vec3(0.0f, 1.0f, 0.0f), rest, config->dropPickupDelaySeconds);
+            }
+            st = {};
+            markInventory(p.id);
+        }
+        p.station = {};
+    }
+
     struct SlotRef {
-        items::FurnaceState* furnace = nullptr; // null: inventory slot
-        u32 index = 0;
+        items::FurnaceState* furnace = nullptr; // furnace slot
+        items::ItemStack* station = nullptr;    // station input slot
+        ChestSlots* chest = nullptr;            // chest or barrel slot
+        u32 index = 0;                          // inventory slot when all are null
+        bool output = false;                    // a station's output preview
+        items::BrewingState* stand = nullptr;   // brewing stand slot
     };
     std::optional<SlotRef> slotRef(PlayerInfo& p, u32 slot);
-    items::ItemStack getSlot(const PlayerInfo& p, SlotRef r) const {
-        return r.furnace ? r.furnace->slots[r.index] : p.inventory.slot(r.index);
+    items::ItemStack getSlot(const PlayerInfo& p, SlotRef r) {
+        if (r.output)
+            return stationResult(p, stationKind(p)).output;
+        return r.furnace ? r.furnace->slots[r.index]
+               : r.station ? *r.station
+               : r.chest   ? (*r.chest)[r.index]
+               : r.stand   ? r.stand->slots[r.index]
+                           : p.inventory.slot(r.index);
     }
     void setSlot(PlayerInfo& p, SlotRef r, items::ItemStack st) {
         if (st.count == 0)
             st = {};
         if (r.furnace)
             r.furnace->slots[r.index] = st;
+        else if (r.station)
+            *r.station = st;
+        else if (r.chest)
+            (*r.chest)[r.index] = st;
+        else if (r.stand)
+            r.stand->slots[r.index] = st;
         else
             p.inventory.setSlot(r.index, st);
     }
-    bool accepts(SlotRef r, const items::ItemStack& st) const {
+    // Beds and buckets: Place with no block (see net::EditRequest).
+    bool useBed(PlayerInfo& p, ivec3 bed);
+    bool useBucket(PlayerInfo& p, const net::EditRequest& e, net::BlockEdit& out);
+    // Where a player whose bed is at `bed` gets up: a free spot beside it, else on top.
+    std::optional<vec3> bedSpawn(ivec3 bed) const;
+    bool accepts(const PlayerInfo& p, SlotRef r, const items::ItemStack& st) const {
+        if (r.output)
+            return st.empty();
+        if (r.stand)
+            return items::brewingAccepts(*config->content, r.index, st);
+        if (r.station && stationKind(p) == net::ContainerKind::EnchantingTable && r.index == items::kEnchantFuelSlot)
+            return st.empty() || st.item == config->content->enchantFuel;
         return !r.furnace || items::furnaceAccepts(*config->content, r.index, st);
+    }
+    // Most a slot holds: the table's item slot and a brewing stand's bottle slots take one.
+    u32 slotMax(const PlayerInfo& p, SlotRef r, items::ItemId item) const {
+        if (r.stand && r.index < items::kBrewBottles)
+            return 1;
+        if (r.station && stationKind(p) == net::ContainerKind::EnchantingTable && r.index == items::kEnchantItemSlot)
+            return 1;
+        return config->content->items.maxStack(item);
+    }
+    void dropBrewing(ivec3 voxel);
+    void tickBrewing(f32 dt);
+    bool takeStationOutput(PlayerInfo& p, SlotRef dst);
+    void smeltXp(PlayerInfo& p, const items::ItemStack& taken) {
+        const items::Content& c = *config->content;
+        for (items::RecipeId id : c.recipes.producing(taken.item)) {
+            const items::Recipe& r = c.recipes.get(id);
+            if (!r.smelting || r.xp <= 0.0f)
+                continue;
+            p.xpCarry += r.xp * static_cast<f32>(taken.count) / static_cast<f32>(std::max<u16>(1, r.output.count));
+            const f32 whole = std::floor(p.xpCarry);
+            p.xpCarry -= whole;
+            if (whole >= 1.0f)
+                dropXp(p.move.position + vec3(0.0f, 0.8f, 0.0f), static_cast<u32>(whole));
+            return;
+        }
     }
     bool containerMove(PlayerInfo& p, u32 from, u32 to, u32 count);
     bool openContainer(PlayerInfo& p, ivec3 voxel);
@@ -385,6 +877,22 @@ struct Sim::Impl {
     void dropFurnace(ivec3 voxel);
     void tickFurnaces(f32 dt);
     void containerUpdates(std::vector<net::ContainerSnapshot>& out);
+
+    // Trading (dc/items/trading.hpp): one trader per villager anyone has
+    // opened, and the villager each player is trading with.
+    std::unordered_map<net::EntityId, items::TraderState> traders;
+    std::unordered_map<net::PlayerId, net::EntityId> trading;
+    struct VillagerView {
+        creatures::CreatureInfo info;
+        vec3 min{0.0f};
+        vec3 max{0.0f};
+    };
+    std::optional<VillagerView> villager(net::EntityId id) const;
+    bool canTradeWith(const PlayerInfo& p, const VillagerView& v) const;
+    items::ProfessionId professionFor(const VillagerView& v) const;
+    bool openTrade(PlayerInfo& p, net::EntityId entity);
+    bool tradeWith(PlayerInfo& p, u16 offer, u32 times);
+    void tickTraders(f32 dt);
     // Same rule for shaped collision (slabs, stairs, fences, ladders).
     world::VoxelCollision collision(ivec3 v) const {
         if (!world.hasChunk(world::chunkOf(v))) {
@@ -408,7 +916,15 @@ struct Sim::Impl {
         if (b >= growable.size() || !growable[b])
             return;
         std::erase_if(growing, [&](const Growing& g) { return g.voxel == v; });
-        growing.push_back({v, b, tick + std::max(1u, ticksFor(config->growth->growSeconds(b, nextGrowRoll())))});
+        growing.push_back({v, b, tick + growTicks(b)});
+    }
+    // randomTickSpeed 3 is normal speed; 0 stops growth (checked again every minute).
+    u32 growTicks(world::BlockId b) {
+        const f32 seconds = config->growth->growSeconds(b, nextGrowRoll());
+        const i32 speed = config->rules.randomTickSpeed;
+        if (speed <= 0)
+            return ticksFor(60.0f);
+        return std::max(1u, ticksFor(seconds * 3.0f / static_cast<f32>(speed)));
     }
     void scanForGrowing(world::ChunkCoord c);
     void stepGrowth(std::vector<net::BlockEdit>& edits);
@@ -494,7 +1010,7 @@ void Sim::Impl::stepGrowth(std::vector<net::BlockEdit>& edits) {
         grown.clear();
         config->growth->grow(at, g.voxel, g.block, mix64(config->seed.value ^ mix64(growRng ^ tick)), grown);
         if (grown.empty()) {
-            g.due = tick + std::max(1u, ticksFor(config->growth->growSeconds(g.block, nextGrowRoll())));
+            g.due = tick + growTicks(g.block);
             ++i;
             continue;
         }
@@ -552,11 +1068,32 @@ bool Sim::Impl::applyInventory(PlayerInfo& p, const net::InventoryRequest& req) 
     switch (req.op) {
     case net::InventoryOp::None:
         return false;
+    case net::InventoryOp::Enchant:
+        return enchant(p, req.to);
     case net::InventoryOp::OpenContainer:
         return openContainer(p, req.container);
     case net::InventoryOp::CloseContainer:
-        p.containerOpen = false;
-        return false;
+        trading.erase(p.id);
+        return closeContainer(p);
+    case net::InventoryOp::OpenTrade:
+        return openTrade(p, req.entity);
+    case net::InventoryOp::Trade:
+        return tradeWith(p, req.recipe, std::max<u32>(1, req.times));
+    case net::InventoryOp::CreativeTake: {
+        // The creative palette: any item into any storage slot (armour slots
+        // still take only matching armour, through MoveSlot).
+        if (p.mode != world::GameMode::Creative || req.to >= items::kInventorySlots)
+            return false;
+        if (req.item == items::kNoItem) {
+            p.inventory.setSlot(req.to, {});
+            return true;
+        }
+        if (!content.items.valid(req.item))
+            return false;
+        const u16 n = static_cast<u16>(std::clamp<u32>(req.times, 1, content.items.maxStack(req.item)));
+        p.inventory.setSlot(req.to, {req.item, n, 0, 0});
+        return true;
+    }
     case net::InventoryOp::MoveSlot:
         if (req.from >= net::kContainerSlotBase || req.to >= net::kContainerSlotBase)
             return containerMove(p, req.from, req.to, 0);
@@ -582,21 +1119,28 @@ bool Sim::Impl::applyInventory(PlayerInfo& p, const net::InventoryRequest& req) 
         const f32 cp = std::cos(p.pitch);
         const vec3 fwd(-std::sin(yw) * cp, std::sin(p.pitch), -std::cos(yw) * cp);
         spawnDropped(eyeOf(p) + fwd * 0.4f - vec3(0.0f, 0.3f, 0.0f), fwd * 4.0f + vec3(0.0f, 1.5f, 0.0f),
-                     {held.item, n, held.instance, held.wear}, config->dropPickupDelaySeconds);
+                     [&] {
+                         items::ItemStack thrown = held;
+                         thrown.count = n;
+                         return thrown;
+                     }(),
+                     config->dropPickupDelaySeconds);
         return true;
     }
     case net::InventoryOp::Craft: {
         if (req.recipe >= content.recipes.size())
             return false;
         const items::Recipe& recipe = content.recipes.get(req.recipe);
-        if (recipe.smelting)
-            return false; // cooked in a furnace's slots, not crafted
+        if (recipe.smelting || recipe.smithing)
+            return false; // cooked in a furnace's slots / made at a smithing table, not crafted
         if (recipe.stationBlock != world::kInvalidBlock && !stationNear(p, recipe.stationBlock))
             return false;
         u32 made = 0;
         const u32 times = std::clamp<u32>(req.times, 1, 64);
         while (made < times && p.inventory.craft(content.items, recipe))
             ++made;
+        if (made > 0)
+            tracker->crafted(p, recipe.output.item, made * recipe.output.count);
         return made > 0;
     }
     }
@@ -611,62 +1155,225 @@ bool Sim::Impl::withinReach(const PlayerInfo& p, ivec3 voxel, f32 reach) const {
 
 bool Sim::Impl::openContainer(PlayerInfo& p, ivec3 voxel) {
     const items::Content& content = *config->content;
-    if (!world.hasChunk(world::chunkOf(voxel)) || !content.isFurnace(world.getBlock(voxel)) ||
-        !withinReach(p, voxel, config->maxReach))
+    if (!world.hasChunk(world::chunkOf(voxel)) || !withinReach(p, voxel, config->maxReach))
         return false;
-    furnaces.try_emplace(voxel);
+    const world::BlockId b = world.getBlock(voxel);
+    const bool station = content.isEnchantingTable(b) || content.isAnvil(b) || content.isGrindstone(b) ||
+                         content.isSmithingTable(b);
+    if (!content.isFurnace(b) && !content.isStorage(b) && !station && !content.isBrewingStand(b))
+        return false;
+    const bool changed = closeContainer(p);
+    if (content.isBrewingStand(b))
+        brewing.try_emplace(voxel);
+    else if (content.isFurnace(b))
+        furnaces.try_emplace(voxel);
+    else if (content.isStorage(b))
+        for (const ivec3& half : storageHalves(voxel))
+            chests.try_emplace(half);
+    trading.erase(p.id);
     p.containerOpen = true;
     p.container = voxel;
-    return false; // the inventory itself did not change
+    return changed; // only when a previous station gave items back
+}
+
+bool Sim::Impl::closeContainer(PlayerInfo& p) {
+    const bool hadItems = std::any_of(p.station.begin(), p.station.end(), [](const items::ItemStack& s) { return !s.empty(); });
+    returnStation(p);
+    p.containerOpen = false;
+    return hadItems;
+}
+
+// Enchanting table offer `index`: needs the offer's level and index + 1
+// levels and azurite; the item and seed change.
+bool Sim::Impl::enchant(PlayerInfo& p, u32 index) {
+    if (stationKind(p) != net::ContainerKind::EnchantingTable || index >= items::kEnchantOffers)
+        return false;
+    const items::Content& c = *config->content;
+    items::ItemStack& item = p.station[items::kEnchantItemSlot];
+    items::ItemStack& fuel = p.station[items::kEnchantFuelSlot];
+    const u32 shelves = bookshelvesAround(p.container);
+    const auto offers = items::enchantOffers(c, item, shelves, p.enchantSeed);
+    const items::EnchantOffer& o = offers[index];
+    const u32 level = items::xpLevelOf(p.xp).level;
+    if (o.cost == 0 || level < o.cost || fuel.item != c.enchantFuel || fuel.count < index + 1)
+        return false;
+    const std::optional<u32> left = items::spendLevels(p.xp, index + 1);
+    if (!left)
+        return false;
+    item = items::applyEnchantOffer(c, item, shelves, p.enchantSeed, index);
+    fuel.count = static_cast<u16>(fuel.count - (index + 1));
+    if (fuel.count == 0)
+        fuel = {};
+    p.xp = *left;
+    p.stats.add("enchanted");
+    p.enchantSeed = static_cast<u32>(nextXpRoll());
+    return false; // the station changed, not the inventory (containerUpdates sends it)
+}
+
+// Taking a station's output: spends the inputs (and the anvil's levels).
+bool Sim::Impl::takeStationOutput(PlayerInfo& p, SlotRef dst) {
+    const net::ContainerKind kind = stationKind(p);
+    const items::StationResult r = stationResult(p, kind);
+    if (r.output.empty() || r.tooExpensive || dst.output || dst.station || dst.furnace)
+        return false;
+    if (!getSlot(p, dst).empty())
+        return false;
+    if (kind == net::ContainerKind::Anvil) {
+        const std::optional<u32> left = items::spendLevels(p.xp, r.levelCost);
+        if (!left)
+            return false;
+        p.xp = *left;
+    }
+    items::ItemStack& a = p.station[items::kStationLeft];
+    items::ItemStack& b = p.station[items::kStationRight];
+    if (kind == net::ContainerKind::Grindstone && a.empty()) {
+        b = {}; // the one item was in the bottom slot
+    } else {
+        a = {};
+        b.count = static_cast<u16>(b.count - std::min(b.count, r.rightUsed));
+        if (b.count == 0)
+            b = {};
+    }
+    setSlot(p, dst, r.output);
+    if (r.xpReturned > 0)
+        dropXp(vec3(p.container) + vec3(0.5f, 1.1f, 0.5f), r.xpReturned);
+    p.enchantSeed = static_cast<u32>(nextXpRoll()); // a new grindstone roll next time
+    return true;
 }
 
 std::optional<Sim::Impl::SlotRef> Sim::Impl::slotRef(PlayerInfo& p, u32 slot) {
     if (slot < items::kInventorySlots)
-        return SlotRef{nullptr, slot};
+        return SlotRef{nullptr, nullptr, nullptr, slot, false};
     if (slot < net::kContainerSlotBase || !p.containerOpen)
         return std::nullopt;
     const u32 index = slot - net::kContainerSlotBase;
+    if (auto st = brewing.find(p.container); st != brewing.end()) {
+        if (index >= items::kBrewSlots)
+            return std::nullopt;
+        return SlotRef{nullptr, nullptr, nullptr, index, false, &st->second};
+    }
+    if (const net::ContainerKind kind = stationKind(p); kind != net::ContainerKind::None) {
+        if (index >= stationSlots(kind))
+            return std::nullopt;
+        if (index == items::kStationOutput)
+            return SlotRef{nullptr, nullptr, nullptr, index, true};
+        return SlotRef{nullptr, &p.station[index], nullptr, index, false};
+    }
+    if (isStorageAt(p.container)) {
+        const std::vector<ivec3> halves = storageHalves(p.container);
+        const u32 half = index / kChestSlots;
+        if (half >= halves.size())
+            return std::nullopt;
+        return SlotRef{nullptr, nullptr, &chests[halves[half]], index % kChestSlots, false};
+    }
     auto it = furnaces.find(p.container);
     if (it == furnaces.end() || index >= items::kFurnaceSlots)
         return std::nullopt;
-    return SlotRef{&it->second, index};
+    return SlotRef{&it->second, nullptr, nullptr, index, false};
 }
 
 // Moves between the inventory and the open container (or within it): the
 // whole stack (count 0: merge, else swap) or up to `count` items onto an
 // empty or matching slot. Furnace slots only take what they accept.
 bool Sim::Impl::containerMove(PlayerInfo& p, u32 from, u32 to, u32 count) {
-    const items::ItemRegistry& reg = config->content->items;
     const std::optional<SlotRef> a = slotRef(p, from), b = slotRef(p, to);
     if (!a || !b || from == to)
         return false;
+    if (a->output)
+        return takeStationOutput(p, *b);
     items::ItemStack src = getSlot(p, *a), dst = getSlot(p, *b);
     if (src.empty())
         return false;
     const bool same = !dst.empty() && dst.item == src.item && src.instance == 0 && dst.instance == 0 &&
-                      reg.maxStack(src.item) > 1;
-    if (count > 0 || same) {
+                      src.enchants == dst.enchants && src.repairCost == dst.repairCost && config->content->items.maxStack(src.item) > 1;
+    // Taking from a furnace's output gives its smelting XP.
+    const bool smelted = a->furnace && a->index == items::kFurnaceOutput && !b->furnace;
+    const u16 srcBefore = src.count;
+    if (count > 0 || same || slotMax(p, *b, src.item) < src.count) {
         if (!dst.empty() && !same)
             return false;
-        if (!accepts(*b, src))
+        if (!accepts(p, *b, src))
             return false;
-        const u32 room = reg.maxStack(src.item) - (dst.empty() ? 0u : dst.count);
+        const u32 max = slotMax(p, *b, src.item);
+        const u32 room = max - std::min<u32>(max, dst.empty() ? 0u : dst.count);
         const u32 n = std::min<u32>({count > 0 ? count : src.count, src.count, room});
         if (n == 0)
             return false;
-        if (dst.empty())
-            dst = {src.item, 0, src.instance, src.wear};
+        if (dst.empty()) {
+            dst = src;
+            dst.count = 0;
+        }
         dst.count = static_cast<u16>(dst.count + n);
         src.count = static_cast<u16>(src.count - n);
         setSlot(p, *b, dst);
         setSlot(p, *a, src);
+        if (smelted) {
+            items::ItemStack taken = dst;
+            taken.count = static_cast<u16>(n);
+            smeltXp(p, taken);
+        }
         return true;
     }
-    if (!accepts(*b, src) || !accepts(*a, dst))
+    if (!accepts(p, *b, src) || !accepts(p, *a, dst))
+        return false;
+    if (!dst.empty() && slotMax(p, *a, dst.item) < dst.count)
         return false;
     setSlot(p, *b, src);
     setSlot(p, *a, dst);
+    if (smelted) {
+        items::ItemStack taken = src;
+        taken.count = srcBefore;
+        smeltXp(p, taken);
+    }
     return true;
+}
+
+// A broken brewing stand spills what it held.
+void Sim::Impl::dropBrewing(ivec3 voxel) {
+    auto it = brewing.find(voxel);
+    if (it == brewing.end())
+        return;
+    for (const items::ItemStack& st : it->second.slots)
+        if (!st.empty())
+            spawnDropped(vec3(voxel) + vec3(0.5f, 0.3f, 0.5f), breakPopVelocity(voxel), st, kBreakPickupDelaySeconds);
+    brewing.erase(it);
+    brewer.erase(voxel);
+}
+
+void Sim::Impl::tickBrewing(f32 dt) {
+    if (!config->content)
+        return;
+    const items::Content& content = *config->content;
+    for (auto it = brewing.begin(); it != brewing.end();) {
+        const ivec3 v = it->first;
+        if (world.hasChunk(world::chunkOf(v)) && !content.isBrewingStand(world.getBlock(v))) {
+            ++it;
+            dropBrewing(v);
+            it = brewing.begin();
+            continue;
+        }
+        for (const PlayerInfo& p : players)
+            if (p.containerOpen && p.container == v)
+                brewer[v] = p.id;
+        const auto bottles = [](const items::BrewingState& b) {
+            return std::array<items::ItemStack, 3>{b.slots[0], b.slots[1], b.slots[2]};
+        };
+        const std::array<items::ItemStack, 3> before = bottles(it->second);
+        // A finished brew changes the bottles (starting one only spends fuel).
+        if (items::stepBrewing(content, it->second, dt, config->brewSeconds) && bottles(it->second) != before)
+            if (const auto who = brewer.find(v); who != brewer.end())
+                if (PlayerInfo* p = findPlayer(who->second))
+                    p->stats.add("brewed");
+        const bool idle = it->second.empty() && it->second.fuel == 0;
+        const bool open = std::any_of(players.begin(), players.end(),
+                                      [&](const PlayerInfo& p) { return p.containerOpen && p.container == v; });
+        if (idle && !open) {
+            brewer.erase(v);
+            it = brewing.erase(it);
+        }
+        else
+            ++it;
+    }
 }
 
 // A broken furnace spills what it held.
@@ -678,6 +1385,77 @@ void Sim::Impl::dropFurnace(ivec3 voxel) {
         if (!st.empty())
             spawnDropped(vec3(voxel) + vec3(0.5f, 0.3f, 0.5f), breakPopVelocity(voxel), st, kBreakPickupDelaySeconds);
     furnaces.erase(it);
+}
+
+void Sim::Impl::tickMap() {
+    DC_PROFILE_ZONE();
+    const items::Content* content = config->content.get();
+    if (!content || content->mapItem == items::kNoItem || config->mapRadius < 1.0f)
+        return;
+    const i32 radius = static_cast<i32>(config->mapRadius);
+    const i32 rows = 2 * radius + 1;
+    const f32 sweepTicks = std::max(1.0f, static_cast<f32>(ticksFor(config->mapSweepSeconds)));
+    const i32 rowsPerTick = std::max(1, static_cast<i32>(std::ceil(static_cast<f32>(rows) / sweepTicks)));
+    for (const PlayerInfo& p : players) {
+        if (p.inventory.count(content->mapItem) == 0)
+            continue;
+        const ivec3 at = world::voxelAt(p.move.position);
+        // Look down from a little above the player's head room. A column whose
+        // top scanned voxel is already solid is buried (the player is deep
+        // underground): it keeps what the map knew.
+        const i32 topY = at.y + kMapLookUp;
+        const i32 bottomY = at.y - kMapLookDown;
+        i32& row = mapRow[p.id];
+        for (i32 n = 0; n < rowsPerTick; ++n, row = (row + 1) % rows) {
+            const i32 z = at.z - radius + row;
+            for (i32 x = at.x - radius; x <= at.x + radius; ++x) {
+                const i32 dx = x - at.x, dz = z - at.z;
+                if (dx * dx + dz * dz > radius * radius)
+                    continue;
+                const std::optional<world::MapColumn> top = world::surveyColumn(world, x, z, topY, bottomY);
+                if (!top || top->height >= topY)
+                    continue;
+                map.set(x, z, *top);
+            }
+        }
+    }
+}
+
+// A broken chest or barrel spills what it held (only its own half of a double chest).
+void Sim::Impl::dropChest(ivec3 voxel) {
+    auto it = chests.find(voxel);
+    if (it == chests.end())
+        return;
+    u32 n = 0;
+    for (const items::ItemStack& st : it->second)
+        if (!st.empty())
+            spawnDropped(vec3(voxel) + vec3(0.5f, 0.3f, 0.5f), breakPopVelocity(voxel, n++), st, kBreakPickupDelaySeconds);
+    chests.erase(it);
+}
+
+// Forgets empty chests nobody has open, and spills any whose block is gone.
+void Sim::Impl::sweepChests() {
+    std::vector<ivec3> spill, forget;
+    for (const auto& [v, slots] : chests) {
+        if (world.hasChunk(world::chunkOf(v)) && !isStorageAt(v)) {
+            spill.push_back(v);
+            continue;
+        }
+        if (!chestEmpty(slots))
+            continue;
+        const bool open = std::any_of(players.begin(), players.end(), [&](const PlayerInfo& p) {
+            if (!p.containerOpen)
+                return false;
+            const std::vector<ivec3> halves = storageHalves(p.container);
+            return std::find(halves.begin(), halves.end(), v) != halves.end();
+        });
+        if (!open)
+            forget.push_back(v);
+    }
+    for (const ivec3& v : spill)
+        dropChest(v);
+    for (const ivec3& v : forget)
+        chests.erase(v);
 }
 
 void Sim::Impl::tickFurnaces(f32 dt) {
@@ -721,6 +1499,36 @@ void Sim::Impl::movementExhaustion(PlayerInfo& p, const world::MoveState& before
         exhaust(p, in.sprint ? items::kExhaustSprintJump : items::kExhaustJump);
 }
 
+void Sim::Impl::trackFall(PlayerInfo& p, const world::MoveState& before) {
+    if (p.mode != world::GameMode::Survival) {
+        fallPeak.erase(p.id); // flying or noclip: back in survival, the next landing starts fresh
+        return;
+    }
+    const auto it = fallPeak.find(p.id);
+    const f32 y = p.move.position.y;
+    if (p.move.onGround) {
+        if (it != fallPeak.end() && !before.onGround) {
+            const f32 metres = it->second - y;
+            fallPeak[p.id] = y;
+            const u32 deaths = p.deaths;
+            if (const u16 dmg = fallDamageFor(metres); dmg > 0) {
+                damagePlayer(p, dmg, creatures::DamageCause::Fall);
+                if (p.deaths != deaths)
+                    return; // respawned: damagePlayer forgot the fall
+            }
+        }
+        fallPeak[p.id] = y;
+        return;
+    }
+    if (it == fallPeak.end())
+        return;
+    const world::Immersion imm = world::playerImmersion(p.move, [this](ivec3 v) { return fluid(v); });
+    if (imm.feet || p.move.onLadder || p.move.slowFalling)
+        it->second = y; // water, ladders and slow falling break a fall
+    else
+        it->second = std::max(it->second, y);
+}
+
 void Sim::Impl::giveOrDrop(PlayerInfo& p, items::ItemStack st) {
     if (st.empty() || !config->content)
         return;
@@ -753,6 +1561,8 @@ void Sim::Impl::stepEating(PlayerInfo& p, bool use, f32 dt) {
         return;
     p.eatSeconds = 0.0f;
     items::eat(p.hunger, d->food);
+    p.stats.add(std::string("eaten.") + d->name);
+    alchemy->applyItemEffects(p, *d); // e.g. raw chicken's hunger, the gilded apple's regeneration
     p.inventory.takeOne(p.selectedSlot);
     markInventory(p.id);
     if (d->food.leftover != items::kNoItem) {
@@ -769,8 +1579,13 @@ void Sim::Impl::tickHunger(PlayerInfo& p, f32 dt) {
         p.hunger = items::HungerState{};
         return;
     }
-    const items::HungerStep step = items::stepHunger(p.hunger, p.health, p.maxHealth, dt, config->hungerRules);
-    if (step.heal > 0)
+    // Difficulty sets how far starvation goes; naturalRegeneration switches food healing.
+    items::HungerRules rules = config->hungerRules;
+    rules.starveFloor = world::starvationFloor(config->difficulty);
+    if (!config->rules.naturalRegeneration)
+        rules.healMinFood = 255; // no slow heal; any fast heal is dropped below
+    const items::HungerStep step = items::stepHunger(p.hunger, p.health, p.maxHealth, dt, rules);
+    if (step.heal > 0 && config->rules.naturalRegeneration)
         p.health = static_cast<u16>(std::min<u32>(p.maxHealth, u32{p.health} + step.heal));
     if (step.starve > 0)
         damagePlayer(p, step.starve, creatures::DamageCause::Generic);
@@ -851,16 +1666,75 @@ void Sim::Impl::tickCampfires(f32 dt) {
 // open container when anything about it changed.
 void Sim::Impl::containerUpdates(std::vector<net::ContainerSnapshot>& out) {
     for (PlayerInfo& p : players) {
-        if (p.containerOpen && (!furnaces.contains(p.container) || !withinReach(p, p.container, config->maxReach + 1.0f)))
-            p.containerOpen = false;
+        const net::ContainerKind station = stationKind(p);
+        const bool isStand = p.containerOpen && brewing.contains(p.container);
+        const bool storage =
+            p.containerOpen && station == net::ContainerKind::None && !isStand && isStorageAt(p.container);
+        if (p.containerOpen &&
+            ((station == net::ContainerKind::None && !storage && !isStand && !furnaces.contains(p.container)) ||
+             !withinReach(p, p.container, config->maxReach + 1.0f)))
+            closeContainer(p);
         net::ContainerSnapshot snap;
         snap.player = p.id;
-        if (p.containerOpen) {
+        if (auto t = trading.find(p.id); t != trading.end()) {
+            const std::optional<VillagerView> v = villager(t->second);
+            auto tr = traders.find(t->second);
+            if (!v || tr == traders.end() || !canTradeWith(p, *v)) {
+                trading.erase(t);
+            } else {
+                const items::TraderState& trader = tr->second;
+                snap.kind = net::ContainerKind::Trader;
+                snap.entity = t->second;
+                snap.profession = trader.profession;
+                const auto wire = [](const items::ItemStack& st) {
+                    return slotStateOf(st); // enchantments too (enchanted books)
+                };
+                const items::Profession& prof = config->content->professions[trader.profession];
+                for (usize i = 0; i < prof.offers.size(); ++i) {
+                    const items::TradeOffer& o = prof.offers[i];
+                    snap.offers.push_back({wire(o.cost), wire(o.cost2), wire(o.result),
+                                           i < trader.uses.size() ? trader.uses[i] : u8{0}, o.maxUses});
+                }
+            }
+        }
+        if (snap.kind == net::ContainerKind::None && p.containerOpen && station != net::ContainerKind::None) {
+            snap.kind = station;
+            snap.voxel = p.container;
+            const u32 n = stationSlots(station);
+            for (u32 i = 0; i < n && i < items::kStationOutput; ++i)
+                snap.slots.push_back(slotStateOf(p.station[i]));
+            if (station == net::ContainerKind::EnchantingTable) {
+                const auto offers = items::enchantOffers(*config->content, p.station[items::kEnchantItemSlot],
+                                                         bookshelvesAround(p.container), p.enchantSeed);
+                for (u32 i = 0; i < items::kEnchantOffers; ++i)
+                    snap.enchantOffers[i] = {offers[i].cost, offers[i].hint.id, offers[i].hint.level};
+            } else {
+                const items::StationResult r = stationResult(p, station);
+                snap.slots.push_back(slotStateOf(r.output));
+                snap.levelCost = r.tooExpensive ? u8{255} : static_cast<u8>(std::min<u32>(r.levelCost, 254));
+            }
+        } else if (p.containerOpen && isStand && snap.kind == net::ContainerKind::None) {
+            const items::BrewingState& b = brewing.at(p.container);
+            snap.kind = net::ContainerKind::BrewingStand;
+            snap.voxel = p.container;
+            for (const items::ItemStack& st : b.slots)
+                snap.slots.push_back(slotStateOf(st));
+            snap.burn = gauge(static_cast<f32>(b.fuel), static_cast<f32>(std::max<u16>(1, config->content->brewsPerFuel)));
+            snap.cook = b.active() ? gauge(b.brewSeconds, config->brewSeconds) : 0;
+        } else if (p.containerOpen && storage && snap.kind == net::ContainerKind::None) {
+            snap.kind = net::ContainerKind::Chest;
+            snap.voxel = p.container;
+            for (const ivec3& half : storageHalves(p.container)) {
+                const ChestSlots& slots = chests[half]; // made on open; a new partner chest starts empty
+                for (const items::ItemStack& st : slots)
+                    snap.slots.push_back(slotStateOf(st));
+            }
+        } else if (p.containerOpen && snap.kind == net::ContainerKind::None) {
             const items::FurnaceState& f = furnaces.at(p.container);
             snap.kind = net::ContainerKind::Furnace;
             snap.voxel = p.container;
             for (const items::ItemStack& st : f.slots)
-                snap.slots.push_back({st.item, st.count, st.instance, st.wear});
+                snap.slots.push_back(slotStateOf(st));
             snap.burn = gauge(f.burnLeft, f.burnTotal);
             snap.cook = gauge(f.cookSeconds, config->smeltSeconds);
         }
@@ -871,6 +1745,115 @@ void Sim::Impl::containerUpdates(std::vector<net::ContainerSnapshot>& out) {
             continue;
         it->second = snap;
         out.push_back(snap);
+    }
+}
+
+// ---- Trading ----------------------------------------------------------------
+
+std::optional<Sim::Impl::VillagerView> Sim::Impl::villager(net::EntityId id) const {
+    std::optional<creatures::CreatureInfo> info = creatureSystem->info(id);
+    if (!info || info->state.health == 0)
+        return std::nullopt;
+    const creatures::ArchetypeDesc& a = creatureSystem->catalog().get(info->state.archetype);
+    if (a.temperament != creatures::Temperament::Villager)
+        return std::nullopt;
+    VillagerView v;
+    v.min = info->state.position - vec3(a.halfWidth, 0.0f, a.halfWidth);
+    v.max = info->state.position + vec3(a.halfWidth, a.height, a.halfWidth);
+    v.info = std::move(*info);
+    return v;
+}
+
+// Awake and within reach of the player's eye.
+bool Sim::Impl::canTradeWith(const PlayerInfo& p, const VillagerView& v) const {
+    if (v.info.behaviour == creatures::Behaviour::Sleep)
+        return false;
+    const vec3 eye = eyeOf(p);
+    return glm::distance(eye, glm::clamp(eye, v.min, v.max)) <= config->maxReach + 0.5f;
+}
+
+// The workstation nearest the villager's front door (or where it stands) picks
+// its profession; with none in range it is a peddler (the profession without a
+// workstation), or failing that one picked from its home.
+items::ProfessionId Sim::Impl::professionFor(const VillagerView& v) const {
+    const items::Content& content = *config->content;
+    if (content.professions.empty())
+        return items::kNoProfession;
+    const vec3 from = v.info.hasHome ? v.info.home : v.info.state.position;
+    const ivec3 c = world::voxelAt(from);
+    constexpr i32 kReach = 5;
+    items::ProfessionId best = items::kNoProfession;
+    i32 bestDist = std::numeric_limits<i32>::max();
+    for (i32 dy = -2; dy <= 3; ++dy)
+        for (i32 dz = -kReach; dz <= kReach; ++dz)
+            for (i32 dx = -kReach; dx <= kReach; ++dx) {
+                const ivec3 at = c + ivec3(dx, dy, dz);
+                if (!world.hasChunk(world::chunkOf(at)))
+                    continue;
+                const world::BlockId b = world.getBlock(at);
+                if (b == world::kAir)
+                    continue;
+                const items::ProfessionId prof = items::professionForWorkstation(content, b);
+                const i32 d = dx * dx + dy * dy + dz * dz;
+                if (prof != items::kNoProfession && d < bestDist) {
+                    best = prof;
+                    bestDist = d;
+                }
+            }
+    if (best != items::kNoProfession)
+        return best;
+    if (const items::ProfessionId fallback = items::fallbackProfession(content); fallback != items::kNoProfession)
+        return fallback;
+    const u64 h = hashIvec3(c.x, c.y, c.z);
+    return static_cast<items::ProfessionId>(h % content.professions.size());
+}
+
+bool Sim::Impl::openTrade(PlayerInfo& p, net::EntityId entity) {
+    const std::optional<VillagerView> v = villager(entity);
+    if (!v)
+        return false;
+    if (!canTradeWith(p, *v))
+        return false;
+    auto it = traders.find(entity);
+    if (it == traders.end()) {
+        const items::ProfessionId prof = professionFor(*v);
+        if (prof == items::kNoProfession)
+            return false; // no trades in this content
+        it = traders.emplace(entity, items::makeTrader(*config->content, prof)).first;
+    }
+    p.containerOpen = false;
+    trading[p.id] = entity;
+    return false; // the inventory itself did not change
+}
+
+bool Sim::Impl::tradeWith(PlayerInfo& p, u16 offer, u32 times) {
+    auto t = trading.find(p.id);
+    if (t == trading.end())
+        return false;
+    const std::optional<VillagerView> v = villager(t->second);
+    auto tr = traders.find(t->second);
+    if (!v || tr == traders.end() || !canTradeWith(p, *v))
+        return false;
+    u32 made = 0;
+    while (made < std::min<u32>(times, 64) && items::trade(*config->content, p.inventory, tr->second, offer))
+        ++made;
+    if (made > 0)
+        p.stats.add("trades", made);
+    return made > 0;
+}
+
+// Restocks sold-out offers and forgets villagers that are gone.
+void Sim::Impl::tickTraders(f32 dt) {
+    if (!config->content)
+        return;
+    const bool sweep = tick % 30 == 0;
+    for (auto it = traders.begin(); it != traders.end();) {
+        if (sweep && !creatureSystem->info(it->first)) {
+            it = traders.erase(it);
+            continue;
+        }
+        items::tickTrader(it->second, dt, config->tradeRestockSeconds);
+        ++it;
     }
 }
 
@@ -931,6 +1914,8 @@ void Sim::Impl::stepDropped(f32 dt) {
         if (tick < d.pickableAt || d.item.stack.empty() || !content)
             continue;
         for (PlayerInfo& p : players) {
+            if (!world::touchesWorld(p.mode))
+                continue; // spectators pick nothing up
             // Distance from the item to the segment between the player's feet and eyes.
             const vec3 feet = p.move.position;
             const f32 y = std::clamp(d.item.position.y, feet.y, feet.y + shape.eyeHeight);
@@ -954,6 +1939,63 @@ void Sim::Impl::stepDropped(f32 dt) {
     });
 }
 
+// Orbs fall, drift to the nearest player within SimConfig::xpAttractRadius
+// and are collected within itemPickupRadius of their feet-to-eye segment.
+void Sim::Impl::stepOrbs(f32 dt) {
+    if (orbs.empty())
+        return;
+    const world::PlayerShape shape;
+    const f32 pick2 = config->itemPickupRadius * config->itemPickupRadius;
+    const f32 pull2 = config->xpAttractRadius * config->xpAttractRadius;
+    for (Orb& o : orbs) {
+        vec3& pos = o.orb.position;
+        if (!world.hasChunk(world::chunkOf(world::voxelAt(pos))))
+            continue;
+        PlayerInfo* nearest = nullptr;
+        f32 best = pull2;
+        for (PlayerInfo& p : players) {
+            const vec3 d = p.move.position + vec3(0.0f, 0.9f, 0.0f) - pos;
+            const f32 d2 = glm::dot(d, d);
+            if (d2 < best) {
+                best = d2;
+                nearest = &p;
+            }
+        }
+        if (nearest) {
+            const vec3 to = nearest->move.position + vec3(0.0f, 0.9f, 0.0f) - pos;
+            const f32 len = std::max(glm::length(to), 0.1f);
+            o.velocity += to / len * (12.0f * dt) * (1.0f - len / config->xpAttractRadius + 0.2f);
+            o.velocity *= std::exp(-2.0f * dt);
+        } else if (solid(world::voxelAt(pos - vec3(0.0f, 0.15f, 0.0f))) && o.velocity.y <= 0.0f) {
+            o.velocity = vec3(0.0f);
+        } else {
+            o.velocity.y = std::max(o.velocity.y - 12.0f * dt, -20.0f);
+        }
+        vec3 next = pos + o.velocity * dt;
+        if (!nearest && solid(world::voxelAt(next))) {
+            next = pos;
+            o.velocity = vec3(0.0f);
+        }
+        pos = next;
+        for (PlayerInfo& p : players) {
+            const vec3 feet = p.move.position;
+            const f32 y = std::clamp(pos.y, feet.y, feet.y + shape.eyeHeight);
+            const vec3 delta = pos - vec3(feet.x, y, feet.z);
+            if (glm::dot(delta, delta) <= pick2) {
+                giveXp(p, o.orb.points);
+                o.orb.points = 0;
+                break;
+            }
+        }
+    }
+    std::erase_if(orbs, [&](const Orb& o) {
+        if (o.orb.points > 0 && tick < o.expiresAt)
+            return false;
+        pendingDespawn.push_back(o.orb.entity);
+        return true;
+    });
+}
+
 bool Sim::Impl::applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEdit& out) {
     const f32 maxReach = config->maxReach;
     const items::Content* content = config->content.get();
@@ -970,12 +2012,14 @@ bool Sim::Impl::applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEd
         if (targetBlock == world::kAir || registry.info(targetBlock).hardness < 0.0f)
             return false;
         items::ItemStack held = content ? p.inventory.slot(p.selectedSlot) : items::ItemStack{};
-        if (content && config->checkBreakTime) {
+        const bool creative = p.mode == world::GameMode::Creative;
+        if (content && config->checkBreakTime && !creative) { // creative breaks at once
             // Hold to break, timed here too: attack must have been held for
             // most of the break time since the last break (client frames and
             // server ticks don't line up exactly, so allow 20% and two ticks).
             MiningState& m = mining[p.id];
-            const f32 need = items::breakSeconds(*content, registry, targetBlock, held);
+            const f32 need = items::breakSeconds(*content, registry, targetBlock, held) /
+                             std::max(0.01f, items::miningSpeedScale(p.effects));
             if (m.heldSeconds + 2.0f / static_cast<f32>(config->tickRateHz) < need * 0.8f)
                 return false;
             m.heldSeconds = 0.0f;
@@ -986,9 +2030,13 @@ bool Sim::Impl::applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEd
                                            : world::kAir;
         world.setBlock(e.target, remains);
         out = {e.target, remains, p.id};
+        tracker->blockBroken(p, targetBlock);
         dropFurnace(e.target);
+        dropBrewing(e.target);
         dropCampfire(e.target);
         exhaust(p, items::kExhaustBreakBlock);
+
+        dropChest(e.target);
         if (content) {
             // Blocks that need a better tool break but drop nothing; leaves
             // roll their chance drops (sticks, saplings, apples).
@@ -997,9 +2045,20 @@ bool Sim::Impl::applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEd
                                  (static_cast<u64>(static_cast<u32>(e.target.x)) * 73856093u) ^
                                  (static_cast<u64>(static_cast<u32>(e.target.y)) * 19349663u << 20) ^
                                  (static_cast<u64>(static_cast<u32>(e.target.z)) * 83492791u << 40);
-            const std::vector<items::ItemStack> drops = items::harvestDrops(*content, targetBlock, held, dropSeed);
+            std::vector<items::ItemStack> drops = items::harvestDrops(*content, targetBlock, held, dropSeed);
+            // Ores (drop rules with xp) give experience when harvested, not with Gentle.
+            if (const items::BlockDropRule* rule = content->dropRuleFor(targetBlock);
+                !creative && rule && rule->givesXp() && items::canHarvest(*content, targetBlock, held) &&
+                !items::enchantLevel(held, items::EnchantId::Gentle)) {
+                const u32 span = u32{rule->xpMax} - std::min(rule->xpMin, rule->xpMax) + 1u;
+                const u32 xp = rule->xpMin + static_cast<u32>(mix64(dropSeed ^ 0xE7) % span);
+                if (xp > 0)
+                    dropXp(vec3(e.target) + vec3(0.5f), xp);
+            }
+            if (!config->rules.doTileDrops || creative)
+                drops.clear();
             // Tools wear one use per block that takes any time to break.
-            if (items::toolOf(*content, held) && registry.info(targetBlock).hardness > 0.0f) {
+            if (!creative && items::toolOf(*content, held) && registry.info(targetBlock).hardness > 0.0f) {
                 const bool broke = items::addWear(*content, held, 1);
                 p.inventory.setSlot(p.selectedSlot, broke ? items::ItemStack{} : held);
                 markInventory(p.id);
@@ -1014,6 +2073,15 @@ bool Sim::Impl::applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEd
     } else if (e.kind == net::EditKind::Place) {
         if (!isAxisNormal(e.normal) || targetBlock == world::kAir)
             return false;
+        // Use, not place: lie down in a bed, scoop or pour with a bucket.
+        if (content && e.block == world::kAir) {
+            if (content->isBed(targetBlock))
+                return useBed(p, e.target);
+            const items::ItemId held = p.inventory.slot(p.selectedSlot).item;
+            if (held != items::kNoItem &&
+                (held == content->emptyBucket || held == content->waterBucket || held == content->lavaBucket))
+                return useBucket(p, e, out);
+        }
         if (content && items::toolOf(*content, p.inventory.slot(p.selectedSlot)) &&
             items::toolOf(*content, p.inventory.slot(p.selectedSlot))->type == items::ToolType::Hoe)
             return applyTill(p, e, out);
@@ -1052,7 +2120,8 @@ bool Sim::Impl::applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEd
                     return false;
         world.setBlock(at, placed);
         out = {at, placed, p.id};
-        if (content) {
+        tracker->blockPlaced(p, placed);
+        if (content && p.mode != world::GameMode::Creative) { // creative places without spending
             p.inventory.takeOne(p.selectedSlot);
             markInventory(p.id);
         }
@@ -1062,6 +2131,82 @@ bool Sim::Impl::applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEd
     }
     editedChunks.insert(world::chunkOf(out.voxel));
     fluids.onBlockChanged(world, out.voxel, tick);
+    return true;
+}
+
+// Lying down in a bed makes it the spawn point (no block changes).
+// At night the player also falls asleep (a bed in daylight only sets the spawn).
+bool Sim::Impl::useBed(PlayerInfo& p, ivec3 bed) {
+    p.hasBed = true;
+    p.bed = bed;
+    p.sleeping = dayLength == 0 || world::timeOfDayAt(dayClock, dayLength) >= kNightStarts;
+    if (p.sleeping)
+        p.stats.add("sleep");
+    return false;
+}
+
+std::optional<vec3> Sim::Impl::bedSpawn(ivec3 bed) const {
+    if (world.hasChunk(world::chunkOf(bed)) && !(config->content && config->content->isBed(world.getBlock(bed))))
+        return std::nullopt;
+    if (!world.hasChunk(world::chunkOf(bed)))
+        return vec3(bed) + vec3(0.5f, 0.5f, 0.5f); // can't check while unloaded: trust the save
+    auto open = [&](ivec3 v) {
+        return world.hasChunk(world::chunkOf(v)) && !registry.isSolid(world.getBlock(v)) &&
+               !world::isPureFluid(registry.info(world.getBlock(v)));
+    };
+    static constexpr ivec3 kSides[4] = {{0, 0, 1}, {1, 0, 0}, {0, 0, -1}, {-1, 0, 0}};
+    for (const ivec3& d : kSides) {
+        const ivec3 feet = bed + d;
+        const ivec3 below = feet - ivec3(0, 1, 0);
+        if (open(feet) && open(feet + ivec3(0, 1, 0)) && world.hasChunk(world::chunkOf(below)) &&
+            registry.isSolid(world.getBlock(below)))
+            return vec3(feet) + vec3(0.5f, 0.0f, 0.5f);
+    }
+    return vec3(bed) + vec3(0.5f, 0.5f, 0.5f); // on the bed itself (half a block high)
+}
+
+// An empty bucket scoops the water or lava source it is pointed at; a full
+// one pours a source into the space in front of the clicked face (air or
+// flowing fluid) and is empty again.
+bool Sim::Impl::useBucket(PlayerInfo& p, const net::EditRequest& e, net::BlockEdit& out) {
+    const items::Content& content = *config->content;
+    if (!fluidIds.valid())
+        return false;
+    const items::ItemStack held = p.inventory.slot(p.selectedSlot);
+    const world::BlockId target = world.getBlock(e.target);
+    items::ItemId result = items::kNoItem;
+    if (held.item == content.emptyBucket) {
+        if (target == fluidIds.water.source)
+            result = content.waterBucket;
+        else if (target == fluidIds.lava.source)
+            result = content.lavaBucket;
+        if (result == items::kNoItem)
+            return false;
+        world.setBlock(e.target, world::kAir);
+        out = {e.target, world::kAir, p.id};
+    } else {
+        const ivec3 at = world::isPureFluid(registry.info(target)) ? e.target : e.target + e.normal;
+        if (!world.hasChunk(world::chunkOf(at)))
+            return false;
+        const world::BlockId there = world.getBlock(at);
+        if (there != world::kAir && !world::isPureFluid(registry.info(there)))
+            return false;
+        const world::BlockId source = held.item == content.lavaBucket ? fluidIds.lava.source : fluidIds.water.source;
+        if (there == source)
+            return false;
+        world.setBlock(at, source);
+        out = {at, source, p.id};
+        result = content.emptyBucket;
+    }
+    // The bucket in hand changes; from a stack of empties the full one goes elsewhere.
+    if (held.count <= 1) {
+        p.inventory.setSlot(p.selectedSlot, {result, 1, 0, 0});
+    } else {
+        p.inventory.takeOne(p.selectedSlot);
+        if (p.inventory.add(content.items, {result, 1, 0, 0}) > 0)
+            spawnDropped(eyeOf(p), vec3(0.0f), {result, 1, 0, 0}, config->dropPickupDelaySeconds);
+    }
+    markInventory(p.id);
     return true;
 }
 
@@ -1077,6 +2222,17 @@ void Sim::Impl::applySign(const PlayerInfo& p, const net::SignEditRequest& req) 
         const world::SignLines* now = signs.find(req.voxel);
         signChanges.push_back({req.voxel, now ? *now : world::SignLines{}});
     }
+}
+
+// Loot chests that generation placed in a new chunk (SimConfig::generatedChests).
+void Sim::Impl::addGeneratedChests(world::ChunkCoord c) {
+    if (!config->generatedChests || !config->content)
+        return;
+    std::vector<SavedChest> filled;
+    structures->fillGeneratedChests(
+        generator, c, [this](ivec3 v) { return chests.contains(v); }, filled);
+    for (const SavedChest& chest : filled)
+        chests[chest.voxel] = chest.slots;
 }
 
 void Sim::Impl::addGeneratedSigns(world::ChunkCoord c) {
@@ -1200,10 +2356,15 @@ bool Sim::Impl::applyTill(PlayerInfo& p, const net::EditRequest& e, net::BlockEd
 
 void Sim::Impl::tickBreath(PlayerInfo& p, net::Tick now) {
     const world::Immersion imm = world::playerImmersion(p.move, [this](ivec3 v) { return fluid(v); });
-    if (imm.eyes && imm.fluid == world::Fluid::Water) {
-        if (p.breath > 0)
-            --p.breath;
-        else if (now % kDrownIntervalTicks == 0)
+    if (imm.eyes && imm.fluid == world::Fluid::Water && !p.effects.has(items::EffectType::WaterBreathing)) {
+        // Gills: each level skips losing air on that many ticks of every level + 1.
+        u32 gills = 0;
+        if (config->content)
+            gills = static_cast<u32>(items::gillsBreathBonus(p.inventory.armor()) / 15.0f);
+        if (p.breath > 0) {
+            if (gills == 0 || now % (gills + 1) == 0)
+                --p.breath;
+        } else if (now % kDrownIntervalTicks == 0)
             damagePlayer(p, kDrownDamage, creatures::DamageCause::Drown);
     } else {
         p.breath = static_cast<u16>(std::min<u32>(kMaxBreathTicks, u32{p.breath} + kBreathRefillPerTick));
@@ -1311,8 +2472,11 @@ void Sim::Impl::streamChunks(i32 radius) {
                 // Saved chunks (edited in an earlier session) win over generation.
                 std::optional<world::ChunkData> saved = store ? store->loadChunk(list[at]) : std::nullopt;
                 world.insertChunk(list[at], saved ? std::move(*saved) : generator.generate(list[at]));
-                if (!saved)
+                if (!saved) {
                     addGeneratedSigns(list[at]);
+                    addGeneratedChests(list[at]);
+                }
+                structures->onChunkLoaded(list[at]);
                 fluidScan.push_back(list[at]);
                 if (!growable.empty()) // saplings and crops players planted, sugar cane the world grew
                     growScan.push_back(list[at]);
@@ -1341,6 +2505,7 @@ void Sim::Impl::unloadFarChunks(i32 radius) {
     for (const world::ChunkCoord& c : drop) {
         std::optional<world::ChunkData> data = world.removeChunk(c);
         fluids.onChunkUnloaded(c);
+        structures->onChunkUnloaded(c);
         std::erase(fluidScan, c);
         std::erase(growScan, c);
         std::erase_if(growing, [&](const Growing& g) { return world::chunkOf(g.voxel) == c; });
@@ -1349,7 +2514,71 @@ void Sim::Impl::unloadFarChunks(i32 radius) {
     }
 }
 
+namespace {
+
+// /effect <name|clear> [amplifier] [seconds] [player]: status effects (cheat).
+void registerEffectCommand(Sim& sim) {
+    CommandInfo info;
+    info.name = "effect";
+    info.usage = "/effect <effect|clear> [level] [seconds] [player]";
+    info.help = "Gives a status effect (speed, poison, night_vision, ...) or clears them";
+    info.cheat = true;
+    sim.commands().add(std::move(info), [](CommandContext& ctx) {
+        if (ctx.args.empty()) {
+            ctx.error("usage: /effect <effect|clear> [level] [seconds] [player]");
+            return;
+        }
+        const PlayerInfo* target = ctx.sim.player(ctx.sender);
+        if (ctx.args.size() >= 4) {
+            target = ctx.sim.findPlayer(ctx.args[3]);
+            if (!target) {
+                ctx.error("no player called " + std::string(ctx.args[3]));
+                return;
+            }
+        }
+        if (!target) {
+            ctx.error("name a player");
+            return;
+        }
+        if (ctx.args[0] == "clear") {
+            ctx.sim.clearEffects(target->entity);
+            ctx.reply("cleared effects on " + target->name);
+            return;
+        }
+        const std::optional<items::EffectType> type = items::effectFromName(ctx.args[0]);
+        if (!type) {
+            ctx.error("unknown effect " + std::string(ctx.args[0]));
+            return;
+        }
+        items::EffectGrant g;
+        g.type = *type;
+        if (ctx.args.size() >= 2) {
+            const std::optional<i32> level = parseInteger(ctx.args[1]);
+            if (!level || *level < 1 || *level > 255) {
+                ctx.error("level is 1..255");
+                return;
+            }
+            g.amplifier = static_cast<u8>(*level - 1);
+        }
+        g.seconds = 30.0f;
+        if (ctx.args.size() >= 3) {
+            const std::optional<i32> secs = parseInteger(ctx.args[2]);
+            if (!secs || *secs < 1 || *secs > 1000000) {
+                ctx.error("seconds is 1..1000000");
+                return;
+            }
+            g.seconds = static_cast<f32>(*secs);
+        }
+        if (items::isInstant(*type))
+            g.seconds = 0.0f;
+        ctx.sim.applyEffect(target->entity, g);
+        ctx.reply("gave " + items::effectDisplayName(*type, g.amplifier) + " to " + target->name);
+    });
+}
+
+} // namespace
 void registerTimeCommand(CommandRegistry& registry); // /time, defined with the day clock below
+void registerXpCommand(CommandRegistry& registry);   // /xp, defined below
 
 Sim::Sim(const world::BlockRegistry& registry, const SimConfig& config) : m_config(config) {
     std::unique_ptr<world::RegionStore> store;
@@ -1372,6 +2601,61 @@ Sim::Sim(const world::BlockRegistry& registry, const SimConfig& config) : m_conf
     }
     m_impl = std::make_unique<Impl>(registry, m_config);
     m_impl->config = &m_config;
+    m_config.rules.pvp = m_config.rules.pvp || m_config.pvp;
+    if (store)
+        if (std::optional<std::string> text = fs::readText(m_config.saveDir / "rules.dcr"))
+            decodeRules(*text, m_config);
+    m_config.pvp = m_config.rules.pvp;
+    if (m_config.hardcore)
+        m_config.difficulty = world::Difficulty::Hard; // hardcore is always hard
+    {
+        Impl* im = m_impl.get();
+        m_impl->tracker = std::make_unique<ProgressTracker>(m_config, registry, [im](net::ChatMessage m) {
+            im->chat.push_back(std::move(m));
+        });
+    }
+    if (store)
+        if (std::optional<std::string> text = fs::readText(m_config.saveDir / "progress.dcp")) {
+            std::vector<std::string> warnings;
+            for (items::SavedProgress& sp : items::decodeSavedProgress(*text, &warnings))
+                m_impl->savedProgress[sp.name] = std::move(sp);
+            for (const std::string& w : warnings)
+                DC_LOG_WARN("sim: progress.dcp {}", w);
+        }
+    m_impl->baseCaps = m_impl->creatureSystem->spawnCaps();
+    m_impl->applySpawnCaps();
+    {
+        BuiltinHooks bh;
+        Impl* im = m_impl.get();
+        bh.kill = [im](net::PlayerId id) {
+            if (PlayerInfo* p = im->findPlayer(id)) {
+                p->immuneSeconds = 0.0f;
+                im->damagePlayer(*p, 65535, creatures::DamageCause::Generic);
+            }
+        };
+        bh.clear = [this, im](net::PlayerId id, items::ItemId only) -> u32 {
+            PlayerInfo* p = im->findPlayer(id);
+            if (!p || !m_config.content)
+                return 0;
+            u32 removed = 0;
+            for (u32 i = 0; i < items::kTotalSlots; ++i) {
+                const items::ItemStack st = p->inventory.slot(i);
+                if (st.empty() || (only != items::kNoItem && st.item != only))
+                    continue;
+                removed += st.count;
+                p->inventory.setSlot(i, {});
+            }
+            if (removed > 0)
+                im->markInventory(id);
+            return removed;
+        };
+        bh.yaw = [im](net::PlayerId id) {
+            auto it = im->yaw.find(id);
+            return it == im->yaw.end() ? 0.0f : it->second;
+        };
+        registerBuiltinCommands(*this, m_impl->commands, std::move(bh));
+        registerProgressCommands(*this, m_impl->commands);
+    }
     if (m_config.growth) {
         m_impl->growable.assign(registry.size(), false);
         for (usize b = 1; b < registry.size(); ++b)
@@ -1397,6 +2681,13 @@ Sim::Sim(const world::BlockRegistry& registry, const SimConfig& config) : m_conf
             for (const std::string& w : warnings)
                 DC_LOG_WARN("sim: furnaces.dcf {}", w);
         }
+        if (std::optional<std::string> text = fs::readText(m_impl->brewingFile())) {
+            std::vector<std::string> warnings;
+            for (items::SavedBrewingStand& b : items::decodeBrewingStands(*text, m_config.content->items, &warnings))
+                m_impl->brewing[b.voxel] = b.state;
+            for (const std::string& w : warnings)
+                DC_LOG_WARN("sim: brewing.dcb {}", w);
+        }
         if (std::optional<std::string> text = fs::readText(m_impl->campfiresFile())) {
             std::vector<std::string> warnings;
             for (items::SavedCampfire& c : items::decodeCampfires(*text, m_config.content->items, &warnings))
@@ -1404,7 +2695,20 @@ Sim::Sim(const world::BlockRegistry& registry, const SimConfig& config) : m_conf
             for (const std::string& w : warnings)
                 DC_LOG_WARN("sim: campfires.dcf {}", w);
         }
+        if (std::optional<std::string> text = fs::readText(m_impl->chestsFile())) {
+            std::vector<std::string> warnings;
+            for (SavedChest& c : decodeChests(*text, m_config.content->items, &warnings))
+                m_impl->chests[c.voxel] = c.slots;
+            for (const std::string& w : warnings)
+                DC_LOG_WARN("sim: chests.dcc {}", w);
+        }
     }
+    m_impl->structures = std::make_unique<StructureSim>(m_config, registry, m_impl->world, *m_impl->creatureSystem);
+    if (m_impl->store)
+        if (std::optional<std::string> text = fs::readText(m_impl->structuresFile())) {
+            const std::vector<ivec3> filled = decodeFilledChests(*text);
+            m_impl->structures->setFilled(filled);
+        }
     Combat::Hooks hooks;
     Impl* impl = m_impl.get();
     hooks.damagePlayer = [impl](PlayerInfo& p, u16 amount, creatures::DamageCause cause) {
@@ -1416,8 +2720,72 @@ Sim::Sim(const world::BlockRegistry& registry, const SimConfig& config) : m_conf
     hooks.inventoryChanged = [impl](net::PlayerId id) { impl->markInventory(id); };
     hooks.allocateId = [impl] { return impl->nextEntity++; };
     hooks.solid = [impl](ivec3 v) { return impl->solid(v); };
+    hooks.stat = [this](net::PlayerId id, std::string_view key, u64 amount) { addStat(id, key, amount); };
+    hooks.shieldStops = [impl](PlayerInfo& p, vec3 from, u16 amount, bool axe) {
+        return impl->alchemy->shieldStops(p, from, amount, axe);
+    };
+    hooks.dropXp = [impl](vec3 at, u32 points) { impl->dropXp(at, points); };
     m_impl->combat = std::make_unique<Combat>(m_impl->world, m_config, *m_impl->creatureSystem, std::move(hooks),
                                               m_config.seed.value);
+    Alchemy::Hooks ah;
+    ah.damagePlayer = [impl](PlayerInfo& p, u16 amount, creatures::DamageCause cause) {
+        impl->damagePlayer(p, amount, cause);
+    };
+    ah.spawnDropped = [impl](vec3 at, vec3 vel, items::ItemStack st, f32 delay) { impl->spawnDropped(at, vel, st, delay); };
+    ah.inventoryChanged = [impl](net::PlayerId id) { impl->markInventory(id); };
+    ah.allocateId = [impl] { return impl->nextEntity++; };
+    ah.solid = [impl](ivec3 v) { return impl->solid(v); };
+    ah.fluid = [impl](ivec3 v) { return impl->fluid(v); };
+    m_impl->alchemy = std::make_unique<Alchemy>(m_config, *m_impl->creatureSystem, std::move(ah), m_config.seed.value);
+    registerEffectCommand(*this);
+    {
+        Husbandry::Hooks h;
+        h.spawnDropped = [impl](vec3 at, vec3 vel, items::ItemStack st, f32 delay) {
+            impl->spawnDropped(at, vel, st, delay);
+        };
+        h.inventoryChanged = [impl](net::PlayerId id) { impl->markInventory(id); };
+        h.solid = [impl](ivec3 v) { return impl->solid(v); };
+        h.stat = [this](net::PlayerId id, std::string_view key) { addStat(id, key); };
+        m_impl->husbandry =
+            std::make_unique<Husbandry>(m_config, *m_impl->creatureSystem, std::move(h), m_config.seed.value);
+    }
+    // Pets, bred and fed animals come back where they were (once their chunk loads).
+    if (m_impl->store)
+        if (std::optional<std::string> text = fs::readText(m_impl->creaturesFile())) {
+            std::vector<std::string> warnings;
+            const std::vector<creatures::SavedCreature> kept = Husbandry::decode(*text, &warnings);
+            m_impl->creatureSystem->restore(kept);
+            for (const std::string& w : warnings)
+                DC_LOG_WARN("sim: creatures.dck {}", w);
+            DC_LOG_INFO("sim: {} kept creature(s)", kept.size());
+        }
+    {
+        BossSim::Hooks bh;
+        bh.damagePlayer = [impl](PlayerInfo& p, u16 amount, creatures::DamageCause cause) {
+            impl->damagePlayer(p, amount, cause);
+        };
+        bh.push = [](PlayerInfo& p, vec3 impulse) { // like a creature's knockback (CreatureEnv::pushPlayer)
+            p.move.velocity.x = impulse.x;
+            p.move.velocity.z = impulse.z;
+            p.move.velocity.y = std::max(p.move.velocity.y, impulse.y);
+        };
+        bh.allocateId = [impl] { return impl->nextEntity++; };
+        bh.solid = [impl](ivec3 v) { return impl->solid(v); };
+        bh.announce = [this](std::string text) {
+            net::ChatMessage m;
+            m.kind = net::ChatKind::System;
+            m.text = std::move(text);
+            say(std::move(m));
+        };
+        m_impl->boss = std::make_unique<BossSim>(m_config, *m_impl->creatureSystem, std::move(bh), m_config.seed.value);
+        if (m_impl->store)
+            if (std::optional<std::string> text = fs::readText(m_impl->bossFile())) {
+                if (std::optional<bool> defeated = decodeBossState(*text))
+                    m_impl->boss->setDefeated(*defeated);
+                else
+                    DC_LOG_WARN("sim: boss.dcb is damaged; the boss is not defeated");
+            }
+    }
     if (m_impl->store)
         if (std::optional<std::vector<std::byte>> bytes = fs::readBinary(m_impl->signsFile())) {
             if (std::optional<std::vector<world::SignText>> list = world::decodeSigns(*bytes)) {
@@ -1426,6 +2794,15 @@ Sim::Sim(const world::BlockRegistry& registry, const SimConfig& config) : m_conf
                 DC_LOG_INFO("sim: {} sign(s)", m_impl->signs.size());
             } else {
                 DC_LOG_WARN("sim: signs.dcs is damaged; sign text starts empty");
+            }
+        }
+    if (m_impl->store)
+        if (std::optional<std::vector<std::byte>> bytes = fs::readBinary(m_impl->mapFile())) {
+            if (std::optional<world::MapStore> map = world::decodeMap(*bytes)) {
+                m_impl->map = std::move(*map);
+                DC_LOG_INFO("sim: map with {} tile(s)", m_impl->map.tileCount());
+            } else {
+                DC_LOG_WARN("sim: map.dcm is damaged; the map starts blank");
             }
         }
     m_impl->tick = tick;
@@ -1438,6 +2815,7 @@ Sim::Sim(const world::BlockRegistry& registry, const SimConfig& config) : m_conf
             setTimeOfDay(m_config.startTimeOfDay);
     }
     registerTimeCommand(commands());
+    registerXpCommand(commands());
     if (m_impl->store)
         save(); // write the metadata now so the folder is a valid world from the start
 }
@@ -1457,32 +2835,57 @@ net::PlayerId Sim::addPlayer(std::string_view name) {
     if (m_config.content && saved != m_impl->savedPlayers.end() && !nameInUse) {
         p.inventory = saved->second.inventory;
         p.selectedSlot = saved->second.selectedSlot;
+        p.effects = saved->second.effects;
         if (saved->second.hasHunger)
             p.hunger = saved->second.hunger;
+        p.xp = saved->second.xp;
+        p.enchantSeed = saved->second.enchantSeed;
         if (saved->second.hasPosition)
             p.move.position = saved->second.position;
+        p.hasBed = saved->second.hasBed;
+        p.bed = saved->second.bed;
         m_impl->savedPlayers.erase(saved);
+    }
+    {
+        auto prog = m_impl->savedProgress.find(p.name);
+        const bool restore = prog != m_impl->savedProgress.end() && !nameInUse;
+        m_impl->tracker->join(p, restore ? &prog->second : nullptr);
+        if (restore)
+            m_impl->savedProgress.erase(prog);
     }
     m_impl->players.push_back(std::move(p));
     const net::PlayerId id = m_impl->players.back().id;
     if (m_config.content)
         m_impl->markInventory(id); // the owner gets its (empty) inventory with the first update
+    m_impl->chat.push_back({net::ChatKind::System, net::kInvalidPlayer, net::kInvalidPlayer, "",
+                            m_impl->players.back().name + " joined the game"});
     return id;
 }
 
 void Sim::removePlayer(net::PlayerId id) {
     if (PlayerInfo* p = m_impl->findPlayer(id)) {
         m_impl->pendingDespawn.push_back(p->entity);
+        m_impl->returnStation(*p);
+        m_impl->chat.push_back({net::ChatKind::System, net::kInvalidPlayer, net::kInvalidPlayer, "",
+                                p->name + " left the game"});
         if (m_config.content)
             m_impl->savedPlayers[p->name] = m_impl->savedFrom(*p);
+        m_impl->savedProgress[p->name] = m_impl->tracker->saved(*p);
     }
+    m_impl->tracker->leave(id);
+    m_impl->fallPeak.erase(id);
     std::erase_if(m_impl->players, [&](const PlayerInfo& p) { return p.id == id; });
     m_impl->combat->forget(id);
+    m_impl->alchemy->forget(id);
+    m_impl->husbandry->forget(id);
     m_impl->yaw.erase(id);
+    m_impl->mapRow.erase(id);
     m_impl->damageCarry.erase(id);
     m_impl->near.erase(id);
     m_impl->mining.erase(id);
     m_impl->containerSent.erase(id);
+    m_impl->peacefulRegen.erase(id);
+    m_impl->trading.erase(id);
     std::erase(m_impl->inventoryDirty, id);
 }
 
@@ -1496,9 +2899,42 @@ u32 Sim::give(net::PlayerId id, items::ItemStack stack) {
     return left;
 }
 
+void Sim::giveXp(net::PlayerId id, u32 points) {
+    if (PlayerInfo* p = m_impl->findPlayer(id))
+        m_impl->giveXp(*p, points);
+}
+
+void Sim::dropXp(vec3 position, u32 points) {
+    m_impl->dropXp(position, points);
+}
+
+std::vector<Sim::XpOrb> Sim::xpOrbs() const {
+    std::vector<XpOrb> out;
+    for (const Impl::Orb& o : m_impl->orbs)
+        out.push_back(o.orb);
+    return out;
+}
+
 const items::FurnaceState* Sim::furnace(ivec3 voxel) const {
     auto it = m_impl->furnaces.find(voxel);
     return it == m_impl->furnaces.end() ? nullptr : &it->second;
+}
+
+const items::BrewingState* Sim::brewingStand(ivec3 voxel) const {
+    auto it = m_impl->brewing.find(voxel);
+    return it == m_impl->brewing.end() ? nullptr : &it->second;
+}
+
+bool Sim::applyEffect(net::EntityId target, const items::EffectGrant& grant) {
+    return m_impl->alchemy->applyEffect(m_impl->players, target, grant);
+}
+
+const items::EffectState* Sim::effects(net::EntityId target) const {
+    return m_impl->alchemy->effectsOf(m_impl->players, target);
+}
+
+void Sim::clearEffects(net::EntityId target) {
+    m_impl->alchemy->clear(m_impl->players, target);
 }
 
 const items::CampfireState* Sim::campfire(ivec3 voxel) const {
@@ -1506,9 +2942,46 @@ const items::CampfireState* Sim::campfire(ivec3 voxel) const {
     return it == m_impl->campfires.end() ? nullptr : &it->second;
 }
 
-std::vector<Sim::Projectile> Sim::projectiles() const {
-    return m_impl->combat->projectiles();
+bool Sim::hardcore() const { return m_config.hardcore; }
+
+void Sim::setGameMode(net::PlayerId id, world::GameMode mode) {
+    PlayerInfo* p = m_impl->findPlayer(id);
+    if (!p || p->mode == mode)
+        return;
+    p->mode = mode;
+    if (mode != world::GameMode::Survival) {
+        p->health = p->maxHealth;
+        p->breath = kMaxBreathTicks;
+        p->drawSeconds = p->eatSeconds = 0.0f;
+    }
+    if (mode == world::GameMode::Spectator)
+        p->containerOpen = false;
+    m_impl->chat.push_back({net::ChatKind::Feedback, net::kInvalidPlayer, id, "",
+                            std::format("Your game mode is now {}", world::gameModeName(mode))});
 }
+
+void Sim::addStat(net::PlayerId id, std::string_view key, u64 amount) {
+    if (PlayerInfo* p = m_impl->findPlayer(id))
+        p->stats.add(key, amount);
+}
+
+bool Sim::grantAdvancement(net::PlayerId id, std::string_view name) {
+    PlayerInfo* p = m_impl->findPlayer(id);
+    return p && m_impl->tracker->grant(*p, name);
+}
+
+bool Sim::revokeAdvancement(net::PlayerId id, std::string_view name) {
+    PlayerInfo* p = m_impl->findPlayer(id);
+    return p && m_impl->tracker->revoke(*p, name);
+}
+
+std::vector<Sim::Projectile> Sim::projectiles() const {
+    std::vector<Projectile> out = m_impl->combat->projectiles();
+    m_impl->boss->appendProjectiles(out);
+    return out;
+}
+
+BossStatus Sim::bossStatus() const { return m_impl->boss->status(); }
 
 std::vector<Sim::DroppedItem> Sim::droppedItems() const {
     std::vector<DroppedItem> out;
@@ -1522,7 +2995,7 @@ net::InventorySnapshot snapshotOf(net::PlayerId player, const items::Inventory& 
     s.player = player;
     s.slots.reserve(items::kInventorySlots);
     for (const items::ItemStack& st : inventory.slots())
-        s.slots.push_back({st.item, st.count, st.instance, st.wear});
+        s.slots.push_back(slotStateOf(st));
     return s;
 }
 
@@ -1549,22 +3022,46 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
                          return a.player != b.player ? a.player < b.player : a.sequence < b.sequence;
                      });
     std::vector<net::PlayerId> commanded;
-    for (const net::PlayerCommand& c : s.sorted) {
-        PlayerInfo* p = s.findPlayer(c.player);
+    for (const net::PlayerCommand& command : s.sorted) {
+        PlayerInfo* p = s.findPlayer(command.player);
         if (!p)
             continue;
         if (commanded.empty() || commanded.back() != p->id)
             commanded.push_back(p->id);
-        if (c.sequence <= p->lastSequence)
+        if (command.sequence <= p->lastSequence)
             continue;
-        p->lastSequence = c.sequence;
+        p->lastSequence = command.sequence;
+        // Game modes (workstream Q2): spectators fly through everything and
+        // touch nothing; creative players may always fly.
+        const net::PlayerCommand* cmd = &command;
+        net::PlayerCommand limited;
+        if (!world::touchesWorld(p->mode)) {
+            limited = command;
+            limited.edit = {};
+            limited.inventory = {};
+            limited.sign = {};
+            limited.attack = false;
+            limited.use = false;
+            cmd = &limited;
+            p->containerOpen = false;
+        }
+        const net::PlayerCommand& c = *cmd;
+        if (c.wantStats)
+            s.tracker->wantStats(p->id);
+        if (p->sleeping && (c.move.jump || glm::length(c.move.move) > 0.1f))
+            p->sleeping = false; // getting up
         world::MoveInput move = c.move;
+        move.noclip = p->mode == world::GameMode::Spectator;
+        move.fly = move.fly || move.noclip;
         move.pitch = c.pitch; // not on the wire inside MoveInput (swimming follows the look)
+        s.alchemy->prepareMove(*p);
         if (s.hungerOn() && !items::canSprint(p->hunger.food))
             move.sprint = false; // too hungry to sprint (the client predicts the same)
         const world::MoveState before = p->move;
         p->move = world::stepMovement(p->move, move, world::CollisionQuery(solid), world::FluidQuery(fluid), dt);
         s.movementExhaustion(*p, before, move);
+        s.tracker->moved(*p, before, move, !move.noclip && world::playerImmersion(p->move, world::FluidQuery(fluid)).waist);
+        s.trackFall(*p, before);
         p->pitch = glm::clamp(c.pitch, -1.5707964f, 1.5707964f);
         s.yaw[p->id] = c.move.yaw;
         p->selectedSlot = static_cast<u8>(std::min<u32>(c.selectedSlot, items::kHotbarSlots - 1));
@@ -1585,20 +3082,34 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
         // After the edit: a sign placed in this command can take its text at once.
         if (c.sign.set)
             s.applySign(*p, c.sign);
+        if (!c.chat.empty())
+            chatFrom(*this, p->id, c.chat);
         if (!c.attack)
             s.mining[p->id].heldSeconds = 0.0f; // after the edit: the releasing tick may carry the break
+        // A use press aimed at an animal (feeding, shearing, milking, a pet) is
+        // not also a bow draw or a bite of food.
+        net::PlayerCommand afterAnimals = c;
+        if (s.husbandry->command(*p, c.move.yaw, c))
+            afterAnimals.use = false;
         const u8 swingsBefore = s.combat->animOf(p->id);
-        s.combat->command(*p, s.players, c.move.yaw, c, dt);
+        s.combat->command(*p, s.players, c.move.yaw, afterAnimals, dt);
+        s.alchemy->command(*p, c.move.yaw, afterAnimals, dt);
         if (s.combat->animOf(p->id) != swingsBefore)
             s.exhaust(*p, items::kExhaustAttack);
-        s.stepEating(*p, c.use, dt);
+        s.stepEating(*p, afterAnimals.use, dt);
     }
 
     r.tick = ++s.tick;
+    s.stepPeaceful(dt);
     for (PlayerInfo& p : s.players) {
+        if (p.mode != world::GameMode::Survival) {
+            p.breath = kMaxBreathTicks; // creative and spectator players never drown
+            continue;
+        }
         s.tickBreath(p, s.tick);
         s.tickHunger(p, dt);
     }
+    s.tracker->tick(s.players, s.tick, s.generator);
     s.streamChunks(m_config.viewRadiusChunks);
 
     // Fluids: newly loaded chunks first (a few per tick), then due flow steps.
@@ -1634,12 +3145,30 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
 
     // Creatures see every player, then think and move.
     s.observers.clear();
-    for (const PlayerInfo& p : s.players)
-        s.observers.push_back({p.id, p.entity, p.move.position});
+    for (const PlayerInfo& p : s.players) {
+        s.observers.emplace_back(p.id, p.entity, p.move.position, Husbandry::ownerKey(p.name),
+                                 s.husbandry->heldName(p));
+        s.observers.back().targetable = world::canBeHurt(p.mode);
+    }
     if (s.dayLength > 0 && m_config.rules.doDaylightCycle)
         ++s.dayClock;
+    // Everyone asleep for a few seconds at night: morning comes.
+    const bool allAsleep = !s.players.empty() && std::all_of(s.players.begin(), s.players.end(),
+                                                             [](const PlayerInfo& p) { return p.sleeping; });
+    s.sleepTicks = allAsleep ? s.sleepTicks + 1 : 0u;
+    if (s.dayLength > 0 && s.sleepTicks >= s.ticksFor(kSleepSeconds)) {
+        setTimeOfDay(0.0f);
+        for (PlayerInfo& p : s.players)
+            p.sleeping = false;
+        s.sleepTicks = 0;
+    }
     s.creatureSystem->tick(s.tick, dt, s.observers);
+    s.structures->tick(dt, s.players);
     s.combat->tick(s.players, s.tick, dt);
+    s.alchemy->tick(s.players, dt);
+    s.husbandry->tick();
+    s.stepOrbs(dt); // before player states, so a collected orb shows in this tick's level
+    s.boss->tick(s.players, s.combat->deaths(), dt);
 
     for (const PlayerInfo& p : s.players) {
         net::EntityState e;
@@ -1657,6 +3186,12 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
         e.maxHealth = p.maxHealth;
         e.breath = static_cast<u8>(u32{p.breath} * 255u / kMaxBreathTicks);
         e.food = s.hungerOn() ? p.hunger.food : items::kMaxFood;
+        e.mode = static_cast<u8>(p.mode);
+        {
+            const items::XpLevel lv = items::xpLevelOf(p.xp);
+            e.xpLevel = static_cast<u16>(std::min<u32>(lv.level, 0xFFFF));
+            e.xpBar = static_cast<u8>(std::clamp(lv.progress, 0.0f, 1.0f) * 255.0f);
+        }
         if (s.config->content) {
             e.item = p.inventory.slot(p.selectedSlot).item;
             for (u32 a = 0; a < items::kArmorSlots; ++a)
@@ -1675,15 +3210,36 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
     }
     s.creatureSystem->appendStates(r.entities);
     s.combat->appendStates(r.entities);
+    s.alchemy->decorate(s.players, r.entities);
+    s.alchemy->appendStates(r.entities);
+    s.alchemy->effectUpdates(s.players, r.effects);
+    s.boss->appendStates(r.entities);
     s.tickFurnaces(dt);
+    s.tickBrewing(dt);
     s.tickCampfires(dt);
+    s.tickMap();
+    s.tickTraders(dt);
+
+    if (s.tick % 64 == 0)
+        s.sweepChests();
     if (m_config.content)
         s.containerUpdates(r.containers);
     for (net::PlayerId id : s.inventoryDirty)
-        if (const PlayerInfo* p = s.findPlayer(id))
+        if (PlayerInfo* p = s.findPlayer(id)) {
             r.inventories.push_back(snapshotOf(id, p->inventory));
+            s.tracker->inventoryChanged(*p);
+        }
     s.inventoryDirty.clear();
     s.stepDropped(dt);
+    for (const Impl::Orb& o : s.orbs) {
+        net::EntityState e;
+        e.id = o.orb.entity;
+        e.kind = net::EntityKind::XpOrb;
+        e.position = o.orb.position;
+        e.velocity = o.velocity;
+        e.count = o.orb.points;
+        r.entities.push_back(e);
+    }
     for (const Impl::Dropped& d : s.dropped) {
         net::EntityState e;
         e.id = d.item.entity;
@@ -1699,6 +3255,11 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
     s.pendingDespawn.clear();
     s.creatureSystem->drainDespawned(r.despawned);
     s.combat->drainDespawned(r.despawned);
+    s.tracker->appendSnapshots(s.players, s.tick, r.progress);
+    s.alchemy->drainDespawned(r.despawned);
+    s.boss->drainDespawned(r.despawned);
+    r.chat = std::move(s.chat);
+    s.chat.clear();
     return r;
 }
 
@@ -1731,6 +3292,24 @@ const world::SignStore& Sim::signs() const {
     return m_impl->signs;
 }
 
+const world::MapStore& Sim::map() const {
+    return m_impl->map;
+}
+
+net::PlayerHome Sim::home(net::PlayerId player) const {
+    net::PlayerHome h;
+    h.player = player;
+    // The bed this player last slept in (workstream E keeps it while it is
+    // still a bed), else the world spawn.
+    if (const PlayerInfo* p = m_impl->findPlayer(player); p && p->hasBed) {
+        h.position = p->bed;
+        h.bed = true;
+        return h;
+    }
+    h.position = ivec3(glm::floor(m_impl->spawnPoint()));
+    return h;
+}
+
 net::Tick Sim::currentTick() const {
     return m_impl->tick;
 }
@@ -1752,6 +3331,7 @@ bool Sim::save() {
     meta.gameTick = s.tick;
     meta.dayClock = s.dayClock;
     ok &= s.store->saveMeta(meta);
+    ok &= fs::writeTextAtomic(s.rulesFile(), encodeRules(m_config));
     if (m_config.content) {
         // Everyone who has played in this world; live players win over older records.
         std::unordered_map<std::string, items::SavedPlayer> byName = s.savedPlayers;
@@ -1770,6 +3350,14 @@ bool Sim::save() {
             return std::tie(x.voxel.x, x.voxel.y, x.voxel.z) < std::tie(y.voxel.x, y.voxel.y, y.voxel.z);
         });
         ok &= fs::writeTextAtomic(s.furnacesFile(), items::encodeFurnaces(furnaces, m_config.content->items));
+        std::vector<items::SavedBrewingStand> stands;
+        for (const auto& [v, b] : s.brewing)
+            if (!b.empty() || b.fuel > 0)
+                stands.push_back({v, b});
+        std::sort(stands.begin(), stands.end(), [](const items::SavedBrewingStand& x, const items::SavedBrewingStand& y) {
+            return std::tie(x.voxel.x, x.voxel.y, x.voxel.z) < std::tie(y.voxel.x, y.voxel.y, y.voxel.z);
+        });
+        ok &= fs::writeTextAtomic(s.brewingFile(), items::encodeBrewingStands(stands, m_config.content->items));
         std::vector<items::SavedCampfire> campfires;
         for (const auto& [v, c] : s.campfires)
             if (!c.empty())
@@ -1778,6 +3366,37 @@ bool Sim::save() {
             return std::tie(x.voxel.x, x.voxel.y, x.voxel.z) < std::tie(y.voxel.x, y.voxel.y, y.voxel.z);
         });
         ok &= fs::writeTextAtomic(s.campfiresFile(), items::encodeCampfires(campfires, m_config.content->items));
+
+        std::vector<SavedChest> chests;
+        for (const auto& [v, slots] : s.chests)
+            if (!chestEmpty(slots))
+                chests.push_back({v, slots});
+        std::sort(chests.begin(), chests.end(), [](const SavedChest& x, const SavedChest& y) {
+            return std::tie(x.voxel.x, x.voxel.y, x.voxel.z) < std::tie(y.voxel.x, y.voxel.y, y.voxel.z);
+        });
+        ok &= fs::writeTextAtomic(s.chestsFile(), encodeChests(chests, m_config.content->items));
+    }
+    if (m_config.bossLair)
+        ok &= fs::writeTextAtomic(s.bossFile(), encodeBossState(s.boss->defeated()));
+    if (m_config.generatedChests) {
+        const std::vector<ivec3> filled = s.structures->filled();
+        ok &= fs::writeTextAtomic(s.structuresFile(), encodeFilledChests(filled));
+    }
+    {
+        // Game modes, statistics and advancements of everyone who has played here.
+        std::unordered_map<std::string, items::SavedProgress> byName = s.savedProgress;
+        for (const PlayerInfo& p : s.players)
+            byName[p.name] = s.tracker->saved(p);
+        std::vector<items::SavedProgress> all;
+        for (auto& [name, sp] : byName)
+            all.push_back(std::move(sp));
+        std::sort(all.begin(), all.end(), [](const auto& x, const auto& y) { return x.name < y.name; });
+        ok &= fs::writeTextAtomic(s.progressFile(), items::encodeSavedProgress(all));
+    }
+    {
+        std::vector<creatures::SavedCreature> kept;
+        s.creatureSystem->savePersistent(kept);
+        ok &= fs::writeTextAtomic(s.creaturesFile(), Husbandry::encode(kept));
     }
     {
         std::vector<world::SignText> all = s.signs.all();
@@ -1786,6 +3405,8 @@ bool Sim::save() {
         });
         ok &= fs::writeBinaryAtomic(s.signsFile(), world::encodeSigns(all));
     }
+    if (s.map.tileCount() > 0)
+        ok &= fs::writeBinaryAtomic(s.mapFile(), world::encodeMap(s.map));
     ok &= s.store->flush();
     if (ok)
         s.editedChunks.clear();
@@ -1795,21 +3416,91 @@ bool Sim::save() {
     return ok;
 }
 
-// TODO(Q1): difficulty, game rules, chat and commands (workstream Q1).
 world::Difficulty Sim::difficulty() const { return m_config.difficulty; }
-void Sim::setDifficulty(world::Difficulty difficulty) { m_config.difficulty = difficulty; }
+
+void Sim::setDifficulty(world::Difficulty difficulty) {
+    if (difficulty == m_config.difficulty || m_config.hardcore) // hardcore stays on Hard
+        return;
+    m_config.difficulty = difficulty;
+    m_impl->applySpawnCaps();
+    say({net::ChatKind::System, net::kInvalidPlayer, net::kInvalidPlayer, "",
+         "The difficulty is now " + std::string(world::difficultyName(difficulty))});
+}
+
 const world::GameRules& Sim::rules() const { return m_config.rules; }
-void Sim::setRules(const world::GameRules& rules) { m_config.rules = rules; }
+
+void Sim::setRules(const world::GameRules& rules) {
+    m_config.rules = rules;
+    m_config.pvp = rules.pvp; // combat reads SimConfig::pvp
+    m_impl->applySpawnCaps();
+}
+
 bool Sim::cheatsAllowed() const { return m_config.cheats; }
 void Sim::setCheatsAllowed(bool allowed) { m_config.cheats = allowed; }
-CommandResult Sim::runCommand(net::PlayerId, std::string_view) { return {}; }
-void Sim::say(net::ChatMessage) {}
-CommandRegistry& Sim::commands() {
-    static CommandRegistry stub;
-    return stub;
+
+void Sim::say(net::ChatMessage message) {
+    if (message.fromName.empty() && message.from != net::kInvalidPlayer)
+        if (const PlayerInfo* p = m_impl->findPlayer(message.from))
+            message.fromName = p->name;
+    m_impl->chat.push_back(std::move(message));
 }
-const PlayerInfo* Sim::findPlayer(std::string_view) const { return nullptr; }
-void Sim::teleport(net::PlayerId, vec3) {}
+
+CommandResult Sim::runCommand(net::PlayerId sender, std::string_view line) {
+    CommandResult result;
+    while (!line.empty() && line.front() == ' ')
+        line.remove_prefix(1);
+    if (!line.empty() && line.front() == '/')
+        line.remove_prefix(1);
+    const usize nameEnd = std::min(line.find(' '), line.size());
+    const std::string_view name = line.substr(0, nameEnd);
+    std::string_view rest = line.substr(nameEnd);
+    while (!rest.empty() && rest.front() == ' ')
+        rest.remove_prefix(1);
+    const std::vector<std::string_view> args = splitCommandWords(rest);
+
+    const CommandInfo* info = m_impl->commands.find(name);
+    const CommandHandler* handler = m_impl->commands.handler(name);
+    if (!info || !handler) {
+        result.errors.push_back(std::format("Unknown command /{}. Type /help for a list.", name));
+    } else if (info->cheat && !m_config.cheats && sender != net::kInvalidPlayer) {
+        result.errors.push_back(std::format("/{} needs cheats, which are off in this world", info->name));
+    } else {
+        CommandContext ctx{*this, sender, name, args, rest, {}, {}};
+        (*handler)(ctx);
+        result.ok = ctx.errors.empty();
+        result.replies = std::move(ctx.replies);
+        result.errors = std::move(ctx.errors);
+        if (info->cheat && sender != net::kInvalidPlayer)
+            DC_LOG_INFO("sim: player {} ran /{}", sender, line);
+    }
+    if (sender != net::kInvalidPlayer) {
+        for (const std::string& t : result.replies)
+            m_impl->chat.push_back({net::ChatKind::Feedback, net::kInvalidPlayer, sender, "", t});
+        for (const std::string& t : result.errors)
+            m_impl->chat.push_back({net::ChatKind::Error, net::kInvalidPlayer, sender, "", t});
+    }
+    return result;
+}
+
+CommandRegistry& Sim::commands() { return m_impl->commands; }
+
+const PlayerInfo* Sim::findPlayer(std::string_view name) const {
+    const auto lower = [](char c) { return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c; };
+    for (const PlayerInfo& p : m_impl->players)
+        if (p.name.size() == name.size() &&
+            std::equal(p.name.begin(), p.name.end(), name.begin(), [&](char a, char b) { return lower(a) == lower(b); }))
+            return &p;
+    return nullptr;
+}
+
+void Sim::teleport(net::PlayerId id, vec3 feet) {
+    if (PlayerInfo* p = m_impl->findPlayer(id)) {
+        p->move.position = feet;
+        p->move.velocity = vec3(0.0f);
+        p->move.onGround = false;
+        m_impl->fallPeak.erase(id);
+    }
+}
 
 std::vector<world::ChunkCoord> chunksInRadius(world::ChunkCoord centre, i32 radius) {
     std::vector<world::ChunkCoord> out;
@@ -1834,6 +3525,47 @@ std::vector<world::ChunkCoord> chunksInRadius(world::ChunkCoord centre, i32 radi
 } // namespace dc::sim
 
 namespace dc::sim {
+
+// /xp [add] <points> | /xp [add] <levels>L | /xp query: the sender's experience
+// (workstream I). Levels are added on top of the current total.
+void registerXpCommand(CommandRegistry& registry) {
+    registry.add({"xp", "/xp [add] <points> | /xp [add] <levels>L | /xp query", "Give yourself experience", true,
+                  {"experience"}},
+                 [](CommandContext& ctx) {
+                     const PlayerInfo* p = ctx.sim.player(ctx.sender);
+                     if (!p) {
+                         ctx.error("Only players have experience");
+                         return;
+                     }
+                     auto show = [&](const PlayerInfo& q) {
+                         const items::XpLevel l = items::xpLevelOf(q.xp);
+                         ctx.reply(std::format("Level {} ({} points)", l.level, q.xp));
+                     };
+                     std::span<const std::string_view> args = ctx.args;
+                     if (!args.empty() && args[0] == "add")
+                         args = args.subspan(1);
+                     if (args.empty() || args[0] == "query") {
+                         show(*p);
+                         return;
+                     }
+                     std::string_view n = args[0];
+                     const bool levels = !n.empty() && (n.back() == 'L' || n.back() == 'l');
+                     if (levels)
+                         n.remove_suffix(1);
+                     const std::optional<i32> v = parseInteger(n);
+                     if (!v || *v <= 0 || *v > 100000) {
+                         ctx.error("Usage: /xp [add] <points> | /xp [add] <levels>L");
+                         return;
+                     }
+                     u32 points = static_cast<u32>(*v);
+                     if (levels) {
+                         const u32 now = items::xpLevelOf(p->xp).level;
+                         points = items::xpForLevel(now + points) - items::xpForLevel(now);
+                     }
+                     ctx.sim.giveXp(ctx.sender, points);
+                     show(*ctx.sim.player(ctx.sender));
+                 });
+}
 
 // /time set <day|noon|night|midnight|dawn|dusk|ticks> | /time add <ticks> | /time query
 // (day/night, workstream G). Uses only the context's Sim, so it is safe in a
@@ -1907,6 +3639,11 @@ void Sim::setTimeOfDay(f32 timeOfDay) {
     const u32 now = m_impl->dayClock % len;
     const auto target = static_cast<u32>(std::lround(world::wrapTimeOfDay(timeOfDay) * static_cast<f32>(len))) % len;
     m_impl->dayClock += target >= now ? target - now : len - now + target;
+}
+
+const items::TraderState* Sim::trader(net::EntityId entity) const {
+    auto it = m_impl->traders.find(entity);
+    return it == m_impl->traders.end() ? nullptr : &it->second;
 }
 
 } // namespace dc::sim

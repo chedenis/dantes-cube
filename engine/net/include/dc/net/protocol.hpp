@@ -16,16 +16,22 @@
 #include "dc/core/types.hpp"
 #include "dc/world/block.hpp"
 #include "dc/world/coords.hpp"
+#include "dc/world/map.hpp"
 #include "dc/world/physics.hpp"
 #include "dc/world/signs.hpp"
 
 namespace dc::net {
 
-inline constexpr u32 kProtocolVersion = 11; // 2: items in EntityState, 3: creature fields and health,
+inline constexpr u32 kProtocolVersion = 18; // 2: items in EntityState, 3: creature fields and health,
                                            // 4: tool wear, held item and swing, attack held,
                                            // 5: use held (bows), projectiles, 6: worn armour,
                                            // 7: sign text, 8: containers (furnaces), 9: food bar,
-                                           // 10: chat, 11: day clock
+                                           // 10: chat, 11: day clock, 12: chests, 13: map tiles and homes,
+                                           // 14: creature growth and flags (husbandry),
+                                           // 15: status effects, shields, brewing stands,
+                                           // 16: trading (villager offers),
+                                           // 17: experience, enchantments, stations,
+                                           // 18: game modes, statistics, advancements
 inline constexpr u16 kDefaultPort = 27020;
 
 using PlayerId = u32;       // stable for a session; 0 = invalid
@@ -45,6 +51,11 @@ enum class Channel : u8 { Reliable = 0, Unreliable, Chunks, Count };
 
 enum class EditKind : u8 { None = 0, Break, Place };
 
+// Place with block = kAir uses the held item or the target block instead of
+// placing: a hoe tills `target`, an empty bucket scoops the fluid source at
+// `target` (the client's ray stops at fluid sources while one is held), a
+// filled bucket pours at target + normal, and any item used on a bed lies
+// down in it (the bed becomes the player's spawn point).
 struct EditRequest {
     EditKind kind = EditKind::None;
     ivec3 target{0};        // the voxel the crosshair hit
@@ -57,23 +68,39 @@ struct EditRequest {
 // MoveCount moves `times` items from `from` onto `to` when `to` is empty or
 // holds the same stackable item (splitting stacks, placing one at a time).
 //
-// Containers (furnaces; later chests): OpenContainer opens the block at
+// Containers (furnaces, chests, barrels): OpenContainer opens the block at
 // `container` for this player (within reach); from then on slot numbers from
 // kContainerSlotBase up name the open container's slots in MoveSlot,
 // MoveCount and Drop, so stacks move between the inventory and the container
 // with the same ops. The server closes it when the player walks out of reach
 // or the block is broken; CloseContainer closes it from the client.
-enum class InventoryOp : u8 { None = 0, Craft, MoveSlot, Drop, MoveCount, OpenContainer, CloseContainer };
+//
+// Trading: OpenTrade opens the trade screen of the villager `entity` (within
+// reach and awake); the server answers with a ContainerKind::Trader snapshot
+// listing its offers. Trade buys offer `recipe` of the open trader up to
+// `times` times (stops early when the price runs out, the offer sells out or
+// the goods no longer fit). CloseContainer closes the trade screen too.
+// Stations (enchanting table, anvil, grindstone, smithing table) open like
+// containers. Their output slot (items::kStationOutput) is a preview: taking
+// it with MoveSlot/MoveCount spends the inputs (and levels) on the server.
+// Enchant picks offer `to` (0..2) of the open enchanting table.
+// CreativeTake (creative mode only): puts `times` of `item` into slot `to`,
+// replacing what was there (the creative palette).
+enum class InventoryOp : u8 {
+    None = 0, Craft, MoveSlot, Drop, MoveCount, OpenContainer, CloseContainer, OpenTrade, Trade, Enchant, CreativeTake
+};
 
 inline constexpr u8 kContainerSlotBase = 64;
 
 struct InventoryRequest {
     InventoryOp op = InventoryOp::None;
-    u16 recipe = 0;   // Craft: index into the RecipeBook
-    u8 times = 1;     // Craft: repeat count (stops early when inputs run out); Drop, MoveCount: how many
+    u16 recipe = 0;   // Craft: index into the RecipeBook; Trade: index into the open trader's offers
+    u8 times = 1;     // Craft, Trade: repeat count (stops early when inputs run out); Drop, MoveCount: how many
     u8 from = 0;      // MoveSlot, Drop: source slot
     u8 to = 0;        // MoveSlot: destination slot (merge or swap); MoveCount: destination
     ivec3 container{0}; // OpenContainer: the container block
+    EntityId entity = kInvalidEntity; // OpenTrade: the villager (sent only with OpenTrade)
+    u16 item = 0;       // CreativeTake: the item (items::ItemId)
 };
 
 // Writes the text of the sign at `voxel` (after placing it, or editing it
@@ -98,7 +125,10 @@ struct PlayerCommand {
     // Secondary action held this tick (Action::Place) while holding a bow:
     // the server draws the bow while it is held and shoots when it is let go.
     // Holding food: the server eats it once held for its FoodStats::eatSeconds
-    // (letting go early cancels).
+    // (letting go early cancels); a drink (potion) the same with its
+    // DrinkStats::seconds, and a glass bottle fills at the water the player
+    // looks at. A splash potion is thrown when use is pressed. With nothing
+    // else to use, a shield (offhand or held) is raised while use is held.
     bool use = false;
     InventoryRequest inventory;
     SignEditRequest sign;
@@ -106,6 +136,9 @@ struct PlayerCommand {
     // (dc/sim/commands.hpp); otherwise everyone sees it. The server takes at
     // most kMaxChatChars printable characters (sanitizeChat).
     std::string chat;
+    // The statistics screen is open: the server answers with this player's
+    // statistics (ProgressSnapshot::hasStats) in its next update.
+    bool wantStats = false;
 };
 
 inline constexpr u32 kMaxChatChars = 256;
@@ -145,6 +178,7 @@ struct ServerWelcome {
     u32 tickRateHz = 30;
     u64 worldSeed = 0;
     u64 contentHash = 0;           // items::Content::hash; 0 = no inventories (free placement)
+    bool hardcore = false;         // one life: dying makes the player a spectator (hardcore hearts)
     std::vector<PlayerId> players; // one per ClientHello name, same order
 };
 
@@ -152,7 +186,8 @@ struct ServerWelcome {
 // Npc: villagers and other friendly people. Monster: hostile.
 // Projectile: an arrow in flight or stuck in a block; `item` says what it is,
 // yaw/pitch its flight direction (kept once it stops), `owner` who shot it.
-enum class EntityKind : u8 { Player = 0, Item, Monster, Creature, Npc, Projectile };
+// XpOrb: experience lying in the world; `count` is how many points.
+enum class EntityKind : u8 { Player = 0, Item, Monster, Creature, Npc, Projectile, XpOrb };
 
 struct EntityState {
     EntityId id = kInvalidEntity;
@@ -177,6 +212,8 @@ struct EntityState {
     u16 maxHealth = 0;
     u8 breath = 255;    // air left underwater, 255 = full (players)
     u8 food = 0;        // players: food bar 0..20 (20 when hunger is off); others 0
+    u16 xpLevel = 0;    // players: experience level
+    u8 xpBar = 0;       // players: progress to the next level, 0..255
     // EntityKind::Item: what is lying there (items::ItemId) and how many.
     // EntityKind::Player: the item in the selected hotbar slot (count unused).
     // EntityKind::Projectile: the ammunition item (arrow).
@@ -185,7 +222,28 @@ struct EntityState {
     // EntityKind::Player: worn armour items (items::ItemId; head, chest, legs,
     // feet; 0 = none), so every client draws the gear on the avatar.
     std::array<u16, 4> armor{};
+    // Creatures (Creature, Npc, Monster): how grown it is, 0 = newborn .. 255
+    // = adult (babies are drawn smaller), and kCreature* flags. A tamed
+    // creature's `owner` is its owner's PlayerId while they are connected.
+    u8 growth = 255;
+    u8 creatureFlags = 0;
+    // Status effects active on this entity (players and creatures): bits
+    // items::effectBit(items::EffectType). Clients tint, hide invisible
+    // avatars and draw effect particles from it.
+    u32 effects = 0;
+    // EntityKind::Player: the shield in the offhand slot (items::ItemId, 0 =
+    // none) and whether it is raised now (blocking).
+    u16 shield = 0;
+    bool blocking = false;
+    // EntityState::Player: world::GameMode. Clients hide spectators (other
+    // than themselves) and predict their own movement with it.
+    u8 mode = 0;
 };
+
+inline constexpr u8 kCreatureTamed = 0x01;   // has an owner (a pet)
+inline constexpr u8 kCreatureSitting = 0x02; // a pet told to stay put
+inline constexpr u8 kCreatureInLove = 0x04;  // fed breed food, looking for a mate (hearts)
+inline constexpr u8 kCreatureSheared = 0x08; // fleece parts hidden until it grows back
 
 inline constexpr u8 kAnimSwingMask = 0x7F;   // player anim: swing counter
 inline constexpr u8 kAnimDrawingBow = 0x80;  // player anim: drawing a bow
@@ -197,11 +255,15 @@ struct BlockEdit {
 };
 
 // One inventory slot on the wire (mirrors items::ItemStack without depending on it).
+inline constexpr u32 kSlotEnchants = 4; // items::kMaxEnchants
 struct SlotState {
     u16 item = 0;       // 0 = empty
     u16 count = 0;
     u32 instance = 0;   // unique-gear instance, 0 for stackable items
     u16 wear = 0;       // items::ItemStack::wear
+    // items::ItemStack::enchants as (id, level) pairs, and repairCost.
+    std::array<u8, 2 * kSlotEnchants> enchants{};
+    u8 repairCost = 0;
     bool operator==(const SlotState&) const = default;
 };
 
@@ -211,11 +273,45 @@ struct InventorySnapshot {
     std::vector<SlotState> slots;
 };
 
-enum class ContainerKind : u8 { None = 0, Furnace };
+// Append only.
+enum class ContainerKind : u8 {
+    None = 0, Furnace, Chest, BrewingStand, Trader, EnchantingTable, Anvil, Grindstone, SmithingTable
+};
+
+// One offer on a trader's screen: pay `cost` (and `cost2` when it is not
+// empty), get `result`. `uses` counts trades since the last restock; at
+// `maxUses` the offer is sold out until the villager restocks.
+struct TradeOfferState {
+    SlotState cost;
+    SlotState cost2;
+    SlotState result;
+    u8 uses = 0;
+    u8 maxUses = 0;
+    bool operator==(const TradeOfferState&) const = default;
+};
+
+// One enchanting table offer: the level it needs (0 = none) and one
+// enchantment it gives (items::EnchantOffer on the wire).
+struct EnchantOfferState {
+    u8 cost = 0;
+    u8 enchant = 0; // items::EnchantId
+    u8 level = 0;
+    bool operator==(const EnchantOfferState&) const = default;
+};
 
 // The container a player has open, sent reliably to its owner when it opens,
 // changes or closes (kind None = closed). Furnaces: slots are input, fuel,
-// output; burn and cook are the flame and arrow gauges, 0..255.
+// output; burn and cook are the flame and arrow gauges, 0..255. Chest: plain
+// storage (chests and barrels), 27 slots, or 54 when two chests stand side by
+// side (a double chest: `voxel` is the half that was opened, the lower-x / z
+// half's 27 slots come first). Brewing stand: slots are three bottles,
+// ingredient, fuel (items::kBrewSlots); burn is the fuel left (brews of
+// Content::brewsPerFuel), cook the progress. Trader: no
+// slots; `entity` is the villager, `profession` its index in the content's
+// professions (items::Content::professions) and `offers` what it sells and buys.
+// Enchanting table: slots item, azurite; `enchantOffers` are the three choices.
+// Anvil, grindstone, smithing table: slots left, right, output preview;
+// `levelCost` is what taking the anvil's output costs (255 = too expensive).
 struct ContainerSnapshot {
     PlayerId player = kInvalidPlayer;
     ContainerKind kind = ContainerKind::None;
@@ -223,7 +319,46 @@ struct ContainerSnapshot {
     std::vector<SlotState> slots;
     u8 burn = 0;
     u8 cook = 0;
+    EntityId entity = kInvalidEntity;
+    u16 profession = 0;
+    std::vector<TradeOfferState> offers;
+    std::array<EnchantOfferState, 3> enchantOffers{}; // enchanting table
+    u8 levelCost = 0;                                  // anvil (255 = too expensive)
     bool operator==(const ContainerSnapshot&) const = default;
+};
+
+// A local player's status effects with their levels and time left, sent
+// reliably to its owner when one starts, ends, changes level, or its whole
+// seconds left change (the HUD shows icons and times).
+struct EffectInfo {
+    u8 type = 0;        // items::EffectType
+    u8 amplifier = 0;   // 0 = level I
+    u16 seconds = 0;    // whole seconds left (rounded up)
+    bool operator==(const EffectInfo&) const = default;
+};
+struct EffectsSnapshot {
+    PlayerId player = kInvalidPlayer;
+    std::vector<EffectInfo> effects; // active effects, by type
+    bool operator==(const EffectsSnapshot&) const = default;
+};
+
+// Statistics and advancements of one player (workstream Q2,
+// dc/items/progress.hpp), sent reliably to its owner. Advancements: the whole
+// earned list, on joining and whenever it changes. Statistics: every counter,
+// only in answer to PlayerCommand::wantStats (at most twice a second).
+struct StatValue {
+    std::string key;
+    u64 value = 0;
+    bool operator==(const StatValue&) const = default;
+};
+
+struct ProgressSnapshot {
+    PlayerId player = kInvalidPlayer;
+    bool hasAdvancements = false;
+    std::vector<std::string> advancements; // earned, in the order earned
+    bool hasStats = false;
+    std::vector<StatValue> stats;          // sorted by key
+    bool operator==(const ProgressSnapshot&) const = default;
 };
 
 // Lets the client reconcile its prediction: replay commands after lastSequence on top of state.
@@ -231,6 +366,15 @@ struct CommandAck {
     PlayerId player = kInvalidPlayer;
     u32 lastSequence = 0;
     world::MoveState state;
+};
+
+// Where a player respawns and their compass points: the bed they last slept
+// in while it is still a bed, else the world spawn (a voxel on the ground).
+struct PlayerHome {
+    PlayerId player = kInvalidPlayer;
+    ivec3 position{0};
+    bool bed = false;
+    bool operator==(const PlayerHome&) const = default;
 };
 
 struct ChunkSnapshot {
@@ -248,6 +392,7 @@ struct ServerUpdate {
     std::vector<world::ChunkCoord> unloadChunks;
     std::vector<InventorySnapshot> inventories; // owner's players only, when changed
     std::vector<ContainerSnapshot> containers;  // owner's players only, when changed
+    std::vector<EffectsSnapshot> effects;       // owner's players only, when changed
     // Sign text, applied after chunks and edits: every sign in the chunks sent
     // in this update, then text changed this tick in chunks the client already
     // held. All-empty lines = the sign's text is gone (broken or cleared).
@@ -260,6 +405,14 @@ struct ServerUpdate {
     // Chat for this connection's players, in order: broadcasts and lines
     // addressed to one of them. Sent on the reliable channel.
     std::vector<ChatMessage> chat;
+    // Homes of this connection's players, when they change (and once after
+    // joining). Reliable.
+    std::vector<PlayerHome> homes;
+    // Map tiles (dc/world/map.hpp) under the chunks this client has, sent when
+    // new to it or changed (a newer revision). Reliable.
+    std::vector<world::MapTile> mapTiles;
+    // Statistics and advancements of this connection's players, when changed or asked for.
+    std::vector<ProgressSnapshot> progress;
 };
 
 struct Disconnect {

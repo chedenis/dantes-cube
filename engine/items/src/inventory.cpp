@@ -9,7 +9,13 @@ namespace dc::items {
 namespace {
 
 bool stackable(const ItemStack& s, ItemId item) {
-    return s.item == item && s.instance == 0 && s.count > 0;
+    return s.item == item && s.instance == 0 && s.count > 0 && s.enchants == ItemStack{}.enchants && s.repairCost == 0;
+}
+
+// Two stacks that may merge: same plain item, same enchantments and repair cost.
+bool sameKind(const ItemStack& a, const ItemStack& b) {
+    return a.item == b.item && a.instance == 0 && b.instance == 0 && a.enchants == b.enchants &&
+           a.repairCost == b.repairCost;
 }
 
 // Storage slots only: armour slots are worn gear.
@@ -19,11 +25,15 @@ auto storage(A& slots) {
 }
 
 // Whether `s` may sit in slot `index`: anything in storage, only a matching
-// piece (or nothing) in an armour slot.
+// piece (or nothing) in an armour slot, only a shield in the offhand slot.
 bool fits(const ItemRegistry& items, u32 index, const ItemStack& s) {
-    if (!isArmorSlot(index) || s.empty())
+    if (!isWornSlot(index) || s.empty())
         return true;
-    return items.valid(s.item) && armorSlot(items.info(s.item).armor.slot) == index;
+    if (!items.valid(s.item))
+        return false;
+    if (index == kOffhandSlot)
+        return items.info(s.item).isShield();
+    return armorSlot(items.info(s.item).armor.slot) == index;
 }
 
 } // namespace
@@ -37,7 +47,7 @@ u32 Inventory::add(const ItemRegistry& items, ItemStack stack) {
         for (ItemStack& s : storage(m_slots)) {
             if (left == 0)
                 break;
-            if (!stackable(s, stack.item) || s.count >= max)
+            if (s.empty() || !sameKind(s, stack) || s.count >= max)
                 continue;
             const u32 n = std::min<u32>(left, max - s.count);
             s.count = static_cast<u16>(s.count + n);
@@ -50,7 +60,8 @@ u32 Inventory::add(const ItemRegistry& items, ItemStack stack) {
         if (!s.empty())
             continue;
         const u32 n = stack.instance == 0 ? std::min(left, max) : 1u;
-        s = {stack.item, static_cast<u16>(n), stack.instance, stack.wear};
+        s = stack;
+        s.count = static_cast<u16>(n);
         left -= n;
     }
     return left;
@@ -81,7 +92,7 @@ u32 Inventory::count(ItemId item) const {
 bool Inventory::remove(ItemId item, u32 amount) {
     if (item == kNoItem || count(item) < amount)
         return false;
-    for (auto it = m_slots.rbegin() + kArmorSlots; it != m_slots.rend() && amount > 0; ++it) {
+    for (auto it = m_slots.rbegin() + (kTotalSlots - kInventorySlots); it != m_slots.rend() && amount > 0; ++it) {
         if (it->item != item)
             continue;
         const u32 n = std::min<u32>(amount, it->count);
@@ -112,7 +123,7 @@ bool Inventory::move(const ItemRegistry& items, u32 from, u32 to) {
     // A merge leaves both slots holding what they held; a swap must suit both.
     if (!fits(items, to, a) || !fits(items, from, b))
         return false;
-    if (!a.empty() && !b.empty() && a.item == b.item && a.instance == 0 && b.instance == 0) {
+    if (!a.empty() && !b.empty() && sameKind(a, b)) {
         const u32 max = items.maxStack(a.item);
         const u32 n = std::min<u32>(a.count, max - std::min<u32>(b.count, max));
         b.count = static_cast<u16>(b.count + n);
@@ -137,7 +148,7 @@ bool Inventory::moveCount(const ItemRegistry& items, u32 from, u32 to, u32 count
         b = a;
         b.count = static_cast<u16>(n);
     } else {
-        if (b.item != a.item || a.instance != 0 || b.instance != 0)
+        if (!sameKind(a, b))
             return false;
         const u32 max = items.maxStack(a.item);
         n = std::min<u32>(n, max - std::min<u32>(b.count, max));
@@ -154,7 +165,8 @@ bool Inventory::moveCount(const ItemRegistry& items, u32 from, u32 to, u32 count
 bool Inventory::equip(const ItemRegistry& items, u32 from) {
     if (from >= kTotalSlots || m_slots[from].empty() || !items.valid(m_slots[from].item))
         return false;
-    const u32 to = armorSlot(items.info(m_slots[from].item).armor.slot);
+    const ItemDesc& d = items.info(m_slots[from].item);
+    const u32 to = d.isShield() ? kOffhandSlot : armorSlot(d.armor.slot);
     if (to >= kTotalSlots)
         return false;
     if (to != from)

@@ -16,15 +16,19 @@ add_executable(dc_benchmarks
     light_bench.cpp
     items_bench.cpp
     towns_bench.cpp
+    structures_bench.cpp
     signs_bench.cpp
     audio_bench.cpp
     client_sounds_bench.cpp
     sound_names_bench.cpp
-    ${PROJECT_SOURCE_DIR}/game/client/sound_events.cpp)
+    map_bench.cpp
+    ${PROJECT_SOURCE_DIR}/game/client/sound_events.cpp
+    ${PROJECT_SOURCE_DIR}/game/client/explore_hud.cpp
+    ${PROJECT_SOURCE_DIR}/game/client/inventory_ui.cpp)
 target_include_directories(dc_benchmarks PRIVATE ${PROJECT_SOURCE_DIR}/tests ${PROJECT_SOURCE_DIR}/game/content
     ${PROJECT_SOURCE_DIR}/game/client)
 target_link_libraries(dc_benchmarks PRIVATE
-    dc::build_options dc::core dc::world dc::items dc::meshing dc::worldgen dc::net dc::creatures dc::sim dc::platform dc::assets dc::audio dc::render dc::client dc::game_towns dc::game_content
+    dc::build_options dc::core dc::world dc::items dc::meshing dc::worldgen dc::net dc::creatures dc::sim dc::platform dc::assets dc::audio dc::render dc::client dc::game_towns dc::game_structures dc::game_content
     dc_camera_sandbox_lib
     benchmark::benchmark benchmark::benchmark_main)
 # Input, renderer and fluid benchmarks use module internals (platform/src, render/src, sim/src).

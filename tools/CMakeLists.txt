@@ -23,7 +23,7 @@ target_include_directories(dc_render_demo PRIVATE ${PROJECT_SOURCE_DIR}/engine/r
 # renderer drawing offscreen, writing PNG frames. Uses renderer internals.
 dc_add_executable(dc_demo_capture
     SOURCES demo_capture/main.cpp ${PROJECT_SOURCE_DIR}/game/client/autopilot.cpp ${PROJECT_SOURCE_DIR}/game/client/agent_input.cpp
-    DEPS core platform world meshing worldgen net sim render client game_towns game_content game_agent)
+    DEPS core platform world meshing worldgen net sim render client game_towns game_structures game_content game_agent)
 target_include_directories(dc_demo_capture PRIVATE
     ${PROJECT_SOURCE_DIR}/engine/render/src ${PROJECT_SOURCE_DIR}/game/client ${PROJECT_SOURCE_DIR}/game/content)
 add_dependencies(dc_demo_capture block_textures models)
@@ -74,7 +74,7 @@ endif()
 # fluids) driven by the agent (game/agent). JSON state and events on stdout.
 dc_add_executable(dc_agent
     SOURCES agent_play/main.cpp
-    DEPS core world worldgen net sim game_towns game_content game_agent)
+    DEPS core world worldgen net sim game_towns game_structures game_content game_agent)
 set_target_properties(dc_agent PROPERTIES FOLDER "tools")
 if(DC_BUILD_TESTS)
     add_test(NAME smoke.dc_agent COMMAND dc_agent --flat --cmd "goto ~6 ~ ~-4" --cmd "digdown 2" --cmd "goto ~3 ~2 ~0" --max-seconds 60)
@@ -100,7 +100,7 @@ endif()
 # Biome viewer: a generated biome with trees, plants and towns, rendered offscreen.
 dc_add_executable(dc_biome_shot
     SOURCES biome_shot/main.cpp
-    DEPS core world meshing worldgen render client game_content game_towns)
+    DEPS core world meshing worldgen render client game_content game_towns game_structures)
 target_include_directories(dc_biome_shot PRIVATE
     ${PROJECT_SOURCE_DIR}/engine/render/src ${PROJECT_SOURCE_DIR}/engine/client/src ${PROJECT_SOURCE_DIR}/game/content)
 add_dependencies(dc_biome_shot block_textures)
@@ -120,3 +120,11 @@ dc_add_executable(dc_item_icons
     DEPS core world items render client game_content)
 target_include_directories(dc_item_icons PRIVATE
     ${PROJECT_SOURCE_DIR}/engine/render/src ${PROJECT_SOURCE_DIR}/engine/client/src ${PROJECT_SOURCE_DIR}/game/content)
+
+dc_add_executable(dc_explore_shot
+    SOURCES explore_shot/main.cpp ${PROJECT_SOURCE_DIR}/game/client/inventory_ui.cpp ${PROJECT_SOURCE_DIR}/game/client/combat_hud.cpp
+        ${PROJECT_SOURCE_DIR}/game/client/explore_hud.cpp
+    DEPS core platform world items meshing worldgen net sim render client game_content)
+target_include_directories(dc_explore_shot PRIVATE
+    ${PROJECT_SOURCE_DIR}/engine/render/src ${PROJECT_SOURCE_DIR}/game/client ${PROJECT_SOURCE_DIR}/game/content)
+add_dependencies(dc_explore_shot block_textures models game_data)

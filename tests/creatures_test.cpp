@@ -77,6 +77,7 @@ struct Harness {
     std::vector<std::pair<net::PlayerId, u16>> playerHits;
     std::unique_ptr<CreatureSystem> sys;
     net::Tick tick = 0;
+    f32 daylight = 1.0f; // CreatureEnv::daylight
 
     explicit Harness(CreatureConfig cfg = {}, const SettlementSource* settlements = nullptr, i32 radius = 2,
                      u64 seed = 42)
@@ -88,6 +89,7 @@ struct Harness {
         env.damagePlayer = [this](net::PlayerId p, u16 amount, DamageCause) { playerHits.emplace_back(p, amount); };
         env.settlements = settlements;
         env.seed = seed;
+        env.daylight = [this] { return daylight; };
         sys = std::make_unique<CreatureSystem>(std::move(env), cfg);
     }
     static CreatureConfig noSpawns() {
@@ -111,7 +113,9 @@ TEST(CreatureCatalog, DefaultRosterIsCompleteAndStable) {
     // Wire ids: append-only order.
     const char* expected[] = {"rabbit", "fawn", "duck", "hedgehog", "frog", "crab", "minnow", "reef_fish",
                               "pufferfish", "jellyfish", "anglerfish", "bat", "cave_newt", "ember_eel", "villager",
-                              "ash_imp", "chicken", "gloomling", "bone_knight", "shade", "bramble_hound"};
+                              "ash_imp", "chicken", "gloomling", "bone_knight", "shade", "bramble_hound",
+                              "sheep", "cow", "fox", "cat", "moss_guardian",
+                              "cinder_knight", "hollow_king"};
     ASSERT_EQ(c.size(), std::size(expected) + 1);
     for (usize i = 0; i < std::size(expected); ++i) {
         EXPECT_EQ(c.get(static_cast<ArchetypeId>(i + 1)).name, expected[i]);
@@ -119,7 +123,9 @@ TEST(CreatureCatalog, DefaultRosterIsCompleteAndStable) {
     }
     for (const ArchetypeDesc& a : c.all().subspan(1)) {
         EXPECT_FALSE(a.model.parts.empty()) << a.name;
-        EXPECT_FALSE(a.spawns.empty()) << a.name;
+        if (a.name != "hollow_king") { // the final boss is made by the sim in its lair, never spawned
+            EXPECT_FALSE(a.spawns.empty()) << a.name;
+        }
         EXPECT_GT(a.maxHealth, 0) << a.name;
         f32 total = 0.0f;
         for (f32 w : a.behaviours)
@@ -791,15 +797,21 @@ TEST(CreatureSystem, VillagersLiveInTheirSettlement) {
     h.run(41, std::span(&player, 1));
     std::vector<net::EntityState> s;
     h.sys->appendStates(s);
-    ASSERT_EQ(s.size(), 8u); // one villager per door, plus the plaza chickens
-    const ArchetypeId villager = h.id("villager"), chicken = h.id("chicken");
+    ASSERT_EQ(s.size(), 10u); // one villager per door, plus the plaza chickens, a stray cat and the guardian
+    const ArchetypeId villager = h.id("villager"), chicken = h.id("chicken"), cat = h.id("cat"),
+                      guardian = h.id("moss_guardian");
     std::set<u8> variants;
-    u32 villagers = 0, chickens = 0;
+    u32 villagers = 0, chickens = 0, cats = 0, guardians = 0;
     for (const net::EntityState& e : s) {
         if (e.archetype == villager) {
             EXPECT_EQ(e.kind, net::EntityKind::Npc);
             variants.insert(e.variant);
             ++villagers;
+        } else if (e.archetype == cat) {
+            ++cats;
+        } else if (e.archetype == guardian) {
+            EXPECT_EQ(e.kind, net::EntityKind::Npc);
+            ++guardians;
         } else {
             EXPECT_EQ(e.archetype, chicken);
             ++chickens;
@@ -807,6 +819,8 @@ TEST(CreatureSystem, VillagersLiveInTheirSettlement) {
     }
     EXPECT_EQ(villagers, 5u);
     EXPECT_EQ(chickens, 3u);
+    EXPECT_EQ(cats, 1u);
+    EXPECT_EQ(guardians, 1u);
     EXPECT_EQ(variants.size(), 5u) << "a town's villagers are all different townsfolk";
     std::set<Behaviour> seen;
     for (int t = 0; t < 900; ++t) {
@@ -822,7 +836,7 @@ TEST(CreatureSystem, VillagersLiveInTheirSettlement) {
     EXPECT_TRUE(seen.contains(Behaviour::Visit) || seen.contains(Behaviour::Socialize));
     // Not repopulated while they live.
     h.run(80, std::span(&player, 1));
-    EXPECT_EQ(h.sys->count(), 8u);
+    EXPECT_EQ(h.sys->count(), 10u);
 }
 
 TEST(CreatureSystem, BatsFlyInCavesAndRoost) {
@@ -971,6 +985,7 @@ TEST(CreatureSim, WalkersClimbRealTerrainWithoutBouncing) {
         f32 startY = 0.0f;
     };
     std::map<net::EntityId, Track> tracks;
+    std::map<net::EntityId, int> wetUntil;
     u32 jumps = 0, bounces = 0;
     for (int i = 0; i < 900; ++i) {
         const sim::TickResult r = s.tick({});
@@ -980,6 +995,13 @@ TEST(CreatureSim, WalkersClimbRealTerrainWithoutBouncing) {
             const ArchetypeDesc& a = s.creatureSystem().catalog().get(e.archetype);
             if (a.locomotion != Locomotion::Walker)
                 continue;
+            // Bobbing in water and scrambling out of it is not climbing a ledge.
+            if (e.anim == static_cast<u8>(Anim::Swim))
+                wetUntil[e.id] = i + 45;
+            if (auto wet = wetUntil.find(e.id); wet != wetUntil.end() && i < wet->second) {
+                tracks.erase(e.id);
+                continue;
+            }
             auto [it, fresh] = tracks.try_emplace(e.id, Track{e.position.y});
             Track& t = it->second;
             const f32 dy = e.position.y - t.y;
@@ -1042,4 +1064,120 @@ TEST(CreatureSim, VillagersLiveInTheHomeTown) {
             }
     }
     EXPECT_GT(villagers, 0u) << "no villagers spawned in the home town";
+}
+
+// ---- Town life: sleeping villagers and the town guardian (trading thread) ------
+
+namespace {
+OneTown smallTown(bool beds) {
+    OneTown town;
+    town.town.centre = {10, -1, 10};
+    town.town.radius = 14;
+    for (int i = 0; i < 4; ++i) {
+        town.town.pois.push_back({ivec3(4 + i * 4, 0, 4), PoiKind::Door});
+        if (beds)
+            town.town.pois.push_back({ivec3(4 + i * 4, 0, 1), PoiKind::Bed});
+    }
+    town.town.pois.push_back({ivec3(10, 0, 10), PoiKind::Well});
+    return town;
+}
+
+std::vector<net::EntityState> statesOf(Harness& h, ArchetypeId archetype) {
+    std::vector<net::EntityState> all, out;
+    h.sys->appendStates(all);
+    for (const net::EntityState& e : all)
+        if (e.archetype == archetype)
+            out.push_back(e);
+    return out;
+}
+} // namespace
+
+TEST(TownLife, VillagersSleepInBedAtNightAndGetUpInTheMorning) {
+    OneTown town = smallTown(true);
+    Harness h(Harness::noSpawns(), &town);
+    const Observer player{1, 1, vec3(-10.0f, 0.0f, -10.0f)};
+    h.run(41, std::span(&player, 1));
+    const ArchetypeId villager = h.id("villager");
+    ASSERT_EQ(statesOf(h, villager).size(), 4u);
+
+    h.daylight = 0.0f; // night
+    h.run(30 * 30, std::span(&player, 1));
+    u32 inBed = 0;
+    for (const net::EntityState& e : statesOf(h, villager)) {
+        EXPECT_EQ(h.sys->info(e.id)->behaviour, Behaviour::Sleep);
+        const bool atBed = std::abs(e.position.z - 1.5f) < 1.0f;
+        if (atBed && static_cast<Anim>(e.anim) == Anim::Sleep)
+            ++inBed;
+    }
+    EXPECT_GE(inBed, 3u) << "villagers walk to their beds and lie down";
+
+    h.daylight = 1.0f; // morning
+    h.run(20 * 30, std::span(&player, 1));
+    for (const net::EntityState& e : statesOf(h, villager)) {
+        EXPECT_NE(h.sys->info(e.id)->behaviour, Behaviour::Sleep);
+        EXPECT_NE(static_cast<Anim>(e.anim), Anim::Sleep);
+    }
+}
+
+TEST(TownLife, VillagerInfoKnowsItsHome) {
+    OneTown town = smallTown(false);
+    Harness h(Harness::noSpawns(), &town);
+    const Observer player{1, 1, vec3(-10.0f, 0.0f, -10.0f)};
+    h.run(41, std::span(&player, 1));
+    for (const net::EntityState& e : statesOf(h, h.id("villager"))) {
+        const auto info = h.sys->info(e.id);
+        ASSERT_TRUE(info->hasHome);
+        EXPECT_EQ(info->settlement, ivec3(10, -1, 10));
+        EXPECT_FLOAT_EQ(info->home.z, 4.5f);
+    }
+}
+
+TEST(TownLife, GuardianPoundsMonstersThatComeIntoTown) {
+    OneTown town = smallTown(false);
+    Harness h(Harness::noSpawns(), &town);
+    Observer player{1, 1, vec3(-14.0f, 0.0f, -14.0f)};
+    h.run(41, std::span(&player, 1));
+    const auto guardians = statesOf(h, h.id("moss_guardian"));
+    ASSERT_EQ(guardians.size(), 1u);
+    const vec3 g = guardians[0].position;
+    const net::EntityId imp = h.sys->spawn(h.id("ash_imp"), vec3(g.x + 5.0f, 0.0f, g.z));
+    ASSERT_NE(imp, net::kInvalidEntity);
+    bool hunted = false;
+    for (int t = 0; t < 20 * 30 && h.sys->info(imp) && h.sys->info(imp)->state.health > 0; ++t) {
+        h.run(1, std::span(&player, 1));
+        const auto info = h.sys->info(guardians[0].id);
+        hunted |= info->behaviour == Behaviour::Hunt || info->behaviour == Behaviour::Attack;
+    }
+    EXPECT_TRUE(hunted);
+    const auto left = h.sys->info(imp);
+    EXPECT_TRUE(!left || left->state.health == 0) << "the guardian beats the imp";
+    std::vector<Death> deaths;
+    h.sys->drainDeaths(deaths);
+    for (const Death& d : deaths)
+        EXPECT_EQ(d.killer, net::kInvalidPlayer); // no player loot for the guardian's kills
+}
+
+TEST(TownLife, GuardianNeverHurtsPlayersOrVillagers) {
+    OneTown town = smallTown(false);
+    Harness h(Harness::noSpawns(), &town);
+    Observer player{1, 1, vec3(10.0f, 0.0f, 12.0f)}; // on the plaza, right next to it
+    h.run(41, std::span(&player, 1));
+    h.run(20 * 30, std::span(&player, 1));
+    EXPECT_TRUE(h.playerHits.empty());
+    for (const net::EntityState& e : statesOf(h, h.id("villager")))
+        EXPECT_EQ(e.health, e.maxHealth);
+}
+
+TEST(TownLife, GuardianIgnoresMonstersOutsideTown) {
+    OneTown town = smallTown(false);
+    Harness h(Harness::noSpawns(), &town, 3);
+    Observer player{1, 1, vec3(-40.0f, 0.0f, -40.0f)};
+    h.run(41, std::span(&player, 1));
+    const net::EntityId imp = h.sys->spawn(h.id("ash_imp"), vec3(-30.0f, 0.0f, -30.0f));
+    const auto guardian = statesOf(h, h.id("moss_guardian")).at(0).id;
+    for (int t = 0; t < 5 * 30; ++t) {
+        h.run(1, std::span(&player, 1));
+        EXPECT_NE(h.sys->info(guardian)->behaviour, Behaviour::Hunt);
+    }
+    EXPECT_TRUE(h.sys->info(imp).has_value());
 }

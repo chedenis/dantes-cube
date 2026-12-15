@@ -10,6 +10,7 @@
 #include "dc/core/log.hpp"
 #include "dc/world/physics.hpp"
 #include "dc/world/raycast.hpp"
+#include "dc/items/enchant.hpp"
 #include "dc/items/tools.hpp"
 
 namespace dc::sim {
@@ -165,6 +166,7 @@ bool Combat::swing(PlayerInfo& p, std::span<PlayerInfo> everyone, f32 yaw, const
         PlayerInfo* player = nullptr;
         f32 distance = 0.0f;
         vec3 centre{0.0f};
+        bool monster = false;
     };
     std::vector<Candidate> hits;
 
@@ -207,43 +209,69 @@ bool Combat::swing(PlayerInfo& p, std::span<PlayerInfo> everyone, f32 yaw, const
     m_creatures.query(eye, reach + 1.0f, m_targets);
     for (const creatures::Target& t : m_targets)
         if (t.kind != net::EntityKind::Npc)
-            consider(t.min, t.max, {t.id, nullptr, 0.0f, {}});
+            consider(t.min, t.max, {t.id, nullptr, 0.0f, {}, t.kind == net::EntityKind::Monster});
     if (m_config.pvp)
         for (PlayerInfo& o : everyone) {
             if (o.id == p.id)
                 continue;
             vec3 lo, hi;
             playerBox(o, lo, hi);
-            consider(lo, hi, {net::kInvalidEntity, &o, 0.0f, {}});
+            consider(lo, hi, {net::kInvalidEntity, &o, 0.0f, {}, false});
         }
     if (hits.empty())
         return false;
     std::sort(hits.begin(), hits.end(), [](const Candidate& a, const Candidate& b) { return a.distance < b.distance; });
     const usize count = w.arc > 0.0f ? std::min<usize>(hits.size(), kMaxCleaveTargets) : 1;
+    // Keen, Slayer and Gust on the held weapon.
+    const items::ItemStack held = m_config.content ? p.inventory.slot(p.selectedSlot) : items::ItemStack{};
+    const f32 knockback = w.knockback + items::enchantKnockbackBonus(held);
     for (usize i = 0; i < count; ++i) {
         const Candidate& c = hits[i];
-        const u16 dmg = roll(w.damageMin, w.damageMax);
+        // Strength adds to every blow, weakness takes away (a blow can do nothing).
+        const f32 bonus = items::enchantDamageBonus(held, c.monster);
+        const i32 rolled = static_cast<i32>(roll(w.damageMin, w.damageMax)) + static_cast<i32>(std::lround(bonus)) +
+                           items::meleeDamageBonus(p.effects);
+        if (rolled <= 0)
+            continue;
+        const u16 dmg = static_cast<u16>(std::min(rolled, 0xFFFF));
         if (c.player) {
+            if (m_hooks.shieldStops && m_hooks.shieldStops(*c.player, p.move.position, dmg,
+                                                           w.type == items::WeaponClass::Axe))
+                continue;
+            const u32 deaths = c.player->deaths;
             m_hooks.damagePlayer(*c.player, dmg, creatures::DamageCause::Melee);
+            if (m_hooks.stat) {
+                m_hooks.stat(p.id, "damage_dealt", dmg);
+                if (c.player->deaths != deaths)
+                    m_hooks.stat(p.id, "player_kills", 1);
+            }
             vec3 away = c.player->move.position - p.move.position;
             away.y = 0.0f;
             if (glm::length(away) > 1e-4f)
-                c.player->move.velocity += glm::normalize(away) * w.knockback + vec3(0.0f, 3.0f, 0.0f);
+                c.player->move.velocity += glm::normalize(away) * knockback + vec3(0.0f, 3.0f, 0.0f);
+            // Bramble on the victim's armour hurts the attacker.
+            m_rng = mix64(m_rng + 0x9E3779B97F4A7C15ull);
+            if (const u16 back = items::brambleDamage(c.player->inventory.armor(), m_rng))
+                m_hooks.damagePlayer(p, back, creatures::DamageCause::Melee);
             continue;
         }
         creatures::Hit h;
         h.amount = dmg;
         h.cause = creatures::DamageCause::Melee;
         h.from = p.move.position;
-        h.knockback = w.knockback;
+        h.knockback = knockback;
         h.attacker = p.id;
         m_creatures.hit(c.creature, h);
+        if (m_hooks.stat)
+            m_hooks.stat(p.id, "damage_dealt", dmg);
     }
     return true;
 }
 
 void Combat::fire(PlayerInfo& p, f32 yaw, const items::WeaponStats& w, f32 draw) {
-    if (w.ammo != items::kNoItem) {
+    const items::ItemStack bow = m_config.content ? p.inventory.slot(p.selectedSlot) : items::ItemStack{};
+    // Endless: shooting needs an arrow but does not use it up.
+    if (w.ammo != items::kNoItem && !items::enchantLevel(bow, items::EnchantId::Endless)) {
         if (!p.inventory.remove(w.ammo, 1))
             return;
         if (m_hooks.inventoryChanged)
@@ -259,9 +287,9 @@ void Combat::fire(PlayerInfo& p, f32 yaw, const items::WeaponStats& w, f32 draw)
     a.p.velocity = dir * (kArrowMinSpeed + (kArrowMaxSpeed - kArrowMinSpeed) * draw);
     a.p.owner = p.id;
     a.p.item = w.ammo;
-    const f32 full = static_cast<f32>(roll(w.damageMin, w.damageMax));
+    const f32 full = static_cast<f32>(roll(w.damageMin, w.damageMax)) * items::bowDamageMultiplier(bow);
     a.p.damage = static_cast<u16>(std::max(1.0f, std::round(full * draw * draw)));
-    a.knockback = w.knockback * draw;
+    a.knockback = (w.knockback + items::enchantKnockbackBonus(bow)) * draw;
     a.yaw = yaw;
     a.pitch = p.pitch;
     m_arrows.push_back(a);
@@ -331,11 +359,23 @@ void Combat::stepArrow(Arrow& a, std::span<PlayerInfo> players, f32 dt, bool& re
         h.knockback = a.knockback;
         h.attacker = a.p.owner;
         m_creatures.hit(bestCreature, h);
+        if (m_hooks.stat && a.p.owner != net::kInvalidPlayer)
+            m_hooks.stat(a.p.owner, "damage_dealt", a.p.damage);
         remove = true;
         return;
     }
     if (bestPlayer) {
+        if (m_hooks.shieldStops && m_hooks.shieldStops(*bestPlayer, a.p.position - dir * 2.0f, a.p.damage, false)) {
+            remove = true; // deflected
+            return;
+        }
+        const u32 deaths = bestPlayer->deaths;
         m_hooks.damagePlayer(*bestPlayer, a.p.damage, creatures::DamageCause::Projectile);
+        if (m_hooks.stat && a.p.owner != net::kInvalidPlayer) {
+            m_hooks.stat(a.p.owner, "damage_dealt", a.p.damage);
+            if (bestPlayer->deaths != deaths)
+                m_hooks.stat(a.p.owner, "player_kills", 1);
+        }
         remove = true;
         return;
     }
@@ -365,20 +405,48 @@ void Combat::tick(std::span<PlayerInfo> players, net::Tick, f32 dt) {
     for (const creatures::Death& d : m_deaths) {
         if (d.killer == net::kInvalidPlayer)
             continue; // lava, suffocation: no loot (like block drops, loot needs a player)
+        PlayerInfo* killer = nullptr;
         for (PlayerInfo& p : players)
-            if (p.id == d.killer)
+            if (p.id == d.killer) {
                 ++p.kills;
-        if (!m_config.content || !m_hooks.spawnDropped)
+                killer = &p;
+            }
+        if (m_hooks.stat) {
+            m_hooks.stat(d.killer, "mob_kills", 1);
+            m_hooks.stat(d.killer, std::string("killed.") + m_creatures.catalog().get(d.archetype).name, 1);
+        }
+        if (!m_config.content || !m_hooks.spawnDropped || !m_config.rules.mobLoot)
             continue;
-        const items::LootTable* table = m_config.content->lootFor(m_creatures.catalog().get(d.archetype).name);
+        const creatures::ArchetypeDesc& arch = m_creatures.catalog().get(d.archetype);
+        const items::LootTable* table = m_config.content->lootFor(arch.name);
+        // Experience: the loot table's, else monsters 5 and animals 1-3.
+        if (m_hooks.dropXp) {
+            i32 lo = 0, hi = 0;
+            if (table && table->xpMax >= 0) {
+                lo = table->xpMin;
+                hi = table->xpMax;
+            } else if (arch.kind == net::EntityKind::Monster) {
+                lo = hi = 5;
+            } else if (arch.kind == net::EntityKind::Creature) {
+                lo = 1;
+                hi = 3;
+            }
+            if (hi > 0) {
+                const u16 xp = roll(static_cast<u16>(std::min(lo, hi)), static_cast<u16>(hi));
+                if (xp > 0)
+                    m_hooks.dropXp(d.position + vec3(0.0f, 0.5f, 0.0f), xp);
+            }
+        }
         if (!table)
             continue;
+        // Plunder adds up to its level to every drop's count.
+        const items::ItemStack weapon = killer ? killer->inventory.slot(killer->selectedSlot) : items::ItemStack{};
         for (const items::LootDrop& drop : table->drops) {
             m_rng = mix64(m_rng + 0x9E3779B97F4A7C15ull);
             const f32 r = static_cast<f32>(m_rng >> 40) * (1.0f / 16777216.0f);
             if (r >= drop.chance)
                 continue;
-            const u16 n = roll(drop.min, drop.max);
+            const u16 n = static_cast<u16>(roll(drop.min, drop.max) + items::plunderExtra(weapon, mix64(m_rng ^ 0x7101)));
             if (n == 0)
                 continue;
             const f32 ang = static_cast<f32>(m_rng & 0xFFFF) * (6.2831853f / 65536.0f);

@@ -19,6 +19,8 @@
 #include "dc/platform/input.hpp"
 #include "dc/render/renderer.hpp"
 #include "dc/world/block.hpp"
+#include "dc/world/map.hpp"
+#include "dc/world/rules.hpp"
 #include "dc/world/signs.hpp"
 
 namespace dc::client {
@@ -62,12 +64,28 @@ struct PlayerStatus {
     f32 hurt = 0.0f;        // 1 right after losing health, fading to 0 (screen flash, heart shake)
     f32 attackReady = 1.0f; // 0 just after a swing .. 1 ready (predicted locally)
     f32 draw = 0.0f;        // bow draw 0..1 (0 = not drawing)
+    u16 xpLevel = 0;        // experience level and progress to the next, 0..255 (EntityState)
+    u8 xpBar = 0;
+    // Status effects with levels and whole seconds left (server copy), and
+    // the shield: worn (offhand item id, 0 = none) and raised now.
+    std::vector<net::EffectInfo> effects;
+    u16 shield = 0;
+    bool blocking = false;
     // The creature under the crosshair (within weapon reach + a little), for
     // the Diablo-style name and health bar; archetype 0 = none.
     u16 targetArchetype = 0;
     net::EntityKind targetKind = net::EntityKind::Creature;
     u16 targetHealth = 0;
     u16 targetMaxHealth = 0;
+    // Game mode from the server (the HUD hides hearts and food for creative
+    // and spectator players), and whether the world is hardcore (hardcore hearts).
+    world::GameMode mode = world::GameMode::Survival;
+    bool hardcore = false;
+    // Where this player respawns and their compass points (net::PlayerHome):
+    // their bed, or the world spawn. hasHome is false until the server says.
+    bool hasHome = false;
+    ivec3 home{0};
+    bool homeIsBed = false;
 };
 
 // A sign a local player should write on: they just placed it, or used
@@ -105,6 +123,9 @@ enum class SoundKind : u8 {
     ContainerOpen,  // block: the container (furnace, chest)
     ContainerClose, // block
     ToolBreak,      // a local player's tool wore out
+    Drink,          // a local player drank a potion
+    PotionSplash,   // a splash potion broke (position)
+    ShieldBlock,    // a raised shield stopped a hit (local: whose)
 };
 
 inline constexpr u32 kNoLocalPlayer = ~0u;
@@ -145,13 +166,23 @@ public:
     // Throws `count` items from `slot` in front of the player.
     void requestDrop(u32 local, u8 slot, u8 count = 1);
 
-    // Containers (furnaces). Using (Action::Place) a furnace opens it; slot
+    // Containers (furnaces, stations). Using (Action::Place) one opens it; slot
     // numbers from net::kContainerSlotBase up in requestMoveSlot and
     // requestDrop name its slots. container() is the server's latest copy,
     // null while none is open.
     const net::ContainerSnapshot* container(u32 local) const;
     void requestOpenContainer(u32 local, ivec3 voxel);
     void requestCloseContainer(u32 local);
+    // Enchanting table: takes offer 0..2 of the open table (InventoryOp::Enchant).
+    // Stations (anvil, grindstone, smithing table) need nothing more: their
+    // output is taken with requestMoveSlot from kContainerSlotBase + 2.
+    void requestEnchant(u32 local, u8 offer);
+
+    // Trading. Using (Action::Place) a villager opens its trade screen: then
+    // container() has kind Trader with its offers. requestTrade buys offer
+    // `offer` up to `times` times; requestCloseContainer closes the screen.
+    void requestOpenTrade(u32 local, net::EntityId villager);
+    void requestTrade(u32 local, u16 offer, u8 times = 1);
 
     // Signs. The client draws the text of nearby signs on their boards. When a
     // local player places or uses a sign, takeSignEdit() returns it once so the
@@ -167,8 +198,27 @@ public:
     void sendChat(u32 local, std::string text);
     std::vector<net::ChatMessage> takeChat(u32 local);
 
+    // Statistics and advancements (workstream Q2). advancements() is the
+    // server's list of what this player has earned (empty before it arrives).
+    // takeNewAdvancements() returns names earned since the last call, once,
+    // for toasts; what was earned before joining is never reported as new.
+    // requestStats() asks for fresh statistics with the next command (send it
+    // while the statistics screen is open; the client sends at most two a
+    // second); stats() is the latest answer, sorted by key.
+    std::span<const std::string> advancements(u32 local) const;
+    std::vector<std::string> takeNewAdvancements(u32 local);
+    void requestStats(u32 local);
+    std::span<const net::StatValue> stats(u32 local) const;
+    // Creative mode: puts `count` of `item` into inventory slot `slot` (the
+    // creative palette). The server ignores it in other modes.
+    void requestCreativeTake(u32 local, items::ItemId item, u8 slot, u8 count);
+
     // Health, breath and combat timers for local player `local`.
     PlayerStatus status(u32 local) const;
+
+    // The world map the server has sent (tiles under chunks this client has
+    // held; dc/world/map.hpp), for drawing held maps.
+    const world::MapStore& map() const;
 
     // Sounds raised by the last frame(); valid until the next frame().
     std::span<const SoundEvent> soundEvents() const;

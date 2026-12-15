@@ -30,4 +30,24 @@ std::shared_ptr<const items::Content> loadGameContent(const world::BlockRegistry
     return content;
 }
 
+std::filesystem::path defaultAdvancementsPath() {
+    return fs::executableDir() / "assets" / "data" / "advancements.dca";
+}
+
+std::shared_ptr<const items::AdvancementBook> loadGameAdvancements(const std::filesystem::path& path) {
+    const std::optional<std::string> text = fs::readText(path);
+    if (!text) {
+        DC_LOG_WARN("advancements: cannot read {}; playing without advancements", path.string());
+        return nullptr;
+    }
+    auto book = std::make_shared<items::AdvancementBook>();
+    const items::AdvancementLoadResult r = items::parseAdvancements(*text, *book);
+    for (const std::string& e : r.errors)
+        DC_LOG_ERROR("advancements: {}: {}", path.string(), e);
+    if (!r.ok())
+        return nullptr;
+    DC_LOG_INFO("advancements: {} loaded", book->size());
+    return book;
+}
+
 } // namespace dc::game

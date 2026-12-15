@@ -158,6 +158,11 @@ render::ModelInstance poseFigure(render::ModelId model, const FigureSpec& spec, 
         lean = 0.0f;
         bob = 0.0f;
         break;
+    case Anim::Sleep: // lie on the back in bed, chest rising and falling
+        lean = 1.5f;
+        roll = 0.0f;
+        bob = 0.22f * size + 0.01f * size * std::sin(t * 1.3f);
+        break;
     default: break;
     }
 
@@ -171,7 +176,7 @@ render::ModelInstance poseFigure(render::ModelId model, const FigureSpec& spec, 
     i.hurt = std::clamp(p.hurt, 0.0f, 1.0f);
     i.walkPhase = phase;
     i.recolor = p.recolor;
-    i.stepHeight = p.anim == Anim::Dead ? 0.0f : 0.06f * std::min(gait, 1.2f) * size;
+    i.stepHeight = p.anim == Anim::Dead || p.anim == Anim::Sleep ? 0.0f : 0.06f * std::min(gait, 1.2f) * size;
     return i;
 }
 
