@@ -2642,3 +2642,20 @@ station = workbench
 # Bookshelves break into books, like Minecraft (Gentle keeps the shelf).
 [drop bookshelf]
 item = 3 book
+
+# The librarian (bookshelf workstation) sells enchanted books. Mend (mending)
+# is treasure: it never comes from the enchanting table, only from here.
+# Goods may carry enchantments: "-> 1 enchanted_book enchant <name> <level> ...".
+[profession librarian]
+title = Librarian
+workstation = bookshelf
+offer = 24 paper -> 1 jade uses 16
+offer = 4 book -> 1 jade uses 12
+offer = 9 jade -> 1 bookshelf uses 12
+offer = 1 jade -> 4 glass
+offer = 1 jade -> 1 lantern
+offer = 12 jade + 1 book -> 1 enchanted_book enchant mend 1 uses 2
+offer = 8 jade + 1 book -> 1 enchanted_book enchant sturdy 2 uses 3
+offer = 10 jade + 1 book -> 1 enchanted_book enchant swift 3 uses 3
+offer = 9 jade + 1 book -> 1 enchanted_book enchant guard 2 uses 3
+offer = 14 jade + 1 book -> 1 enchanted_book enchant keen 3 uses 2

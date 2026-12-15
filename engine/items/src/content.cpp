@@ -28,6 +28,7 @@
 // that entry with a warning, so content and blocks can land in any order.
 
 #include "dc/items/content.hpp"
+#include "dc/items/enchant.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -770,7 +771,8 @@ private:
     }
 
     // [profession farmer]: title, workstation blocks and offers
-    // ("offer = 20 wheat -> 1 jade", "offer = 3 jade + 1 stick -> 1 iron_hoe uses 3").
+    // ("offer = 20 wheat -> 1 jade", "offer = 3 jade + 1 stick -> 1 iron_hoe uses 3",
+    // "offer = 12 jade + 1 book -> 1 enchanted_book enchant mend 1 uses 2").
     // Offers naming unknown items are skipped with a warning.
     void profession(const Section& s) {
         for (const Profession& p : m_out.professions)
@@ -831,6 +833,25 @@ private:
             o.maxUses = static_cast<u8>(*n);
             right = trim(right.substr(0, u));
         }
+        // "... -> 1 enchanted_book enchant mend 1 [sturdy 3 ...]": the goods come enchanted.
+        std::vector<Enchant> enchants;
+        if (const usize e = right.find(" enchant "); e != std::string_view::npos) {
+            const std::vector<std::string_view> w = words(right.substr(e + 9));
+            if (w.empty() || w.size() % 2 != 0 || w.size() / 2 > kMaxEnchants) {
+                error(line, "bad offer enchantments in '" + v + "' (expected 'enchant <name> <level> ...')");
+                return Entry::Bad;
+            }
+            for (usize i = 0; i < w.size(); i += 2) {
+                const EnchantId id = enchantByName(w[i]);
+                auto level = parseCount(w[i + 1]);
+                if (id == EnchantId::None || !level || *level == 0 || *level > enchantInfo(id).maxLevel) {
+                    error(line, "bad enchantment '" + std::string(w[i]) + " " + std::string(w[i + 1]) + "' in offer");
+                    return Entry::Bad;
+                }
+                enchants.push_back({static_cast<u8>(id), static_cast<u8>(*level)});
+            }
+            right = trim(right.substr(0, e));
+        }
         const std::vector<std::string_view> costs = split(std::string_view(v).substr(0, arrow), '+');
         if (costs.empty() || costs.size() > 2) {
             error(line, "bad offer price in '" + v + "' (one or two stacks)");
@@ -856,6 +877,8 @@ private:
         }
         if (!known)
             return Entry::Skip;
+        for (const Enchant& en : enchants)
+            addEnchant(o.result, en);
         if (o.result.count > m_out.items.maxStack(o.result.item)) {
             error(line, "offer gives more than one stack in '" + v + "'");
             return Entry::Bad;
@@ -1152,7 +1175,11 @@ u64 contentHash(const Content& c) {
             h = hashCombine(h, b);
         for (const TradeOffer& o : p.offers)
             for (const ItemStack& st : {o.cost, o.cost2, o.result})
+            {
                 h = hashCombine(h, (u64{o.maxUses} << 32) | (u64{st.item} << 16) | st.count);
+                for (const Enchant& en : st.enchants)
+                    h = hashCombine(h, (u64{en.id} << 8) | en.level);
+            }
     }
     return h;
 }
