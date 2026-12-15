@@ -198,6 +198,7 @@ f32 scoreOf(const ThinkContext& c, const Motion& m, const Brain& b, const Vitals
         if (a.temperament == Temperament::Villager && c.home && c.daylight < kBedtimeDaylight)
             s = 2.8f;
         break;
+    case Behaviour::Work: break; // TODO(K): shopkeepers stand behind their counter by day
     case Behaviour::Count: break;
     }
     if (s <= 0.0f)
@@ -392,6 +393,7 @@ bool think(const ThinkContext& c, Motion& m, Brain& b, Vitals& v) {
             goal = walkGoal(c, b, bed, 1.5f);
         break;
     }
+    case Behaviour::Work: // TODO(K): shopkeepers stand behind their counter by day
     case Behaviour::Count:
         break;
     }

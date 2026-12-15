@@ -65,6 +65,7 @@ enum class Behaviour : u8 {
     Sit,       // pets told to stay
     Guard,     // guarding pets: go for what attacks the owner, or what the owner attacks
     Sleep,     // villagers at night: walk to their bed (or home) and lie there until morning
+    Work,      // villagers with a shop, by day: stand behind its counter (trading)
     Count
 };
 
