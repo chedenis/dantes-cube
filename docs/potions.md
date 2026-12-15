@@ -89,7 +89,8 @@ by kind, liquid in the effect colour) at 32 px and 128 px.
   fit). Use with a shield in hand puts it there.
 * Hold use with nothing else to use (empty hand, a sword, a tool) to raise it;
   it blocks after 0.25 s. Raised, it stops melee, arrows and creature hits
-  from the front 180 degrees, wears by 1 + the damage, and halves knockback.
+  from the front 180 degrees, the Hollow King's fireballs too, wears by 1 +
+  the damage, and halves knockback.
   You walk at 30% speed behind it. An axe hit knocks it down for 5 s.
 * `EntityState::shield` (the offhand item) and `blocking` draw it on every
   avatar: flat at the left side, or held up in front.

@@ -82,6 +82,8 @@ TEST(Generator, DifferentSeedsDiffer) {
 // and SIMD level (server and clients both generate). If this fails after an
 // intentional change to generation, update the constant in the same PR and say
 // so: it changes every existing world.
+// 2026-12-15 (playtest fixes): dry descent shafts through hell's lava and no
+// cave lava pools on the hell crust changed both values.
 TEST(Generator, MatchesGoldenHash) {
     Blocks b;
     Generator g(b.registry, Seed{0xD47E5C0BEull});
@@ -90,7 +92,7 @@ TEST(Generator, MatchesGoldenHash) {
                                 world::ChunkCoord(2, -3, -2), world::ChunkCoord(1, -8, 1), world::ChunkCoord(-3, -17, 4),
                                 world::ChunkCoord(7, -30, -7), world::ChunkCoord(-1000, -200, 1000)})
         h = fnv1a(denseBytes(g.generate(c)), h);
-    EXPECT_EQ(h, 0x38241066ea1b84ecull) << std::hex << "actual 0x" << h;
+    EXPECT_EQ(h, 0x22d261febb65e4fcull) << std::hex << "actual 0x" << h;
 }
 
 // With biomes off, generation is exactly the single grassland of before the
@@ -105,7 +107,7 @@ TEST(Generator, BiomesOffMatchesPreBiomeGoldenHash) {
                                 world::ChunkCoord(2, -3, -2), world::ChunkCoord(1, -8, 1), world::ChunkCoord(-3, -17, 4),
                                 world::ChunkCoord(7, -30, -7), world::ChunkCoord(-1000, -200, 1000)})
         h = fnv1a(denseBytes(g.generate(c)), h);
-    EXPECT_EQ(h, 0x2f8a4dc208592c44ull) << std::hex << "actual 0x" << h;
+    EXPECT_EQ(h, 0x43a242a66f9ad494ull) << std::hex << "actual 0x" << h;
 }
 
 TEST(Generator, SkyIsAirAndUndergroundIsMostlySolid) {

@@ -43,8 +43,9 @@ fixed order; the rest wait. Results go out as ordinary `BlockEdit`s
   above the water (cave air under it filled), so every lake can be climbed
   out of on any side.
 - Lava pools: small surface pools (never within 64 m of spawn) and cave
-  floor pools between 20 m below sea level and the hell crust; hell keeps
-  its own lava lakes.
+  floor pools between 20 m below sea level and 24 m above the hell crust;
+  hell keeps its own lava lakes. No cave pool comes near a dry shaft (see
+  [hell.md](hell.md)).
 - Sea life: seaweed in 2..12 m of water, coral reefs (blocks plus fans in
   four colours) in warm 64 m cells.
 - `GeneratorParams::lakeDensity / lavaPoolDensity / seaweedDensity /

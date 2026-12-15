@@ -10,6 +10,19 @@ Hell starts at y = -512 and is cut into circles 96 m thick
 below y = -1377 with the default parameters, `HellPass::abyssTop`) lies
 **abyss stone**: unbreakable, all the way down. It is the floor of the world.
 
+## Dry shafts down
+
+Each circle's lowest fifth floods with lava wherever its caverns open. On a
+64 m grid that includes the world origin, every column within 4 m of a grid
+point stays rock there instead (a pillar standing in the lava sea), and no
+cave lava pool above hell comes near one. So a shaft dug straight down from
+spawn, or from any grid point (x and z multiples of 64), meets no lava from
+the surface to the abyss floor. Cave lava pools also stop 24 m above the hell
+crust, so circle 1 is never entered from under lava.
+
+A player who dies in lava spills their things (and experience) on the last
+solid ground they stood on, if that is within 48 m, instead of into the lava.
+
 ## The Hollow King's lair
 
 Straight under the world origin (where new players start) on the abyss floor,
@@ -21,6 +34,9 @@ say so too.
 * A round hall 30 m in radius and 14 m high, walled and roofed with hell brick.
 * A ring of lava around the inner floor, bridged at the four gates.
 * Eight brick pillars with hell lanterns: cover from his fireballs.
+* Hell lanterns set flush into the floor, on a 6 m grid inside the lava ring
+  and 32 round the walkway, so every spot of the floor has block light 6 or
+  more at head height.
 * Four gate corridors (north, east, south, west), 5 wide and 6 high, each
   sealed at the far end with a brick cap: dig through one to walk in. Dropping
   in through the roof is a 14 m fall.

@@ -164,6 +164,12 @@ void BossSim::stepFireballs(std::span<PlayerInfo> players, f32 dt) {
                                                        kPlayerHeight + kFireballRadius,
                                                        kPlayerHalfWidth + kFireballRadius);
                 if (glm::all(glm::greaterThanEqual(f.position, lo)) && glm::all(glm::lessThanEqual(f.position, hi))) {
+                    // A raised shield facing the fireball stops it (and its knockback).
+                    const vec3 from = f.position - glm::normalize(f.velocity) * 2.0f;
+                    if (m_hooks.shieldStops && m_hooks.shieldStops(p, from, b.fireballDamage)) {
+                        gone = true;
+                        break;
+                    }
                     if (m_hooks.damagePlayer)
                         m_hooks.damagePlayer(p, b.fireballDamage, creatures::DamageCause::Fire);
                     if (m_hooks.push)

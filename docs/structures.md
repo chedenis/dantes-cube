@@ -33,7 +33,10 @@ monster spawner. Hell fortresses and the final boss arena are Phase 4.
 * **Catacomb**: from the crypt gate a corridor runs 10 m straight on (away
   from the cellar stairs), then a 9 x 9 burial hall, 4 high, with four pillars;
   crypt bricks with bones in the walls and flagstone floors. The gate itself is
-  untouched.
+  untouched. Where the straight hall would lie within 24 m of the town centre
+  (under the plaza, where players spawn and dig down), the corridor turns left
+  or right after 5 m and runs 16 m to the side, so a shaft from spawn misses
+  the hall and its spawner by 25 m or more.
 
 ## Spawners
 

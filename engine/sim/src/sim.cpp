@@ -2916,6 +2916,9 @@ Sim::Sim(const world::BlockRegistry& registry, const SimConfig& config) : m_conf
             p.move.velocity.z = impulse.z;
             p.move.velocity.y = std::max(p.move.velocity.y, impulse.y);
         };
+        bh.shieldStops = [impl](PlayerInfo& p, vec3 from, u16 amount) {
+            return impl->alchemy && impl->alchemy->shieldStops(p, from, amount, false);
+        };
         bh.allocateId = [impl] { return impl->nextEntity++; };
         bh.solid = [impl](ivec3 v) { return impl->solid(v); };
         bh.announce = [this](std::string text) {

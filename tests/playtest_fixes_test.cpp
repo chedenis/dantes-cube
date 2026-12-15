@@ -5,7 +5,11 @@
 #include "blocks.hpp"
 #include "dc/core/file.hpp"
 #include "dc/items/content.hpp"
+#include "dc/items/tools.hpp"
 #include "dc/sim/sim.hpp"
+#include "dc/world/light.hpp"
+#include "dc/world/world.hpp"
+#include "structures/hell.hpp"
 #include "item_content.hpp"
 #include "structures/structures.hpp"
 #include "towns/towns.hpp"
@@ -260,4 +264,125 @@ TEST(PlaytestFixes, DeathInLavaDropsOnTheLastSafeGround) {
         EXPECT_LT(glm::distance(vec2(d.position.x, d.position.z), vec2(safe.x, safe.z)), 1.5f);
         EXPECT_GT(d.position.y, static_cast<f32>(h)); // on the ground, not in the pit
     }
+}
+
+// ---- the lair is lit -----------------------------------------------------------
+
+// The Hollow King's hall was nearly pitch black: eight pillar lanterns 18 m
+// out light a 60 m hall only near themselves. Every spot of the floor a
+// player can stand on now has block light of at least 6 at head height (most of it 8 or more).
+TEST(PlaytestFixes, LairFloorIsLit) {
+    world::BlockRegistry r;
+    game::registerGameBlocks(r);
+    auto hell = std::make_shared<game::HellPass>(r);
+    worldgen::Generator g(r, worldgen::Seed{0xC0FFEEull});
+    g.addFeaturePass(hell);
+    const sim::BossLair lair = hell->lair(g.params());
+    const i32 A = lair.centre.y;
+    world::World w(r);
+    const ivec3 c0 = world::chunkOf(ivec3(-34, A - 1, -34)).v, c1 = world::chunkOf(ivec3(34, A + 18, 34)).v;
+    for (i32 y = c0.y - 1; y <= c1.y + 1; ++y)
+        for (i32 z = c0.z - 1; z <= c1.z + 1; ++z)
+            for (i32 x = c0.x - 1; x <= c1.x + 1; ++x)
+                w.insertChunk(world::ChunkCoord{ivec3(x, y, z)}, g.generate(world::ChunkCoord{ivec3(x, y, z)}));
+    std::map<std::tuple<i32, i32, i32>, std::vector<u8>> light;
+    auto blockLight = [&](ivec3 v) {
+        const world::ChunkCoord cc = world::chunkOf(v);
+        auto key = std::tuple(cc.v.x, cc.v.y, cc.v.z);
+        auto it = light.find(key);
+        if (it == light.end()) {
+            std::vector<u8> out;
+            world::computeNeighborhoodLight(world::gatherLightRegion(w, cc), r, out);
+            it = light.emplace(key, std::move(out)).first;
+        }
+        const ivec3 l = v - cc.origin();
+        return world::blockLightOf(it->second[world::ChunkNeighborhood::index(l.x, l.y, l.z)]);
+    };
+    u32 spots = 0, dark = 0;
+    std::string where;
+    const i32 R = static_cast<i32>(lair.radius);
+    for (i32 z = -R; z <= R; ++z)
+        for (i32 x = -R; x <= R; ++x) {
+            const ivec3 head(x, A + 2, z);
+            if (!r.isSolid(w.getBlock(ivec3(x, A, z))) || w.getBlock(head) != world::kAir ||
+                w.getBlock(head - ivec3(0, 1, 0)) != world::kAir)
+                continue; // not a place to stand
+            ++spots;
+            if (blockLight(head) < 6) {
+                if (++dark <= 5)
+                    where += " (" + std::to_string(x) + "," + std::to_string(z) + ")=" + std::to_string(blockLight(head));
+            }
+        }
+    EXPECT_GT(spots, 1000u);
+    EXPECT_EQ(dark, 0u) << dark << " of " << spots << " floor spots darker than 6:" << where;
+}
+
+// ---- shields stop the Hollow King's fireballs ----------------------------------------
+
+TEST(PlaytestFixes, RaisedShieldStopsFireballs) {
+    world::BlockRegistry r;
+    game::registerGameBlocks(r);
+    auto content = game::loadGameContent(r, DC_CONTENT_FILE);
+    ASSERT_NE(content, nullptr);
+    sim::SimConfig c;
+    c.checkBreakTime = false;
+    c.viewRadiusChunks = 2;
+    c.generator.surfaceAmplitude = 0;
+    c.generator.caveDensity = 0.0f;
+    c.generator.biomes = false;
+    c.spawnCreatures = false;
+    c.content = content;
+    c.boss.fireballDamage = 3;
+    {
+        sim::Sim probe(r, c);
+        const net::PlayerId q = probe.addPlayer("probe");
+        probe.tick({});
+        sim::BossLair lair;
+        lair.centre = ivec3(glm::floor(probe.player(q)->move.position)) - ivec3(0, 1, 0) + ivec3(0, 0, -12);
+        c.bossLair = lair; // in front: the player looks down -Z
+    }
+    sim::Sim sim(r, c);
+    const net::PlayerId p = sim.addPlayer("Dante");
+    sim.give(p, {*content->items.find("shield"), 1, 0});
+    u32 seq = 0;
+    auto send = [&](net::InventoryRequest inv = {}, bool use = false) {
+        net::PlayerCommand cmd;
+        cmd.player = p;
+        cmd.sequence = ++seq;
+        cmd.inventory = inv;
+        cmd.selectedSlot = 8; // an empty hand
+        cmd.use = use;
+        sim.tick(std::span(&cmd, 1));
+    };
+    send();
+    u32 shieldSlot = items::kTotalSlots;
+    for (u32 i = 0; i < items::kTotalSlots; ++i)
+        if (sim.player(p)->inventory.slot(i).item == *content->items.find("shield"))
+            shieldSlot = i;
+    ASSERT_LT(shieldSlot, items::kTotalSlots);
+    send({net::InventoryOp::MoveSlot, 0, 1, static_cast<u8>(shieldSlot), static_cast<u8>(items::kOffhandSlot)});
+    ASSERT_EQ(sim.player(p)->inventory.offhand().item, *content->items.find("shield"));
+    bool flew = false;
+    for (u32 i = 0; i < 30 * 3; ++i) {
+        send({}, true);
+        flew |= sim.bossStatus().fireballs > 0;
+    }
+    EXPECT_TRUE(flew);
+    EXPECT_EQ(sim.player(p)->deaths, 0u);
+    EXPECT_EQ(sim.player(p)->health, sim.player(p)->maxHealth);
+    EXPECT_GT(sim.player(p)->inventory.offhand().wear, 0u); // the shield took the hits
+}
+
+// ---- dirt paths break into dirt --------------------------------------------------
+
+TEST(PlaytestFixes, DirtPathDropsDirt) {
+    world::BlockRegistry r;
+    game::registerGameBlocks(r);
+    auto content = game::loadGameContent(r, DC_CONTENT_FILE);
+    ASSERT_NE(content, nullptr);
+    const world::BlockId path = r.find("dirt_path").value_or(world::kInvalidBlock);
+    ASSERT_NE(path, world::kInvalidBlock);
+    const std::vector<items::ItemStack> drops = items::harvestDrops(*content, path, {}, 1);
+    ASSERT_EQ(drops.size(), 1u);
+    EXPECT_EQ(drops[0].item, *content->items.find("dirt"));
 }

@@ -32,6 +32,8 @@ public:
     struct Hooks {
         std::function<void(PlayerInfo&, u16, creatures::DamageCause)> damagePlayer;
         std::function<void(PlayerInfo&, vec3)> push;  // velocity change (m/s), like a creature's knockback
+        // A raised shield facing `from` takes the hit (Alchemy::shieldStops); true = blocked.
+        std::function<bool(PlayerInfo&, vec3 from, u16 amount)> shieldStops;
         std::function<net::EntityId()> allocateId;
         std::function<bool(ivec3)> solid;             // unloaded chunks count as solid
         std::function<void(std::string)> announce;    // a system chat line for everyone

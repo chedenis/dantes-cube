@@ -295,6 +295,21 @@ TEST(AgentReport, HudShowsCoordinatesFacingAndGround) {
     EXPECT_EQ(agent::hudText(obs, nullptr, f.registry, nullptr).find("Standing"), std::string::npos);
 }
 
+// Playtest: at a block's edge, with the feet cell over air but the player's
+// box still resting on the block beside it, the HUD said "Standing on air".
+TEST(AgentReport, HudGroundAtABlockEdge) {
+    Terrain t;
+    t.set({1, -1, 0}, world::kAir); // a hole east of the block at (0, -1, 0)
+    agent::Observation obs;
+    obs.feet = vec3(1.15f, 0.0f, 0.5f); // feet cell (1, 0, 0), box from x 0.85: 0.15 m still on (0, -1, 0)
+    obs.onGround = true;
+    const std::string hud = agent::hudText(obs, t.world.get(), t.registry, nullptr);
+    EXPECT_NE(hud.find("Standing on stone"), std::string::npos) << hud;
+    obs.feet = vec3(1.5f, 5.0f, 0.5f); // in the air over the hole: really nothing below
+    t.set({1, 4, 0}, world::kAir);
+    EXPECT_NE(agent::hudText(obs, t.world.get(), t.registry, nullptr).find("Standing on air"), std::string::npos);
+}
+
 TEST(AgentReport, MapAndJson) {
     FlatSim f;
     const agent::Observation obs = agent::observe(*f.sim, *f.sim->player(f.player), 0.0f);

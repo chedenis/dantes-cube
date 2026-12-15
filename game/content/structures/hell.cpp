@@ -158,6 +158,22 @@ Plan planLair(const Impl& im, const HellParams& hp, const worldgen::GeneratorPar
         p.add(base, base + ivec3(1, H - 1, 1), im.brick);
         p.add(base + ivec3(0, 4, 0), base + ivec3(1, 4, 1), im.lantern);
     }
+    // Lanterns set flush into the floor (playtest 2026-12-15: the hall was nearly
+    // pitch black away from the pillars): a 6 m grid inside the lava ring (off
+    // the centre, where the boss stands on brick) and a
+    // ring of them on the walkway between the lava and the wall.
+    for (i32 gz = -4; gz <= 3; ++gz)
+        for (i32 gx = -4; gx <= 3; ++gx) {
+            const ivec3 at(gx * 6 + 3, A, gz * 6 + 3);
+            if (glm::length(vec2(static_cast<f32>(at.x), static_cast<f32>(at.z))) <= r - 9.0f)
+                p.add(at, at, im.lantern);
+        }
+    for (u32 k = 0; k < 32; ++k) {
+        const f32 a = static_cast<f32>(k) * 0.19634954f; // 2 pi / 32
+        const ivec3 at(static_cast<i32>(std::lround(std::cos(a) * (r - 2.5f))), A,
+                       static_cast<i32>(std::lround(std::sin(a) * (r - 2.5f))));
+        p.add(at, at, im.lantern);
+    }
     // Gates: a corridor out of the hall on each side, 5 wide and 6 high, its
     // lava bridged, ending in a brick cap (dig through it to come in).
     for (u32 d = 0; d < 4; ++d) {

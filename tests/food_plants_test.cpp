@@ -212,7 +212,8 @@ TEST(FoodPlants, BlocksAndItemsAreRegistered) {
     // New items come after the older food (item ids only ever append).
     EXPECT_GT(g.item("bone_meal"), g.item("gilded_apple"));
     EXPECT_LT(g.item("pumpkin_pie"), g.item("cake")); // cake (integration pass) appended after
-    EXPECT_EQ(g.item("cake") + 1u, g.content->items.size());
+    EXPECT_LT(g.item("cake"), g.item("raw_beef")); // playtest meats appended after cake
+    EXPECT_EQ(g.item("cooked_mutton") + 1u, g.content->items.size());
 }
 
 TEST(FoodPlants, FoodValuesAndRecipes) {

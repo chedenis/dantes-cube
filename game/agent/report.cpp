@@ -1,10 +1,12 @@
 #include "report.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <format>
 
 #include "dc/world/coords.hpp"
 #include "dc/world/day_cycle.hpp"
+#include "dc/world/physics.hpp"
 #include "dc/world/raycast.hpp"
 
 namespace dc::agent {
@@ -41,6 +43,34 @@ std::string blockName(const world::World& world, const world::BlockRegistry& reg
     if (!world.hasChunk(world::chunkOf(v)))
         return "unloaded";
     return registry.info(world.getBlock(v)).name;
+}
+
+// The block a player stands on: the one under their feet, or, at a block's
+// edge where the feet hang over air, the solid block under the part of their
+// box that still rests on something (the most of it first).
+std::string standingOnName(const world::World& world, const world::BlockRegistry& registry, vec3 feet) {
+    const ivec3 under = feetCell(feet) - ivec3(0, 1, 0);
+    if (!world.hasChunk(world::chunkOf(under)))
+        return "unloaded";
+    if (registry.isSolid(world.getBlock(under)))
+        return registry.info(world.getBlock(under)).name;
+    const f32 hw = world::PlayerShape{}.halfWidth;
+    f32 best = 0.0f;
+    ivec3 bestCell = under;
+    for (const f32 dz : {-hw, hw})
+        for (const f32 dx : {-hw, hw}) {
+            const ivec3 c(static_cast<i32>(std::floor(feet.x + dx)), under.y, static_cast<i32>(std::floor(feet.z + dz)));
+            if (c == under || !world.hasChunk(world::chunkOf(c)) || !registry.isSolid(world.getBlock(c)))
+                continue;
+            // How much of the footprint lies over this cell.
+            const f32 ox = std::min(feet.x + hw, static_cast<f32>(c.x + 1)) - std::max(feet.x - hw, static_cast<f32>(c.x));
+            const f32 oz = std::min(feet.z + hw, static_cast<f32>(c.z + 1)) - std::max(feet.z - hw, static_cast<f32>(c.z));
+            if (ox > 0.0f && oz > 0.0f && ox * oz > best) {
+                best = ox * oz;
+                bestCell = c;
+            }
+        }
+    return registry.info(world.getBlock(bestCell)).name;
 }
 
 std::string jsonString(std::string_view s) {
@@ -87,7 +117,7 @@ std::string hudText(const Observation& obs, const world::World* world, const wor
     }
     if (world) {
         if (!obs.immersion.waist && !obs.immersion.eyes)
-            s += std::format("\nStanding on {}", blockName(*world, registry, cell - ivec3(0, 1, 0)));
+            s += std::format("\nStanding on {}", standingOnName(*world, registry, obs.feet));
         else
             s += "\n";
         if (obs.health < obs.maxHealth)

@@ -52,6 +52,10 @@ item = dirt
 [drop podzol]
 item = dirt
 
+# Like Minecraft, a dirt path breaks into dirt (paths are made with the recipe).
+[drop dirt_path]
+item = dirt
+
 # Leaves (tree and leaf drops, docs/gameplay-plan.md section 6 F): broken by
 # hand or with any tool but shears they drop no leaves, only a chance of a
 # stick, a sapling of their tree and (oak, dark oak) an apple, each rolled on
