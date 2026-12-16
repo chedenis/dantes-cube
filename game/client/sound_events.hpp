@@ -10,6 +10,7 @@
 //     "creature.hurt.rabbit"), written into a reused buffer.
 //   * toRequest(): position, volume and pitch for the event.
 
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -98,6 +99,13 @@ public:
     void requestDrop(u32 local, u8 slot, u8 count) override { m_inner.requestDrop(local, slot, count); }
     const net::ContainerSnapshot* container(u32 local) const override { return m_inner.container(local); }
     void requestCloseContainer(u32 local) override { m_inner.requestCloseContainer(local); }
+    // Everything else forwards as is: a method left out here silently falls
+    // back to InventoryAccess's default (that is how right clicking a
+    // workbench stopped opening its recipes in the game).
+    void requestEnchant(u32 local, u8 offer) override { m_inner.requestEnchant(local, offer); }
+    void requestTrade(u32 local, u16 offer, u8 times) override { m_inner.requestTrade(local, offer, times); }
+    bool stationNear(u32 local, world::BlockId station) const override { return m_inner.stationNear(local, station); }
+    std::optional<world::BlockId> takeStationUse(u32 local) override { return m_inner.takeStationUse(local); }
 
 private:
     InventoryAccess& m_inner;

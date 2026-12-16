@@ -297,6 +297,16 @@ struct FakeAccess final : InventoryAccess {
     void requestCraft(u32, items::RecipeId, u8) override { ++crafts; }
     void requestMoveSlot(u32, u8, u8, u8) override { ++moves; }
     void requestDrop(u32, u8, u8) override {}
+    u32 enchants = 0, trades = 0;
+    std::optional<world::BlockId> stationUse;
+    void requestEnchant(u32, u8) override { ++enchants; }
+    void requestTrade(u32, u16, u8) override { ++trades; }
+    bool stationNear(u32, world::BlockId station) const override { return station == 7; }
+    std::optional<world::BlockId> takeStationUse(u32) override {
+        std::optional<world::BlockId> b = stationUse;
+        stationUse.reset();
+        return b;
+    }
 };
 
 } // namespace
@@ -311,6 +321,27 @@ TEST(SoundNames, InventoryRequestsQueueUiCues) {
     EXPECT_EQ(inner.moves, 1u);
     EXPECT_EQ(queue, (std::vector<UiSound>{UiSound::Craft, UiSound::Click}));
     EXPECT_EQ(uiSoundName(UiSound::Craft), "ui.craft");
+}
+
+// The game wraps the client's access in SoundingInventoryAccess, so every
+// request has to reach the client through it: right clicking a workbench
+// (takeStationUse), the workbench-in-reach check, enchanting and trading.
+TEST(SoundNames, InventoryAccessForwardsStationsEnchantsAndTrades) {
+    FakeAccess inner;
+    std::vector<UiSound> queue;
+    SoundingInventoryAccess a(inner, queue);
+    EXPECT_FALSE(a.takeStationUse(0));
+    inner.stationUse = world::BlockId{7};
+    const std::optional<world::BlockId> used = a.takeStationUse(0);
+    ASSERT_TRUE(used);
+    EXPECT_EQ(*used, world::BlockId{7});
+    EXPECT_FALSE(a.takeStationUse(0)) << "once";
+    EXPECT_TRUE(a.stationNear(0, 7));
+    EXPECT_FALSE(a.stationNear(0, 8));
+    a.requestEnchant(0, 1);
+    a.requestTrade(0, 2, 3);
+    EXPECT_EQ(inner.enchants, 1u);
+    EXPECT_EQ(inner.trades, 1u);
 }
 
 TEST(SoundNames, ScreensOpenAndClose) {
