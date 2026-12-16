@@ -28,7 +28,7 @@ GameBlocks registerGameBlocks(world::BlockRegistry& registry) {
     b.plants = registerPlantBlocks(registry);    // sugar cane, melons, pumpkins
     b.trading = registerTradingBlocks(registry); // cartography table
     b.discovery = registerDiscoveryBlocks(registry); // discoverable areas
-    b.shipwreck = registerShipwreckBlocks(registry); // shipwreck doors; newest blocks go at the end
+    b.doors = registerDoorBlocks(registry); // oak door; newest blocks go at the end
     return b;
 }
 

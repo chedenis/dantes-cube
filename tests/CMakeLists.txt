@@ -61,6 +61,7 @@ add_executable(dc_tests
     progression_test.cpp
     leaf_drops_test.cpp
     grass_regrowth_test.cpp
+    doors_test.cpp
     farming_test.cpp
     menus_test.cpp
     sound_names_test.cpp

@@ -102,9 +102,9 @@ Template buildHouse(const HouseSpec& s) {
             b.set(w - 1, y, z, Role::Window);
         }
     }
-    // Door and window boxes.
-    b.set(cx, 1, d - 1, Role::Air);
-    b.set(cx, 2, d - 1, Role::Air);
+    // An oak door, left open so villagers come and go, and window boxes.
+    b.set(cx, 1, d - 1, Role::Door, Facing::North);
+    b.set(cx, 2, d - 1, Role::DoorTop, Facing::North);
     for (i32 x : {cx - 2, cx + 2})
         if (x >= 1 && x <= w - 2)
             b.set(x, 1, d, rng.chance(50) ? Role::Flower : Role::FlowerAlt);

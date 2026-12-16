@@ -7,7 +7,9 @@
 #include <memory>
 #include <set>
 
+#include "blocks.hpp"
 #include "dc/world/block.hpp"
+#include "dc/world/doors.hpp"
 #include "dc/world/world.hpp"
 #include "dc/worldgen/generator.hpp"
 #include "structure.hpp"
@@ -271,4 +273,39 @@ TEST(Towns, SomeTimberHousesGetShingleRoofs) {
     EXPECT_GT(nThatch, 0u);
     EXPECT_GT(nShingles, 0u);
     EXPECT_GT(nThatch, nShingles); // thatch stays the main look
+}
+
+// Houses get an oak door in the front doorway, left open so villagers pass.
+TEST(Towns, HouseDoorsStandOpenInTheDoorway) {
+    world::BlockRegistry r;
+    const game::GameBlocks gb = game::registerGameBlocks(r);
+    const world::DoorTable doors(r);
+    auto pass = std::make_shared<TownPass>(r);
+    worldgen::Generator g(r, worldgen::Seed{1});
+    g.addFeaturePass(pass);
+    const auto home = pass->townInCell(g, {0, 0});
+    ASSERT_TRUE(home.has_value());
+    auto at = [&](ivec3 v) { return g.generate(world::chunkOf(v)).get(world::localOf(v)); };
+    usize houses = 0, hung = 0;
+    for (const auto& p : home->pois) {
+        if (p.kind != game::PoiKind::Door)
+            continue;
+        ++houses;
+        for (const ivec3 d : {ivec3(1, 0, 0), ivec3(-1, 0, 0), ivec3(0, 0, 1), ivec3(0, 0, -1)}) {
+            const std::optional<world::DoorPart> bottom = doors.part(at(p.pos + d));
+            if (!bottom)
+                continue;
+            ++hung;
+            EXPECT_EQ(bottom->door, gb.doors.oak);
+            EXPECT_TRUE(bottom->open);
+            EXPECT_FALSE(bottom->top);
+            EXPECT_FALSE(r.isSolid(at(p.pos + d)));
+            EXPECT_EQ(at(p.pos + d + ivec3(0, 1, 0)), doors.partner(at(p.pos + d)));
+            // Closed, it would hang on the doorway's outer side, facing into the house.
+            const ivec2 in = game::towns::facingDir(static_cast<game::towns::Facing>(bottom->facing));
+            EXPECT_EQ(ivec3(in.x, 0, in.y), d);
+        }
+    }
+    EXPECT_GE(houses, 8u);
+    EXPECT_EQ(hung, houses);
 }

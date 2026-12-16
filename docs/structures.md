@@ -54,10 +54,8 @@ monster spawner. Hell fortresses and the final boss arena are Phase 4.
   * The pine mast stands (with a torn white sail and a yard when tall) or lies
     broken across the sea floor (30%); a third of the ships are broken in two
     amidships; one to four barrels spilled on the sea floor nearby.
-  * Doors are `ship_door` / `ship_door_top`: thin panels that stand open
-    against one side of the doorway, swollen stuck (never solid, not
-    climbable, only found in wrecks, break into a plank). Working doors that
-    open and close are a separate feature.
+  * Doors are oak doors (`docs/doors.md`) left standing open, so swimmers
+    pass; a player can close them, or break one to take it.
   * Everything the ship fills with water stays below the sea's surface, so
     nothing spills; only the mast may break the waves.
     `dc_biome_shot --structure shipwreck` frames the nearest one and logs its
