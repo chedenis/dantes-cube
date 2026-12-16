@@ -46,6 +46,13 @@ struct SimConfig {
     f32 maxReach = 6.0f;                // metres; edits beyond this are rejected
     std::filesystem::path saveDir;      // empty = no saving
     u32 fluidUpdatesPerTick = 4096;     // flow-sim cell updates per tick; the rest wait for the next tick
+    // Background threads that load chunks from the save and generate new ones,
+    // so a tick never waits on terrain. Finished chunks join the world on a
+    // later tick (players treat chunks not loaded yet as solid). 0 = load and
+    // generate on the sim thread inside tick(): the world after each tick is
+    // exactly reproducible (tests, tools). The game client and the dedicated
+    // server use a few.
+    u32 chunkWorkerThreads = 0;
     // Creatures: animals, fish and villagers spawn and think on the server.
     bool spawnCreatures = true;
     creatures::CreatureConfig creatures;
