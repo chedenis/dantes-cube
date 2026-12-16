@@ -11,6 +11,9 @@
 #include <string_view>
 
 #include "blocks.hpp"
+#include "discoveries.hpp"
+#include "structures.hpp"
+#include "towns.hpp"
 #include "nature_features.hpp"
 #include "dc/world/fluid.hpp"
 #include "dc/world/physics.hpp"
@@ -167,4 +170,83 @@ TEST(Shore, PlayersCanAlwaysLeaveGeneratedWater) {
     EXPECT_GT(n.lakes, 40);
     EXPECT_EQ(n.stuck, 0);
     EXPECT_EQ(n.noExit, 0) << "water with no bank low enough to climb within 10 m";
+}
+
+// Ches saw a lake whose edge stood a block above the grass beside it: a dip
+// in the bank (or a cave mouth) left open air at the water's level, so the
+// water's side showed above the ground and, once it moved, it flooded the low
+// land. Every generated surface water voxel must be held in on all four sides.
+TEST(Shore, GeneratedLakesHaveNoOpenSides) {
+    struct Site {
+        u64 seed;
+        ivec2 at;
+    };
+    // Lake sites from dc_fluid_shot --find lake / --find wateredge (the last
+    // four had open sides before the fix).
+    const Site sites[] = {{1, {-288, -180}}, {1, {537, -51}},   {7, {217, -111}},  {7, {129, 273}},
+                          {0x5EED, {-144, -276}}, {0x5EED, {508, 50}}, {1, {601, -710}}, {2, {-135, -189}},
+                          {3, {-148, 845}},  {5, {360, 682}}};
+    int surface = 0, open = 0;
+    for (const Site& s : sites) {
+        Terrain t(s.seed, s.at, 1);
+        const ivec3 base = chunkOf(ivec3(s.at.x, 0, s.at.y)).origin();
+        for (i32 z = base.z - 24; z < base.z + 56; ++z)
+            for (i32 x = base.x - 24; x < base.x + 56; ++x)
+                for (i32 y = 1; y < 60; ++y) {
+                    if (t.fluid({x, y, z}) != Fluid::Water || t.w.getBlock({x, y + 1, z}) != kAir)
+                        continue;
+                    ++surface;
+                    for (const ivec3 d : {ivec3(1, 0, 0), ivec3(-1, 0, 0), ivec3(0, 0, 1), ivec3(0, 0, -1)})
+                        if (t.w.getBlock(ivec3(x, y, z) + d) == kAir) {
+                            if (++open <= 20)
+                                std::printf("open lake side: seed %llu water %d,%d,%d toward %d,%d\n",
+                                            static_cast<unsigned long long>(s.seed), x, y, z, d.x, d.z);
+                        }
+                }
+    }
+    EXPECT_GT(surface, 200);
+    EXPECT_EQ(open, 0);
+}
+
+// The same with every surface feature pass the game runs: Ches's home town
+// lowered ground beside the sea below sea level and cleared it to air, so the
+// sea stood a block above the town's grass (and rabbits hopped about in the pit).
+TEST(Shore, GeneratedWaterWithTownsHasNoOpenSides) {
+    int surface = 0, open = 0;
+    for (u64 seed : {1ull, 2ull, 3ull}) {
+        BlockRegistry reg;
+        game::registerGameBlocks(reg);
+        worldgen::Generator gen(reg, worldgen::Seed{seed});
+        auto towns = std::make_shared<game::TownPass>(reg);
+        auto structures = std::make_shared<game::StructurePass>(reg, towns);
+        auto discoveries = std::make_shared<game::DiscoveryPass>(reg, towns, structures);
+        gen.addFeaturePass(game::makeNatureFeatures(reg, game::worldReservedGround(towns, structures, discoveries)));
+        gen.addFeaturePass(towns);
+        gen.addFeaturePass(discoveries);
+        gen.addFeaturePass(structures);
+        const BlockId water = reg.find("water").value();
+        // The home town and its shore (all three seeds' towns reached the sea).
+        for (i32 cz = -4; cz < 4; ++cz)
+            for (i32 cx = -4; cx < 4; ++cx)
+                for (i32 cy = -1; cy <= 0; ++cy) {
+                    const ChunkCoord cc(cx, cy, cz);
+                    const ChunkData c = gen.generate(cc);
+                    for (i32 y = 0; y < kChunkSize - 1; ++y)
+                        for (i32 z = 1; z < kChunkSize - 1; ++z)
+                            for (i32 x = 1; x < kChunkSize - 1; ++x) {
+                                if (c.get(localIndex(x, y, z)) != water)
+                                    continue;
+                                if (c.get(localIndex(x, y + 1, z)) == kAir)
+                                    ++surface;
+                                for (const ivec3 d : {ivec3(1, 0, 0), ivec3(-1, 0, 0), ivec3(0, 0, 1), ivec3(0, 0, -1)})
+                                    if (c.get(localIndex(ivec3(x, y, z) + d)) == kAir && ++open <= 20) {
+                                        const ivec3 p = cc.origin() + ivec3(x, y, z);
+                                        std::printf("open water side: seed %llu %d,%d,%d toward %d,%d\n",
+                                                    static_cast<unsigned long long>(seed), p.x, p.y, p.z, d.x, d.z);
+                                    }
+                            }
+                }
+    }
+    EXPECT_GT(surface, 1000);
+    EXPECT_EQ(open, 0);
 }

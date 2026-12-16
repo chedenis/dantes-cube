@@ -113,10 +113,12 @@ void stampBowl(std::span<BlockId> blocks, ivec3 o, const Bowl& b, const Columns&
             // Higher ground in and round the bowl is cut down to a bank one
             // block above the water, so anyone swimming in can climb out on
             // any side (a lake on a hillside used to have two-block walls).
-            // Cave air just under the new bank is filled, so the bank is a
-            // solid step and not an overhang.
+            // Cave air under the new bank, down to below the deepest water,
+            // is filled, so the bank is a solid step and not an overhang and
+            // no cave opens into the side of the lake.
+            const i32 sealFrom = b.centre.y - b.depth - 2;
             if (h > shore) {
-                for (i32 y = std::max(b.centre.y - 2, o.y); y <= std::min(h, o.y + kChunkSize - 1); ++y) {
+                for (i32 y = std::max(sealFrom, o.y); y <= std::min(h, o.y + kChunkSize - 1); ++y) {
                     BlockId& v = blocks[localIndex(lx, y - o.y, lz)];
                     if (y > shore)
                         v = kAir;
@@ -127,8 +129,24 @@ void stampBowl(std::span<BlockId> blocks, ivec3 o, const Bowl& b, const Columns&
                 }
                 continue;
             }
-            if (d2 > r2)
-                continue; // bank ring at or below bank height: untouched
+            if (d2 > r2) {
+                // The rest of the bank ring holds the water too. A dip below
+                // the level between the rim samples is raised to a bank level
+                // with the water, and cave air beside the water is filled:
+                // left open, the lake's edge stood a block above the ground
+                // there with its side showing, and once the water moved it
+                // flooded the low ground or poured into the cave.
+                for (i32 y = std::max(sealFrom, o.y); y <= std::min(b.centre.y, o.y + kChunkSize - 1); ++y) {
+                    BlockId& v = blocks[localIndex(lx, y - o.y, lz)];
+                    if (v == pal.water || v == pal.lava)
+                        continue; // a neighbouring bowl
+                    if (y == b.centre.y && h <= b.centre.y)
+                        v = pal.grass; // the bank's top, level with the water
+                    else if (v == kAir || (y > h && y < b.centre.y) || (y == h && h < b.centre.y && v == pal.grass))
+                        v = pal.dirt;
+                }
+                continue;
+            }
             // Shallow at the edge, deepest in the middle; jitter roughens the shore.
             const i32 jag = cols.jitter[col] > 0.4f ? 1 : 0;
             const i32 depth = std::max(1, (b.depth * (r2 - d2) + r2 - 1) / r2 + jag);

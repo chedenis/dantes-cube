@@ -7,12 +7,15 @@
 //                 [--pour X,Y,Z,water|lava --ticks N] [--size WxH] [--out shot.png]
 //
 // --find searches outward from --at (default 0,0) for the feature and frames it.
+// wateredge: surface water with open air beside it over ground (a lake side
+// standing above its bank); logs a height map and the columns beside it.
 // --under puts the camera 2 m below the sea surface (underwater fog).
 
 #include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <cstdlib>
+#include <format>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -148,6 +151,28 @@ bool findFeature(const worldgen::Generator& g, const world::BlockRegistry& reg, 
                         }
                     }
                 }
+                if (what == "wateredge") {
+                    // A surface water cell beside open air over ground: its side
+                    // face stands above the bank.
+                    const world::ChunkCoord cc = world::chunkOf(ivec3(c.x, h, c.y));
+                    const world::ChunkData chunk = g.generate(cc);
+                    auto get = [&](ivec3 l) -> world::BlockId {
+                        return chunk.get(world::localIndex(l));
+                    };
+                    for (i32 y = 1; y < world::kChunkSize - 1; ++y)
+                        for (i32 z = 1; z < world::kChunkSize - 1; ++z)
+                            for (i32 xx = 1; xx < world::kChunkSize - 1; ++xx) {
+                                const ivec3 l(xx, y, z);
+                                if (get(l) != x.water || get(l + ivec3(0, 1, 0)) != world::kAir)
+                                    continue;
+                                for (const ivec3 d : {ivec3(1, 0, 0), ivec3(-1, 0, 0), ivec3(0, 0, 1), ivec3(0, 0, -1)})
+                                    if (get(l + d) == world::kAir) {
+                                        found = cc.origin() + l;
+                                        DC_LOG_INFO("water edge at {},{},{} toward {},{}", found.x, found.y, found.z, d.x, d.z);
+                                        return true;
+                                    }
+                            }
+                }
                 if (what == "cavelava") {
                     for (i32 cy = -2; cy >= -8; --cy) {
                         const world::ChunkData chunk = g.generate(world::ChunkCoord(c.x >> 5, cy, c.y >> 5));
@@ -207,6 +232,27 @@ int main(int argc, char** argv) {
                 const world::ChunkCoord c(centre.v + ivec3(x, y, z));
                 w.insertChunk(c, gen.generate(c));
             }
+
+    if (args.find == "wateredge") {
+        // Map around the edge: highest non-air block per column, W = water.
+        for (i32 z = focus.z - 6; z <= focus.z + 6; ++z) {
+            std::string row;
+            for (i32 x = focus.x - 6; x <= focus.x + 6; ++x) {
+                i32 y = focus.y + 8;
+                while (y > focus.y - 8 && w.getBlock(ivec3(x, y, z)) == world::kAir)
+                    --y;
+                const bool water = reg.info(w.getBlock(ivec3(x, y, z))).fluid != world::Fluid::None;
+                row += std::format("{}{:+3d} ", water ? 'W' : '.', y - focus.y);
+            }
+            DC_LOG_INFO("z{:+3d} {}", z - focus.z, row);
+        }
+        for (const ivec3 d : {ivec3(1, 0, 0), ivec3(-1, 0, 0), ivec3(0, 0, 1), ivec3(0, 0, -1)}) {
+            std::string col;
+            for (i32 y = focus.y - 3; y <= focus.y + 2; ++y)
+                col += std::format("{} ", reg.info(w.getBlock(focus + d + ivec3(0, y - focus.y, 0))).name);
+            DC_LOG_INFO("beside {},{}: {} (generator height {})", d.x, d.z, col, gen.surfaceHeight(focus.x + d.x, focus.z + d.z));
+        }
+    }
 
     if (args.pour) {
         const world::FluidBlocks fb = world::findFluidBlocks(reg);
