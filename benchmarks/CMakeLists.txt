@@ -24,6 +24,7 @@ add_executable(dc_benchmarks
     sound_names_bench.cpp
     map_bench.cpp
     recipe_book_bench.cpp
+    sim_bench.cpp
     ${PROJECT_SOURCE_DIR}/game/client/sound_events.cpp
     ${PROJECT_SOURCE_DIR}/game/client/explore_hud.cpp
     ${PROJECT_SOURCE_DIR}/game/client/inventory_ui.cpp ${PROJECT_SOURCE_DIR}/game/client/recipe_book.cpp)

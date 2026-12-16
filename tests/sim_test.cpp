@@ -6,7 +6,9 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <chrono>
 #include <filesystem>
+#include <thread>
 
 using namespace dc;
 using namespace dc::sim;
@@ -264,6 +266,125 @@ TEST(Sim, EditedChunksAreWrittenWhenUnloaded) {
         settle(sim, p, seq, {}, fly);
     ASSERT_TRUE(sim.world().hasChunk({0, 0, 0}));
     EXPECT_EQ(sim.world().getBlock({3, 0, 0}), b.stone);
+}
+
+// ---- Background chunk loading (SimConfig::chunkWorkerThreads) -------------
+
+namespace {
+bool allNearLoaded(const Sim& sim, net::PlayerId p) {
+    for (const world::ChunkCoord& c : sim.chunksNear(p))
+        if (!sim.world().hasChunk(c))
+            return false;
+    return true;
+}
+
+// Ticks (giving the loader threads time) until every chunk near `p` is in the world.
+bool tickUntilLoaded(Sim& sim, net::PlayerId p, u32& seq, world::MoveInput move = {}) {
+    for (int i = 0; i < 3000; ++i) {
+        settle(sim, p, seq, {}, move);
+        if (allNearLoaded(sim, p))
+            return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    return false;
+}
+
+SimConfig backgroundConfig(u32 threads) {
+    SimConfig c;
+    c.viewRadiusChunks = 2;
+    c.generator = flatTerrain();
+    c.generator.oreDensity = worldgen::GeneratorParams{}.oreDensity; // some variety to compare
+    c.spawnCreatures = false;
+    c.seed.value = 4242;
+    c.chunkWorkerThreads = threads;
+    return c;
+}
+} // namespace
+
+TEST(Sim, BackgroundChunksMatchChunksMadeOnTheSimThread) {
+    world::BlockRegistry r;
+    world::registerCoreBlocks(r);
+    Sim onSimThread(r, backgroundConfig(0));
+    Sim background(r, backgroundConfig(3));
+    const net::PlayerId a = onSimThread.addPlayer("Dante");
+    const net::PlayerId b = background.addPlayer("Dante");
+    u32 seqA = 0;
+    u32 seqB = 0;
+    settle(onSimThread, a, seqA); // the sim thread loads all 33 chunks in one tick
+    ASSERT_TRUE(allNearLoaded(onSimThread, a));
+    ASSERT_TRUE(tickUntilLoaded(background, b, seqB));
+    const auto chunks = onSimThread.chunksNear(a);
+    ASSERT_EQ(chunks, background.chunksNear(b));
+    for (const world::ChunkCoord& c : chunks) {
+        const world::ChunkData* x = onSimThread.world().findChunk(c);
+        const world::ChunkData* y = background.world().findChunk(c);
+        ASSERT_TRUE(x && y);
+        EXPECT_EQ(world::encodeChunk(*x), world::encodeChunk(*y)) << c.v.x << "," << c.v.y << "," << c.v.z;
+    }
+}
+
+TEST(Sim, BackgroundChunksArriveOnALaterTick) {
+    world::BlockRegistry r;
+    world::registerCoreBlocks(r);
+    Sim sim(r, backgroundConfig(1));
+    const net::PlayerId p = sim.addPlayer("Dante");
+    u32 seq = 0;
+    settle(sim, p, seq); // only queues work: the tick never waits for terrain
+    EXPECT_FALSE(allNearLoaded(sim, p));
+    EXPECT_TRUE(tickUntilLoaded(sim, p, seq));
+}
+
+TEST(Sim, BackgroundChunksLoadEditsBackFromTheSave) {
+    const auto dir = freshSaveDir("background");
+    world::BlockRegistry r;
+    const world::CoreBlocks b = world::registerCoreBlocks(r);
+    SimConfig config = savingConfig(dir, 77);
+    config.chunkWorkerThreads = 2;
+    Sim sim(r, config);
+    const net::PlayerId p = sim.addPlayer("Dante");
+    u32 seq = 0;
+    ASSERT_TRUE(tickUntilLoaded(sim, p, seq));
+    for (int i = 0; i < 20; ++i) // land on the ground
+        settle(sim, p, seq);
+    settle(sim, p, seq, {net::EditKind::Place, {3, -1, 0}, {0, 1, 0}, b.stone});
+    ASSERT_EQ(sim.world().getBlock({3, 0, 0}), b.stone);
+    // Fly away until the edited chunk unloads (chunks not loaded yet stop the
+    // player like walls, so keep going until it has gone rather than counting ticks).
+    world::MoveInput fly;
+    fly.fly = true;
+    fly.sprint = true;
+    fly.move = {0.0f, 1.0f};
+    for (int i = 0; i < 6000 && sim.world().hasChunk({0, 0, 0}); ++i) {
+        settle(sim, p, seq, {}, fly);
+        if (i % 8 == 0)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    ASSERT_FALSE(sim.world().hasChunk({0, 0, 0}));
+    // Back again: a loader thread reads the chunk, edit included, from the save.
+    fly.move = {0.0f, -1.0f};
+    for (int i = 0; i < 6000 && !sim.world().hasChunk({0, 0, 0}); ++i) {
+        settle(sim, p, seq, {}, fly);
+        if (i % 8 == 0)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    ASSERT_TRUE(sim.world().hasChunk({0, 0, 0}));
+    EXPECT_EQ(sim.world().getBlock({3, 0, 0}), b.stone);
+}
+
+TEST(Sim, StopsCleanlyWhileChunksAreLoading) {
+    world::BlockRegistry r;
+    world::registerCoreBlocks(r);
+    SimConfig c = backgroundConfig(2);
+    c.viewRadiusChunks = 8;
+    c.generator = {}; // real terrain: slower chunks, still queued when the Sim goes
+    {
+        Sim sim(r, c);
+        const net::PlayerId p = sim.addPlayer("Dante");
+        u32 seq = 0;
+        settle(sim, p, seq);
+        settle(sim, p, seq);
+    }
+    SUCCEED();
 }
 
 // ---- Fluids: breath and drowning --------------------------------------------

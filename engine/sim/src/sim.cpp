@@ -29,6 +29,7 @@
 #include "boss_sim.hpp"
 #include "combat.hpp"
 #include "husbandry.hpp"
+#include "chunk_loader.hpp"
 #include "fluid_sim.hpp"
 #include "progress_tracker.hpp"
 
@@ -245,6 +246,10 @@ struct Sim::Impl {
     // directory they stay loaded for the whole session so edits are never lost.
     std::unordered_set<world::ChunkCoord, world::ChunkCoordHash> editedChunks;
     std::unique_ptr<world::RegionStore> store; // null when SimConfig::saveDir is empty
+    // Background loading and generation (SimConfig::chunkWorkerThreads > 0),
+    // started on the first tick so every feature pass is in the generator.
+    std::unique_ptr<ChunkLoader> loader;
+    std::vector<ChunkLoader::Loaded> loaded; // scratch
     std::vector<net::PlayerCommand> sorted; // scratch
     std::vector<world::ChunkCoord> dirty;   // scratch
     std::vector<net::PlayerId> inventoryDirty; // to replicate after this tick
@@ -946,6 +951,9 @@ struct Sim::Impl {
     }
 
     void streamChunks(i32 radius);
+    void streamChunksInBackground(i32 radius);
+    void addStreamedChunk(world::ChunkCoord c, world::ChunkData data, bool fromSave);
+    bool wantedByAnyPlayer(world::ChunkCoord c, i32 keep) const;
     void unloadFarChunks(i32 radius);
 
     // Growth (saplings into trees).
@@ -2597,7 +2605,33 @@ vec3 Sim::Impl::findDrySpawn() const {
     return vec3(0.5f, static_cast<f32>(std::max(generator.surfaceHeight(0, 0), sea) + 1), 0.5f);
 }
 
+void Sim::Impl::addStreamedChunk(world::ChunkCoord c, world::ChunkData data, bool fromSave) {
+    world.insertChunk(c, std::move(data));
+    if (!fromSave) { // saved chunks (edited in an earlier session) already hold their signs and chests
+        addGeneratedSigns(c);
+        addGeneratedChests(c);
+    }
+    structures->onChunkLoaded(c);
+    fluidScan.push_back(c);
+    if (!growable.empty()) // saplings and crops players planted, sugar cane the world grew
+        growScan.push_back(c);
+}
+
+bool Sim::Impl::wantedByAnyPlayer(world::ChunkCoord c, i32 keep) const {
+    const i32 keep2 = keep * keep;
+    for (const PlayerInfo& p : players) {
+        const ivec3 d = c.v - world::chunkOf(world::voxelAt(p.move.position)).v;
+        if (d.x * d.x + d.y * d.y + d.z * d.z <= keep2)
+            return true;
+    }
+    return false;
+}
+
 void Sim::Impl::streamChunks(i32 radius) {
+    if (config->chunkWorkerThreads > 0) {
+        streamChunksInBackground(radius);
+        return;
+    }
     // Round-robin over players, nearest chunks first, within the budget.
     u32 budget = kMaxGeneratePerTick;
     std::vector<usize> cursor(players.size(), 0);
@@ -2612,16 +2646,55 @@ void Sim::Impl::streamChunks(i32 radius) {
             if (at < list.size()) {
                 // Saved chunks (edited in an earlier session) win over generation.
                 std::optional<world::ChunkData> saved = store ? store->loadChunk(list[at]) : std::nullopt;
-                world.insertChunk(list[at], saved ? std::move(*saved) : generator.generate(list[at]));
-                if (!saved) {
-                    addGeneratedSigns(list[at]);
-                    addGeneratedChests(list[at]);
-                }
-                structures->onChunkLoaded(list[at]);
-                fluidScan.push_back(list[at]);
-                if (!growable.empty()) // saplings and crops players planted, sugar cane the world grew
-                    growScan.push_back(list[at]);
+                const bool fromSave = saved.has_value();
+                addStreamedChunk(list[at], saved ? std::move(*saved) : generator.generate(list[at]), fromSave);
                 --budget;
+                ++at;
+                progress = true;
+            }
+        }
+    }
+}
+
+// Workers load and generate; this thread only adds finished chunks (up to the
+// same per-tick budget) and keeps the workers fed, nearest chunks first.
+void Sim::Impl::streamChunksInBackground(i32 radius) {
+    if (!loader)
+        loader = std::make_unique<ChunkLoader>(config->chunkWorkerThreads, generator, store.get());
+    const i32 keep = radius + kUnloadMarginChunks;
+
+    // 1. Finished chunks join the world, unless every player has moved away.
+    loader->collect(loaded);
+    usize used = 0;
+    for (; used < loaded.size() && used < kMaxGeneratePerTick; ++used) {
+        ChunkLoader::Loaded& l = loaded[used];
+        if (!world.hasChunk(l.coord) && wantedByAnyPlayer(l.coord, keep))
+            addStreamedChunk(l.coord, std::move(l.data), l.fromSave);
+    }
+    // Over budget: the rest wait for the next tick, still counted as pending
+    // by request() below because they are not in the world yet.
+    loaded.erase(loaded.begin(), loaded.begin() + static_cast<std::ptrdiff_t>(used));
+    std::unordered_set<world::ChunkCoord, world::ChunkCoordHash> waiting;
+    for (const ChunkLoader::Loaded& l : loaded)
+        waiting.insert(l.coord);
+
+    // 2. Forget queued chunks nobody wants any more.
+    loader->prune([&](world::ChunkCoord c) { return wantedByAnyPlayer(c, keep); });
+
+    // 3. Queue more, round-robin over players, nearest first. A short queue
+    //    keeps the order fresh when players move.
+    const usize maxPending = std::max<usize>(8, static_cast<usize>(loader->threadCount()) * 4);
+    std::vector<usize> cursor(players.size(), 0);
+    bool progress = true;
+    while (loader->pendingCount() + waiting.size() < maxPending && progress) {
+        progress = false;
+        for (usize i = 0; i < players.size() && loader->pendingCount() + waiting.size() < maxPending; ++i) {
+            const std::vector<world::ChunkCoord>& list = nearList(players[i], radius);
+            usize& at = cursor[i];
+            while (at < list.size() &&
+                   (world.hasChunk(list[at]) || waiting.contains(list[at]) || !loader->request(list[at])))
+                ++at;
+            if (at < list.size()) {
                 ++at;
                 progress = true;
             }
@@ -2811,6 +2884,8 @@ Sim::Sim(const world::BlockRegistry& registry, const SimConfig& config) : m_conf
     }
     for (const auto& pass : m_config.featurePasses)
         m_impl->generator.addFeaturePass(pass);
+    if (m_config.chunkWorkerThreads > 0)
+        store = lockedStore(std::move(store)); // loader threads read it too
     m_impl->store = std::move(store);
     if (m_impl->store && m_config.content) {
         if (std::optional<std::string> text = fs::readText(m_impl->playersFile())) {
@@ -2969,7 +3044,9 @@ Sim::Sim(const world::BlockRegistry& registry, const SimConfig& config) : m_conf
     if (m_impl->store)
         save(); // write the metadata now so the folder is a valid world from the start
 }
-Sim::~Sim() = default;
+Sim::~Sim() {
+    m_impl->loader.reset(); // its threads read the generator and the store
+}
 
 net::PlayerId Sim::addPlayer(std::string_view name) {
     PlayerInfo p;

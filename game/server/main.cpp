@@ -12,6 +12,7 @@
 // Lines typed on stdin run as server commands (/help lists them; the console
 // may always cheat). Chat is printed to the log.
 
+#include <algorithm>
 #include <charconv>
 #include <iostream>
 #include <memory>
@@ -80,6 +81,8 @@ int main(int argc, char** argv) {
     game::registerGameBlocks(blocks);
     std::shared_ptr<game::DiscoveryPass> discoveries;
     config.sim.advancements = game::loadGameAdvancements();
+    // Terrain loads and generates on background threads, so a tick never waits on it.
+    config.sim.chunkWorkerThreads = std::clamp(std::thread::hardware_concurrency() / 2u, 1u, 4u);
     config.sim.growth = game::makeGameGrowth(blocks); // saplings grow into trees, crops ripen
     { // nature first (keeping off town and ruin ground), then towns (their villagers live
       // there), then structures: dungeons, mineshafts, ruins, catacombs behind crypt gates

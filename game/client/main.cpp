@@ -43,6 +43,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <thread>
 #include <charconv>
 #include <cmath>
 #include <vector>
@@ -245,6 +246,9 @@ struct SessionPlan {
     u32 renderDistance = 8;           // chunks
     std::filesystem::path avatar;
     bool showLoading = false;
+    // Load and generate chunks on background threads. Off for --fixed-dt runs,
+    // which advance faster than the wall clock and expect the same world each time.
+    bool backgroundChunks = true;
 };
 
 // One running game. Members are destroyed bottom-up: the inventory screen,
@@ -319,6 +323,9 @@ std::unique_ptr<Session> startSession(const SessionPlan& plan, const world::Bloc
         s->advancements = game::loadGameAdvancements();
         sc.sim.advancements = s->advancements;
         sc.sim.viewRadiusChunks = static_cast<i32>(plan.renderDistance);
+        // Terrain loads off the frame thread; a few threads, leaving the rest for meshing jobs.
+        if (plan.backgroundChunks)
+            sc.sim.chunkWorkerThreads = std::clamp(std::thread::hardware_concurrency() / 4u, 1u, 3u);
         sc.sim.growth = game::makeGameGrowth(blocks); // saplings grow into trees, crops ripen
         // Nature first (keeping off town ground), then towns; their villagers live there.
         // Then structures: dungeons, mineshafts, ruins, catacombs behind the crypt gates.
@@ -568,6 +575,7 @@ int main(int argc, char** argv) {
         plan.thirdPerson = settings.thirdPerson;
         plan.renderDistance = settings.renderDistance;
         plan.avatar = args.avatar;
+        plan.backgroundChunks = !args.fixedDt;
         return plan;
     };
     auto planFromMenu = [&](const game::MenuRequest& req) {
