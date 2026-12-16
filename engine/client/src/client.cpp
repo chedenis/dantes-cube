@@ -86,6 +86,7 @@ namespace {
 
 constexpr f32 kTargetDistance = 24.0f;    // the HUD names creatures this far under the crosshair
 constexpr f32 kReach = 5.0f;              // crosshair pick distance; the server allows 6 m to the block
+constexpr f32 kPlaceRepeatSeconds = 0.2f; // holding Place: one block per 0.2 s (Minecraft: 4 ticks)
 constexpr usize kMaxResend = 16;          // unacknowledged commands repeated per packet, per player
 constexpr u32 kMaxTicksPerFrame = 5;      // after a long hitch, drop time instead of spiralling
 constexpr net::Tick kEditTimeoutTicks = 30; // server ticks after the ack before an unconfirmed edit rolls back
@@ -133,6 +134,11 @@ struct LocalPlayer {
     f32 hitSeconds = 0.0f;  // until the next dig tick sound
     bool drawing = false;   // right click held with a bow (PlayerCommand::use)
     bool loosed = false;    // let go since the last command: the next one must say so
+    // Holding Place keeps placing blocks (pillaring, bridging): a held press
+    // whose block is refused (e.g. into your own body mid-jump) retries every
+    // frame, and after each block the next waits kPlaceRepeatSeconds.
+    bool placeHeld = false;
+    f32 placeCooldown = 0.0f;
     bool eating = false;    // use held on food (PlayerCommand::use; the server eats)
     bool aimsAtCreature = false; // a creature within reach under the crosshair (right click uses it)
     std::optional<SignEdit> signEdit;           // waiting for the game's editor (takeSignEdit)
@@ -376,6 +382,10 @@ struct Client::Impl {
                                        doors.isDoor(held) ? ivec3(0, 1, 0) : hit.normal);
     }
     bool placeBlocked(ivec3 at, world::BlockId block) const;
+    // Places `held` against the clicked face (prediction + edit); false if refused.
+    bool placeBlockAt(LocalPlayer& p, world::BlockId held, const world::RayHit& hit);
+    // Place held down since a block press: time to try again (see placeHeld).
+    bool placeRepeats(LocalPlayer& p) const;
     world::BlockId heldBlock(const LocalPlayer& p) const;
     // The item in the selected hotbar slot (survival), or null.
     // Use held with food in hand eats it, unless the click is for the block
@@ -692,6 +702,9 @@ bool Client::Impl::useSign(LocalPlayer& p, const world::RayHit& hit) {
 
 void Client::Impl::handleClicks(LocalPlayer& p) {
     const platform::InputSnapshot& in = p.input;
+    p.placeCooldown = std::max(p.placeCooldown - frameDt, 0.0f);
+    if (!in.isDown(platform::Action::Place) || in.wasPressed(platform::Action::Place))
+        p.placeHeld = false; // a new press decides afresh what it does
     if (!in.connected || !p.hasState)
         return;
     if (p.mode == world::GameMode::Spectator) { // spectators only watch
@@ -737,21 +750,36 @@ void Client::Impl::handleClicks(LocalPlayer& p) {
         breakLocal = kNoLocalPlayer;
     } else if (in.wasPressed(platform::Action::Place) && (useSign(p, hit) || useDoor(p, hit))) {
         return;
-    } else if (in.wasPressed(platform::Action::Place) && !hotbar.empty()) {
-        const world::BlockId held = hotbar[p.slot];
-        // Predict the orientation the server picks for stairs, slabs and ladders.
-        const world::BlockId block = placeVariant(p, held, hit);
-        const ivec3 at = hit.block + hit.normal;
-        if (block == world::kInvalidBlock || placeBlocked(at, block))
-            return;
-        p.edits.push_back({net::EditKind::Place, hit.block, hit.normal, held});
-        predicted.push_back({p.id, at, w.getBlock(at), block, 0, 0}); // air, or a fluid it displaces
-        w.setBlock(at, block);
-        mesher->voxelEdited(at);
-        sounds.blockEvent(SoundKind::BlockPlace, at, block, localOf(p));
-        if (world::isSign(deps.registry->info(block)))
-            p.signEdit = SignEdit{at, {}}; // a new sign: write on it straight away
+    } else if ((in.wasPressed(platform::Action::Place) || placeRepeats(p)) && !hotbar.empty()) {
+        p.placeHeld = true;
+        placeBlockAt(p, hotbar[p.slot], hit);
     }
+}
+
+bool Client::Impl::placeRepeats(LocalPlayer& p) const {
+    if (!p.input.isDown(platform::Action::Place))
+        p.placeHeld = false;
+    return p.placeHeld && p.placeCooldown <= 0.0f && !p.signEdit;
+}
+
+bool Client::Impl::placeBlockAt(LocalPlayer& p, world::BlockId held, const world::RayHit& hit) {
+    world::World& w = world.world();
+    // Predict the orientation the server picks for stairs, slabs and ladders.
+    const world::BlockId block = placeVariant(p, held, hit);
+    const ivec3 at = hit.block + hit.normal;
+    if (block == world::kInvalidBlock || placeBlocked(at, block))
+        return false;
+    p.edits.push_back({net::EditKind::Place, hit.block, hit.normal, held});
+    predicted.push_back({p.id, at, w.getBlock(at), block, 0, 0}); // air, or a fluid it displaces
+    w.setBlock(at, block);
+    mesher->voxelEdited(at);
+    sounds.blockEvent(SoundKind::BlockPlace, at, block, localOf(p));
+    p.placeCooldown = kPlaceRepeatSeconds;
+    if (world::isSign(deps.registry->info(block))) {
+        p.signEdit = SignEdit{at, {}}; // a new sign: write on it straight away
+        p.placeHeld = false;
+    }
+    return true;
 }
 
 bool Client::Impl::placeBlocked(ivec3 at, world::BlockId block) const {
@@ -1016,17 +1044,11 @@ void Client::Impl::handleSurvivalClicks(LocalPlayer& p) {
         const world::BlockId held = heldBlock(p);
         if (held == world::kInvalidBlock)
             return;
-        const world::BlockId block = placeVariant(p, held, hit);
-        const ivec3 at = hit.block + hit.normal;
-        if (block == world::kInvalidBlock || placeBlocked(at, block))
-            return;
-        p.edits.push_back({net::EditKind::Place, hit.block, hit.normal, held});
-        predicted.push_back({p.id, at, w.getBlock(at), block, 0, 0}); // air, or a fluid it displaces
-        w.setBlock(at, block);
-        mesher->voxelEdited(at);
-        sounds.blockEvent(SoundKind::BlockPlace, at, block, localOf(p));
-        if (world::isSign(deps.registry->info(block)))
-            p.signEdit = SignEdit{at, {}}; // a new sign: write on it straight away
+        p.placeHeld = true;
+        placeBlockAt(p, held, hit);
+    } else if (placeRepeats(p)) {
+        if (const world::BlockId held = heldBlock(p); held != world::kInvalidBlock)
+            placeBlockAt(p, held, hit);
     }
 }
 

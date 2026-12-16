@@ -662,6 +662,10 @@ struct Sim::Impl {
     std::vector<net::BlockEdit> sideEdits; // edits a player's command made besides its own (bone meal)
 
     bool applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEdit& out);
+    // Where the placer stood when they clicked: the client checks a place
+    // against its state before the command's step, the server after it.
+    world::MoveState moveBeforeStep{};
+    bool pillarPlacement(const PlayerInfo& p, ivec3 at) const;
     // Sign text: the store (whole world, saved to signs.dcs) and this tick's changes.
     world::SignStore signs;
     // The world map (workstream P): columns surveyed around players who carry
@@ -2290,11 +2294,21 @@ bool Sim::Impl::applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEd
         // Crops go on farmland only (GrowthRules::canStay).
         if (config->growth && !config->growth->canStay([this](ivec3 q) { return blockAt(q); }, at, placed))
             return false;
+        bool lift = false; // pillaring: the placer lands on the new block
         if (registry.isSolid(placed))
-            for (const PlayerInfo& other : players)
-                if (world::overlapsVoxel(world::playerBounds(other.move), at))
+            for (const PlayerInfo& other : players) {
+                if (!world::overlapsVoxel(world::playerBounds(other.move), at))
+                    continue;
+                if (other.id != p.id || !pillarPlacement(p, at))
                     return false;
+                lift = true;
+            }
         world.setBlock(at, placed);
+        if (lift) {
+            p.move.position.y = static_cast<f32>(at.y + 1);
+            p.move.velocity.y = 0.0f;
+            p.move.onGround = true;
+        }
         out = {at, placed, p.id};
         if (door) { // the top half above
             const ivec3 above = at + ivec3(0, 1, 0);
@@ -2316,6 +2330,20 @@ bool Sim::Impl::applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEd
     editedChunks.insert(world::chunkOf(out.voxel));
     fluids.onBlockChanged(world, out.voxel, tick);
     return true;
+}
+
+// Jumping and placing a block under yourself (pillaring). The client allowed
+// it against where the player was when they clicked, one step before this
+// command moved them: if they were clear of the voxel then and have only
+// sunk into its top since (falling back down), the block goes in and they
+// stand on it, as the client predicted.
+bool Sim::Impl::pillarPlacement(const PlayerInfo& p, ivec3 at) const {
+    if (world::overlapsVoxel(world::playerBounds(moveBeforeStep), at))
+        return false;
+    const f32 top = static_cast<f32>(at.y + 1);
+    constexpr f32 kMaxSink = 0.6f; // more than one fall step at full speed
+    return moveBeforeStep.position.y >= top - 1e-3f && p.move.position.y >= top - kMaxSink &&
+           p.move.velocity.y <= 0.0f;
 }
 
 // Lying down in a bed makes it the spawn point (no block changes).
@@ -3370,6 +3398,7 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
         if (s.hungerOn() && !items::canSprint(p->hunger.food))
             move.sprint = false; // too hungry to sprint (the client predicts the same)
         const world::MoveState before = p->move;
+        s.moveBeforeStep = before;
         p->move = world::stepMovement(p->move, move, world::CollisionQuery(solid), world::FluidQuery(fluid), dt);
         s.movementExhaustion(*p, before, move);
         s.tracker->moved(*p, before, move, !move.noclip && world::playerImmersion(p->move, world::FluidQuery(fluid)).waist);
