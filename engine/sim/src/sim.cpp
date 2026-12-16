@@ -454,8 +454,11 @@ struct Sim::Impl {
         if (p.hasBed) {
             if (const std::optional<vec3> at = bedSpawn(p.bed))
                 p.move.position = *at;
-            else
+            else {
                 p.hasBed = false; // the bed is gone: back to the world spawn from now on
+                chat.push_back({net::ChatKind::System, net::kInvalidPlayer, p.id, "",
+                                "Your bed was missing, so you woke at the world spawn"});
+            }
         }
         p.attackCooldown = p.drawSeconds = p.immuneSeconds = 0.0f;
         items::clearEffects(p.effects);
@@ -755,6 +758,7 @@ struct Sim::Impl {
     std::filesystem::path chestsFile() const { return config->saveDir / "chests.dcc"; }
     std::filesystem::path structuresFile() const { return config->saveDir / "structures.dcs"; }
     std::filesystem::path bossFile() const { return config->saveDir / "boss.dcb"; }
+    std::filesystem::path droppedFile() const { return config->saveDir / "dropped.dci"; }
 
     // Furnaces by voxel (made when first opened), ticked whether or not their
     // chunk is loaded; what each player was last sent about their open one.
@@ -2286,6 +2290,8 @@ bool Sim::Impl::applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEd
 // Lying down in a bed makes it the spawn point (no block changes).
 // At night the player also falls asleep (a bed in daylight only sets the spawn).
 bool Sim::Impl::useBed(PlayerInfo& p, ivec3 bed) {
+    if (!p.hasBed || p.bed != bed)
+        chat.push_back({net::ChatKind::System, net::kInvalidPlayer, p.id, "", "Respawn point set"});
     p.hasBed = true;
     p.bed = bed;
     p.sleeping = dayLength == 0 || world::timeOfDayAt(dayClock, dayLength) >= kNightStarts;
@@ -2303,7 +2309,9 @@ std::optional<vec3> Sim::Impl::bedSpawn(ivec3 bed) const {
         return world.hasChunk(world::chunkOf(v)) && !registry.isSolid(world.getBlock(v)) &&
                !world::isPureFluid(registry.info(world.getBlock(v)));
     };
-    static constexpr ivec3 kSides[4] = {{0, 0, 1}, {1, 0, 0}, {0, 0, -1}, {-1, 0, 0}};
+    // Beside the bed, then on its corners (a bed across a 1-wide tunnel).
+    static constexpr ivec3 kSides[8] = {{0, 0, 1},  {1, 0, 0},  {0, 0, -1}, {-1, 0, 0},
+                                        {1, 0, 1},  {1, 0, -1}, {-1, 0, 1}, {-1, 0, -1}};
     for (const ivec3& d : kSides) {
         const ivec3 feet = bed + d;
         const ivec3 below = feet - ivec3(0, 1, 0);
@@ -2924,6 +2932,15 @@ Sim::Sim(const world::BlockRegistry& registry, const SimConfig& config) : m_conf
             for (const std::string& w : warnings)
                 DC_LOG_WARN("sim: chests.dcc {}", w);
         }
+        if (std::optional<std::string> text = fs::readText(m_impl->droppedFile())) {
+            std::vector<std::string> warnings;
+            for (const SavedDropped& d : decodeDropped(*text, m_config.content->items, &warnings)) {
+                m_impl->spawnDropped(d.position, vec3(0.0f), d.stack, 0.0f);
+                m_impl->dropped.back().expiresAt = tick + std::max(1u, d.ticksLeft); // m_impl->tick is set below
+            }
+            for (const std::string& w : warnings)
+                DC_LOG_WARN("sim: dropped.dci {}", w);
+        }
     }
     m_impl->structures = std::make_unique<StructureSim>(m_config, registry, m_impl->world, *m_impl->creatureSystem);
     if (m_impl->store)
@@ -3321,8 +3338,14 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
         if (s.husbandry->command(*p, c.move.yaw, c))
             afterAnimals.use = false;
         const u8 swingsBefore = s.combat->animOf(p->id);
-        s.combat->command(*p, s.players, c.move.yaw, afterAnimals, dt);
+        // The shield first: behind a raised (or rising) shield there are no
+        // swings (Minecraft rules; the blind playtest of 2026-12-16 found
+        // attacking and blocking both worked at once).
         s.alchemy->command(*p, c.move.yaw, afterAnimals, dt);
+        net::PlayerCommand combatCmd = afterAnimals;
+        if (p->shieldUpSeconds > 0.0f)
+            combatCmd.attack = false;
+        s.combat->command(*p, s.players, c.move.yaw, combatCmd, dt);
         if (s.combat->animOf(p->id) != swingsBefore)
             s.exhaust(*p, items::kExhaustAttack);
         s.stepEating(*p, afterAnimals.use, dt);
@@ -3609,6 +3632,13 @@ bool Sim::save() {
             return std::tie(x.voxel.x, x.voxel.y, x.voxel.z) < std::tie(y.voxel.x, y.voxel.y, y.voxel.z);
         });
         ok &= fs::writeTextAtomic(s.chestsFile(), encodeChests(chests, m_config.content->items));
+
+        // Items on the ground (a death pile survives quitting; blind playtest 2026-12-16).
+        std::vector<SavedDropped> dropped;
+        for (const Impl::Dropped& d : s.dropped)
+            dropped.push_back({d.item.position, d.expiresAt > s.tick ? static_cast<u32>(d.expiresAt - s.tick) : 1u,
+                               d.item.stack});
+        ok &= fs::writeTextAtomic(s.droppedFile(), encodeDropped(dropped, m_config.content->items));
     }
     if (m_config.bossLair)
         ok &= fs::writeTextAtomic(s.bossFile(), encodeBossState(s.boss->defeated()));
