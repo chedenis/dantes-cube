@@ -53,11 +53,11 @@ struct BossParams {
     f32 volleySpread = 0.18f;              // radians between fireballs in a volley
     f32 fireballSpeed = 14.0f;             // m/s
     f32 fireballRange = 48.0f;             // metres before it burns out
-    u16 fireballDamage = 5;
+    u16 fireballDamage = 4;               // was 5 (eased after the blind playtest, 2026-12-16)
     // Enraged.
     f32 summonSeconds = 20.0f;
-    u32 summonCount = 3;
-    u32 maxMinions = 6;
+    u32 summonCount = 2;                   // was 3
+    u32 maxMinions = 4;                    // was 6: the enraged imp swarm overwhelmed full hellfire
     f32 slamSeconds = 8.0f;
     f32 slamRadius = 5.0f;
     u16 slamDamage = 6;
