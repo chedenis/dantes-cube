@@ -9,6 +9,7 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <cmath>
 #include <thread>
 #include <unordered_map>
 
@@ -140,6 +141,8 @@ struct Game {
         inputs[player].pressed.set(static_cast<usize>(a));
         inputs[player].down.set(static_cast<usize>(a));
     }
+    // Let go (holding Place keeps placing blocks, as in Minecraft).
+    void release(u32 player, platform::Action a) { inputs[player].down.reset(static_cast<usize>(a)); }
 };
 
 } // namespace
@@ -198,6 +201,7 @@ TEST(ClientGame, BreakAndPlaceShowTheSameFrameAndReachTheServer) {
     EXPECT_EQ(below, target - ivec3(0, 1, 0));
     g.press(0, platform::Action::Place);
     g.frame();
+    g.release(0, platform::Action::Place);
     g.run(10);
     EXPECT_NE(g.server->sim().world().getBlock(target), world::kAir);
     // The client's copy matches the server after confirmation (no rollback).
@@ -287,6 +291,7 @@ TEST(ClientGame, RejectedEditRollsBack) {
     both(2);
     g.press(0, platform::Action::Place);
     both(1);
+    g.release(0, platform::Action::Place);
     views = both(1);
     EXPECT_EQ(views[0].highlightVoxel, above); // predicted: we now look at the new block
 
@@ -552,4 +557,31 @@ TEST(EntityView, ExperienceOrbsGlow) {
     EXPECT_GT(boxes[0].emissive, 0.0f);
     EXPECT_NEAR(boxes[0].center.x, 1.0f, 0.01f);
     EXPECT_GT(boxes[0].center.y, 2.0f); // floats a little over the ground
+}
+
+// Pillaring: look straight down, hold Place and jump. The press made while
+// still standing is refused (the voxel is your own), but holding keeps
+// trying, so the block goes in as soon as the jump clears it and you land on it.
+TEST(ClientGame, HoldPlaceAndJumpPillarsUp) {
+    Game g(1);
+    g.run(60);
+    g.inputs[0].look = {0.0f, -3.0f}; // straight down (pitch clamps)
+    g.run(1);
+    g.settleMeshes();
+    const vec3 start = g.serverPlayer(0).move.position;
+    const ivec3 feet(static_cast<i32>(std::floor(start.x)), static_cast<i32>(std::floor(start.y + 0.01f)),
+                     static_cast<i32>(std::floor(start.z)));
+    g.press(0, platform::Action::Place);
+    g.frame();
+    EXPECT_EQ(g.server->sim().world().getBlock(feet), world::kAir); // still standing in it
+    g.inputs[0].down.set(static_cast<usize>(platform::Action::Jump));
+    g.run(3);
+    g.inputs[0].down.reset(static_cast<usize>(platform::Action::Jump));
+    g.run(40);
+    g.release(0, platform::Action::Place);
+    g.run(60);
+    EXPECT_NE(g.server->sim().world().getBlock(feet), world::kAir);
+    EXPECT_NEAR(g.serverPlayer(0).move.position.y, static_cast<f32>(feet.y + 1), 1e-3f);
+    // Exactly one block: holding on afterwards did not stack another into the player.
+    EXPECT_EQ(g.server->sim().world().getBlock(feet + ivec3(0, 1, 0)), world::kAir);
 }

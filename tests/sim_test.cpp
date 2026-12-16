@@ -617,3 +617,75 @@ TEST(Sim, FallDamageRuleOffAndTeleportsDoNotHurt) {
     EXPECT_TRUE(f.sim.player(f.p)->move.onGround);
     EXPECT_EQ(f.sim.player(f.p)->health, 20);
 }
+
+// ---- Pillaring: jump and place a block under yourself -----------------------
+
+TEST(Sim, JumpAndPlaceUnderYourselfPillarsUp) {
+    SimFixture f;
+    f.settle();
+    const vec3 start = f.sim.player(f.p)->move.position;
+    const ivec3 feet(static_cast<i32>(std::floor(start.x)), f.y + 1, static_cast<i32>(std::floor(start.z)));
+    const net::EditRequest place{net::EditKind::Place, feet - ivec3(0, 1, 0), {0, 1, 0}, f.b.stone};
+    // Standing on the ground the voxel is the player's own: refused.
+    EXPECT_TRUE(f.send(place).edits.empty());
+    world::MoveInput jump;
+    jump.jump = true;
+    f.send({}, jump);
+    bool placed = false;
+    for (int i = 0; i < 30 && !placed; ++i)
+        placed = !f.send(place).edits.empty();
+    ASSERT_TRUE(placed) << "never cleared the voxel during the jump";
+    f.settle();
+    EXPECT_EQ(f.sim.world().getBlock(feet), f.b.stone);
+    const PlayerInfo* p = f.sim.player(f.p);
+    EXPECT_NEAR(p->move.position.y, static_cast<f32>(f.y + 2), 1e-3f); // standing on it
+    EXPECT_TRUE(p->move.onGround);
+}
+
+// The client checks a place against where it stood before the command's
+// step; on the way down that step can sink the feet into the new block's
+// top. The server accepts it as the client did and stands the player on it.
+TEST(Sim, PillarPlaceOnTheWayDownLiftsThePlayerOntoTheBlock) {
+    SimFixture f;
+    f.settle();
+    const vec3 start = f.sim.player(f.p)->move.position;
+    const ivec3 feet(static_cast<i32>(std::floor(start.x)), f.y + 1, static_cast<i32>(std::floor(start.z)));
+    const f32 top = static_cast<f32>(feet.y + 1);
+    world::MoveInput jump;
+    jump.jump = true;
+    f.send({}, jump);
+    bool found = false;
+    for (int i = 0; i < 30 && !found; ++i) {
+        const world::MoveState now = f.sim.player(f.p)->move;
+        const world::MoveState next = world::stepMovement(now, {}, f.sim.world(), f.sim.tickSeconds());
+        if (now.velocity.y < 0.0f && now.position.y >= top && next.position.y < top) {
+            found = true;
+            EXPECT_EQ(f.send({net::EditKind::Place, feet - ivec3(0, 1, 0), {0, 1, 0}, f.b.stone}).edits.size(), 1u);
+            const PlayerInfo* p = f.sim.player(f.p);
+            EXPECT_FLOAT_EQ(p->move.position.y, top);
+            EXPECT_TRUE(p->move.onGround);
+        } else {
+            f.send();
+        }
+    }
+    ASSERT_TRUE(found) << "no step sank into the voxel's top";
+    f.settle();
+    EXPECT_EQ(f.sim.world().getBlock(feet), f.b.stone);
+    EXPECT_NEAR(f.sim.player(f.p)->move.position.y, top, 1e-3f);
+}
+
+// Still refused: a voxel the player was inside when they clicked, and one
+// another player stands in.
+TEST(Sim, PillarPlaceStillRefusesABodyInTheWay) {
+    SimFixture f;
+    f.settle();
+    const vec3 start = f.sim.player(f.p)->move.position;
+    const ivec3 feet(static_cast<i32>(std::floor(start.x)), f.y + 1, static_cast<i32>(std::floor(start.z)));
+    world::MoveInput jump;
+    jump.jump = true;
+    // The first tick of the jump: still inside the voxel.
+    EXPECT_TRUE(f.send({net::EditKind::Place, feet - ivec3(0, 1, 0), {0, 1, 0}, f.b.stone}, jump).edits.empty());
+    f.settle();
+    // Head height: the voxel holding the player's upper body.
+    EXPECT_TRUE(f.send({net::EditKind::Place, feet + ivec3(1, 1, 0), {-1, 0, 0}, f.b.stone}).edits.empty());
+}
