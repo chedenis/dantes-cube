@@ -23,6 +23,7 @@ add_library(dc_game_content STATIC
     hell_blocks.cpp
     plant_blocks.cpp
     trading_blocks.cpp
+    discovery_blocks.cpp
     nature_features.cpp
     item_content.cpp)
 add_library(dc::game_content ALIAS dc_game_content)

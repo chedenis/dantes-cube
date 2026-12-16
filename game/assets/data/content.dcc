@@ -3885,3 +3885,96 @@ station = furnace
 in = raw_mutton
 out = cooked_mutton
 station = furnace
+
+# ---------------------------------------------------------------------------
+# Discoverable areas (docs/discoveries.md): rare colourful places from the
+# surface to hell. Every block is generated there and drops itself, except
+# autumn leaves (leaf rules: shears keep them). Items go last so older item
+# ids never move.
+# ---------------------------------------------------------------------------
+
+[natural]
+blocks = candy_grass mint_grass striped_mushroom candy_mushroom_block mushroom_stem sugar_crystal
+blocks = lavender_terracotta turquoise_terracotta
+blocks = autumn_red_leaves autumn_gold_leaves autumn_copper_leaves leaf_litter
+blocks = sunset_sand rose_glass amber_glass violet_glass
+blocks = travertine travertine_aqua travertine_yellow travertine_rust
+blocks = calcite amethyst_block citrine_block rose_quartz_block amethyst_cluster citrine_cluster rose_quartz_cluster
+blocks = glow_mycelium glowshroom_blue glowshroom_magenta glowshroom_cap_blue glowshroom_cap_magenta
+blocks = packed_ice bubble_ice icicle
+blocks = verdigris_bricks cut_verdigris verdigris_block
+blocks = inkstone ink_vine ink_pool glow_moss
+blocks = obsidian_glass molten_glass sulfur_crust sulfur_vent
+
+[drop autumn_red_leaves]
+item = none
+keep = shears
+chance = stick 1 20%
+chance = oak_sapling 1 5%
+
+[drop autumn_gold_leaves]
+item = none
+keep = shears
+chance = stick 1 20%
+chance = birch_sapling 1 5%
+
+[drop autumn_copper_leaves]
+item = none
+keep = shears
+chance = stick 1 20%
+chance = oak_sapling 1 5%
+
+[mining pickaxe]
+wood = sugar_crystal lavender_terracotta turquoise_terracotta
+wood = travertine travertine_aqua travertine_yellow travertine_rust calcite
+wood = amethyst_block citrine_block rose_quartz_block amethyst_cluster citrine_cluster rose_quartz_cluster
+wood = packed_ice bubble_ice icicle inkstone sulfur_vent
+stone = verdigris_bricks cut_verdigris verdigris_block
+iron = obsidian_glass molten_glass
+
+[mining shovel]
+hand = candy_grass mint_grass glow_mycelium sunset_sand ink_pool sulfur_crust
+
+[mining axe]
+hand = candy_mushroom_block mushroom_stem glowshroom_cap_blue glowshroom_cap_magenta
+
+[mining shears]
+hand = autumn_red_leaves autumn_gold_leaves autumn_copper_leaves leaf_litter glow_moss
+
+# Sugar crystals crumble into sugar; sunset sand melts into rose glass.
+[recipe sugar_from_crystal]
+in = sugar_crystal
+out = 4 sugar
+
+[recipe rose_glass]
+in = sunset_sand
+out = rose_glass
+station = furnace
+xp = 0.1
+
+[recipe pink_dye_from_mushroom]
+in = striped_mushroom
+out = pink_dye
+
+[recipe purple_dye_from_amethyst]
+in = amethyst_cluster
+out = 2 purple_dye
+
+[recipe yellow_dye_from_citrine]
+in = citrine_cluster
+out = 2 yellow_dye
+
+[recipe pink_dye_from_rose_quartz]
+in = rose_quartz_cluster
+out = 2 pink_dye
+
+# The hoard in the middle of a Verdigris Vault.
+[loot verdigris_chest]
+drop = jade 2-6 70%
+drop = copper_ingot 4-10 80%
+drop = copper_lantern 1-2 40%
+drop = gold_ingot 2-5 45%
+drop = azurite 4-10 40%
+drop = garnet 1-2 20%
+drop = enchanted_book 1 25%
+drop = night_vision_potion 1 15%

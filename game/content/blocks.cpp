@@ -26,7 +26,8 @@ GameBlocks registerGameBlocks(world::BlockRegistry& registry) {
     b.brewing = registerBrewingBlocks(registry);
     b.hell = registerHellBlocks(registry); // after the brewing stand
     b.plants = registerPlantBlocks(registry);    // sugar cane, melons, pumpkins
-    b.trading = registerTradingBlocks(registry); // cartography table; newest blocks go at the end
+    b.trading = registerTradingBlocks(registry); // cartography table
+    b.discovery = registerDiscoveryBlocks(registry); // discoverable areas; newest blocks go at the end
     return b;
 }
 

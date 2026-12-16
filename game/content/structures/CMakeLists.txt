@@ -3,7 +3,8 @@
 # plus the sim hooks for its loot chests and monster spawners. Headless.
 add_library(dc_game_structures STATIC
     structures.cpp
-    hell.cpp)
+    hell.cpp
+    discoveries.cpp)
 add_library(dc::game_structures ALIAS dc_game_structures)
 target_include_directories(dc_game_structures PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(dc_game_structures

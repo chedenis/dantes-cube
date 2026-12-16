@@ -72,6 +72,7 @@
 #include "sound_events.hpp"
 #include "hell.hpp"
 #include "structures.hpp"
+#include "discoveries.hpp"
 #include "town_ground.hpp"
 #include "towns.hpp"
 #include "worlds.hpp"
@@ -251,6 +252,7 @@ struct SessionPlan {
 struct Session {
     std::unique_ptr<net::LoopbackNetwork> loopback;
     std::unique_ptr<sim::Server> server;
+    std::unique_ptr<game::DiscoveryWatcher> discoveries; // "You found ...", sulfur fumes, molten glass
     std::shared_ptr<const items::Content> content;
     std::unique_ptr<client::Client> client;
     std::unique_ptr<game::ClientInventoryAccess> access;
@@ -326,17 +328,27 @@ std::unique_ptr<Session> startSession(const SessionPlan& plan, const world::Bloc
         std::shared_ptr<game::StructurePass> structures;
         if (o.structures)
             structures = std::make_shared<game::StructurePass>(blocks, towns);
+        // Discoverable areas (docs/discoveries.md) come with nature: rare colourful places.
+        std::shared_ptr<game::DiscoveryPass> discoveries;
         if (o.nature)
-            sc.sim.featurePasses.push_back(game::makeNatureFeatures(blocks, game::worldReservedGround(towns, structures)));
+            discoveries = std::make_shared<game::DiscoveryPass>(blocks, towns, structures);
+        if (o.nature)
+            sc.sim.featurePasses.push_back(
+                game::makeNatureFeatures(blocks, game::worldReservedGround(towns, structures, discoveries)));
         if (towns) {
             sc.sim.featurePasses.push_back(towns);
             sc.sim.generatedSigns = game::townSignSource(towns);
             if (o.creatures)
                 sc.sim.settlements = game::makeTownSettlements(towns, blocks, sc.sim.seed, sc.sim.generator);
         }
+        if (discoveries) {
+            sc.sim.featurePasses.push_back(discoveries);
+            sc.sim.generatedChests = game::discoveryChestSource(discoveries);
+            s->discoveries = std::make_unique<game::DiscoveryWatcher>(discoveries, blocks);
+        }
         if (structures) {
             sc.sim.featurePasses.push_back(structures);
-            sc.sim.generatedChests = game::structureChestSource(structures);
+            sc.sim.generatedChests = game::combineChestSources(sc.sim.generatedChests, game::structureChestSource(structures));
         }
         { // The bottom of hell (abyss floor and the Hollow King's lair) is always
           // there; hell fortresses come with the other structures.
@@ -793,8 +805,11 @@ int main(int argc, char** argv) {
             // A single-player game waits while the pause menu or settings are up.
             const bool paused = menus.isOpen() && !s.online && !s.loading;
             const f64 simDt = paused ? 0.0 : dt;
-            if (s.server)
+            if (s.server) {
                 s.server->update(simDt);
+                if (s.discoveries)
+                    s.discoveries->update(s.server->sim(), static_cast<f32>(simDt));
+            }
             s.sinceSave += simDt;
             if (s.sinceSave >= kAutosaveSeconds) {
                 s.sinceSave = 0.0;

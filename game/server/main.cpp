@@ -27,6 +27,7 @@
 #include "item_content.hpp"
 #include "nature_features.hpp"
 #include "settlements.hpp"
+#include "discoveries.hpp"
 #include "hell.hpp"
 #include "structures.hpp"
 #include "town_ground.hpp"
@@ -77,21 +78,26 @@ int main(int argc, char** argv) {
 
     world::BlockRegistry blocks;
     game::registerGameBlocks(blocks);
+    std::shared_ptr<game::DiscoveryPass> discoveries;
     config.sim.advancements = game::loadGameAdvancements();
     config.sim.growth = game::makeGameGrowth(blocks); // saplings grow into trees, crops ripen
     { // nature first (keeping off town and ruin ground), then towns (their villagers live
       // there), then structures: dungeons, mineshafts, ruins, catacombs behind crypt gates
         auto towns = std::make_shared<game::TownPass>(blocks);
         auto structures = std::make_shared<game::StructurePass>(blocks, towns);
-        config.sim.featurePasses.push_back(game::makeNatureFeatures(blocks, game::worldReservedGround(towns, structures)));
+        discoveries = std::make_shared<game::DiscoveryPass>(blocks, towns, structures); // docs/discoveries.md
+        config.sim.featurePasses.push_back(
+            game::makeNatureFeatures(blocks, game::worldReservedGround(towns, structures, discoveries)));
         config.sim.featurePasses.push_back(towns);
+        config.sim.featurePasses.push_back(discoveries);
         config.sim.featurePasses.push_back(structures);
         // The bottom of hell: abyss floor, the Hollow King's lair and hell fortresses.
         auto hell = std::make_shared<game::HellPass>(blocks);
         config.sim.featurePasses.push_back(hell);
         config.sim.generatedSigns = game::combineSignSources(game::townSignSource(towns), game::hellSignSource(hell));
-        config.sim.generatedChests =
-            game::combineChestSources(game::structureChestSource(structures), game::hellChestSource(hell));
+        config.sim.generatedChests = game::combineChestSources(
+            game::combineChestSources(game::structureChestSource(structures), game::hellChestSource(hell)),
+            game::discoveryChestSource(discoveries));
         config.sim.spawners = game::hellSpawnerRules(blocks);
         config.sim.bossLair = hell->lair(config.sim.seed, config.sim.generator);
         config.sim.settlements = game::makeTownSettlements(towns, blocks, config.sim.seed, config.sim.generator);
@@ -111,6 +117,7 @@ int main(int argc, char** argv) {
     int code = EXIT_SUCCESS;
     {
         sim::Server server(blocks, config, std::move(transport));
+        game::DiscoveryWatcher watcher(discoveries, blocks); // "You found ...", sulfur fumes, molten glass
         DC_LOG_INFO("Dante's Cube server running at {} Hz on port {}", config.sim.tickRateHz, port);
 
         // Console: a reader thread queues stdin lines; the loop runs them between ticks.
@@ -147,8 +154,11 @@ int main(int argc, char** argv) {
             }
             if (fast) {
                 server.update(step);
+                watcher.update(server.sim(), static_cast<f32>(step));
             } else {
-                server.update(clock.elapsedSeconds());
+                const f64 elapsed = clock.elapsedSeconds();
+                server.update(elapsed);
+                watcher.update(server.sim(), static_cast<f32>(elapsed));
                 clock.reset();
                 sleepFor(step * 0.5);
             }

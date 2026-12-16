@@ -58,7 +58,8 @@ def main():
                 check(stem in spec["cutout"], f"{stem} is listed as cutout")
             else:
                 check(alphas == {255}, f"{stem} is opaque")
-            if stem in ("grass_side", "snowy_grass_side", "podzol_side"):  # a lip on top: tiles left to right only
+            if stem in ("grass_side", "snowy_grass_side", "podzol_side", "candy_grass_side", "mint_grass_side",
+                        "glow_mycelium_side"):  # a lip on top: tiles left to right only
                 n = len(px)
                 d = lambda a, b: sum(abs(a[i] - b[i]) for i in range(3))  # noqa: E731
                 seam = sum(d(px[y][n - 1], px[y][0]) for y in range(n)) / n

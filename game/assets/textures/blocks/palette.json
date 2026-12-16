@@ -1,1122 +1,1170 @@
 {
- "comment": "Shared palette, written by tools/texgen/gen_block_textures.py. Every opaque texel of every layer is one of these colours (pack_block_textures.py checks). Ramps run dark to light, with cool shadows and warm highlights. 'tint' holds the greys of tinted layers; in game out = texel * tint / tintMid, and the default tints reproduce the painted colours.",
- "ramps": {
-  "acacia_bark": [
-   "64584f",
-   "776a61",
-   "897e71",
-   "988f82",
-   "a69f94",
-   "b5b0a4"
-  ],
-  "acacia_leaf": [
-   "4b8719",
-   "599c1d",
-   "68b21f",
-   "79c622",
-   "8cd729",
-   "9ed742"
-  ],
-  "acacia_wood": [
-   "e32f06",
-   "f64810",
-   "f36b2e",
-   "ef884b",
-   "f3a260",
-   "fcb96d"
-  ],
-  "apple": [
-   "b7001f",
-   "e80421",
-   "f62634",
-   "ef6360",
-   "ff937e",
-   "ffc3a9"
-  ],
-  "ash": [
-   "22201f",
-   "2f2d2b",
-   "3e3b39",
-   "4f4c4a",
-   "63605c",
-   "7a766f"
-  ],
-  "azurite": [
-   "0a0c40",
-   "14237a",
-   "2343b4",
-   "3f73e0",
-   "86b4ff",
-   "d6e9ff"
-  ],
-  "bamboo": [
-   "4ead11",
-   "66c517",
-   "82df1c",
-   "9ee237",
-   "b4df58",
-   "cae574"
-  ],
-  "beam": [
-   "4b2c21",
-   "573627",
-   "63422e",
-   "715134",
-   "80613b"
-  ],
-  "birch_bark": [
-   "564e47",
-   "70685e",
-   "b0aba4",
-   "cec9c1",
-   "e2ded5",
-   "f0ede6"
-  ],
-  "birch_leaf": [
-   "46812d",
-   "539831",
-   "63ad37",
-   "78c040",
-   "8dc659",
-   "a2cb73"
-  ],
-  "birch_wood": [
-   "c39d70",
-   "cdb184",
-   "dbc292",
-   "e6d3a0",
-   "eee0ae",
-   "f5edbc"
-  ],
-  "black_bark": [
-   "0c0809",
-   "151012",
-   "1f181a",
-   "2a2124",
-   "362b2d",
-   "433637"
-  ],
-  "black_wood": [
-   "1b1417",
-   "261c20",
-   "322529",
-   "3f2f33",
-   "4c3a3d",
-   "5b4648"
-  ],
-  "bone": [
-   "4d3f32",
-   "7d6c58",
-   "a8997e",
-   "cbc09f",
-   "e6dfbf",
-   "f7f3da"
-  ],
-  "bone_gap": [
-   "120c08",
-   "1c140d",
-   "281c12"
-  ],
-  "brick": [
-   "514f53",
-   "69676f",
-   "7c7a82",
-   "8d8c93",
-   "9f9ea4",
-   "b2b0b6"
-  ],
-  "brick_mortar": [
-   "1e1d1f",
-   "29282b",
-   "333236"
-  ],
-  "brim_rock": [
-   "23170c",
-   "33250f",
-   "463612",
-   "5a4b17"
-  ],
-  "bronze": [
-   "883e04",
-   "ad5c0a",
-   "d37b12",
-   "e5a32e",
-   "e9c45a",
-   "ffec88"
-  ],
-  "cactus": [
-   "188a1b",
-   "1ea11e",
-   "2ab825",
-   "39cf2d",
-   "5ad345",
-   "7ed361"
-  ],
-  "cactus_spine": [
-   "c8c19a",
-   "e8e2c4"
-  ],
-  "carrot": [
-   "d31e00",
-   "f93800",
-   "ff6520",
-   "ff8f41",
-   "ffb662",
-   "ffd487"
-  ],
-  "cherry_bark": [
-   "65283a",
-   "74313e",
-   "833a45",
-   "904348",
-   "9e4c4f",
-   "a95a58"
-  ],
-  "cherry_leaf": [
-   "c94388",
-   "cd6593",
-   "d87fa2",
-   "e893b1",
-   "f4abc0",
-   "fec4d2"
-  ],
-  "cherry_wood": [
-   "b6767b",
-   "bf8a8a",
-   "ce9b96",
-   "dcaba3",
-   "e7bcb0",
-   "efccbe"
-  ],
-  "clay": [
-   "848995",
-   "9398a2",
-   "a0a6af",
-   "acb2bb",
-   "b7bfc6",
-   "c3cdd2"
-  ],
-  "cloth_blue": [
-   "131d7b",
-   "1a2e92",
-   "2243aa",
-   "2d59c1",
-   "4b77c9"
-  ],
-  "cloth_red": [
-   "8a071c",
-   "ab0e1c",
-   "ca151c",
-   "e12d25",
-   "db5f50"
-  ],
-  "cloth_white": [
-   "a8a39c",
-   "beb9b1",
-   "d2cec5",
-   "e3e0d6",
-   "f1efe7"
-  ],
-  "coal": [
-   "19191e",
-   "26262b",
-   "35353c",
-   "4b4a54"
-  ],
-  "cobble": [
-   "605953",
-   "746d66",
-   "888078",
-   "98928b",
-   "aaa7a0",
-   "bebab2"
-  ],
-  "copper": [
-   "4a150c",
-   "86331a",
-   "c2602c",
-   "e89348",
-   "ffce8a"
-  ],
-  "coral_blue": [
-   "08194d",
-   "0f337a",
-   "1955ad",
-   "2b7fd6",
-   "5aacec",
-   "a3d9f8"
-  ],
-  "coral_pink": [
-   "4d0d3a",
-   "7d175c",
-   "ad2a7e",
-   "d4509b",
-   "ee86b9",
-   "ffbfd9"
-  ],
-  "coral_red": [
-   "4a0b19",
-   "7c1427",
-   "b02335",
-   "d84348",
-   "f28374",
-   "ffbda8"
-  ],
-  "coral_yellow": [
-   "4d3206",
-   "805a0c",
-   "b38814",
-   "dcb92a",
-   "f2de5a",
-   "fff2a0"
-  ],
-  "crop_leaf": [
-   "208e1c",
-   "2fa61f",
-   "3ebd22",
-   "55d626",
-   "78d941",
-   "9ad861"
-  ],
-  "dark_oak_bark": [
-   "5f341c",
-   "6c4021",
-   "794b27",
-   "855b2e",
-   "916737",
-   "9f773d"
-  ],
-  "dark_oak_leaf": [
-   "267613",
-   "2f8715",
-   "389916",
-   "42aa1a",
-   "4db91f",
-   "5cc924"
-  ],
-  "dark_oak_wood": [
-   "833f1b",
-   "944b1e",
-   "a75e1e",
-   "b67023",
-   "c58429",
-   "d19632"
-  ],
-  "deep": [
-   "121319",
-   "1b1e29",
-   "262937",
-   "323747",
-   "404858",
-   "535e6f"
-  ],
-  "dirt": [
-   "77402d",
-   "8b4e2f",
-   "9d5e35",
-   "ad6f3f",
-   "ba854d",
-   "bd9a67"
-  ],
-  "dry": [
-   "b77f1f",
-   "d59d22",
-   "deb43a",
-   "ddc45a",
-   "e4d372",
-   "f0e284"
-  ],
-  "ember": [
-   "7a100a",
-   "c23a0f",
-   "f0821a",
-   "ffd54a"
-  ],
-  "flag": [
-   "645e5a",
-   "78736c",
-   "8a837b",
-   "99948d",
-   "a8a59d",
-   "b8b5ad"
-  ],
-  "flame": [
-   "8a1a05",
-   "d44c0c",
-   "f59a22",
-   "ffdc5a",
-   "fff7c4"
-  ],
-  "garnet": [
-   "2a0414",
-   "520923",
-   "800f2f",
-   "b01c39",
-   "dd4a54",
-   "ff9e9a"
-  ],
-  "glass": [
-   "8faabf",
-   "b5cfdc",
-   "d9eef3",
-   "f4fcfd"
-  ],
-  "glow": [
-   "07a7bd",
-   "09cfe5",
-   "2ce8f1",
-   "6ae9e4",
-   "9cfaed",
-   "d1fff3"
-  ],
-  "glow_bush": [
-   "207c62",
-   "268d69",
-   "2f9e6f",
-   "3aae75",
-   "46bc7d",
-   "61be87"
-  ],
-  "gold": [
-   "5a3307",
-   "8c5a0c",
-   "c29016",
-   "eeca33",
-   "ffed7a",
-   "fffbe0"
-  ],
-  "gold_petals": [
-   "e18800",
-   "ffb925",
-   "ffde57",
-   "fff199"
-  ],
-  "grass": [
-   "458625",
-   "529d27",
-   "60b229",
-   "70c52f",
-   "85d03e",
-   "9cd258"
-  ],
-  "gravel": [
-   "645956",
-   "7c6e67",
-   "90837b",
-   "a09790",
-   "b1aaa4",
-   "c4beb6",
-   "a48f6d",
-   "b09d84"
-  ],
-  "hellfire": [
-   "5c0001",
-   "a81200",
-   "ec5400",
-   "ffa71a",
-   "ffeb66",
-   "fffce6"
-  ],
-  "hellrock": [
-   "1d0b0c",
-   "2c1010",
-   "3d1714",
-   "502018",
-   "642d1d",
-   "7a3d24"
-  ],
-  "iron": [
-   "673022",
-   "924a32",
-   "b96e48",
-   "cf9c74",
-   "e6c4a0"
-  ],
-  "jade": [
-   "0d3b2b",
-   "176342",
-   "2a8f59",
-   "4cbb75",
-   "9ae5ab",
-   "e2fbe6"
-  ],
-  "jungle_bark": [
-   "7c471e",
-   "905623",
-   "a36a2a",
-   "b67f31",
-   "c89838",
-   "caa94f"
-  ],
-  "jungle_leaf": [
-   "1d8d0e",
-   "21a312",
-   "2aba16",
-   "34d11c",
-   "48dd2c",
-   "6adc4a"
-  ],
-  "jungle_wood": [
-   "c55829",
-   "cf6c3d",
-   "d08659",
-   "d39c72",
-   "dfb081",
-   "e9c28f"
-  ],
-  "lagoon": [
-   "1f7f95",
-   "2690a5",
-   "2fa0b4",
-   "5cc4cf",
-   "a6e6e4",
-   "e4f7f2"
-  ],
-  "lava": [
-   "2a0305",
-   "5e0604",
-   "a31a0a",
-   "e04d10",
-   "ff931e",
-   "ffd348",
-   "fff2a0"
-  ],
-  "metal": [
-   "16171a",
-   "26282c",
-   "393c42",
-   "50545b",
-   "6c7279",
-   "8c949b"
-  ],
-  "mortar": [
-   "231f1b",
-   "2f2a24",
-   "3c3630"
-  ],
-  "moss": [
-   "40872e",
-   "5aa62a",
-   "79c030",
-   "9bce41"
-  ],
-  "mud": [
-   "594036",
-   "674c3d",
-   "755844",
-   "83684e",
-   "8f7658",
-   "9d8562"
-  ],
-  "oak_bark": [
-   "704125",
-   "7f4d31",
-   "935f38",
-   "a57343",
-   "b28752",
-   "b99b6b"
-  ],
-  "oak_leaf": [
-   "357a1f",
-   "418e22",
-   "50a225",
-   "61b829",
-   "77cb31",
-   "92d14b"
-  ],
-  "oak_wood": [
-   "c46930",
-   "c9834d",
-   "cb9968",
-   "d3ae7f",
-   "e0c18d",
-   "edd59e"
-  ],
-  "obsidian": [
-   "07060c",
-   "100c18",
-   "1a1325",
-   "261b33",
-   "362646",
-   "4f3962"
-  ],
-  "path": [
-   "854e31",
-   "955f3f",
-   "a9754c",
-   "b28a61",
-   "b89d78",
-   "c5b18b"
-  ],
-  "petal_blue": [
-   "0b1fc7",
-   "1948f0",
-   "598cea",
-   "89bbfd"
-  ],
-  "petal_pink": [
-   "d44190",
-   "da73a2",
-   "f590b3",
-   "ffbacb"
-  ],
-  "petal_purple": [
-   "5f1abc",
-   "892edc",
-   "ad69d9",
-   "d391ee"
-  ],
-  "pine_bark": [
-   "5e3232",
-   "723d36",
-   "884d3b",
-   "995d45",
-   "ab724e",
-   "b4885f"
-  ],
-  "pine_leaf": [
-   "24724f",
-   "308254",
-   "3b925c",
-   "46a364",
-   "56b06d",
-   "72b67e"
-  ],
-  "pine_wood": [
-   "ca8a51",
-   "cea16b",
-   "d8b67e",
-   "e6c88b",
-   "f1da9b",
-   "f9eaae"
-  ],
-  "plaster": [
-   "b5aca2",
-   "c6beb3",
-   "d3cdc2",
-   "ded9cd",
-   "e8e4d8",
-   "f0eee3"
-  ],
-  "podzol": [
-   "6e3a25",
-   "7c472c",
-   "8c5532",
-   "9b6539",
-   "a97741",
-   "b68a4b"
-  ],
-  "potato": [
-   "a6551f",
-   "be6926",
-   "d18635",
-   "d2a157",
-   "d5b777",
-   "e4cf8c"
-  ],
-  "red_petals": [
-   "ca0026",
-   "ff0925",
-   "f34c4d",
-   "ff8f7a"
-  ],
-  "red_sand": [
-   "a33b24",
-   "bd4d2b",
-   "ce6839",
-   "cf8455",
-   "d59e6d",
-   "e2b57f"
-  ],
-  "road": [
-   "6e6259",
-   "837569",
-   "958a7b",
-   "a49b8e",
-   "b6ad9e",
-   "c7bfad"
-  ],
-  "road_grout": [
-   "2a2117",
-   "362b1f",
-   "433627"
-  ],
-  "sand": [
-   "bb976f",
-   "c4a983",
-   "d3bd90",
-   "e1cf9c",
-   "ebdeaa",
-   "f3ebba"
-  ],
-  "sandstone": [
-   "b77b3f",
-   "c29357",
-   "c8a871",
-   "d9bd7f",
-   "e6d18f",
-   "f1e2a3"
-  ],
-  "seaweed": [
-   "0d2413",
-   "163a1c",
-   "1f5223",
-   "2e6b2a",
-   "458636",
-   "67a146"
-  ],
-  "shingle": [
-   "5c4b42",
-   "705c4e",
-   "826c5a",
-   "948067",
-   "a19179",
-   "ada28c"
-  ],
-  "slate": [
-   "32384d",
-   "3c455c",
-   "475369",
-   "525f77",
-   "5e7085",
-   "6b7f95"
-  ],
-  "snow": [
-   "a0abc5",
-   "b6c4d9",
-   "cbd8e7",
-   "dde7f0",
-   "ebf3f8",
-   "f7fbfd"
-  ],
-  "soil": [
-   "562d1b",
-   "643b21",
-   "764928",
-   "875b2f",
-   "976e37"
-  ],
-  "soul": [
-   "0d3a39",
-   "17675f",
-   "2fa38a",
-   "6ee0b9",
-   "d4ffec"
-  ],
-  "stained": [
-   "7f2216",
-   "92301a",
-   "a74120",
-   "bb5627",
-   "cc6c2f",
-   "d08546"
-  ],
-  "stone": [
-   "3b3a40",
-   "4d4c52",
-   "605e66",
-   "73717a",
-   "88878d",
-   "a09ea5"
-  ],
-  "straw": [
-   "a5631a",
-   "c07f21",
-   "d69e30",
-   "d7b450",
-   "e0ca68",
-   "efe07d"
-  ],
-  "sulfur": [
-   "6b5612",
-   "978118",
-   "c2b025",
-   "dcce3f",
-   "eee278",
-   "fbf5c4"
-  ],
-  "tc_brown": [
-   "4c2c22",
-   "5a392c",
-   "6a4635",
-   "78543d",
-   "866347",
-   "947351"
-  ],
-  "tc_orange": [
-   "903d1d",
-   "a95028",
-   "c06833",
-   "c98249",
-   "ce9a62",
-   "dbb073"
-  ],
-  "tc_plain": [
-   "783e30",
-   "8c4e3b",
-   "9e6047",
-   "ae7354",
-   "b3886b",
-   "be9a7c"
-  ],
-  "tc_white": [
-   "998881",
-   "ab9c95",
-   "bdafa6",
-   "cdc1b7",
-   "dad0c5",
-   "e5ded3"
-  ],
-  "terracotta": [
-   "921d14",
-   "b52c15",
-   "d5441a",
-   "e2622d",
-   "e18450",
-   "eda366"
-  ],
-  "twig": [
-   "853f1c",
-   "995b2a",
-   "b17934",
-   "c29744"
-  ],
-  "twine": [
-   "823711",
-   "a34615",
-   "c15c1e"
-  ],
-  "verdigris": [
-   "2f6b5e",
-   "4f9c86",
-   "86cdb2"
-  ],
-  "water": [
-   "1d4c9c",
-   "2358ad",
-   "4f86d4",
-   "8cb6ea"
-  ],
-  "wheat_gold": [
-   "c86b09",
-   "e98e0b",
-   "f2ad28",
-   "ecc454",
-   "f7de6d",
-   "fff08b"
-  ],
-  "tint": [
-   "545454",
-   "6c6c6c",
-   "707070",
-   "767676",
-   "797979",
-   "7c7c7c",
-   "828282",
-   "888888",
-   "8b8b8b",
-   "8c8c8c",
-   "8e8e8e",
-   "939393",
-   "949494",
-   "9c9c9c",
-   "9e9e9e",
-   "9f9f9f",
-   "a0a0a0",
-   "a1a1a1",
-   "a6a6a6",
-   "acacac",
-   "afafaf",
-   "b4b4b4",
-   "b6b6b6",
-   "b7b7b7",
-   "b8b8b8",
-   "b9b9b9",
-   "c4c4c4",
-   "c7c7c7",
-   "cbcbcb",
-   "d0d0d0",
-   "d8d8d8",
-   "dddddd",
-   "dfdfdf",
-   "e0e0e0",
-   "e4e4e4",
-   "ebebeb",
-   "f5f5f5",
-   "ffffff"
-  ],
-  "food_raw_red": [
-   "b60234",
-   "e8073a",
-   "ea3a55",
-   "ee6e77",
-   "ff9b97",
-   "ffccc0"
-  ],
-  "food_raw_pink": [
-   "bf324f",
-   "cd6077",
-   "e38593",
-   "f4a3a7",
-   "fdc6c0",
-   "ffe4d9"
-  ],
-  "food_raw_dark": [
-   "a30935",
-   "c4183c",
-   "dc2e41",
-   "d86265",
-   "e58e82",
-   "f4b6a0"
-  ],
-  "food_skin": [
-   "ae6f71",
-   "c89693",
-   "e3b5a9",
-   "f3cfbe",
-   "fce5d0",
-   "fff4e8"
-  ],
-  "food_fat": [
-   "b28a88",
-   "d3afa9",
-   "eacbbf",
-   "f7e2d2",
-   "fdf2e6",
-   "fffcf5"
-  ],
-  "food_seared": [
-   "8e1e06",
-   "b02e0c",
-   "d54b0f",
-   "e97325",
-   "e69c51",
-   "f1be73"
-  ],
-  "food_roast": [
-   "b53100",
-   "e85500",
-   "fb851e",
-   "f0ad56",
-   "ffd06e",
-   "ffea9b"
-  ],
-  "food_mahogany": [
-   "920505",
-   "b91c06",
-   "e13805",
-   "f1631f",
-   "eb934e",
-   "f5bd6c"
-  ],
-  "food_fish": [
-   "2c549b",
-   "4279b9",
-   "709bc0",
-   "9abcd0",
-   "bedbe5",
-   "e5f5f7"
-  ],
-  "food_crab_raw": [
-   "1f4e7e",
-   "2d6892",
-   "3e889e",
-   "54a3a5",
-   "78ab9e",
-   "9ebbab"
-  ],
-  "food_crab": [
-   "c4000e",
-   "fb1100",
-   "ff552c",
-   "ff8c57",
-   "ffbc7d",
-   "ffe3aa"
-  ],
-  "food_bread": [
-   "c83b00",
-   "f86003",
-   "f49335",
-   "f4b85e",
-   "ffda7d",
-   "fff2b1"
-  ],
-  "food_crumb": [
-   "d4a884",
-   "e9c496",
-   "f6dca8",
-   "ffeebc",
-   "fff8d6"
-  ],
-  "food_potato": [
-   "99431c",
-   "b85c22",
-   "d77b27",
-   "d7994e",
-   "d6b572",
-   "e7d188"
-  ],
-  "food_butter": [
-   "ffa61d",
-   "ffcf4d",
-   "ffed7a",
-   "fff5b3"
-  ],
-  "food_stew": [
-   "b51b00",
-   "e13c00",
-   "ff640b",
-   "f7943b",
-   "fab85f",
-   "ffd785"
-  ],
-  "food_carrot": [
-   "ec2a00",
-   "ff6d22",
-   "ffa64d",
-   "ffd17d"
-  ],
-  "food_herb": [
-   "1bab16",
-   "36d01e",
-   "6ae237",
-   "a7e266"
-  ],
-  "food_steam": [
-   "c8ccd4",
-   "e0e4ea",
-   "f4f6f8"
-  ],
-  "cloth_yellow": [
-   "8a5a0c",
-   "b88414",
-   "dcae22",
-   "f0cc4a",
-   "f8e48c"
-  ],
-  "cloth_pink": [
-   "9c3a64",
-   "c45a86",
-   "e07ea4",
-   "f0a2c0",
-   "f8c8da"
-  ],
-  "cloth_purple": [
-   "3c1a6e",
-   "5c2a98",
-   "7e44bc",
-   "a06cd6",
-   "c49ae8"
-  ],
-  "cloth_green": [
-   "1e4a1c",
-   "2e6a2a",
-   "468c3a",
-   "68ac52",
-   "98cc7c"
-  ],
-  "cloth_black": [
-   "16141c",
-   "24222c",
-   "34323e",
-   "48464f",
-   "605e66"
-  ],
-  "plant_melon": [
-   "0b3b1c",
-   "114c23",
-   "185e26",
-   "20712d",
-   "2b842e",
-   "46993b"
-  ],
-  "plant_melon_stripe": [
-   "37811f",
-   "519526",
-   "6daa2e",
-   "8cbf39",
-   "aaca54",
-   "cade73"
-  ],
-  "plant_melon_flesh": [
-   "e6003a",
-   "fe1a43",
-   "f15766",
-   "ff7c77",
-   "ffa997",
-   "ffd0be"
-  ],
-  "plant_seed": [
-   "622c1a",
-   "763a1e",
-   "905023",
-   "a66f2f"
-  ],
-  "plant_pumpkin": [
-   "d12100",
-   "fd3d00",
-   "ff7225",
-   "ff9c45",
-   "ffc065",
-   "ffde8b"
-  ],
-  "plant_pumpkin_seed": [
-   "bb986f",
-   "cfb78e",
-   "e8d4a6",
-   "f8ebbd",
-   "fff9d8"
-  ],
-  "plant_cane": [
-   "42ab16",
-   "5ec71a",
-   "83dc23",
-   "a5df3b",
-   "bede5b",
-   "d6e67b"
-  ],
-  "plant_cane_node": [
-   "7fb71f",
-   "abd32b",
-   "c9d354",
-   "d9d67a"
-  ],
-  "plant_stem": [
-   "28a510",
-   "3cbc17",
-   "5ad51c",
-   "7ddf30",
-   "a2df4f",
-   "bee16e"
-  ],
-  "plant_stem_ripe": [
-   "c67506",
-   "e89707",
-   "f3b221",
-   "efc647",
-   "f3da63",
-   "ffed7d"
-  ],
-  "plant_sugar": [
-   "a8b0c8",
-   "c8d1e0",
-   "e2e8f0",
-   "f4f6fa",
-   "ffffff"
-  ],
-  "plant_powder": [
-   "a8a09a",
-   "c6bfb4",
-   "dcd8cc",
-   "eeebe0",
-   "faf9f2"
-  ]
- },
- "tints": {
-  "birch": "62a23a",
-  "foliage": "4d9a25",
-  "grass": "65b62c",
-  "pine": "338658"
- },
- "tintMid": 153
+  "comment": "Shared palette, written by tools/texgen/gen_block_textures.py. Every opaque texel of every layer is one of these colours (pack_block_textures.py checks). Ramps run dark to light, with cool shadows and warm highlights. 'tint' holds the greys of tinted layers; in game out = texel * tint / tintMid, and the default tints reproduce the painted colours.",
+  "ramps": {
+    "acacia_bark": [
+      "64584f",
+      "776a61",
+      "897e71",
+      "988f82",
+      "a69f94",
+      "b5b0a4"
+    ],
+    "acacia_leaf": [
+      "4b8719",
+      "599c1d",
+      "68b21f",
+      "79c622",
+      "8cd729",
+      "9ed742"
+    ],
+    "acacia_wood": [
+      "e32f06",
+      "f64810",
+      "f36b2e",
+      "ef884b",
+      "f3a260",
+      "fcb96d"
+    ],
+    "apple": [
+      "b7001f",
+      "e80421",
+      "f62634",
+      "ef6360",
+      "ff937e",
+      "ffc3a9"
+    ],
+    "ash": [
+      "22201f",
+      "2f2d2b",
+      "3e3b39",
+      "4f4c4a",
+      "63605c",
+      "7a766f"
+    ],
+    "azurite": [
+      "0a0c40",
+      "14237a",
+      "2343b4",
+      "3f73e0",
+      "86b4ff",
+      "d6e9ff"
+    ],
+    "bamboo": [
+      "4ead11",
+      "66c517",
+      "82df1c",
+      "9ee237",
+      "b4df58",
+      "cae574"
+    ],
+    "beam": [
+      "4b2c21",
+      "573627",
+      "63422e",
+      "715134",
+      "80613b"
+    ],
+    "birch_bark": [
+      "564e47",
+      "70685e",
+      "b0aba4",
+      "cec9c1",
+      "e2ded5",
+      "f0ede6"
+    ],
+    "birch_leaf": [
+      "46812d",
+      "539831",
+      "63ad37",
+      "78c040",
+      "8dc659",
+      "a2cb73"
+    ],
+    "birch_wood": [
+      "c39d70",
+      "cdb184",
+      "dbc292",
+      "e6d3a0",
+      "eee0ae",
+      "f5edbc"
+    ],
+    "black_bark": [
+      "0c0809",
+      "151012",
+      "1f181a",
+      "2a2124",
+      "362b2d",
+      "433637"
+    ],
+    "black_wood": [
+      "1b1417",
+      "261c20",
+      "322529",
+      "3f2f33",
+      "4c3a3d",
+      "5b4648"
+    ],
+    "bone": [
+      "4d3f32",
+      "7d6c58",
+      "a8997e",
+      "cbc09f",
+      "e6dfbf",
+      "f7f3da"
+    ],
+    "bone_gap": [
+      "120c08",
+      "1c140d",
+      "281c12"
+    ],
+    "brick": [
+      "514f53",
+      "69676f",
+      "7c7a82",
+      "8d8c93",
+      "9f9ea4",
+      "b2b0b6"
+    ],
+    "brick_mortar": [
+      "1e1d1f",
+      "29282b",
+      "333236"
+    ],
+    "brim_rock": [
+      "23170c",
+      "33250f",
+      "463612",
+      "5a4b17"
+    ],
+    "bronze": [
+      "883e04",
+      "ad5c0a",
+      "d37b12",
+      "e5a32e",
+      "e9c45a",
+      "ffec88"
+    ],
+    "cactus": [
+      "188a1b",
+      "1ea11e",
+      "2ab825",
+      "39cf2d",
+      "5ad345",
+      "7ed361"
+    ],
+    "cactus_spine": [
+      "c8c19a",
+      "e8e2c4"
+    ],
+    "carrot": [
+      "d31e00",
+      "f93800",
+      "ff6520",
+      "ff8f41",
+      "ffb662",
+      "ffd487"
+    ],
+    "cherry_bark": [
+      "65283a",
+      "74313e",
+      "833a45",
+      "904348",
+      "9e4c4f",
+      "a95a58"
+    ],
+    "cherry_leaf": [
+      "c94388",
+      "cd6593",
+      "d87fa2",
+      "e893b1",
+      "f4abc0",
+      "fec4d2"
+    ],
+    "cherry_wood": [
+      "b6767b",
+      "bf8a8a",
+      "ce9b96",
+      "dcaba3",
+      "e7bcb0",
+      "efccbe"
+    ],
+    "clay": [
+      "848995",
+      "9398a2",
+      "a0a6af",
+      "acb2bb",
+      "b7bfc6",
+      "c3cdd2"
+    ],
+    "cloth_blue": [
+      "131d7b",
+      "1a2e92",
+      "2243aa",
+      "2d59c1",
+      "4b77c9"
+    ],
+    "cloth_red": [
+      "8a071c",
+      "ab0e1c",
+      "ca151c",
+      "e12d25",
+      "db5f50"
+    ],
+    "cloth_white": [
+      "a8a39c",
+      "beb9b1",
+      "d2cec5",
+      "e3e0d6",
+      "f1efe7"
+    ],
+    "coal": [
+      "19191e",
+      "26262b",
+      "35353c",
+      "4b4a54"
+    ],
+    "cobble": [
+      "605953",
+      "746d66",
+      "888078",
+      "98928b",
+      "aaa7a0",
+      "bebab2"
+    ],
+    "copper": [
+      "4a150c",
+      "86331a",
+      "c2602c",
+      "e89348",
+      "ffce8a"
+    ],
+    "coral_blue": [
+      "08194d",
+      "0f337a",
+      "1955ad",
+      "2b7fd6",
+      "5aacec",
+      "a3d9f8"
+    ],
+    "coral_pink": [
+      "4d0d3a",
+      "7d175c",
+      "ad2a7e",
+      "d4509b",
+      "ee86b9",
+      "ffbfd9"
+    ],
+    "coral_red": [
+      "4a0b19",
+      "7c1427",
+      "b02335",
+      "d84348",
+      "f28374",
+      "ffbda8"
+    ],
+    "coral_yellow": [
+      "4d3206",
+      "805a0c",
+      "b38814",
+      "dcb92a",
+      "f2de5a",
+      "fff2a0"
+    ],
+    "crop_leaf": [
+      "208e1c",
+      "2fa61f",
+      "3ebd22",
+      "55d626",
+      "78d941",
+      "9ad861"
+    ],
+    "dark_oak_bark": [
+      "5f341c",
+      "6c4021",
+      "794b27",
+      "855b2e",
+      "916737",
+      "9f773d"
+    ],
+    "dark_oak_leaf": [
+      "267613",
+      "2f8715",
+      "389916",
+      "42aa1a",
+      "4db91f",
+      "5cc924"
+    ],
+    "dark_oak_wood": [
+      "833f1b",
+      "944b1e",
+      "a75e1e",
+      "b67023",
+      "c58429",
+      "d19632"
+    ],
+    "deep": [
+      "121319",
+      "1b1e29",
+      "262937",
+      "323747",
+      "404858",
+      "535e6f"
+    ],
+    "dirt": [
+      "77402d",
+      "8b4e2f",
+      "9d5e35",
+      "ad6f3f",
+      "ba854d",
+      "bd9a67"
+    ],
+    "dry": [
+      "b77f1f",
+      "d59d22",
+      "deb43a",
+      "ddc45a",
+      "e4d372",
+      "f0e284"
+    ],
+    "ember": [
+      "7a100a",
+      "c23a0f",
+      "f0821a",
+      "ffd54a"
+    ],
+    "flag": [
+      "645e5a",
+      "78736c",
+      "8a837b",
+      "99948d",
+      "a8a59d",
+      "b8b5ad"
+    ],
+    "flame": [
+      "8a1a05",
+      "d44c0c",
+      "f59a22",
+      "ffdc5a",
+      "fff7c4"
+    ],
+    "garnet": [
+      "2a0414",
+      "520923",
+      "800f2f",
+      "b01c39",
+      "dd4a54",
+      "ff9e9a"
+    ],
+    "glass": [
+      "8faabf",
+      "b5cfdc",
+      "d9eef3",
+      "f4fcfd"
+    ],
+    "glow": [
+      "07a7bd",
+      "09cfe5",
+      "2ce8f1",
+      "6ae9e4",
+      "9cfaed",
+      "d1fff3"
+    ],
+    "glow_bush": [
+      "207c62",
+      "268d69",
+      "2f9e6f",
+      "3aae75",
+      "46bc7d",
+      "61be87"
+    ],
+    "gold": [
+      "5a3307",
+      "8c5a0c",
+      "c29016",
+      "eeca33",
+      "ffed7a",
+      "fffbe0"
+    ],
+    "gold_petals": [
+      "e18800",
+      "ffb925",
+      "ffde57",
+      "fff199"
+    ],
+    "grass": [
+      "458625",
+      "529d27",
+      "60b229",
+      "70c52f",
+      "85d03e",
+      "9cd258"
+    ],
+    "gravel": [
+      "645956",
+      "7c6e67",
+      "90837b",
+      "a09790",
+      "b1aaa4",
+      "c4beb6",
+      "a48f6d",
+      "b09d84"
+    ],
+    "hellfire": [
+      "5c0001",
+      "a81200",
+      "ec5400",
+      "ffa71a",
+      "ffeb66",
+      "fffce6"
+    ],
+    "hellrock": [
+      "1d0b0c",
+      "2c1010",
+      "3d1714",
+      "502018",
+      "642d1d",
+      "7a3d24"
+    ],
+    "iron": [
+      "673022",
+      "924a32",
+      "b96e48",
+      "cf9c74",
+      "e6c4a0"
+    ],
+    "jade": [
+      "0d3b2b",
+      "176342",
+      "2a8f59",
+      "4cbb75",
+      "9ae5ab",
+      "e2fbe6"
+    ],
+    "jungle_bark": [
+      "7c471e",
+      "905623",
+      "a36a2a",
+      "b67f31",
+      "c89838",
+      "caa94f"
+    ],
+    "jungle_leaf": [
+      "1d8d0e",
+      "21a312",
+      "2aba16",
+      "34d11c",
+      "48dd2c",
+      "6adc4a"
+    ],
+    "jungle_wood": [
+      "c55829",
+      "cf6c3d",
+      "d08659",
+      "d39c72",
+      "dfb081",
+      "e9c28f"
+    ],
+    "lagoon": [
+      "1f7f95",
+      "2690a5",
+      "2fa0b4",
+      "5cc4cf",
+      "a6e6e4",
+      "e4f7f2"
+    ],
+    "lava": [
+      "2a0305",
+      "5e0604",
+      "a31a0a",
+      "e04d10",
+      "ff931e",
+      "ffd348",
+      "fff2a0"
+    ],
+    "metal": [
+      "16171a",
+      "26282c",
+      "393c42",
+      "50545b",
+      "6c7279",
+      "8c949b"
+    ],
+    "mortar": [
+      "231f1b",
+      "2f2a24",
+      "3c3630"
+    ],
+    "moss": [
+      "40872e",
+      "5aa62a",
+      "79c030",
+      "9bce41"
+    ],
+    "mud": [
+      "594036",
+      "674c3d",
+      "755844",
+      "83684e",
+      "8f7658",
+      "9d8562"
+    ],
+    "oak_bark": [
+      "704125",
+      "7f4d31",
+      "935f38",
+      "a57343",
+      "b28752",
+      "b99b6b"
+    ],
+    "oak_leaf": [
+      "357a1f",
+      "418e22",
+      "50a225",
+      "61b829",
+      "77cb31",
+      "92d14b"
+    ],
+    "oak_wood": [
+      "c46930",
+      "c9834d",
+      "cb9968",
+      "d3ae7f",
+      "e0c18d",
+      "edd59e"
+    ],
+    "obsidian": [
+      "07060c",
+      "100c18",
+      "1a1325",
+      "261b33",
+      "362646",
+      "4f3962"
+    ],
+    "path": [
+      "854e31",
+      "955f3f",
+      "a9754c",
+      "b28a61",
+      "b89d78",
+      "c5b18b"
+    ],
+    "petal_blue": [
+      "0b1fc7",
+      "1948f0",
+      "598cea",
+      "89bbfd"
+    ],
+    "petal_pink": [
+      "d44190",
+      "da73a2",
+      "f590b3",
+      "ffbacb"
+    ],
+    "petal_purple": [
+      "5f1abc",
+      "892edc",
+      "ad69d9",
+      "d391ee"
+    ],
+    "pine_bark": [
+      "5e3232",
+      "723d36",
+      "884d3b",
+      "995d45",
+      "ab724e",
+      "b4885f"
+    ],
+    "pine_leaf": [
+      "24724f",
+      "308254",
+      "3b925c",
+      "46a364",
+      "56b06d",
+      "72b67e"
+    ],
+    "pine_wood": [
+      "ca8a51",
+      "cea16b",
+      "d8b67e",
+      "e6c88b",
+      "f1da9b",
+      "f9eaae"
+    ],
+    "plaster": [
+      "b5aca2",
+      "c6beb3",
+      "d3cdc2",
+      "ded9cd",
+      "e8e4d8",
+      "f0eee3"
+    ],
+    "podzol": [
+      "6e3a25",
+      "7c472c",
+      "8c5532",
+      "9b6539",
+      "a97741",
+      "b68a4b"
+    ],
+    "potato": [
+      "a6551f",
+      "be6926",
+      "d18635",
+      "d2a157",
+      "d5b777",
+      "e4cf8c"
+    ],
+    "red_petals": [
+      "ca0026",
+      "ff0925",
+      "f34c4d",
+      "ff8f7a"
+    ],
+    "red_sand": [
+      "a33b24",
+      "bd4d2b",
+      "ce6839",
+      "cf8455",
+      "d59e6d",
+      "e2b57f"
+    ],
+    "road": [
+      "6e6259",
+      "837569",
+      "958a7b",
+      "a49b8e",
+      "b6ad9e",
+      "c7bfad"
+    ],
+    "road_grout": [
+      "2a2117",
+      "362b1f",
+      "433627"
+    ],
+    "sand": [
+      "bb976f",
+      "c4a983",
+      "d3bd90",
+      "e1cf9c",
+      "ebdeaa",
+      "f3ebba"
+    ],
+    "sandstone": [
+      "b77b3f",
+      "c29357",
+      "c8a871",
+      "d9bd7f",
+      "e6d18f",
+      "f1e2a3"
+    ],
+    "seaweed": [
+      "0d2413",
+      "163a1c",
+      "1f5223",
+      "2e6b2a",
+      "458636",
+      "67a146"
+    ],
+    "shingle": [
+      "5c4b42",
+      "705c4e",
+      "826c5a",
+      "948067",
+      "a19179",
+      "ada28c"
+    ],
+    "slate": [
+      "32384d",
+      "3c455c",
+      "475369",
+      "525f77",
+      "5e7085",
+      "6b7f95"
+    ],
+    "snow": [
+      "a0abc5",
+      "b6c4d9",
+      "cbd8e7",
+      "dde7f0",
+      "ebf3f8",
+      "f7fbfd"
+    ],
+    "soil": [
+      "562d1b",
+      "643b21",
+      "764928",
+      "875b2f",
+      "976e37"
+    ],
+    "soul": [
+      "0d3a39",
+      "17675f",
+      "2fa38a",
+      "6ee0b9",
+      "d4ffec"
+    ],
+    "stained": [
+      "7f2216",
+      "92301a",
+      "a74120",
+      "bb5627",
+      "cc6c2f",
+      "d08546"
+    ],
+    "stone": [
+      "3b3a40",
+      "4d4c52",
+      "605e66",
+      "73717a",
+      "88878d",
+      "a09ea5"
+    ],
+    "straw": [
+      "a5631a",
+      "c07f21",
+      "d69e30",
+      "d7b450",
+      "e0ca68",
+      "efe07d"
+    ],
+    "sulfur": [
+      "6b5612",
+      "978118",
+      "c2b025",
+      "dcce3f",
+      "eee278",
+      "fbf5c4"
+    ],
+    "tc_brown": [
+      "4c2c22",
+      "5a392c",
+      "6a4635",
+      "78543d",
+      "866347",
+      "947351"
+    ],
+    "tc_orange": [
+      "903d1d",
+      "a95028",
+      "c06833",
+      "c98249",
+      "ce9a62",
+      "dbb073"
+    ],
+    "tc_plain": [
+      "783e30",
+      "8c4e3b",
+      "9e6047",
+      "ae7354",
+      "b3886b",
+      "be9a7c"
+    ],
+    "tc_white": [
+      "998881",
+      "ab9c95",
+      "bdafa6",
+      "cdc1b7",
+      "dad0c5",
+      "e5ded3"
+    ],
+    "terracotta": [
+      "921d14",
+      "b52c15",
+      "d5441a",
+      "e2622d",
+      "e18450",
+      "eda366"
+    ],
+    "twig": [
+      "853f1c",
+      "995b2a",
+      "b17934",
+      "c29744"
+    ],
+    "twine": [
+      "823711",
+      "a34615",
+      "c15c1e"
+    ],
+    "verdigris": [
+      "2f6b5e",
+      "4f9c86",
+      "86cdb2"
+    ],
+    "water": [
+      "1d4c9c",
+      "2358ad",
+      "4f86d4",
+      "8cb6ea"
+    ],
+    "wheat_gold": [
+      "c86b09",
+      "e98e0b",
+      "f2ad28",
+      "ecc454",
+      "f7de6d",
+      "fff08b"
+    ],
+    "tint": [
+      "545454",
+      "6c6c6c",
+      "707070",
+      "767676",
+      "797979",
+      "7c7c7c",
+      "828282",
+      "888888",
+      "8b8b8b",
+      "8c8c8c",
+      "8e8e8e",
+      "939393",
+      "949494",
+      "9c9c9c",
+      "9e9e9e",
+      "9f9f9f",
+      "a0a0a0",
+      "a1a1a1",
+      "a6a6a6",
+      "acacac",
+      "afafaf",
+      "b4b4b4",
+      "b6b6b6",
+      "b7b7b7",
+      "b8b8b8",
+      "b9b9b9",
+      "c4c4c4",
+      "c7c7c7",
+      "cbcbcb",
+      "d0d0d0",
+      "d8d8d8",
+      "dddddd",
+      "dfdfdf",
+      "e0e0e0",
+      "e4e4e4",
+      "ebebeb",
+      "f5f5f5",
+      "ffffff"
+    ],
+    "food_raw_red": [
+      "b60234",
+      "e8073a",
+      "ea3a55",
+      "ee6e77",
+      "ff9b97",
+      "ffccc0"
+    ],
+    "food_raw_pink": [
+      "bf324f",
+      "cd6077",
+      "e38593",
+      "f4a3a7",
+      "fdc6c0",
+      "ffe4d9"
+    ],
+    "food_raw_dark": [
+      "a30935",
+      "c4183c",
+      "dc2e41",
+      "d86265",
+      "e58e82",
+      "f4b6a0"
+    ],
+    "food_skin": [
+      "ae6f71",
+      "c89693",
+      "e3b5a9",
+      "f3cfbe",
+      "fce5d0",
+      "fff4e8"
+    ],
+    "food_fat": [
+      "b28a88",
+      "d3afa9",
+      "eacbbf",
+      "f7e2d2",
+      "fdf2e6",
+      "fffcf5"
+    ],
+    "food_seared": [
+      "8e1e06",
+      "b02e0c",
+      "d54b0f",
+      "e97325",
+      "e69c51",
+      "f1be73"
+    ],
+    "food_roast": [
+      "b53100",
+      "e85500",
+      "fb851e",
+      "f0ad56",
+      "ffd06e",
+      "ffea9b"
+    ],
+    "food_mahogany": [
+      "920505",
+      "b91c06",
+      "e13805",
+      "f1631f",
+      "eb934e",
+      "f5bd6c"
+    ],
+    "food_fish": [
+      "2c549b",
+      "4279b9",
+      "709bc0",
+      "9abcd0",
+      "bedbe5",
+      "e5f5f7"
+    ],
+    "food_crab_raw": [
+      "1f4e7e",
+      "2d6892",
+      "3e889e",
+      "54a3a5",
+      "78ab9e",
+      "9ebbab"
+    ],
+    "food_crab": [
+      "c4000e",
+      "fb1100",
+      "ff552c",
+      "ff8c57",
+      "ffbc7d",
+      "ffe3aa"
+    ],
+    "food_bread": [
+      "c83b00",
+      "f86003",
+      "f49335",
+      "f4b85e",
+      "ffda7d",
+      "fff2b1"
+    ],
+    "food_crumb": [
+      "d4a884",
+      "e9c496",
+      "f6dca8",
+      "ffeebc",
+      "fff8d6"
+    ],
+    "food_potato": [
+      "99431c",
+      "b85c22",
+      "d77b27",
+      "d7994e",
+      "d6b572",
+      "e7d188"
+    ],
+    "food_butter": [
+      "ffa61d",
+      "ffcf4d",
+      "ffed7a",
+      "fff5b3"
+    ],
+    "food_stew": [
+      "b51b00",
+      "e13c00",
+      "ff640b",
+      "f7943b",
+      "fab85f",
+      "ffd785"
+    ],
+    "food_carrot": [
+      "ec2a00",
+      "ff6d22",
+      "ffa64d",
+      "ffd17d"
+    ],
+    "food_herb": [
+      "1bab16",
+      "36d01e",
+      "6ae237",
+      "a7e266"
+    ],
+    "food_steam": [
+      "c8ccd4",
+      "e0e4ea",
+      "f4f6f8"
+    ],
+    "cloth_yellow": [
+      "8a5a0c",
+      "b88414",
+      "dcae22",
+      "f0cc4a",
+      "f8e48c"
+    ],
+    "cloth_pink": [
+      "9c3a64",
+      "c45a86",
+      "e07ea4",
+      "f0a2c0",
+      "f8c8da"
+    ],
+    "cloth_purple": [
+      "3c1a6e",
+      "5c2a98",
+      "7e44bc",
+      "a06cd6",
+      "c49ae8"
+    ],
+    "cloth_green": [
+      "1e4a1c",
+      "2e6a2a",
+      "468c3a",
+      "68ac52",
+      "98cc7c"
+    ],
+    "cloth_black": [
+      "16141c",
+      "24222c",
+      "34323e",
+      "48464f",
+      "605e66"
+    ],
+    "plant_melon": [
+      "0b3b1c",
+      "114c23",
+      "185e26",
+      "20712d",
+      "2b842e",
+      "46993b"
+    ],
+    "plant_melon_stripe": [
+      "37811f",
+      "519526",
+      "6daa2e",
+      "8cbf39",
+      "aaca54",
+      "cade73"
+    ],
+    "plant_melon_flesh": [
+      "e6003a",
+      "fe1a43",
+      "f15766",
+      "ff7c77",
+      "ffa997",
+      "ffd0be"
+    ],
+    "plant_seed": [
+      "622c1a",
+      "763a1e",
+      "905023",
+      "a66f2f"
+    ],
+    "plant_pumpkin": [
+      "d12100",
+      "fd3d00",
+      "ff7225",
+      "ff9c45",
+      "ffc065",
+      "ffde8b"
+    ],
+    "plant_pumpkin_seed": [
+      "bb986f",
+      "cfb78e",
+      "e8d4a6",
+      "f8ebbd",
+      "fff9d8"
+    ],
+    "plant_cane": [
+      "42ab16",
+      "5ec71a",
+      "83dc23",
+      "a5df3b",
+      "bede5b",
+      "d6e67b"
+    ],
+    "plant_cane_node": [
+      "7fb71f",
+      "abd32b",
+      "c9d354",
+      "d9d67a"
+    ],
+    "plant_stem": [
+      "28a510",
+      "3cbc17",
+      "5ad51c",
+      "7ddf30",
+      "a2df4f",
+      "bee16e"
+    ],
+    "plant_stem_ripe": [
+      "c67506",
+      "e89707",
+      "f3b221",
+      "efc647",
+      "f3da63",
+      "ffed7d"
+    ],
+    "plant_sugar": [
+      "a8b0c8",
+      "c8d1e0",
+      "e2e8f0",
+      "f4f6fa",
+      "ffffff"
+    ],
+    "plant_powder": [
+      "a8a09a",
+      "c6bfb4",
+      "dcd8cc",
+      "eeebe0",
+      "faf9f2"
+    ],
+    "mint": [
+      "2f8a6c",
+      "45a582",
+      "62bf99",
+      "86d4b2",
+      "abe5cb",
+      "d3f4e4"
+    ],
+    "lavender": [
+      "5a4a7e",
+      "6f5f96",
+      "8878af",
+      "a293c7",
+      "bdb0db",
+      "dcd2ee"
+    ],
+    "sunset": [
+      "b5513f",
+      "cc6a55",
+      "dd8468",
+      "e99e7d",
+      "f2b895",
+      "f9d3b2"
+    ],
+    "ice": [
+      "4f7fae",
+      "6c9cc8",
+      "8fb9de",
+      "b2d3ee",
+      "d2e8f7",
+      "eef8fd"
+    ],
+    "ink": [
+      "05060a",
+      "0b0d13",
+      "12161e",
+      "1b202a",
+      "252c38",
+      "323a48"
+    ],
+    "patina": [
+      "1f4d45",
+      "2f6b5e",
+      "3f8673",
+      "4f9c86",
+      "6bb59c",
+      "86cdb2"
+    ]
+  },
+  "tints": {
+    "birch": "62a23a",
+    "foliage": "4d9a25",
+    "grass": "65b62c",
+    "pine": "338658"
+  },
+  "tintMid": 153
 }
