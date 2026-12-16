@@ -27,13 +27,59 @@ constexpr i32 kLightReach = world::kMaxLight;
 // How far an edit looks up for a roof, and down for the next one, in voxels.
 constexpr i32 kSkyScanVoxels = 16 * world::kChunkSize;
 
-meshing::MeshData buildLitMesh(world::ChunkNeighborhood& nb, const world::LightRegion& region,
-                               const world::BlockRegistry& registry) {
-    world::computeNeighborhoodLight(region, registry, nb.light);
-    return meshing::meshChunk(nb, registry);
+} // namespace
+
+meshing::MeshData MeshScheduler::buildMesh(world::ChunkNeighborhood& nb, const Light& stored,
+                                           const world::LightRegion* region, const world::BlockRegistry& registry,
+                                           Light* worked) {
+    if (stored) {
+        nb.light = *stored;
+        return meshing::meshChunk(nb, registry);
+    }
+    world::computeNeighborhoodLight(*region, registry, nb.light);
+    meshing::MeshData mesh = meshing::meshChunk(nb, registry);
+    if (worked)
+        *worked = std::make_shared<const std::vector<u8>>(std::move(nb.light));
+    return mesh;
 }
 
-} // namespace
+void MeshScheduler::dropLight(world::ChunkCoord c) {
+    m_light.erase(c);
+    ++m_lightGen[c];
+}
+
+void MeshScheduler::dropLightAround(world::ChunkCoord c) {
+    for (i32 dy = -1; dy <= 1; ++dy)
+        for (i32 dz = -1; dz <= 1; ++dz)
+            for (i32 dx = -1; dx <= 1; ++dx)
+                dropLight(world::ChunkCoord(c.v + ivec3(dx, dy, dz)));
+}
+
+MeshScheduler::Light MeshScheduler::storedLight(world::ChunkCoord c) const {
+    auto it = m_light.find(c);
+    return it == m_light.end() ? nullptr : it->second;
+}
+
+void MeshScheduler::keepLight(world::ChunkCoord c, u32 gen, Light light) {
+    auto g = m_lightGen.find(c);
+    const u32 current = g == m_lightGen.end() ? 0u : g->second;
+    if (gen == current && m_world.hasChunk(c))
+        m_light[c] = std::move(light);
+}
+
+void MeshScheduler::trimStoredLight(std::span<const ivec3> playerVoxels) {
+    if (m_light.size() <= kMaxStoredLight)
+        return;
+    std::vector<std::pair<i32, world::ChunkCoord>> order;
+    order.reserve(m_light.size());
+    for (const auto& [c, light] : m_light)
+        order.emplace_back(distance2(c, playerVoxels), c);
+    const auto keep = static_cast<std::ptrdiff_t>(kMaxStoredLight);
+    std::nth_element(order.begin(), order.begin() + keep, order.end(),
+                     [](const auto& a, const auto& b) { return a.first < b.first; });
+    for (auto it = order.begin() + keep; it != order.end(); ++it)
+        m_light.erase(it->second); // no gen bump: the light was right, just not kept
+}
 
 MeshScheduler::MeshScheduler(world::World& world, render::Renderer& renderer, JobSystem* jobs)
     : m_world(world), m_renderer(renderer), m_jobs(jobs) {}
@@ -48,6 +94,8 @@ MeshScheduler::~MeshScheduler() {
 }
 
 void MeshScheduler::chunkRemoved(world::ChunkCoord c) {
+    m_known.erase(c);
+    dropLightAround(c); // its neighbours lose the light it held or blocked
     m_queued.erase(c);
     m_urgent.erase(c);
     ++m_epoch[c]; // results still in flight for it are now stale
@@ -73,7 +121,12 @@ void MeshScheduler::addFaceChunks(ivec3 voxel, std::unordered_set<world::ChunkCo
 }
 
 void MeshScheduler::voxelEdited(ivec3 voxel) {
-    addFaceChunks(voxel, m_urgent);
+    std::unordered_set<world::ChunkCoord, world::ChunkCoordHash> faces;
+    addFaceChunks(voxel, faces);
+    for (const world::ChunkCoord& c : faces) {
+        m_urgent.insert(c);
+        dropLight(c);
+    }
     queueSkyAndLight(voxel);
 }
 
@@ -82,11 +135,20 @@ void MeshScheduler::voxelChanged(ivec3 voxel, world::BlockId before, bool immedi
     const world::BlockId after = m_world.getBlock(voxel);
     if (after == before)
         return;
-    addFaceChunks(voxel, immediate ? m_urgent : m_queued);
-    // Light depends only on opacity and glow (light.cpp).
-    if (reg.isOpaque(before) != reg.isOpaque(after))
+    // Light depends only on opacity and glow (light.cpp). When neither changed
+    // (water and lava flowing) the chunks keep their stored light.
+    const bool opacity = reg.isOpaque(before) != reg.isOpaque(after);
+    const bool glow = reg.info(before).lightEmission != reg.info(after).lightEmission;
+    std::unordered_set<world::ChunkCoord, world::ChunkCoordHash> faces;
+    addFaceChunks(voxel, faces);
+    for (const world::ChunkCoord& c : faces) {
+        (immediate ? m_urgent : m_queued).insert(c);
+        if (opacity || glow)
+            dropLight(c);
+    }
+    if (opacity)
         queueSkyAndLight(voxel);
-    else if (reg.info(before).lightEmission != reg.info(after).lightEmission)
+    else if (glow)
         queueLightAffected(voxel, voxel);
 }
 
@@ -124,7 +186,7 @@ void MeshScheduler::queueLightAffected(ivec3 lo, ivec3 hi) {
         for (i32 z = c0.z; z <= c1.z; ++z)
             for (i32 x = c0.x; x <= c1.x; ++x) {
                 const world::ChunkCoord c(ivec3(x, y, z));
-                if (m_urgent.contains(c) || !m_world.hasChunk(c))
+                if (!m_world.hasChunk(c))
                     continue;
                 // Manhattan distance between the box and the chunk's voxels.
                 const ivec3 cLo = c.v * world::kChunkSize;
@@ -132,7 +194,10 @@ void MeshScheduler::queueLightAffected(ivec3 lo, ivec3 hi) {
                 i32 d = 0;
                 for (int a = 0; a < 3; ++a)
                     d += std::max({0, cLo[a] - hi[a], lo[a] - cHi[a]});
-                if (d <= kLightReach)
+                if (d > kLightReach)
+                    continue;
+                dropLight(c);
+                if (!m_urgent.contains(c))
                     m_queued.insert(c);
             }
 }
@@ -157,7 +222,17 @@ void MeshScheduler::meshNow(world::ChunkCoord c) {
         return;
     }
     world::ChunkNeighborhood nb = m_world.gatherNeighborhood(c);
-    const meshing::MeshData mesh = buildLitMesh(nb, world::gatherLightRegion(m_world, c), m_world.registry());
+    const Light stored = storedLight(c);
+    meshing::MeshData mesh;
+    if (stored) {
+        mesh = buildMesh(nb, stored, nullptr, m_world.registry(), nullptr);
+    } else {
+        const world::LightRegion region = world::gatherLightRegion(m_world, c);
+        Light worked;
+        mesh = buildMesh(nb, nullptr, &region, m_world.registry(), &worked);
+        ++m_litTotal;
+        keepLight(c, m_lightGen[c], std::move(worked));
+    }
     ++m_meshedTotal;
     apply(c, mesh);
 }
@@ -168,9 +243,13 @@ void MeshScheduler::update(std::span<const ivec3> playerVoxels, u32 maxJobs, u32
     // 1. Everything the world changed since last frame.
     m_drained.clear();
     m_world.drainDirty(m_drained);
-    for (const world::ChunkCoord& c : m_drained)
-        if (m_world.hasChunk(c))
-            m_queued.insert(c);
+    for (const world::ChunkCoord& c : m_drained) {
+        if (!m_world.hasChunk(c))
+            continue;
+        if (m_known.insert(c).second)
+            dropLightAround(c); // arrived: light around it changes
+        m_queued.insert(c);
+    }
 
     // 2. Edited chunks: mesh now, on this thread, so the edit is on screen this frame.
     for (const world::ChunkCoord& c : m_urgent)
@@ -183,6 +262,8 @@ void MeshScheduler::update(std::span<const ivec3> playerVoxels, u32 maxJobs, u32
         std::lock_guard lock(m_doneMutex);
         for (Result& r : m_done) {
             m_inFlight.erase(r.coord);
+            if (r.newLight)
+                keepLight(r.coord, r.lightGen, std::move(r.newLight));
             m_ready.push_back(std::move(r));
         }
         m_done.clear();
@@ -208,23 +289,30 @@ void MeshScheduler::update(std::span<const ivec3> playerVoxels, u32 maxJobs, u32
     }
     m_ready.resize(keep);
 
+    trimStoredLight(playerVoxels);
+
     // 5. Schedule jobs for the nearest dirty chunks. Empty (all-air) chunks need no job.
     if (m_queued.empty())
         return;
     std::vector<std::pair<i32, world::ChunkCoord>> order;
     order.reserve(m_queued.size());
+    m_gone.clear();
     for (const world::ChunkCoord& c : m_queued) {
         if (m_inFlight.contains(c))
             continue; // re-queued after the running job finishes
         const world::ChunkData* data = m_world.findChunk(c);
-        if (!data)
+        if (!data) {
+            m_gone.push_back(c); // a border neighbour that is not loaded: nothing to mesh
             continue;
+        }
         if (data->isEmpty()) {
             order.emplace_back(-1, c); // free: handled below without a job
             continue;
         }
         order.emplace_back(distance2(c, playerVoxels), c);
     }
+    for (const world::ChunkCoord& c : m_gone)
+        m_queued.erase(c);
     maxJobs = std::min(maxJobs, kMaxLitJobsPerFrame);
     const usize n = std::min<usize>(order.size(), maxJobs);
     std::partial_sort(order.begin(), order.begin() + static_cast<std::ptrdiff_t>(n), order.end(),
@@ -251,12 +339,26 @@ void MeshScheduler::update(std::span<const ivec3> playerVoxels, u32 maxJobs, u32
         }
         m_inFlight.insert(c);
         ++m_meshedTotal;
-        // The neighbourhood and light region are copies, so the job never touches the world.
+        // The neighbourhood and light region are copies, so the job never touches
+        // the world. With stored light there is no light region to copy at all.
+        if (Light stored = storedLight(c)) {
+            m_handles.push_back(m_jobs->submit(
+                [this, c, epoch, stored = std::move(stored), nb = m_world.gatherNeighborhood(c)]() mutable {
+                    meshing::MeshData mesh = buildMesh(nb, stored, nullptr, m_world.registry(), nullptr);
+                    std::lock_guard lock(m_doneMutex);
+                    m_done.push_back({c, epoch, std::move(mesh), nullptr, 0});
+                },
+                JobPriority::Normal));
+            continue;
+        }
+        const u32 gen = m_lightGen[c];
         m_handles.push_back(m_jobs->submit(
-            [this, c, epoch, nb = m_world.gatherNeighborhood(c), region = world::gatherLightRegion(m_world, c)]() mutable {
-                meshing::MeshData mesh = buildLitMesh(nb, region, m_world.registry());
+            [this, c, epoch, gen, nb = m_world.gatherNeighborhood(c), region = world::gatherLightRegion(m_world, c)]() mutable {
+                Light worked;
+                meshing::MeshData mesh = buildMesh(nb, nullptr, &region, m_world.registry(), &worked);
+                ++m_litTotal;
                 std::lock_guard lock(m_doneMutex);
-                m_done.push_back({c, epoch, std::move(mesh)});
+                m_done.push_back({c, epoch, std::move(mesh), std::move(worked), gen});
             },
             JobPriority::Normal));
     }
@@ -269,6 +371,8 @@ MeshSchedulerStats MeshScheduler::stats() const {
     s.resident = static_cast<u32>(m_resident.size());
     s.meshedTotal = m_meshedTotal;
     s.uploadedTotal = m_uploadedTotal;
+    s.litTotal = m_litTotal.load();
+    s.storedLight = static_cast<u32>(m_light.size());
     return s;
 }
 
