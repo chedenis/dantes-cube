@@ -68,6 +68,7 @@
 #include "menus.hpp"
 #include "music_zone.hpp"
 #include "nature_features.hpp"
+#include "server_thread.hpp"
 #include "settings.hpp"
 #include "settlements.hpp"
 #include "sound_events.hpp"
@@ -249,7 +250,13 @@ struct SessionPlan {
     // Load and generate chunks on background threads. Off for --fixed-dt runs,
     // which advance faster than the wall clock and expect the same world each time.
     bool backgroundChunks = true;
+    // Run the in-process server (single player, split screen) on its own thread.
+    // Off for --fixed-dt and agent runs, which step the server with each frame
+    // and read the Sim directly.
+    bool serverThread = true;
 };
+
+constexpr f64 kAutosaveSeconds = 60.0;
 
 // One running game. Members are destroyed bottom-up: the inventory screen,
 // the client (which tells the server goodbye), then the server and its network.
@@ -257,6 +264,9 @@ struct Session {
     std::unique_ptr<net::LoopbackNetwork> loopback;
     std::unique_ptr<sim::Server> server;
     std::unique_ptr<game::DiscoveryWatcher> discoveries; // "You found ...", sulfur fumes, molten glass
+    // Set: the server ticks on its own thread (see server_thread.hpp); lock it
+    // before touching server->sim(). Goes before the server and the watcher.
+    std::unique_ptr<game::ServerThread> serverThread;
     std::shared_ptr<const items::Content> content;
     std::unique_ptr<client::Client> client;
     std::unique_ptr<game::ClientInventoryAccess> access;
@@ -277,12 +287,20 @@ struct Session {
     f64 sinceSave = 0.0;
     bool inventoryWasOpen = false;
 
+    // The server thread reads members declared after it (save, sinceSave): stop it first.
+    ~Session() { serverThread.reset(); }
+
     u32 players() const { return static_cast<u32>(names.size()); }
     void saveWorld() const {
-        if (server && save)
-            server->sim().save();
+        if (!server || !save)
+            return;
+        std::unique_lock<std::mutex> hold;
+        if (serverThread)
+            hold = serverThread->lock();
+        server->sim().save();
     }
-    // The authoritative state of local player i (in-process server only).
+    // The authoritative state of local player i (in-process server only). With
+    // a server thread, only while holding its lock.
     const sim::PlayerInfo* localPlayer(u32 i) const {
         if (!server || i >= names.size())
             return nullptr;
@@ -424,6 +442,21 @@ std::unique_ptr<Session> startSession(const SessionPlan& plan, const world::Bloc
     s->progressAccess = std::make_unique<game::ClientProgressAccess>(*s->client);
     s->progressUi = std::make_unique<game::ProgressUi>(*s->progressAccess, s->advancements.get(),
                                                        s->content.get(), &blocks, s->players());
+    // Single player: the server ticks on its own thread, so a slow tick never
+    // costs a frame. Hosting keeps it on the frame thread (GNS polling stays on one thread).
+    if (s->loopback && plan.serverThread) {
+        Session* session = s.get();
+        s->serverThread = std::make_unique<game::ServerThread>(*s->server, [session](sim::Server& server, f64 seconds) {
+            if (session->discoveries)
+                session->discoveries->update(server.sim(), static_cast<f32>(seconds));
+            session->sinceSave += seconds;
+            if (session->sinceSave >= kAutosaveSeconds) {
+                session->sinceSave = 0.0;
+                if (session->save)
+                    server.sim().save();
+            }
+        });
+    }
     return s;
 }
 
@@ -576,6 +609,7 @@ int main(int argc, char** argv) {
         plan.renderDistance = settings.renderDistance;
         plan.avatar = args.avatar;
         plan.backgroundChunks = !args.fixedDt;
+        plan.serverThread = !args.fixedDt && args.agentScript.empty();
         return plan;
     };
     auto planFromMenu = [&](const game::MenuRequest& req) {
@@ -624,8 +658,12 @@ int main(int argc, char** argv) {
             menus.showMessage("Oh no", error);
             return false;
         }
-        if (args.timeOfDay >= 0.0f && session->server)
+        if (args.timeOfDay >= 0.0f && session->server) {
+            std::unique_lock<std::mutex> hold;
+            if (session->serverThread)
+                hold = session->serverThread->lock();
             session->server->sim().setTimeOfDay(args.timeOfDay);
+        }
         resetHud(session->players());
         if (plan.showLoading)
             menus.showLoading(plan.connect.empty() ? "Growing the world" : "Joining the server");
@@ -649,7 +687,6 @@ int main(int argc, char** argv) {
     std::vector<render::View> hudViews;
     std::vector<platform::InputSnapshot> inputs;
     std::vector<render::UiQuad> uiQuads, menuQuads;
-    constexpr f64 kAutosaveSeconds = 60.0;
     f64 gameTime = 0.0;
     bool quit = false;
 
@@ -813,15 +850,17 @@ int main(int argc, char** argv) {
             // A single-player game waits while the pause menu or settings are up.
             const bool paused = menus.isOpen() && !s.online && !s.loading;
             const f64 simDt = paused ? 0.0 : dt;
-            if (s.server) {
+            if (s.serverThread) {
+                s.serverThread->setPaused(paused); // it ticks, watches and autosaves on its own
+            } else if (s.server) {
                 s.server->update(simDt);
                 if (s.discoveries)
                     s.discoveries->update(s.server->sim(), static_cast<f32>(simDt));
-            }
-            s.sinceSave += simDt;
-            if (s.sinceSave >= kAutosaveSeconds) {
-                s.sinceSave = 0.0;
-                s.saveWorld();
+                s.sinceSave += simDt;
+                if (s.sinceSave >= kAutosaveSeconds) {
+                    s.sinceSave = 0.0;
+                    s.saveWorld();
+                }
             }
 
             const f32 aspect = fb.y > 0 ? static_cast<f32>(fb.x) / static_cast<f32>(fb.y) : 1.0f;
@@ -911,6 +950,12 @@ int main(int argc, char** argv) {
             for (u32 i = 0; i < hudViews.size() && i < hudModes.size(); ++i) {
                 if (hudModes[i] == HudMode::Off)
                     continue;
+                std::unique_lock<std::mutex> hold;
+                if (session->serverThread) { // mid-tick: keep last frame's text rather than wait
+                    hold = session->serverThread->tryLock();
+                    if (!hold.owns_lock())
+                        continue;
+                }
                 const sim::PlayerInfo* p = session->localPlayer(i);
                 hudViews[i].hudText = game::hudFor(hudViews[i], session->server ? &session->server->sim() : nullptr, p,
                                                    blocks, agentInput && i == 0 ? &agentInput->agent() : nullptr,

@@ -75,6 +75,7 @@ add_executable(dc_tests
     potions_sim_test.cpp
     map_test.cpp
     playtest_fixes_test.cpp
+    server_thread_test.cpp
     ${PROJECT_SOURCE_DIR}/game/client/inventory_ui.cpp
     ${PROJECT_SOURCE_DIR}/game/client/recipe_book.cpp
     ${PROJECT_SOURCE_DIR}/game/client/sign_ui.cpp
@@ -85,6 +86,7 @@ add_executable(dc_tests
     ${PROJECT_SOURCE_DIR}/game/client/menus.cpp
     ${PROJECT_SOURCE_DIR}/game/client/settings.cpp
     ${PROJECT_SOURCE_DIR}/game/client/worlds.cpp
+    ${PROJECT_SOURCE_DIR}/game/client/server_thread.cpp
     ${PROJECT_SOURCE_DIR}/game/client/combat_hud.cpp
     ${PROJECT_SOURCE_DIR}/game/client/explore_hud.cpp)
 target_include_directories(dc_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
