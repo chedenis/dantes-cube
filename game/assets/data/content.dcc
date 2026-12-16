@@ -2495,18 +2495,15 @@ drop = garnet_sword 1 6%
 
 # Shipwrecks on the sea floor: the hold's stores, the captain's chest in the
 # stern cabin, and sometimes the navigator's chest beside it.
-# Wreck doors: swung open and swollen stuck; only found in shipwrecks.
-[unobtainable]
-blocks = ship_door ship_door_top
-
-[drop ship_door]
-item = oak_planks
-
-[drop ship_door_top]
-item = oak_planks
+# Doors (docs/doors.md): every part of a door (top half, open) is in the
+# oak_door family, so breaking either half gives the door back.
+[recipe oak_door]
+in = 6 oak_planks
+out = 3 oak_door
+station = workbench
 
 [mining axe]
-hand = ship_door ship_door_top
+hand = oak_door
 
 [loot shipwreck_supply_chest]
 drop = wheat 2-8 50%

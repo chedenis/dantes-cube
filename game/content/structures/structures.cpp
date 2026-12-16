@@ -752,8 +752,11 @@ StructurePass::StructurePass(const world::BlockRegistry& registry, std::shared_p
     im.bell = im.find("bell");
     static constexpr const char* kFacingSuffix[4] = {"", "_east", "_south", "_west"};
     for (u32 f = 0; f < 4; ++f) {
-        im.shipDoor[f] = im.find(std::string("ship_door") + kFacingSuffix[f]);
-        im.shipDoorTop[f] = im.find(std::string("ship_door_top") + kFacingSuffix[f]);
+        // Wreck doors hang open: the open oak door whose panel lies like a ladder facing f
+        // (opening turns a door's panel a quarter turn on from its closed facing).
+        const char* closed = kFacingSuffix[(f + 3) % 4];
+        im.shipDoor[f] = im.find(std::string("oak_door_open") + closed);
+        im.shipDoorTop[f] = im.find(std::string("oak_door_open_top") + closed);
         im.painting[f] = im.find(std::string("painting_sea") + kFacingSuffix[f]);
     }
     im.spawnerGloomling = im.find("spawner_gloomling");

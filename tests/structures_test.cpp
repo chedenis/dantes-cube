@@ -1,6 +1,8 @@
 // Structures (workstream M, Phase 2): dungeons, mineshafts, ruins,
 // catacombs and shipwrecks from game::StructurePass, their loot chests (filled once per world
 // by the sim) and monster spawners.
+#include "dc/world/doors.hpp"
+
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -92,21 +94,6 @@ TEST(StructureBlocks, SpawnersAreUnobtainableAndDropNothing) {
         EXPECT_TRUE(creatures::defaultCatalog().find(rule.creature).has_value()) << rule.creature;
 }
 
-TEST(StructureBlocks, ShipDoorsAreOpenPanelsRegisteredLast) {
-    Game g;
-    ASSERT_NE(g.b.shipwreck.door, world::kInvalidBlock);
-    ASSERT_NE(g.b.shipwreck.doorTop, world::kInvalidBlock);
-    // Newest blocks go last: four facings of each half.
-    EXPECT_EQ(static_cast<usize>(g.b.shipwreck.doorTop) + 4, g.r.size());
-    for (world::BlockId b : {g.b.shipwreck.door, g.b.shipwreck.doorTop}) {
-        const world::BlockInfo& info = g.r.info(b);
-        EXPECT_FALSE(info.solid) << "swimmers pass through a door stuck open";
-        EXPECT_FALSE(info.climbable);
-        EXPECT_EQ(info.shape, world::BlockShape::Ladder);
-        EXPECT_TRUE(std::find(g.content->unobtainable.begin(), g.content->unobtainable.end(), b) !=
-                    g.content->unobtainable.end());
-    }
-}
 
 TEST(StructureContent, EveryLootTableExists) {
     Game g;
@@ -274,15 +261,23 @@ TEST(StructurePass, ShipwrecksLieUnderwaterOnTheSeaFloor) {
         EXPECT_GT(planks, 120u) << "a hull";
         // Furnished: the crew quarters' door (both halves), barrels and a bunk.
         std::map<std::string, u32> seen;
+        const world::DoorTable doors(w.game.r);
+        u32 openBottoms = 0, openTops = 0;
         for (i32 y = s.lo.y; y <= s.hi.y; ++y)
             for (i32 z = s.lo.z; z <= s.hi.z; ++z)
                 for (i32 x = s.lo.x; x <= s.hi.x; ++x) {
                     const world::BlockId b = blockIn(chunks, ivec3(x, y, z));
                     const world::BlockId fam = w.game.r.info(b).family;
                     ++seen[w.game.r.info(fam).name];
+                    if (const std::optional<world::DoorPart> d = doors.part(b)) {
+                        EXPECT_TRUE(d->open) << i;
+                        (d->top ? openTops : openBottoms) += 1;
+                    }
                 }
-        EXPECT_GE(seen["ship_door"], 1u) << i;
-        EXPECT_EQ(seen["ship_door"], seen["ship_door_top"]) << i;
+        // Doors hang open (an open door is not solid: swimmers pass), both halves.
+        EXPECT_GE(seen["oak_door"], 2u) << i;
+        EXPECT_EQ(openBottoms, openTops) << i;
+        EXPECT_EQ(openBottoms * 2, seen["oak_door"]) << i;
         EXPECT_GE(seen["barrel"], 1u) << i;
         EXPECT_GE(seen["bed_white"], 1u) << i;
         EXPECT_GE(seen["lantern"], 1u) << i;

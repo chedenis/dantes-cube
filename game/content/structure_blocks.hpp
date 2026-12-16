@@ -17,18 +17,13 @@ struct StructureBlocks {
 
 StructureBlocks registerStructureBlocks(world::BlockRegistry& registry);
 
-// Shipwreck doors (docs/structures.md): a door that the sea swung open and
-// swelled stuck, standing in a cabin or bulkhead doorway against one side of
-// the frame. A thin panel like a ladder (families ship_door and
-// ship_door_top, one per facing; the panel hangs on the wall opposite its
-// facing), never solid, so swimmers pass. Found only in wrecks; breaking it
-// gives a plank. Registered after every other block so older ids keep their
-// numbers.
-struct ShipwreckBlocks {
-    world::BlockId door = world::kInvalidBlock;    // family: ship_door, _east, _south, _west
-    world::BlockId doorTop = world::kInvalidBlock; // family: ship_door_top, ...
+// Doors that open and close (dc/world/doors.hpp, docs/doors.md): the oak
+// door, crafted from planks, also hung in town houses and shipwrecks.
+// Registered after every other block so older ids keep their numbers.
+struct DoorBlocks {
+    world::BlockId oak = world::kInvalidBlock; // first of its sixteen ids (closed bottom, North)
 };
 
-ShipwreckBlocks registerShipwreckBlocks(world::BlockRegistry& registry);
+DoorBlocks registerDoorBlocks(world::BlockRegistry& registry);
 
 } // namespace dc::game

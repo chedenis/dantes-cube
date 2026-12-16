@@ -119,7 +119,7 @@ const std::vector<Signature> kSignatures{
 TEST(DiscoveryBlocks, RegisteredLastAndObtainable) {
     Game g;
     // Newest blocks go last: only the later shipwreck doors come after the discovery blocks.
-    EXPECT_EQ(g.b.discovery.sulfurVent + 1, g.b.shipwreck.door);
+    EXPECT_EQ(g.b.discovery.sulfurVent + 1, g.b.doors.oak);
     EXPECT_GT(g.b.discovery.candyGrass, g.b.trading.cartographyTable);
     auto content = game::loadGameContent(g.r, DC_CONTENT_FILE);
     ASSERT_TRUE(content);
