@@ -21,4 +21,30 @@ StructureBlocks registerStructureBlocks(world::BlockRegistry& r) {
     return s;
 }
 
+ShipwreckBlocks registerShipwreckBlocks(world::BlockRegistry& r) {
+    ShipwreckBlocks s;
+    auto family = [&](const std::string& name, const char* texture) {
+        static constexpr const char* kSuffix[world::kFacingCount] = {"", "_east", "_south", "_west"};
+        world::BlockId first = world::kInvalidBlock;
+        for (u32 f = 0; f < world::kFacingCount; ++f) {
+            world::BlockDesc d = world::BlockDesc::uniform(name + kSuffix[f], texture);
+            d.shape = world::BlockShape::Ladder;
+            d.facing = static_cast<world::Facing>(f);
+            d.climbable = false;
+            d.solid = false;
+            d.opaque = false;
+            d.hardness = 4.5f; // Minecraft wooden door 3 x 1.5
+            if (f > 0)
+                d.family = name;
+            const world::BlockId id = r.add(d);
+            if (f == 0)
+                first = id;
+        }
+        return first;
+    };
+    s.door = family("ship_door", "door_bottom");
+    s.doorTop = family("ship_door_top", "door_top");
+    return s;
+}
+
 } // namespace dc::game
