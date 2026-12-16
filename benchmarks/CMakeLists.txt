@@ -17,6 +17,7 @@ add_executable(dc_benchmarks
     items_bench.cpp
     towns_bench.cpp
     structures_bench.cpp
+    discoveries_bench.cpp
     signs_bench.cpp
     audio_bench.cpp
     client_sounds_bench.cpp

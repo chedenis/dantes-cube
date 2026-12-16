@@ -16,6 +16,10 @@
 // meshed without light, so rooms underground show fully lit. --structure
 // fortress frames the nearest hell fortress from one of its bridges, and
 // --structure lair the Hollow King's hall from its east gate (docs/hell.md).
+// --discovery KIND (candy_meadow, painted_mesa, autumn_hollow, glass_dunes,
+// rainbow_falls, geode, glowshroom_grotto, crystal_ice_cave, verdigris_vault,
+// ink_garden, bone_orchard, obsidian_glassworks, sulfur_flats) frames the
+// nearest discoverable area of that kind to --at (docs/discoveries.md).
 
 #include <algorithm>
 #include <array>
@@ -32,6 +36,7 @@
 #include "dc/world/world.hpp"
 #include "dc/worldgen/generator.hpp"
 #include "nature_features.hpp"
+#include "discoveries.hpp"
 #include "hell.hpp"
 #include "structures.hpp"
 #include "atmosphere.hpp"
@@ -56,6 +61,7 @@ struct Args {
     std::string textures;
     bool farm = false;
     std::string structure;
+    std::string discovery;
 };
 
 bool parseVec(std::string_view s, f32* out, int n) {
@@ -90,6 +96,8 @@ bool parse(int argc, char** argv, Args& a) {
             a.radius = std::atoi(std::string(next()).c_str());
         } else if (k == "--structure") {
             a.structure = std::string(next());
+        } else if (k == "--discovery") {
+            a.discovery = std::string(next());
         } else if (k == "--farm") {
             a.farm = true;
         } else if (k == "--no-tint") {
@@ -145,8 +153,10 @@ int main(int argc, char** argv) {
     worldgen::Generator gen(reg, worldgen::Seed{args.seed});
     auto towns = std::make_shared<game::TownPass>(reg);
     auto structures = std::make_shared<game::StructurePass>(reg, towns);
-    gen.addFeaturePass(game::makeNatureFeatures(reg, game::worldReservedGround(towns, structures)));
+    auto discoveries = std::make_shared<game::DiscoveryPass>(reg, towns, structures);
+    gen.addFeaturePass(game::makeNatureFeatures(reg, game::worldReservedGround(towns, structures, discoveries)));
     gen.addFeaturePass(towns);
+    gen.addFeaturePass(discoveries);
     gen.addFeaturePass(structures);
     auto hell = std::make_shared<game::HellPass>(reg);
     gen.addFeaturePass(hell);
@@ -244,6 +254,106 @@ int main(int argc, char** argv) {
         DC_LOG_INFO("{} at {},{},{} ({} chests, {} spawners)", args.structure, best->origin.x, best->origin.y,
                     best->origin.z, best->chests.size(), best->spawners.size());
     }
+    if (args.discovery == "list") {
+        // How many of each area lie within 2 km of --at (all depths).
+        std::array<u32, game::kDiscoveryKindCount> counts{};
+        const ivec3 c(args.at.x, 0, args.at.y);
+        const worldgen::GeneratorParams& gp = gen.params();
+        for (const game::DiscoveryInfo& d : discoveries->areasIn(gen, ivec3(c.x - 2000, gp.hellStart - 8 * gp.hellCircleThickness, c.z - 2000),
+                                                                ivec3(c.x + 2000, gen.maxSurfaceHeight() + 16, c.z + 2000)))
+            ++counts[static_cast<usize>(d.kind)];
+        for (usize i = 0; i < counts.size(); ++i)
+            DC_LOG_INFO("{:>20} {}", game::toString(static_cast<game::DiscoveryKind>(i)), counts[i]);
+        return EXIT_SUCCESS;
+    }
+    if (!args.discovery.empty()) {
+        const std::optional<game::DiscoveryKind> kind = game::parseDiscoveryKind(args.discovery);
+        if (!kind) {
+            DC_LOG_ERROR("unknown discovery kind {}", args.discovery);
+            return EXIT_FAILURE;
+        }
+        // Search the stratum the kind lives in, nearest first.
+        const worldgen::GeneratorParams& gp = gen.params();
+        i32 y0 = gp.seaLevel - 40, y1 = gen.maxSurfaceHeight() + 16;
+        if (*kind >= game::DiscoveryKind::GeodePocket && *kind <= game::DiscoveryKind::CrystalIceCave)
+            y0 = gp.deepStart, y1 = gp.seaLevel;
+        else if (*kind >= game::DiscoveryKind::VerdigrisVault && *kind <= game::DiscoveryKind::BoneOrchard)
+            y0 = gp.hellStart, y1 = gp.deepStart;
+        else if (*kind >= game::DiscoveryKind::ObsidianGlassworks)
+            y0 = gp.hellStart - 4 * gp.hellCircleThickness, y1 = gp.hellStart;
+        std::optional<game::DiscoveryInfo> best;
+        i64 bestD = 0;
+        const ivec3 c(args.at.x, 0, args.at.y);
+        for (i32 reach : {600, 1500, 3000}) {
+            for (game::DiscoveryInfo& d : discoveries->areasIn(gen, ivec3(c.x - reach, y0, c.z - reach), ivec3(c.x + reach, y1, c.z + reach))) {
+                if (d.kind != *kind)
+                    continue;
+                const i64 dx = d.centre.x - c.x, dz = d.centre.z - c.z;
+                if (!best || dx * dx + dz * dz < bestD) {
+                    bestD = dx * dx + dz * dz;
+                    best = std::move(d);
+                }
+            }
+            if (best)
+                break;
+        }
+        if (!best) {
+            DC_LOG_ERROR("no {} found near {},{}", args.discovery, args.at.x, args.at.y);
+            return EXIT_FAILURE;
+        }
+        const vec3 o = vec3(best->centre) + vec3(0.5f);
+        const f32 r = static_cast<f32>(best->radius);
+        if (*kind <= game::DiscoveryKind::RainbowFalls) {
+            const f32 back = *kind == game::DiscoveryKind::RainbowFalls ? 24.0f : r * 0.95f + 8.0f;
+            args.eye = o + vec3(-back, back * 0.55f + 6.0f, -back);
+            args.look = o + vec3(0.0f, 2.0f, 0.0f);
+            if (*kind == game::DiscoveryKind::RainbowFalls) {
+                // The terraces run down the steepest side: frame them from beside,
+                // above their middle.
+                vec2 dir(1.0f, 0.0f);
+                i32 lowest = 1 << 20;
+                for (u32 i = 0; i < 8; ++i) {
+                    const f32 a = static_cast<f32>(i) * 0.785398f;
+                    const vec2 d(std::cos(a), std::sin(a));
+                    const i32 h = gen.surfaceHeight(best->centre.x + static_cast<i32>(std::lround(d.x * 32.0f)),
+                                                    best->centre.z + static_cast<i32>(std::lround(d.y * 32.0f)));
+                    if (h < lowest) {
+                        lowest = h;
+                        dir = d;
+                    }
+                }
+                const vec2 lat(-dir.y, dir.x);
+                const vec2 mid = vec2(o.x, o.z) + dir * 22.0f;
+                const vec2 eye = mid + lat * 30.0f + dir * 6.0f;
+                args.eye = vec3(eye.x, o.y + 16.0f, eye.y);
+                args.look = vec3(mid.x - dir.x * 6.0f, o.y - 6.0f, mid.y - dir.y * 6.0f);
+            }
+        } else if (*kind == game::DiscoveryKind::GeodePocket) {
+            args.eye = o + vec3(-r * 0.55f, r * 0.3f, -r * 0.55f);
+            args.look = o + vec3(r * 0.5f, -r * 0.2f, r * 0.5f);
+        } else {
+            // From high on the cavern wall, across the floor.
+            args.eye = o + vec3(-r * 0.55f, static_cast<f32>(best->hi.y - best->centre.y) * 0.5f, -r * 0.55f);
+            args.look = o + vec3(r * 0.35f, 1.0f, r * 0.35f);
+        }
+        args.hasEye = true;
+        if (*kind == game::DiscoveryKind::InkGarden) {
+            // Low over the ink pools, under the hanging vines.
+            args.eye = o + vec3(-r * 0.6f, 3.0f, -r * 0.6f);
+            args.look = o + vec3(r * 0.3f, 2.0f, r * 0.3f);
+        }
+        if (*kind == game::DiscoveryKind::GlowshroomGrotto) {
+            // Over the giant mushroom caps rather than among them.
+            args.eye = o + vec3(-r * 0.3f, static_cast<f32>(best->hi.y - best->centre.y) * 0.75f, -r * 0.3f);
+            args.look = o + vec3(r * 0.4f, 0.0f, r * 0.4f);
+        }
+        if (*kind >= game::DiscoveryKind::ObsidianGlassworks)
+            args.structure = "hell-discovery";
+        else if (*kind >= game::DiscoveryKind::VerdigrisVault)
+            args.structure = "cave-discovery";
+        DC_LOG_INFO("{} at {},{},{} radius {} ({} chests)", args.discovery, best->centre.x, best->centre.y,
+                    best->centre.z, best->radius, best->chests.size());
+    }
     DC_LOG_INFO("{} at {},{},{}; eye {:.1f},{:.1f},{:.1f}", args.biome.empty() ? "focus" : args.biome, focus.x,
                 focus.y, focus.z, args.eye.x, args.eye.y, args.eye.z);
 
@@ -322,13 +432,21 @@ int main(int argc, char** argv) {
         DC_LOG_WARN("textures missing in {}", texDir.string());
     if (args.tint)
         r->setClimateTint(client::makeClimateTint(gen.climateField()));
-    if (args.structure == "lair" || args.structure == "fortress") {
+    if (args.structure == "lair" || args.structure == "fortress" || args.structure == "hell-discovery") {
         // Chunks here are meshed without voxel light and deep hell keeps almost
         // no daylight, so the shot would be black: light it like a hell band
         // with daylight turned up (a layout view, not the in-game lighting).
         static render::AtmosphereBand band = render::defaultDepthBands()[5]; // "hell"
         band.daylight = 0.6f;
         band.sunColor = vec3(1.0f, 0.62f, 0.45f);
+        band.fogDensity = 0.004f;
+        band.fogStart = 0.4f;
+        band.vignette = 0.3f;
+        r->setDepthBands(std::span<const render::AtmosphereBand>(&band, 1));
+    } else if (args.structure == "cave-discovery") {
+        // Deep caverns, lit the same way (the "deep" band with daylight up).
+        static render::AtmosphereBand band = render::defaultDepthBands()[3];
+        band.daylight = 0.6f;
         band.fogDensity = 0.004f;
         band.fogStart = 0.4f;
         band.vignette = 0.3f;

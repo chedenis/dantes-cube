@@ -176,6 +176,19 @@ passes.push_back(towns); // after nature: towns clear the air above their discs
 | banner | 6 red cloth + stick (workbench) |
 | door, trapdoor | 6 oak planks -> 3 doors / 2 trapdoors (workbench) |
 | bell | 4 gold ingots (workbench) |
+| candy_grass, mint_grass, striped_mushroom, candy_mushroom_block, mushroom_stem, sugar_crystal | Candy Meadow (see [discoveries.md](discoveries.md)); sugar crystal -> 4 sugar |
+| lavender_terracotta, turquoise_terracotta | Painted Mesa |
+| autumn_red/gold/copper_leaves, leaf_litter | Autumn Hollow (leaves and litter only with shears) |
+| sunset_sand, rose/amber/violet_glass | Glass Dunes; rose glass also by smelting sunset sand |
+| travertine, travertine_aqua/yellow/rust, calcite | Rainbow Falls; calcite lines geodes |
+| amethyst/citrine/rose_quartz block and cluster | Geode Pockets (crystals make dyes) |
+| glow_mycelium, glowshroom_blue/magenta, glowshroom_cap_blue/magenta | Glowshroom Grotto |
+| packed_ice, bubble_ice, icicle | Crystal Ice Cave |
+| verdigris_bricks, cut_verdigris, verdigris_block | Verdigris Vault |
+| inkstone, ink_vine, ink_pool | Ink Garden |
+| glow_moss | Bone Orchard (shears) |
+| obsidian_glass, molten_glass | Obsidian Glassworks (iron pickaxe) |
+| sulfur_crust, sulfur_vent | Sulfur Flats |
 
 Items that are not blocks: stick (2 planks -> 4), coal (smelt coal ore -> 2),
 charcoal (smelt any log), iron and gold ingots (smelt the ore), garnet (garnet
