@@ -168,3 +168,39 @@ TEST(Shore, PlayersCanAlwaysLeaveGeneratedWater) {
     EXPECT_EQ(n.stuck, 0);
     EXPECT_EQ(n.noExit, 0) << "water with no bank low enough to climb within 10 m";
 }
+
+// Ches saw a lake whose edge stood a block above the grass beside it: a dip
+// in the bank (or a cave mouth) left open air at the water's level, so the
+// water's side showed above the ground and, once it moved, it flooded the low
+// land. Every generated surface water voxel must be held in on all four sides.
+TEST(Shore, GeneratedLakesHaveNoOpenSides) {
+    struct Site {
+        u64 seed;
+        ivec2 at;
+    };
+    // Lake sites from dc_fluid_shot --find lake / --find wateredge (the last
+    // four had open sides before the fix).
+    const Site sites[] = {{1, {-288, -180}}, {1, {537, -51}},   {7, {217, -111}},  {7, {129, 273}},
+                          {0x5EED, {-144, -276}}, {0x5EED, {508, 50}}, {1, {601, -710}}, {2, {-135, -189}},
+                          {3, {-148, 845}},  {5, {360, 682}}};
+    int surface = 0, open = 0;
+    for (const Site& s : sites) {
+        Terrain t(s.seed, s.at, 1);
+        const ivec3 base = chunkOf(ivec3(s.at.x, 0, s.at.y)).origin();
+        for (i32 z = base.z - 24; z < base.z + 56; ++z)
+            for (i32 x = base.x - 24; x < base.x + 56; ++x)
+                for (i32 y = 1; y < 60; ++y) {
+                    if (t.fluid({x, y, z}) != Fluid::Water || t.w.getBlock({x, y + 1, z}) != kAir)
+                        continue;
+                    ++surface;
+                    for (const ivec3 d : {ivec3(1, 0, 0), ivec3(-1, 0, 0), ivec3(0, 0, 1), ivec3(0, 0, -1)})
+                        if (t.w.getBlock(ivec3(x, y, z) + d) == kAir) {
+                            if (++open <= 20)
+                                std::printf("open lake side: seed %llu water %d,%d,%d toward %d,%d\n",
+                                            static_cast<unsigned long long>(s.seed), x, y, z, d.x, d.z);
+                        }
+                }
+    }
+    EXPECT_GT(surface, 200);
+    EXPECT_EQ(open, 0);
+}
