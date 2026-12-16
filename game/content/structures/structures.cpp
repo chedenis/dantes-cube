@@ -112,7 +112,13 @@ struct StructurePass::Impl {
     std::shared_ptr<const TownPass> towns;
 
     Mat air, cobble, deepWall, crypt, cryptFloor, ruinWall, desertWall, floorMix, plank, fence, dirt, chest;
-    Mat water, hull, deck, cabinWall, mast, sail;
+    Mat water, hull, deck, cabinWall, mast, sail, rail;
+    // Shipwreck furnishings (any may be missing: then left out).
+    BlockId barrel = kInvalidBlock, lantern = kInvalidBlock, bed = kInvalidBlock, carpet = kInvalidBlock;
+    BlockId bookshelf = kInvalidBlock, chartTable = kInvalidBlock, bell = kInvalidBlock;
+    std::array<BlockId, 4> shipDoor{kInvalidBlock, kInvalidBlock, kInvalidBlock, kInvalidBlock};    // by Facing
+    std::array<BlockId, 4> shipDoorTop{kInvalidBlock, kInvalidBlock, kInvalidBlock, kInvalidBlock};
+    std::array<BlockId, 4> painting{kInvalidBlock, kInvalidBlock, kInvalidBlock, kInvalidBlock};
     BlockId spawnerGloomling = kInvalidBlock, spawnerBoneKnight = kInvalidBlock;
     std::array<BlockId, 4> ladder{kInvalidBlock, kInvalidBlock, kInvalidBlock, kInvalidBlock}; // facing N E S W
 
@@ -468,6 +474,17 @@ std::optional<Plan> planCatacomb(const Impl& im, const worldgen::Generator& g, c
 // height over the keel: a narrow keel, a round bilge, straight sides.
 constexpr i32 kHullProfile[6] = {1, 2, 3, 3, 3, 3};
 
+// world::Facing index (North -Z, East +X, South +Z, West -X) of a horizontal direction.
+u32 facingIndex(ivec3 dir) {
+    if (dir.z < 0)
+        return 0;
+    if (dir.x > 0)
+        return 1;
+    if (dir.z > 0)
+        return 2;
+    return 3;
+}
+
 std::optional<Plan> planShipwreck(const Impl& im, const StructureParams& prm, const worldgen::Generator& g,
                                   ivec2 cell) {
     if (im.water.a == kInvalidBlock)
@@ -484,7 +501,7 @@ std::optional<Plan> planShipwreck(const Impl& im, const StructureParams& prm, co
     ivec3 o(0);
     bool found = false;
     for (u32 attempt = 0; attempt < 4 && !found; ++attempt) {
-        const i32 margin = half + 6;
+        const i32 margin = half + 8;
         const ivec3 c(cell.x * W + rng.range(margin, W - margin - 1), 0, cell.y * W + rng.range(margin, W - margin - 1));
         i32 lo = 1 << 20, hi = -(1 << 20);
         for (i32 u = -half; u <= half; u += 3)
@@ -511,8 +528,8 @@ std::optional<Plan> planShipwreck(const Impl& im, const StructureParams& prm, co
     // Room for a stern cabin under the waves? Everything that holds water
     // stays below the sea's surface (only the mast may break it).
     const i32 headroom = sea - o.y;     // metres of water above the keel
-    const bool cabin = headroom >= 10;
-    const i32 waterTop = std::min(headroom, cabin ? 9 : 6);
+    const bool cabin = headroom >= 11;  // the cabin roof's railing stays under too
+    const i32 waterTop = std::min(headroom, cabin ? 10 : 6);
     const bool broken = rng.chance(0.35f);
     const bool mastFallen = rng.chance(0.3f);
 
@@ -526,6 +543,19 @@ std::optional<Plan> planShipwreck(const Impl& im, const StructureParams& prm, co
         if (y0 <= y1)
             p.add(at(u0, v0, y0), at(u1, v1, y1), m, mode);
     };
+    auto put = [&](i32 u, i32 v, i32 y, BlockId b) {
+        if (b != kInvalidBlock)
+            p.set(at(u, v, y), Mat{b});
+    };
+    // A door standing open in the doorway (u, v), hinged on the wall at +lat.
+    // Placed last, like the chests, so nothing carves it away.
+    auto door = [&](i32 u, i32 v, i32 y) {
+        const u32 f = facingIndex(-lat);
+        if (im.shipDoor[f] == kInvalidBlock || im.shipDoorTop[f] == kInvalidBlock)
+            return;
+        p.place(at(u, v, y), Mat{im.shipDoor[f]});
+        p.place(at(u, v, y + 1), Mat{im.shipDoorTop[f]});
+    };
     // Half-width of the hull at slice u and height y: the bow comes to a
     // point, the stern is a flat transom a little narrower than the beam.
     auto halfWidth = [&](i32 u, i32 y) {
@@ -535,7 +565,7 @@ std::optional<Plan> planShipwreck(const Impl& im, const StructureParams& prm, co
     };
 
     // Sea floor out of the way above the keel, then the hull slice by slice.
-    box(-half - 1, -4, 1, half + 1, 4, 8, im.water);
+    box(-half - 3, -4, 1, half + 1, 4, 9, im.water);
     for (i32 u = -half; u <= half; ++u)
         for (i32 y = 0; y <= 5; ++y) {
             const i32 w = halfWidth(u, y);
@@ -546,23 +576,76 @@ std::optional<Plan> planShipwreck(const Impl& im, const StructureParams& prm, co
                     box(u, -w + 1, y, u, w - 1, y, im.water); // open above the transom
                 continue;
             }
-            box(u, -w, y, u, -w, y, im.hull);
-            box(u, w, y, u, w, y, im.hull);
+            // The gunwale (y 5) is a fence rail with gaps; below it, planks.
+            const Mat& side = y == 5 ? im.rail : im.hull;
+            box(u, -w, y, u, -w, y, side);
+            box(u, w, y, u, w, y, side);
             if (w >= 1)
                 box(u, -w + 1, y, u, w - 1, y, im.water);
         }
+    // The bowsprit: a spar out over the bow, tilted up.
+    box(-half - 1, 0, 5, -half - 1, 0, 5, im.mast);
+    box(-half - 3, 0, 6, -half - 2, 0, 6, im.mast);
     // A hatch into the hold, forward of the mast.
     const i32 hatch = -half / 2;
     box(hatch, -1, 4, hatch + 1, 1, 4, im.water);
 
+    // ---- the hold ----
+    // Forward: the cargo hold, barrels stacked along both sides.
+    for (i32 u = -half + 3; u <= -half + 7; ++u)
+        for (i32 v : {-1, 1}) {
+            if (rng.chance(0.55f))
+                put(u, v, 1, im.barrel);
+            if (rng.chance(0.3f))
+                put(u, v * 2, 2, im.barrel);
+        }
+    // Aft: a plank bulkhead with a door into the crew's quarters, bunks
+    // along one side, a carpet down the middle and a lantern.
+    const i32 bulk = 3;
+    box(bulk, -2, 1, bulk, 2, 3, im.hull);
+    box(bulk, 0, 1, bulk, 0, 2, im.water); // the doorway
+    door(bulk, 0, 1);
+    const i32 aftEnd = half - 1;
+    for (i32 u = bulk + 2; u <= std::min(bulk + 3, aftEnd - 1); ++u)
+        put(u, 1, 1, im.bed);
+    for (i32 u = bulk + 1; u <= aftEnd - 1; ++u)
+        put(u, 0, 1, im.carpet);
+    put(aftEnd, -1, 1, im.barrel);
+    put(bulk + 1, -1, 1, im.lantern);
+
     const i32 mastU = broken ? -4 : -1;
+    // A couple of barrels lashed on deck, by the mast.
+    if (rng.chance(0.6f))
+        put(mastU + 2, 2, 5, im.barrel);
+    if (rng.chance(0.4f))
+        put(mastU + 3, -2, 5, im.barrel);
+
     if (cabin) {
-        // Stern cabin: 5 long, 5 wide, 3 high, door facing the bow.
+        // Stern cabin: 5 long, 5 wide, 3 high, its door facing the bow. A
+        // quarterdeck on its roof with a rail and the ship's bell.
         const i32 c0 = half - 5, c1 = half - 1;
         box(c0, -2, 5, c1, 2, 7, im.cabinWall);
         box(c0 + 1, -1, 5, c1 - 1, 1, 7, im.water);
         box(c0, 0, 5, c0, 0, 6, im.water); // the doorway
-        box(c0, -2, 8, c1, 2, 8, im.deck);  // roof, holed like the deck
+        door(c0, 0, 5);
+        box(c0, -2, 8, c1, 2, 8, im.deck); // roof, holed like the deck
+        for (i32 u = c0; u <= c1; ++u)
+            for (i32 v = -2; v <= 2; ++v)
+                if (u == c0 || u == c1 || std::abs(v) == 2)
+                    box(u, v, 9, u, v, 9, im.rail);
+        put(c0 + 2, 0, 9, im.bell);
+        // Inside: the captain's bunk, chart table and chest on one side, a
+        // bookshelf and the navigator's corner on the other, a carpet
+        // between, a lantern by the door and a painting of the sea on the
+        // back wall.
+        put(c0 + 1, 1, 5, im.bed);
+        put(c0 + 2, 1, 5, im.chartTable);
+        put(c0 + 2, -1, 5, im.bookshelf);
+        put(c0 + 2, -1, 6, im.bookshelf);
+        put(c0 + 1, -1, 5, im.lantern);
+        for (i32 u = c0 + 1; u <= c1 - 1; ++u)
+            put(u, 0, 5, im.carpet);
+        put(c1 - 1, 0, 6, im.painting[facingIndex(-d)]); // on the stern wall, facing the bow
     }
     // The mast: standing (with a torn sail when it is tall enough), or broken
     // off and lying across the sea floor beside the hull.
@@ -579,14 +662,25 @@ std::optional<Plan> planShipwreck(const Impl& im, const StructureParams& prm, co
             box(mastU + 1, -2, 7, mastU + 1, 2, std::min(2 + mastH, waterTop), im.sail);
         }
     }
-    // Broken in two: a gap amidships, aft of the mast.
+    // Broken in two: a gap amidships, aft of the mast and forward of the bulkhead.
     if (broken) {
-        const i32 gap = rng.range(0, 2);
-        box(gap, -4, 0, gap + 1, 4, 8, im.water);
+        const i32 gap = rng.range(-1, 0);
+        box(gap, -4, 0, gap + 1, 4, 9, im.water);
+    }
+    // Cargo that spilled when she went down: barrels on the sea floor nearby.
+    if (im.barrel != kInvalidBlock) {
+        const i32 spilled = rng.range(1, 4);
+        for (i32 i = 0; i < spilled; ++i) {
+            const i32 side = rng.chance(0.5f) ? 1 : -1;
+            const ivec3 b = at(rng.range(-half + 2, half - 2), side * rng.range(5, 7), 0);
+            const i32 floor = g.surfaceHeight(b.x, b.z);
+            if (floor + 1 < sea)
+                p.set(ivec3(b.x, floor + 1, b.z), Mat{im.barrel});
+        }
     }
 
     if (im.chest.a != kInvalidBlock) {
-        // Supply chest in the hold, against the hull, forward of the hatch.
+        // Supply chest in the cargo hold, among the barrels.
         const i32 su = -half + 5;
         const i32 sv = rng.chance(0.5f) ? 1 : -1;
         p.place(at(su, sv, 1), im.chest);
@@ -600,10 +694,10 @@ std::optional<Plan> planShipwreck(const Impl& im, const StructureParams& prm, co
                 p.info.chests.push_back({at(cu, -1, 5), "shipwreck_map_chest"});
             }
         } else {
-            // No cabin: the captain's chest went down in the aft hold.
-            const i32 cu = half - 3;
-            p.place(at(cu, -sv, 1), im.chest);
-            p.info.chests.push_back({at(cu, -sv, 1), "shipwreck_treasure_chest"});
+            // No cabin: the captain's chest went down in the crew's quarters.
+            const i32 cu = half - 2;
+            p.place(at(cu, -1, 1), im.chest);
+            p.info.chests.push_back({at(cu, -1, 1), "shipwreck_treasure_chest"});
         }
     }
     return p;
@@ -648,6 +742,20 @@ StructurePass::StructurePass(const world::BlockRegistry& registry, std::shared_p
     im.cabinWall = Mat{pine, planks, 30, water, 10};
     im.mast = Mat{im.find("pine_log", im.find("oak_log", planks))};
     im.sail = Mat{im.find("cloth_white", planks), water, 35};
+    im.rail = Mat{im.find("oak_fence", planks), water, 30};
+    im.barrel = im.find("barrel");
+    im.lantern = im.find("lantern");
+    im.bed = im.find("bed_white");
+    im.carpet = im.find("carpet_red");
+    im.bookshelf = im.find("bookshelf");
+    im.chartTable = im.find("cartography_table");
+    im.bell = im.find("bell");
+    static constexpr const char* kFacingSuffix[4] = {"", "_east", "_south", "_west"};
+    for (u32 f = 0; f < 4; ++f) {
+        im.shipDoor[f] = im.find(std::string("ship_door") + kFacingSuffix[f]);
+        im.shipDoorTop[f] = im.find(std::string("ship_door_top") + kFacingSuffix[f]);
+        im.painting[f] = im.find(std::string("painting_sea") + kFacingSuffix[f]);
+    }
     im.spawnerGloomling = im.find("spawner_gloomling");
     im.spawnerBoneKnight = im.find("spawner_bone_knight");
     static constexpr const char* kLadder[4] = {"ladder", "ladder_east", "ladder_south", "ladder_west"};

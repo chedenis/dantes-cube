@@ -39,15 +39,29 @@ monster spawner. Hell fortresses and the final boss arena are Phase 4.
   or right after 5 m and runs 16 m to the side, so a shaft from spawn misses
   the hall and its spawner by 25 m or more.
 * **Shipwreck**: a wooden ship 19-25 m long and 7 wide, sunk a metre into the
-  sand along one axis: a keel, round bilge, pointed bow and flat transom, a
-  deck with a hatch into the flooded hold, oak and pine planks rotted through
-  here and there. A stern cabin (5 x 5, 3 high, door facing the bow) when the
-  sea is 10+ m deep over the keel; otherwise the captain's chest lies in the
-  aft hold. The pine mast stands (with a torn white sail and a yard when
-  tall) or lies broken across the sea floor (30%); a third of the ships are
-  broken in two amidships. Everything the ship fills with water stays below
-  the sea's surface, so nothing spills; only the mast may break the waves.
-  `dc_biome_shot --structure shipwreck` frames the nearest one.
+  sand along one axis: a keel, round bilge, pointed bow with a bowsprit, flat
+  transom, a fence rail along the gunwale with gaps, a deck with a hatch into
+  the flooded hold, oak and pine planks rotted through here and there.
+  * Hold: forward, the cargo hold with barrels stacked along the sides and the
+    supply chest; aft, a plank bulkhead with a door into the crew's quarters
+    (two bunks, a red carpet, a lantern, a barrel).
+  * Stern cabin (5 x 5, 3 high), when the sea is 11+ m deep over the keel: its
+    door faces the bow; inside, the captain's bunk, a chart table, a two-high
+    bookshelf, a lantern, a carpet, a painting of the sea on the back wall,
+    the captain's chest and half the time the navigator's. On its roof, a
+    railed quarterdeck with the ship's bell. Without a cabin the captain's
+    chest lies in the crew's quarters.
+  * The pine mast stands (with a torn white sail and a yard when tall) or lies
+    broken across the sea floor (30%); a third of the ships are broken in two
+    amidships; one to four barrels spilled on the sea floor nearby.
+  * Doors are `ship_door` / `ship_door_top`: thin panels that stand open
+    against one side of the doorway, swollen stuck (never solid, not
+    climbable, only found in wrecks, break into a plank). Working doors that
+    open and close are a separate feature.
+  * Everything the ship fills with water stays below the sea's surface, so
+    nothing spills; only the mast may break the waves.
+    `dc_biome_shot --structure shipwreck` frames the nearest one and logs its
+    bounds and chests.
 
 ## Spawners
 

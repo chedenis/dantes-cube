@@ -256,8 +256,11 @@ int main(int argc, char** argv) {
             break;
         }
         args.hasEye = true;
-        DC_LOG_INFO("{} at {},{},{} ({} chests, {} spawners)", args.structure, best->origin.x, best->origin.y,
-                    best->origin.z, best->chests.size(), best->spawners.size());
+        DC_LOG_INFO("{} at {},{},{} ({} chests, {} spawners), bounds {},{},{} .. {},{},{}", args.structure,
+                    best->origin.x, best->origin.y, best->origin.z, best->chests.size(), best->spawners.size(),
+                    best->lo.x, best->lo.y, best->lo.z, best->hi.x, best->hi.y, best->hi.z);
+        for (const sim::GeneratedChest& ch : best->chests)
+            DC_LOG_INFO("  chest {} at {},{},{}", ch.loot, ch.voxel.x, ch.voxel.y, ch.voxel.z);
     }
     if (args.discovery == "list") {
         // How many of each area lie within 2 km of --at (all depths).

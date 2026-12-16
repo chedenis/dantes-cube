@@ -92,6 +92,22 @@ TEST(StructureBlocks, SpawnersAreUnobtainableAndDropNothing) {
         EXPECT_TRUE(creatures::defaultCatalog().find(rule.creature).has_value()) << rule.creature;
 }
 
+TEST(StructureBlocks, ShipDoorsAreOpenPanelsRegisteredLast) {
+    Game g;
+    ASSERT_NE(g.b.shipwreck.door, world::kInvalidBlock);
+    ASSERT_NE(g.b.shipwreck.doorTop, world::kInvalidBlock);
+    // Newest blocks go last: four facings of each half.
+    EXPECT_EQ(static_cast<usize>(g.b.shipwreck.doorTop) + 4, g.r.size());
+    for (world::BlockId b : {g.b.shipwreck.door, g.b.shipwreck.doorTop}) {
+        const world::BlockInfo& info = g.r.info(b);
+        EXPECT_FALSE(info.solid) << "swimmers pass through a door stuck open";
+        EXPECT_FALSE(info.climbable);
+        EXPECT_EQ(info.shape, world::BlockShape::Ladder);
+        EXPECT_TRUE(std::find(g.content->unobtainable.begin(), g.content->unobtainable.end(), b) !=
+                    g.content->unobtainable.end());
+    }
+}
+
 TEST(StructureContent, EveryLootTableExists) {
     Game g;
     for (const char* t : {"dungeon_chest", "deep_dungeon_chest", "mineshaft_chest", "ruin_chest", "ruin_cellar_chest",
@@ -221,6 +237,19 @@ TEST(StructurePass, ShipwrecksLieUnderwaterOnTheSeaFloor) {
         EXPECT_EQ(s.chests.front().loot, "shipwreck_supply_chest");
         for (const sim::GeneratedChest& c : s.chests)
             sawCabin |= c.voxel.y > s.origin.y + 4;
+        if (i < 3 && sawCabin) {
+            const auto cab = generate(w.g, s.lo, s.hi, false);
+            u32 bells = 0, shelves = 0;
+            for (i32 y = s.lo.y; y <= s.hi.y; ++y)
+                for (i32 z = s.lo.z; z <= s.hi.z; ++z)
+                    for (i32 x = s.lo.x; x <= s.hi.x; ++x) {
+                        const world::BlockId b = blockIn(cab, ivec3(x, y, z));
+                        bells += b == w.game.block("bell") ? 1u : 0u;
+                        shelves += b == w.game.block("bookshelf") ? 1u : 0u;
+                    }
+            EXPECT_EQ(bells, 1u) << "the ship's bell on the quarterdeck";
+            EXPECT_EQ(shelves, 2u);
+        }
         if (i >= 3)
             continue; // stamping is checked on a few
         const auto chunks = generate(w.g, s.lo, s.hi, false);
@@ -243,6 +272,20 @@ TEST(StructurePass, ShipwrecksLieUnderwaterOnTheSeaFloor) {
                     planks += b == w.game.block("oak_planks") || b == w.game.block("pine_planks") ? 1u : 0u;
                 }
         EXPECT_GT(planks, 120u) << "a hull";
+        // Furnished: the crew quarters' door (both halves), barrels and a bunk.
+        std::map<std::string, u32> seen;
+        for (i32 y = s.lo.y; y <= s.hi.y; ++y)
+            for (i32 z = s.lo.z; z <= s.hi.z; ++z)
+                for (i32 x = s.lo.x; x <= s.hi.x; ++x) {
+                    const world::BlockId b = blockIn(chunks, ivec3(x, y, z));
+                    const world::BlockId fam = w.game.r.info(b).family;
+                    ++seen[w.game.r.info(fam).name];
+                }
+        EXPECT_GE(seen["ship_door"], 1u) << i;
+        EXPECT_EQ(seen["ship_door"], seen["ship_door_top"]) << i;
+        EXPECT_GE(seen["barrel"], 1u) << i;
+        EXPECT_GE(seen["bed_white"], 1u) << i;
+        EXPECT_GE(seen["lantern"], 1u) << i;
         // Whichever chunk comes first.
         const auto rev = generate(w.g, s.lo, s.hi, true);
         for (const auto& [k, chunk] : chunks)

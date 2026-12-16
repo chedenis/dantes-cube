@@ -45,7 +45,8 @@ struct GameBlocks {
     HellBlocks hell;                   // hell fortresses and the boss lair (newest: last)
     PlantBlocks plants;                // sugar cane, melons, pumpkins and their stems (newest: ids stay put)
     TradingBlocks trading;             // cartography table
-    DiscoveryBlocks discovery;         // discoverable areas (docs/discoveries.md; newest: last)
+    DiscoveryBlocks discovery;         // discoverable areas (docs/discoveries.md)
+    ShipwreckBlocks shipwreck;         // shipwreck doors (newest: last)
 };
 
 GameBlocks registerGameBlocks(world::BlockRegistry& registry);
