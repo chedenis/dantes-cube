@@ -76,6 +76,7 @@ add_executable(dc_tests
     potions_sim_test.cpp
     map_test.cpp
     playtest_fixes_test.cpp
+    blind_playtest_test.cpp
     server_thread_test.cpp
     ${PROJECT_SOURCE_DIR}/game/client/inventory_ui.cpp
     ${PROJECT_SOURCE_DIR}/game/client/recipe_book.cpp

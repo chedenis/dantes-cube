@@ -53,4 +53,22 @@ std::vector<SavedChest> decodeChests(std::string_view text, const items::ItemReg
 // mutual and a third chest in a row stays single.
 std::optional<ivec3> chestPartner(ivec3 voxel, const std::function<bool(ivec3)>& isChest);
 
+// Items lying on the ground, saved to <world>/dropped.dci so a save and
+// reload (or a crash after an autosave) doesn't lose a death pile:
+//
+//     dcdropped 1
+//     item 12.5 31.2 -4.5 4800 iron_sword 1 0 7 ench keen 3
+//
+// position, ticks left before it despawns, then the stack as a chest slot
+// (name count [instance wear [extras]]).
+struct SavedDropped {
+    vec3 position{0.0f};
+    u32 ticksLeft = 0;
+    items::ItemStack stack;
+};
+
+std::string encodeDropped(std::span<const SavedDropped> items, const items::ItemRegistry& registry);
+std::vector<SavedDropped> decodeDropped(std::string_view text, const items::ItemRegistry& registry,
+                                        std::vector<std::string>* warnings = nullptr);
+
 } // namespace dc::sim

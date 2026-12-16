@@ -1247,8 +1247,9 @@ ArchetypeDesc hollowKing() {
     a.wanderRadius = 6.0f;
     a.senseRadius = 48.0f;
     a.attackReach = 3.4f;
-    a.attackDamage = 9;
-    a.attackCooldown = 1.8f;
+    // Eased after the blind playtest (2026-12-16): 9 every 1.8 s beat full hellfire.
+    a.attackDamage = 7;
+    a.attackCooldown = 2.0f;
     a.attackKnockback = 9.0f;
     a.knockbackResistance = 0.95f;
     a.behaviours = weights({{Behaviour::Idle, 0.4f}, {Behaviour::Hunt, 2.0f}, {Behaviour::Attack, 2.5f}});

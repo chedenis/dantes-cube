@@ -132,4 +132,70 @@ std::optional<ivec3> chestPartner(ivec3 voxel, const std::function<bool(ivec3)>&
     return n;
 }
 
+std::string encodeDropped(std::span<const SavedDropped> dropped, const items::ItemRegistry& registry) {
+    std::string out = "dcdropped 1\n";
+    for (const SavedDropped& d : dropped) {
+        const items::ItemStack& s = d.stack;
+        if (s.empty() || !registry.valid(s.item))
+            continue;
+        out += std::format("item {:.3f} {:.3f} {:.3f} {} {} {}", d.position.x, d.position.y, d.position.z, d.ticksLeft,
+                           registry.info(s.item).name, s.count);
+        const std::string extras = items::encodeStackExtras(s);
+        if (s.instance != 0 || s.wear != 0 || !extras.empty())
+            out += std::format(" {} {}{}", s.instance, s.wear, extras);
+        out += "\n";
+    }
+    return out;
+}
+
+std::vector<SavedDropped> decodeDropped(std::string_view text, const items::ItemRegistry& registry,
+                                        std::vector<std::string>* warnings) {
+    std::vector<SavedDropped> out;
+    auto warn = [&](usize line, const std::string& msg) {
+        if (warnings)
+            warnings->push_back(std::format("line {}: {}", line, msg));
+    };
+    usize lineNo = 0;
+    while (!text.empty()) {
+        ++lineNo;
+        const usize nl = text.find('\n');
+        const std::string_view line = text.substr(0, nl);
+        text.remove_prefix(nl == std::string_view::npos ? text.size() : nl + 1);
+        const std::vector<std::string_view> w = words(line);
+        if (w.empty())
+            continue;
+        if (lineNo == 1) {
+            if (w.size() != 2 || w[0] != "dcdropped" || w[1] != "1") {
+                warn(lineNo, "not a dcdropped 1 file");
+                return out;
+            }
+            continue;
+        }
+        SavedDropped d;
+        u32 count = 0, instance = 0, wear = 0;
+        const bool extra = w.size() >= 9;
+        if (w[0] != "item" || (w.size() != 7 && !extra) || !parse(w[1], d.position.x) || !parse(w[2], d.position.y) ||
+            !parse(w[3], d.position.z) || !parse(w[4], d.ticksLeft) || !parse(w[6], count) || count == 0 ||
+            count > 0xFFFF || (extra && (!parse(w[7], instance) || !parse(w[8], wear) || wear > 0xFFFF))) {
+            warn(lineNo, "bad item line");
+            continue;
+        }
+        const std::optional<items::ItemId> item = registry.find(w[5]);
+        if (!item || *item == items::kNoItem) {
+            warn(lineNo, "unknown item '" + std::string(w[5]) + "'");
+            continue;
+        }
+        d.stack = items::ItemStack{*item, static_cast<u16>(count), instance, static_cast<u16>(wear)};
+        if (w.size() > 9) {
+            std::string rest;
+            for (usize k = 9; k < w.size(); ++k)
+                rest += " " + std::string(w[k]);
+            if (!items::decodeStackExtras(rest, d.stack))
+                warn(lineNo, "bad enchantments");
+        }
+        out.push_back(d);
+    }
+    return out;
+}
+
 } // namespace dc::sim

@@ -3589,6 +3589,12 @@ tags = trophy
 drop = ash 1-2
 drop = hellfire_shard 1 20%
 drop = iron_ingot 1-2 30%
+# Food in hell (blind playtest 2026-12-16: nothing down here was edible).
+# Knights carry rations; ember eels come out of the lava already seared.
+drop = bread 1-2 50%
+
+[loot ember_eel]
+drop = cooked_fish 1-2
 
 [loot hollow_king]
 drop = hollow_crown 1
@@ -3612,6 +3618,8 @@ drop = iron_ingot 2-6 50%
 drop = obsidian 2-6 30%
 drop = arrow 8-16 40%
 drop = glowberry 2-5 35%
+drop = bread 3-6 70%
+drop = steak 2-5 50%
 drop = garnet_chestplate 1 8%
 drop = garnet_sword 1 8%
 drop = hellfire_pickaxe 1 4%
@@ -3627,6 +3635,7 @@ drop = gold_ingot 2-6 55%
 drop = garnet 1-2 30%
 drop = brimstone 2-6 40%
 drop = arrow 6-12 40%
+drop = cooked_mutton 2-4 50%
 drop = garnet_helmet 1 6%
 drop = garnet_boots 1 6%
 

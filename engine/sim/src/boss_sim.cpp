@@ -14,6 +14,7 @@ namespace {
 constexpr f32 kPlayerHalfWidth = 0.3f;
 constexpr f32 kPlayerHeight = 1.8f;
 constexpr f32 kFireballRadius = 0.35f;
+constexpr f32 kCorridorReach = 14.0f; // metres past the hall's edge that still count as the fight
 
 } // namespace
 
@@ -251,8 +252,11 @@ void BossSim::tick(std::span<PlayerInfo> players, std::span<const creatures::Dea
     // Nobody in the arena for a while: back to sleep, healed.
     const PlayerInfo* target = nullptr;
     f32 best = 1e30f;
+    // The gate corridors (12 m past the wall) and the first metres of a dug
+    // tunnel count as the fight: standing there used to stop every attack and
+    // let him reset to full health after 30 s (playtest 2026-12-15).
     for (const PlayerInfo& p : players) {
-        if (!inArena(p, l.radius + 2.0f))
+        if (!inArena(p, l.radius + kCorridorReach))
             continue;
         const vec3 d = p.move.position - at;
         const f32 d2 = glm::dot(d, d);
