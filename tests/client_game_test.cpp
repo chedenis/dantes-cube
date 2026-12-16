@@ -8,6 +8,8 @@
 #include "dc/world/shapes.hpp"
 #include <gtest/gtest.h>
 
+#include <chrono>
+#include <thread>
 #include <unordered_map>
 
 #include "dc/client/client.hpp"
@@ -121,6 +123,18 @@ struct Game {
             v = frame();
         return v;
     }
+    // Runs frames until mesh jobs stop uploading (30 quiet frames in a row), so
+    // a test that reads meshes doesn't race the job threads under load.
+    void settleMeshes() {
+        u64 last = renderer.uploads;
+        int quiet = 0;
+        for (int i = 0; i < 3000 && quiet < 30; ++i) {
+            frame();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            quiet = renderer.uploads == last ? quiet + 1 : 0;
+            last = renderer.uploads;
+        }
+    }
     const sim::PlayerInfo& serverPlayer(usize i) const { return server->sim().players()[i]; }
     void press(u32 player, platform::Action a) {
         inputs[player].pressed.set(static_cast<usize>(a));
@@ -159,11 +173,13 @@ TEST(ClientGame, BreakAndPlaceShowTheSameFrameAndReachTheServer) {
     g.run(60);
     g.inputs[0].look = {0.0f, -1.2f}; // look down at the ground in front
     g.run(1);
+    g.settleMeshes(); // every chunk meshed: no job result can land after the click's mesh
     auto views = g.frame();
     ASSERT_TRUE(views[0].hasHighlight);
     const ivec3 target = views[0].highlightVoxel;
     EXPECT_EQ(target.y, -1);
     const world::ChunkCoord chunk = world::chunkOf(target);
+    ASSERT_TRUE(g.renderer.meshes.contains(chunk));
     const u32 quadsBefore = g.renderer.meshes.at(chunk);
 
     // Break: the chunk is re-meshed in the frame of the click.
