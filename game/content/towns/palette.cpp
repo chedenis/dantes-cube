@@ -88,7 +88,14 @@ TownPalette makeTownPalette(const BlockRegistry& reg, TownStyle style) {
     setAll(p, Role::CryptWall, R.pick({"mossy_stone_bricks", "stone_bricks", "mossy_cobblestone"}, cobble));
     setAll(p, Role::CryptFloor, R.pick({"flagstones", "cracked_stone_bricks", "cobblestone"}, stone));
     for (usize f = 0; f < 4; ++f)
+    {
         p.ids[static_cast<usize>(Role::Ladder)][f] = R.pick({(std::string("ladder") + kFacingSuffix[f]).c_str()}, world::kAir);
+        // Doors stand open so villagers come and go (an open door is not solid).
+        p.ids[static_cast<usize>(Role::Door)][f] =
+            R.pick({(std::string("oak_door_open") + kFacingSuffix[f]).c_str()}, world::kAir);
+        p.ids[static_cast<usize>(Role::DoorTop)][f] =
+            R.pick({(std::string("oak_door_open_top") + kFacingSuffix[f]).c_str()}, world::kAir);
+    }
     setStairs(p, R, Role::Stair, {"stone_bricks", "cobblestone", "stone"}, R.pick({"stone_bricks"}, cobble));
 
     switch (style) {

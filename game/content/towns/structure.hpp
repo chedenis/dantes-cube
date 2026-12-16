@@ -86,12 +86,15 @@ enum class Role : u8 {
     Bookshelf, // librarian
     BrewingStand, // alchemist
     CartographyTable, // cartographer
+    Door,      // oriented by the door's closed facing: an oak door's bottom half, left open
+    DoorTop,   // its top half
     Count
 };
 inline constexpr usize kRoleCount = static_cast<usize>(Role::Count);
 
 constexpr bool isOriented(Role r) {
-    return r == Role::RoofStair || r == Role::RoofAltStair || r == Role::Stair || r == Role::Ladder || r == Role::Bench;
+    return r == Role::RoofStair || r == Role::RoofAltStair || r == Role::Stair || r == Role::Ladder || r == Role::Bench ||
+           r == Role::Door || r == Role::DoorTop;
 }
 
 struct Cell {

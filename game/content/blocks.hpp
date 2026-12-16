@@ -46,7 +46,7 @@ struct GameBlocks {
     PlantBlocks plants;                // sugar cane, melons, pumpkins and their stems (newest: ids stay put)
     TradingBlocks trading;             // cartography table
     DiscoveryBlocks discovery;         // discoverable areas (docs/discoveries.md)
-    ShipwreckBlocks shipwreck;         // shipwreck doors (newest: last)
+    DoorBlocks doors;                  // doors that open and close (newest: last)
 };
 
 GameBlocks registerGameBlocks(world::BlockRegistry& registry);

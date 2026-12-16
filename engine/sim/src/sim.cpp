@@ -8,6 +8,7 @@
 
 #include "dc/sim/sim.hpp"
 #include "dc/world/day_cycle.hpp"
+#include "dc/world/doors.hpp"
 
 #include "dc/core/file.hpp"
 #include "dc/core/hash.hpp"
@@ -211,6 +212,7 @@ struct Sim::Impl {
     worldgen::Generator generator;
     FluidSim fluids;
     world::FluidBlocks fluidIds = world::findFluidBlocks(registry);
+    world::DoorTable doors{registry}; // dc/world/doors.hpp: use toggles, place and break take both halves
     std::vector<world::ChunkCoord> fluidScan; // loaded chunks waiting for FluidSim::onChunkLoaded
     // Growing blocks (saplings; SimConfig::growth): a timer per block, found
     // when placed or when a chunk loads (growScan), never saved.
@@ -880,6 +882,9 @@ struct Sim::Impl {
     }
     // Beds and buckets: Place with no block (see net::EditRequest).
     bool useBed(PlayerInfo& p, ivec3 bed);
+    bool useDoor(PlayerInfo& p, ivec3 at, net::BlockEdit& out);
+    // A door half changed at `at` (to `now`): its other half follows (sideEdits).
+    void setDoorPartner(const PlayerInfo& p, ivec3 at, world::BlockId was, world::BlockId now);
     bool useBucket(PlayerInfo& p, const net::EditRequest& e, net::BlockEdit& out);
     // Where a player whose bed is at `bed` gets up: a free spot beside it, else on top.
     std::optional<vec3> bedSpawn(ivec3 bed) const;
@@ -2179,6 +2184,7 @@ bool Sim::Impl::applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEd
                                            : world::kAir;
         world.setBlock(e.target, remains);
         out = {e.target, remains, p.id};
+        setDoorPartner(p, e.target, targetBlock, world::kAir); // the other half goes too, dropping nothing
         tracker->blockBroken(p, targetBlock);
         dropFurnace(e.target);
         dropBrewing(e.target);
@@ -2222,7 +2228,9 @@ bool Sim::Impl::applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEd
     } else if (e.kind == net::EditKind::Place) {
         if (!isAxisNormal(e.normal) || targetBlock == world::kAir)
             return false;
-        // Use, not place: lie down in a bed, scoop or pour with a bucket.
+        // Use, not place: open or close a door, lie down in a bed, scoop or pour with a bucket.
+        if (e.block == world::kAir && doors.isDoor(targetBlock))
+            return useDoor(p, e.target, out);
         if (content && e.block == world::kAir) {
             if (content->isBed(targetBlock))
                 return useBed(p, e.target);
@@ -2257,9 +2265,24 @@ bool Sim::Impl::applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEd
         if (!world.hasChunk(world::chunkOf(at)) || (there != world::kAir && !world::isPureFluid(registry.info(there))))
             return false;
         // Stairs, slabs and ladders: the orientation comes from the player's view and the clicked face.
-        const world::BlockId placed = world::placementVariant(registry, e.block, yaw.contains(p.id) ? yaw.at(p.id) : 0.0f, e.normal);
+        // A door turns by the view alone, whatever face was clicked, and needs room for its top half.
+        const bool door = doors.isDoor(e.block);
+        const world::BlockId placed = world::placementVariant(registry, e.block, yaw.contains(p.id) ? yaw.at(p.id) : 0.0f,
+                                                              door ? ivec3(0, 1, 0) : e.normal);
         if (placed == world::kInvalidBlock)
             return false;
+        if (door) {
+            const ivec3 above = at + ivec3(0, 1, 0);
+            if (!world.hasChunk(world::chunkOf(above)) || !world.hasChunk(world::chunkOf(at - ivec3(0, 1, 0))) ||
+                !registry.isSolid(world.getBlock(at - ivec3(0, 1, 0))))
+                return false;
+            const world::BlockId up = world.getBlock(above);
+            if (up != world::kAir && !world::isPureFluid(registry.info(up)))
+                return false;
+            for (const PlayerInfo& other : players)
+                if (world::overlapsVoxel(world::playerBounds(other.move), above))
+                    return false;
+        }
         // Crops go on farmland only (GrowthRules::canStay).
         if (config->growth && !config->growth->canStay([this](ivec3 q) { return blockAt(q); }, at, placed))
             return false;
@@ -2269,6 +2292,14 @@ bool Sim::Impl::applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEd
                     return false;
         world.setBlock(at, placed);
         out = {at, placed, p.id};
+        if (door) { // the top half above
+            const ivec3 above = at + ivec3(0, 1, 0);
+            const world::BlockId top = doors.partner(placed);
+            world.setBlock(above, top);
+            sideEdits.push_back({above, top, p.id});
+            editedChunks.insert(world::chunkOf(above));
+            fluids.onBlockChanged(world, above, tick);
+        }
         tracker->blockPlaced(p, placed);
         if (content && p.mode != world::GameMode::Creative) { // creative places without spending
             p.inventory.takeOne(p.selectedSlot);
@@ -2292,6 +2323,42 @@ bool Sim::Impl::useBed(PlayerInfo& p, ivec3 bed) {
     if (p.sleeping)
         p.stats.add("sleep");
     return false;
+}
+
+// Using either half of a door opens or closes both. A door does not close
+// on a player standing in its doorway.
+bool Sim::Impl::useDoor(PlayerInfo& p, ivec3 at, net::BlockEdit& out) {
+    const world::BlockId was = world.getBlock(at);
+    const std::optional<world::DoorPart> part = doors.part(was);
+    if (!part)
+        return false;
+    if (part->open) {
+        const ivec3 other = at + ivec3(0, doors.partnerDy(was), 0);
+        for (const PlayerInfo& q : players)
+            if (q.mode != world::GameMode::Spectator && (world::overlapsVoxel(world::playerBounds(q.move), at) ||
+                                                         world::overlapsVoxel(world::playerBounds(q.move), other)))
+                return false;
+    }
+    const world::BlockId now = doors.toggled(was);
+    world.setBlock(at, now);
+    out = {at, now, p.id};
+    setDoorPartner(p, at, was, now);
+    MiningState& m = mining[p.id];
+    m.swings = static_cast<u8>((m.swings + 1) & net::kAnimSwingMask);
+    return true;
+}
+
+void Sim::Impl::setDoorPartner(const PlayerInfo& p, ivec3 at, world::BlockId was, world::BlockId now) {
+    if (!doors.isDoor(was))
+        return;
+    const ivec3 other = at + ivec3(0, doors.partnerDy(was), 0);
+    if (!world.hasChunk(world::chunkOf(other)) || world.getBlock(other) != doors.partner(was))
+        return; // a lone half (cut in two by something else): leave it be
+    const world::BlockId b = now == world::kAir ? world::kAir : doors.partner(now);
+    world.setBlock(other, b);
+    sideEdits.push_back({other, b, p.id});
+    editedChunks.insert(world::chunkOf(other));
+    fluids.onBlockChanged(world, other, tick);
 }
 
 std::optional<vec3> Sim::Impl::bedSpawn(ivec3 bed) const {
@@ -3304,7 +3371,7 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
             // A crop on broken farmland pops off, sugar cane whose water was filled in too.
             s.breakUnsupportedAround(edit.voxel, r.edits);
         }
-        if (!s.sideEdits.empty()) { // bone meal
+        if (!s.sideEdits.empty()) { // bone meal, a door's other half
             r.edits.insert(r.edits.end(), s.sideEdits.begin(), s.sideEdits.end());
             s.sideEdits.clear();
         }
