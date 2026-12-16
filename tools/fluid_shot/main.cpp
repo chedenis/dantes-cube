@@ -166,7 +166,7 @@ bool findFeature(const worldgen::Generator& g, const world::BlockRegistry& reg, 
                                 if (get(l) != x.water || get(l + ivec3(0, 1, 0)) != world::kAir)
                                     continue;
                                 for (const ivec3 d : {ivec3(1, 0, 0), ivec3(-1, 0, 0), ivec3(0, 0, 1), ivec3(0, 0, -1)})
-                                    if (get(l + d) == world::kAir && reg.info(get(l + d - ivec3(0, 1, 0))).opaque) {
+                                    if (get(l + d) == world::kAir) {
                                         found = cc.origin() + l;
                                         DC_LOG_INFO("water edge at {},{},{} toward {},{}", found.x, found.y, found.z, d.x, d.z);
                                         return true;

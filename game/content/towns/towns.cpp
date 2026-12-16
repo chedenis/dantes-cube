@@ -622,7 +622,10 @@ struct Dense {
     void set(ivec3 l, BlockId id) { v[world::localIndex(l)] = id; }
 };
 
-void stampTown(const Town& t, world::ChunkCoord coord, Dense chunk) {
+// `sea`/`water`: open space at or below sea level holds water (as in
+// generation), so terraforming that lowers a column under the sea floods it
+// instead of leaving a dry pit with the sea standing a block above its grass.
+void stampTown(const Town& t, world::ChunkCoord coord, Dense chunk, i32 sea, BlockId water) {
     const ivec3 o = coord.origin();
     const ivec3 C = t.info.centre;
     const TownPalette& pal = *t.palette;
@@ -652,6 +655,9 @@ void stampTown(const Town& t, world::ChunkCoord coord, Dense chunk) {
             case Ground::GatePillar: top = pal.get(Role::Foundation); break;
             default: break;
             }
+            const bool flooded = water != world::kAir && target < sea;
+            if (flooded && top == grass)
+                top = soil; // no grass under the sea
             // Fill under the new surface (plugging shallow caves), clear above it.
             const i32 fillFrom = std::min(terrain, target) - 3;
             // Clear well above both the old and the new ground, so trees and
@@ -666,7 +672,7 @@ void stampTown(const Town& t, world::ChunkCoord coord, Dense chunk) {
                 } else if (y == target) {
                     chunk.set(l, top);
                 } else {
-                    chunk.set(l, world::kAir);
+                    chunk.set(l, flooded && y <= sea ? water : world::kAir);
                 }
             }
             if (t.ground[i] == Ground::Wall || t.ground[i] == Ground::GatePillar) {
@@ -739,7 +745,7 @@ void TownPass::apply(const worldgen::Generator& g, world::ChunkCoord coord, worl
                 chunk.copyTo(dense);
                 copied = true;
             }
-            stampTown(*t, coord, Dense{dense});
+            stampTown(*t, coord, Dense{dense}, GP.seaLevel, g.worldgenBlocks().water);
         }
     if (copied)
         chunk.copyFrom(dense);
