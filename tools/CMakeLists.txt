@@ -41,6 +41,16 @@ target_include_directories(dc_fluid_shot PRIVATE
 add_dependencies(dc_fluid_shot block_textures)
 set_target_properties(dc_fluid_shot PROPERTIES FOLDER "tools")
 
+# Circuit viewer: circuit scenes on a grass stage, run through the server's
+# CircuitSim and rendered offscreen to PNG sequences.
+dc_add_executable(dc_circuit_shot
+    SOURCES circuit_shot/main.cpp
+    DEPS core world meshing net sim render game_content)
+target_include_directories(dc_circuit_shot PRIVATE
+    ${PROJECT_SOURCE_DIR}/engine/render/src ${PROJECT_SOURCE_DIR}/engine/sim/src ${PROJECT_SOURCE_DIR}/game/content)
+add_dependencies(dc_circuit_shot block_textures)
+set_target_properties(dc_circuit_shot PROPERTIES FOLDER "tools")
+
 # Creature gallery: every creature model on a grass stage, rendered offscreen to PNGs.
 dc_add_executable(creature_gallery
     SOURCES creature_gallery/main.cpp
