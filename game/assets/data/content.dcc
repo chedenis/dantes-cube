@@ -2268,7 +2268,8 @@ drop = raw_beef 1-3
 # chest (54 slots). Breaking one spills what it holds.
 [storage]
 chests = chest
-barrels = barrel
+# Hoppers (docs/circuits.md) open like a barrel but hold 5 slots.
+barrels = barrel hopper
 
 # Using a bed (right click / RT, any item in hand) lies down and makes it the
 # player's spawn point.
@@ -3997,3 +3998,74 @@ drop = azurite 4-10 40%
 drop = garnet 1-2 20%
 drop = enchanted_book 1 25%
 drop = night_vision_potion 1 15%
+
+# ---------------------------------------------------------------------------
+# Circuits (docs/circuits.md): wire, switches, the logic block, lamps, pistons
+# and hoppers. Power is plain on/off; every "_on", facing and extended part is
+# in its block's family, so it breaks into the plain item.
+# ---------------------------------------------------------------------------
+
+[recipe wire]
+in = brimstone_dust
+out = 4 wire
+
+[recipe lever]
+in = stick, cobblestone
+out = lever
+
+[recipe button]
+in = stone
+out = button
+
+[recipe pressure_plate]
+in = 2 stone
+out = pressure_plate
+
+[recipe power_block]
+in = 9 brimstone_dust
+out = power_block
+station = workbench
+
+[recipe brimstone_dust_from_power_block]
+in = power_block
+out = 9 brimstone_dust
+
+[recipe logic_block]
+in = 3 stone, 2 brimstone_dust, copper_ingot
+out = 2 logic_block
+station = workbench
+
+[recipe lamp]
+in = 4 glass, 4 brimstone_dust, copper_ingot
+out = lamp
+station = workbench
+
+[recipe piston]
+in = 3 oak_planks, 4 cobblestone, iron_ingot, brimstone_dust
+out = piston
+station = workbench
+
+# Sticky pistons: bone glue (bone meal) on the face.
+[recipe sticky_piston]
+in = piston, 2 bone_meal
+out = sticky_piston
+station = workbench
+
+[recipe hopper]
+in = 5 iron_ingot, chest
+out = hopper
+station = workbench
+
+# Piston heads only exist while a piston is pushed out; breaking one gives
+# nothing (the piston itself pulls back and is the item).
+[unobtainable]
+blocks = piston_head sticky_piston_head
+
+[drop piston_head]
+item = none
+[drop sticky_piston_head]
+item = none
+
+[mining pickaxe]
+wood = power_block piston sticky_piston piston_head sticky_piston_head hopper
+hand = logic_block button pressure_plate lever lamp

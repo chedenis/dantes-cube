@@ -1,6 +1,7 @@
 #pragma once
 // Game block content: the core set plus game-specific blocks.
 #include "dc/world/block.hpp"
+#include "dc/world/circuits.hpp"
 #include "dc/worldgen/generator.hpp"
 #include "biome_blocks.hpp"
 #include "brewing_blocks.hpp"
@@ -46,7 +47,8 @@ struct GameBlocks {
     PlantBlocks plants;                // sugar cane, melons, pumpkins and their stems (newest: ids stay put)
     TradingBlocks trading;             // cartography table
     DiscoveryBlocks discovery;         // discoverable areas (docs/discoveries.md)
-    DoorBlocks doors;                  // doors that open and close (newest: last)
+    DoorBlocks doors;                  // doors that open and close
+    world::CircuitBlocks circuits;     // wires, switches, logic block, lamps, pistons, hoppers (newest: last)
 };
 
 GameBlocks registerGameBlocks(world::BlockRegistry& registry);

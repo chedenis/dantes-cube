@@ -11,6 +11,7 @@ add_executable(dc_benchmarks
     client_bench.cpp
     block_effects_bench.cpp
     fluid_bench.cpp
+    circuits_bench.cpp
     creatures_bench.cpp
     avatar_bench.cpp
     light_bench.cpp

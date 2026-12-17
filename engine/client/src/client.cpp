@@ -18,6 +18,7 @@
 #include "dc/client/client.hpp"
 
 #include "dc/world/day_cycle.hpp"
+#include "dc/world/circuits.hpp"
 #include "dc/world/doors.hpp"
 #include "dc/world/fluid.hpp"
 
@@ -172,6 +173,7 @@ struct Client::Impl {
     std::vector<world::BlockId> hotbar; // placeable blocks, registry order
     world::BlockId waterSource = world::kInvalidBlock; // what a broken waterlogged plant leaves
     world::DoorTable doors;                            // right-click opens and closes them
+    world::CircuitTable circuits;                      // levers, buttons and logic blocks react to right-click
     std::vector<PredictedEdit> predicted;
     std::vector<render::View> views;
     std::vector<net::TransportEvent> events;
@@ -376,8 +378,12 @@ struct Client::Impl {
     void handleSurvivalClicks(LocalPlayer& p);
     bool useSign(LocalPlayer& p, const world::RayHit& hit);
     bool useDoor(LocalPlayer& p, const world::RayHit& hit);
-    // Stairs, slabs and ladders turn by the view and the clicked face; doors by the view alone.
+    bool useCircuit(LocalPlayer& p, const world::RayHit& hit);
+    // Stairs, slabs and ladders turn by the view and the clicked face; doors by
+    // the view alone; circuit blocks by the view's yaw and pitch (docs/circuits.md).
     world::BlockId placeVariant(const LocalPlayer& p, world::BlockId held, const world::RayHit& hit) const {
+        if (circuits.isCircuit(held) && circuits.kind(held) != world::CircuitKind::Door)
+            return world::circuitPlacement(circuits, held, p.camera.yaw, p.camera.pitch, hit.normal);
         return world::placementVariant(*deps.registry, held, p.camera.yaw,
                                        doors.isDoor(held) ? ivec3(0, 1, 0) : hit.normal);
     }
@@ -690,6 +696,35 @@ bool Client::Impl::useDoor(LocalPlayer& p, const world::RayHit& hit) {
     return true;
 }
 
+// Place on a lever, button or logic block (not crouching) throws the lever,
+// presses the button or switches the logic block to its next mode. The
+// clicked block changes at once; the server sends what its power does.
+bool Client::Impl::useCircuit(LocalPlayer& p, const world::RayHit& hit) {
+    if (p.input.isDown(platform::Action::Crouch) || !circuits.isCircuit(hit.id))
+        return false;
+    world::CircuitPart part = circuits.part(hit.id);
+    world::BlockId now = world::kInvalidBlock;
+    if (part.kind == world::CircuitKind::Lever)
+        now = circuits.withOn(hit.id, !part.on);
+    else if (part.kind == world::CircuitKind::Button && !part.on)
+        now = circuits.withOn(hit.id, true);
+    else if (part.kind == world::CircuitKind::Logic) {
+        part.op = world::nextLogicOp(part.op);
+        part.on = false;
+        now = circuits.find(part);
+    }
+    if (now == world::kInvalidBlock)
+        return false;
+    p.edits.push_back({net::EditKind::Place, hit.block, hit.normal, world::kAir});
+    predicted.push_back({p.id, hit.block, hit.id, now, 0, 0});
+    world::World& w = world.world();
+    w.setBlock(hit.block, now);
+    mesher->voxelEdited(hit.block);
+    sounds.blockEvent(SoundKind::BlockPlace, hit.block, now, localOf(p));
+    swings.start(p.id, true);
+    return true;
+}
+
 // Place on a sign (not crouching) opens its editor instead of placing against it.
 bool Client::Impl::useSign(LocalPlayer& p, const world::RayHit& hit) {
     if (p.input.isDown(platform::Action::Crouch) || hit.id >= deps.registry->size() ||
@@ -748,7 +783,7 @@ void Client::Impl::handleClicks(LocalPlayer& p) {
         breakLocal = localOf(p);
         effects.blockBroken(reg, hit.block, hit.id, true);
         breakLocal = kNoLocalPlayer;
-    } else if (in.wasPressed(platform::Action::Place) && (useSign(p, hit) || useDoor(p, hit))) {
+    } else if (in.wasPressed(platform::Action::Place) && (useSign(p, hit) || useDoor(p, hit) || useCircuit(p, hit))) {
         return;
     } else if ((in.wasPressed(platform::Action::Place) || placeRepeats(p)) && !hotbar.empty()) {
         p.placeHeld = true;
@@ -791,6 +826,12 @@ bool Client::Impl::placeBlocked(ivec3 at, world::BlockId block) const {
         const ivec3 below = at - ivec3(0, 1, 0);
         if (!w.hasChunk(world::chunkOf(below)) || !deps.registry->isSolid(w.getBlock(below)) ||
             placeBlocked(at + ivec3(0, 1, 0), doors.partner(block)))
+            return true;
+    }
+    // Wires, levers, buttons and plates lie on a solid block (as on the server).
+    if (world::circuitNeedsFloor(circuits.kind(block))) {
+        const ivec3 below = at - ivec3(0, 1, 0);
+        if (!w.hasChunk(world::chunkOf(below)) || !deps.registry->isSolid(w.getBlock(below)))
             return true;
     }
     // Blocks go into air or displace water / lava, as on the server.
@@ -966,7 +1007,7 @@ void Client::Impl::handleSurvivalClicks(LocalPlayer& p) {
         breakLocal = localOf(p);
         effects.blockBroken(*deps.registry, hit.block, hit.id, true);
         breakLocal = kNoLocalPlayer;
-    } else if (in.wasPressed(platform::Action::Place) && (useSign(p, hit) || useDoor(p, hit))) {
+    } else if (in.wasPressed(platform::Action::Place) && (useSign(p, hit) || useDoor(p, hit) || useCircuit(p, hit))) {
         return;
     } else if (in.wasPressed(platform::Action::Place)) {
         // Raw food goes onto a campfire (the server cooks it and pops it off).
@@ -1156,6 +1197,7 @@ Client::Client(ClientDeps deps, const ClientConfig& config)
     }
     s.waterSource = world::findFluidBlocks(*s.deps.registry).water.source;
     s.doors = world::DoorTable(*s.deps.registry);
+    s.circuits = world::CircuitTable(*s.deps.registry);
     s.effects.setBreakListener([&s](const BreakEvent& e) {
         s.sounds.blockEvent(SoundKind::BlockBreak, e.voxel, e.block, e.local ? s.breakLocal : kNoLocalPlayer);
     });

@@ -13,6 +13,7 @@
 #include "dc/client/client.hpp"
 #include "dc/items/armor.hpp"
 #include "dc/items/inventory.hpp"
+#include "dc/world/shapes.hpp"
 
 namespace dc::game {
 namespace {
@@ -437,9 +438,9 @@ struct IconBox {
     vec3 lo, hi;
 };
 
-std::vector<IconBox> blockIconBoxes(world::BlockShape shape) {
+std::vector<IconBox> blockIconBoxes(const world::BlockInfo& info) {
     using S = world::BlockShape;
-    switch (shape) {
+    switch (info.shape) {
     case S::Slab: return {{vec3(0.0f), vec3(1.0f, 0.5f, 1.0f)}};
     // The step at the back (the item variant ascends north), like the world.
     case S::Stairs: return {{vec3(0.0f), vec3(1.0f, 0.5f, 1.0f)}, {vec3(0.0f, 0.5f, 0.0f), vec3(1.0f, 1.0f, 0.5f)}};
@@ -452,6 +453,23 @@ std::vector<IconBox> blockIconBoxes(world::BlockShape shape) {
         return {{vec3(0.4375f, 0.0f, 0.4375f), vec3(0.5625f, 0.5f, 0.5625f)},
                 {vec3(0.0f, 0.4375f, 0.4375f), vec3(1.0f, 0.9375f, 0.5625f)}};
     case S::Carpet: return {{vec3(0.0f), vec3(1.0f, 0.125f, 1.0f)}};
+    // Circuit blocks (docs/circuits.md) show their own shape; a wire as a cross.
+    case S::Wire:
+    case S::Lever:
+    case S::Button:
+    case S::Plate:
+    case S::LogicAnd:
+    case S::LogicOr:
+    case S::LogicNot:
+    case S::PistonBase:
+    case S::PistonHead:
+    case S::Hopper: {
+        const world::ShapeBoxes sb = world::shapeBoxes(info, info.shape == S::Wire ? u8{15} : u8{0});
+        std::vector<IconBox> out;
+        for (u32 i = 0; i < sb.count; ++i)
+            out.push_back({sb.boxes[i].min, sb.boxes[i].max});
+        return out;
+    }
     default: return {{vec3(0.0f), vec3(1.0f)}};
     }
 }
@@ -478,7 +496,7 @@ void appendBlockIcon(std::vector<UiQuad>& out, const world::BlockRegistry& regis
     // east (right) faces show. Shapes are boxes drawn back to front.
     const f32 w = size * 0.4330127f, q4 = size * 0.25f;
     auto P = [&](f32 x, f32 y, f32 z) { return c + vec2((x - z) * w, (x + z - 2.0f * y) * q4); };
-    for (const IconBox& b : blockIconBoxes(shape)) {
+    for (const IconBox& b : blockIconBoxes(registry.info(block))) {
         const vec3 l = b.lo, h = b.hi;
         struct FaceQuad {
             world::Face face;

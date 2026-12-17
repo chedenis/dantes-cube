@@ -41,6 +41,7 @@
 #include "dc/core/profile.hpp"
 #include "fluid_mesher.hpp"
 #include "dc/world/light.hpp"
+#include "dc/world/circuits.hpp"
 #include "dc/world/shapes.hpp"
 
 #if defined(_MSC_VER) && !defined(__clang__)
@@ -506,6 +507,19 @@ struct ShapedVoxel {
     std::array<std::array<u8, 6>, world::kMaxShapeBoxes> box; // lo xyz, hi xyz in eighths of this voxel
 };
 
+// Circuit lookups for wire links, built once per registry and thread.
+const world::CircuitTable& circuitTableFor(const world::BlockRegistry& reg) {
+    thread_local const world::BlockRegistry* cached = nullptr;
+    thread_local usize cachedSize = 0;
+    thread_local world::CircuitTable table;
+    if (cached != &reg || cachedSize != reg.size()) {
+        table = world::CircuitTable(reg);
+        cached = &reg;
+        cachedSize = reg.size();
+    }
+    return table;
+}
+
 void gatherShaped(const Context& cx, const ShapedRows& shaped, std::vector<ShapedVoxel>& out) {
     const auto& n = cx.n;
     const auto& reg = cx.registry;
@@ -529,7 +543,12 @@ void gatherShaped(const Context& cx, const ShapedRows& shaped, std::vector<Shape
                     v.tex[f] = cx.faceTex[std::min<u32>(id, cx.maxId) * world::kFaceCount + f];
                 if (!v.cross) {
                     u8 links = 0;
-                    if (info.shape == world::BlockShape::Fence)
+                    if (info.shape == world::BlockShape::Wire) {
+                        const world::CircuitTable& table = circuitTableFor(reg);
+                        links = world::wireLinks(table, [&](i32 dx, i32 dy, i32 dz) {
+                            return n.at(x + dx, y + dy, z + dz);
+                        });
+                    } else if (info.shape == world::BlockShape::Fence)
                         links = static_cast<u8>((world::fenceLinksTo(reg, n.at(x + 1, y, z)) ? world::kLinkPosX : 0) |
                                                 (world::fenceLinksTo(reg, n.at(x - 1, y, z)) ? world::kLinkNegX : 0) |
                                                 (world::fenceLinksTo(reg, n.at(x, y, z + 1)) ? world::kLinkPosZ : 0) |

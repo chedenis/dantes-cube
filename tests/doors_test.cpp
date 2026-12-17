@@ -124,7 +124,7 @@ TEST(Doors, LaddersAndOtherBlocksAreNotDoors) {
 TEST(Doors, OakDoorIsCraftedFromPlanksAndRegisteredLast) {
     Game g;
     ASSERT_NE(g.b.doors.oak, world::kInvalidBlock);
-    EXPECT_EQ(static_cast<usize>(g.b.doors.oak) + 16, g.r.size()) << "newest blocks go last";
+    EXPECT_EQ(static_cast<usize>(g.b.doors.oak) + 16, g.b.circuits.wire) << "newer blocks go after it";
     const items::ItemId door = g.item("oak_door");
     ASSERT_NE(door, items::kNoItem);
     EXPECT_EQ(g.content->items.info(door).block, g.b.doors.oak);

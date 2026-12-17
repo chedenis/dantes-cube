@@ -3,6 +3,7 @@
 dc_add_module(sim
     SOURCES
         src/sim.cpp
+        src/circuit_sim.cpp
         src/fluid_sim.cpp
         src/chunk_loader.cpp
         src/chests.cpp

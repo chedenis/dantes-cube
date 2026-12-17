@@ -26,6 +26,7 @@
 #include "alchemy.hpp"
 #include "builtin_commands.hpp"
 #include "chests.hpp"
+#include "circuit_sim.hpp"
 #include "structure_sim.hpp"
 #include "boss_sim.hpp"
 #include "combat.hpp"
@@ -213,6 +214,7 @@ struct Sim::Impl {
     FluidSim fluids;
     world::FluidBlocks fluidIds = world::findFluidBlocks(registry);
     world::DoorTable doors{registry}; // dc/world/doors.hpp: use toggles, place and break take both halves
+    CircuitSim circuits{registry};    // wires, logic blocks, lamps, pistons, hoppers (docs/circuits.md)
     std::vector<world::ChunkCoord> fluidScan; // loaded chunks waiting for FluidSim::onChunkLoaded
     // Growing blocks (saplings; SimConfig::growth): a timer per block, found
     // when placed or when a chunk loads (growScan), never saved.
@@ -793,6 +795,23 @@ struct Sim::Impl {
     }
     void dropChest(ivec3 voxel);
     void sweepChests();
+    // Circuits and hoppers (docs/circuits.md).
+    std::vector<world::Aabb> circuitBodies; // scratch: what stands on pressure plates
+    bool hopperAt(ivec3 v) const {
+        return world.hasChunk(world::chunkOf(v)) &&
+               circuits.table().kind(world.getBlock(v)) == world::CircuitKind::Hopper;
+    }
+    // Slots a storage block holds: 5 for a hopper, 27 for a chest or barrel.
+    u32 storageSlots(ivec3 v) const { return hopperAt(v) ? world::kHopperSlots : kChestSlots; }
+    bool circuitImmovable(ivec3 v, world::BlockId b) const;
+    void circuitBreak(ivec3 v, world::BlockId b, std::vector<net::BlockEdit>& edits);
+    void circuitDoor(ivec3 bottom, bool open, std::vector<net::BlockEdit>& edits);
+    void circuitPush(std::span<const ivec3> cells, ivec3 dir);
+    void stepCircuits(std::vector<net::BlockEdit>& edits);
+    // Moves one item from `from` (slots [0, fromCount)) into the container at `to`; false if nothing moved.
+    bool hopperGive(ChestSlots& from, u32 fromCount, ivec3 to, bool fromAbove);
+    bool hopperTake(ivec3 v, ChestSlots& into);
+    void stepHoppers();
     // A container slot (net::kContainerSlotBase + i) or an inventory slot.
     // Stations (enchanting table, anvil, grindstone, smithing table): what
     // kind the open block is, None for furnaces and anything else.
@@ -1057,6 +1076,7 @@ void Sim::Impl::breakUnsupported(ivec3 v, std::vector<net::BlockEdit>& edits) {
         edits.push_back({v, world::kAir, net::kInvalidPlayer});
         editedChunks.insert(world::chunkOf(v));
         fluids.onBlockChanged(world, v, tick);
+        circuits.onBlockChanged(v);
         if (const items::Content* content = config->content.get()) {
             const u64 seed = mix64(config->seed.value ^ mix64(static_cast<u64>(tick) ^
                                                               (static_cast<u64>(static_cast<u32>(v.x)) << 1) ^
@@ -1172,6 +1192,7 @@ void Sim::Impl::stepGrowth(std::vector<net::BlockEdit>& edits) {
             edits.push_back({v, b, net::kInvalidPlayer});
             editedChunks.insert(world::chunkOf(v));
             fluids.onBlockChanged(world, v, tick);
+            circuits.onBlockChanged(v);
             next.emplace_back(v, b);
         }
         if (at(g.voxel) == g.block) { // grew something beside it and stays (a ripe stem's fruit, sugar cane)
@@ -1413,7 +1434,7 @@ std::optional<Sim::Impl::SlotRef> Sim::Impl::slotRef(PlayerInfo& p, u32 slot) {
     if (isStorageAt(p.container)) {
         const std::vector<ivec3> halves = storageHalves(p.container);
         const u32 half = index / kChestSlots;
-        if (half >= halves.size())
+        if (half >= halves.size() || index % kChestSlots >= storageSlots(halves[half]))
             return std::nullopt;
         return SlotRef{nullptr, nullptr, &chests[halves[half]], index % kChestSlots, false};
     }
@@ -1607,6 +1628,248 @@ void Sim::Impl::sweepChests() {
         dropChest(v);
     for (const ivec3& v : forget)
         chests.erase(v);
+}
+
+// ---- Circuits and hoppers (docs/circuits.md) ----------------------------------
+
+namespace {
+
+constexpr u32 kHopperIntervalTicks = 8; // one item in and one out every 8 ticks (3.75 a second)
+
+bool sameKind(const items::ItemStack& a, const items::ItemStack& b) {
+    return a.item == b.item && a.instance == 0 && b.instance == 0 && a.wear == b.wear && a.enchants == b.enchants &&
+           a.repairCost == b.repairCost;
+}
+
+// Puts one of `one` (count 1) into the first slot of `slots` that takes it.
+template <class Slots> bool insertOne(const items::Content& content, Slots& slots, u32 count, const items::ItemStack& one) {
+    const u16 max = std::max<u16>(1, content.items.maxStack(one.item));
+    for (u32 i = 0; i < count; ++i)
+        if (!slots[i].empty() && sameKind(slots[i], one) && slots[i].count < max) {
+            ++slots[i].count;
+            return true;
+        }
+    for (u32 i = 0; i < count; ++i)
+        if (slots[i].empty()) {
+            slots[i] = one;
+            slots[i].count = 1;
+            return true;
+        }
+    return false;
+}
+
+} // namespace
+
+// Containers, signs, beds, spawners and other blocks that hold more than their id stay put.
+bool Sim::Impl::circuitImmovable(ivec3 v, world::BlockId b) const {
+    if (chests.contains(v) || furnaces.contains(v) || brewing.contains(v) || campfires.contains(v))
+        return true;
+    const world::BlockInfo& info = registry.info(b);
+    if (world::isSign(info) || info.name.starts_with("spawner_"))
+        return true;
+    if (const items::Content* c = config->content.get())
+        return c->isStorage(b) || c->isFurnace(b) || c->isBrewingStand(b) || c->isCampfire(b) || c->isBed(b) ||
+               c->isEnchantingTable(b) || c->isAnvil(b) || c->isGrindstone(b) || c->isSmithingTable(b);
+    return false;
+}
+
+// A block crushed by a piston or left without its floor breaks and drops its item.
+void Sim::Impl::circuitBreak(ivec3 v, world::BlockId b, std::vector<net::BlockEdit>& edits) {
+    const world::BlockId remains =
+        registry.info(b).fluid == world::Fluid::Water && fluidIds.valid() ? fluidIds.water.source : world::kAir;
+    world.setBlock(v, remains);
+    edits.push_back({v, remains, net::kInvalidPlayer});
+    editedChunks.insert(world::chunkOf(v));
+    fluids.onBlockChanged(world, v, tick);
+    circuits.onBlockChanged(v);
+    if (doors.isDoor(b)) { // the other half goes too
+        const ivec3 other = v + ivec3(0, doors.partnerDy(b), 0);
+        if (world.hasChunk(world::chunkOf(other)) && world.getBlock(other) == doors.partner(b)) {
+            world.setBlock(other, world::kAir);
+            edits.push_back({other, world::kAir, net::kInvalidPlayer});
+            editedChunks.insert(world::chunkOf(other));
+            circuits.onBlockChanged(other);
+        }
+    }
+    if (const items::Content* content = config->content.get(); content && config->rules.doTileDrops) {
+        const u64 seed = mix64(config->seed.value ^ mix64(static_cast<u64>(tick) ^ 0xC12Cull ^
+                                                          (static_cast<u64>(static_cast<u32>(v.x)) << 1) ^
+                                                          (static_cast<u64>(static_cast<u32>(v.y)) << 22) ^
+                                                          (static_cast<u64>(static_cast<u32>(v.z)) << 43)));
+        const std::vector<items::ItemStack> drops = items::harvestDrops(*content, b, {}, seed);
+        for (usize i = 0; i < drops.size(); ++i)
+            spawnDropped(vec3(v) + vec3(0.5f, 0.3f, 0.5f), breakPopVelocity(v, static_cast<u32>(i)), drops[i],
+                         kBreakPickupDelaySeconds);
+    }
+}
+
+// Power opens or closes a whole door.
+void Sim::Impl::circuitDoor(ivec3 bottom, bool open, std::vector<net::BlockEdit>& edits) {
+    if (!world.hasChunk(world::chunkOf(bottom)))
+        return;
+    const world::BlockId b = world.getBlock(bottom);
+    const std::optional<world::DoorPart> part = doors.part(b);
+    if (!part || part->top || part->open == open)
+        return;
+    const world::BlockId now = doors.variant(part->door, part->facing, false, open);
+    world.setBlock(bottom, now);
+    edits.push_back({bottom, now, net::kInvalidPlayer});
+    editedChunks.insert(world::chunkOf(bottom));
+    const ivec3 above = bottom + ivec3(0, 1, 0);
+    if (world.hasChunk(world::chunkOf(above)) && world.getBlock(above) == doors.partner(b)) {
+        const world::BlockId top = doors.partner(now);
+        world.setBlock(above, top);
+        edits.push_back({above, top, net::kInvalidPlayer});
+        editedChunks.insert(world::chunkOf(above));
+    }
+}
+
+// Players in the cells a piston just filled ride along one block.
+void Sim::Impl::circuitPush(std::span<const ivec3> cells, ivec3 dir) {
+    for (PlayerInfo& p : players) {
+        if (p.mode == world::GameMode::Spectator)
+            continue;
+        const world::Aabb box = world::playerBounds(p.move);
+        const bool hit = std::any_of(cells.begin(), cells.end(), [&](ivec3 c) { return world::overlapsVoxel(box, c); });
+        if (!hit)
+            continue;
+        p.move.position += vec3(dir);
+        if (dir.y > 0) {
+            p.move.velocity.y = std::max(p.move.velocity.y, 0.0f);
+            p.move.onGround = true;
+            fallPeak.erase(p.id);
+        }
+    }
+}
+
+void Sim::Impl::stepCircuits(std::vector<net::BlockEdit>& edits) {
+    if (!circuits.enabled())
+        return;
+    circuitBodies.clear();
+    if (circuits.wantsBodies()) {
+        for (const PlayerInfo& p : players)
+            if (p.mode != world::GameMode::Spectator)
+                circuitBodies.push_back(world::playerBounds(p.move));
+        creatureScratch.clear();
+        creatureSystem->appendStates(creatureScratch);
+        for (const net::EntityState& e : creatureScratch)
+            circuitBodies.push_back({e.position - vec3(0.3f, 0.0f, 0.3f), e.position + vec3(0.3f, 0.9f, 0.3f)});
+        for (const Dropped& d : dropped)
+            circuitBodies.push_back(
+                {d.item.position - vec3(0.125f, 0.0f, 0.125f), d.item.position + vec3(0.125f, 0.25f, 0.125f)});
+    }
+    CircuitHooks hooks;
+    hooks.immovable = [this](ivec3 v, world::BlockId b) { return circuitImmovable(v, b); };
+    hooks.breakBlock = [this, &edits](ivec3 v, world::BlockId b) { circuitBreak(v, b, edits); };
+    hooks.setDoor = [this, &edits](ivec3 v, bool open) { circuitDoor(v, open, edits); };
+    hooks.pushBodies = [this](std::span<const ivec3> cells, ivec3 dir) { circuitPush(cells, dir); };
+    const usize first = edits.size();
+    circuits.step(world, tick, circuitBodies, hooks, edits);
+    for (usize i = first; i < edits.size(); ++i) {
+        editedChunks.insert(world::chunkOf(edits[i].voxel));
+        fluids.onBlockChanged(world, edits[i].voxel, tick);
+    }
+}
+
+bool Sim::Impl::hopperGive(ChestSlots& from, u32 fromCount, ivec3 to, bool fromAbove) {
+    const items::Content& content = *config->content;
+    if (!world.hasChunk(world::chunkOf(to)))
+        return false;
+    const world::BlockId tb = world.getBlock(to);
+    for (u32 i = 0; i < fromCount; ++i) {
+        if (from[i].empty())
+            continue;
+        items::ItemStack one = from[i];
+        one.count = 1;
+        bool moved = false;
+        if (content.isStorage(tb)) {
+            ChestSlots& target = chests[to];
+            moved = insertOne(content, target, storageSlots(to), one);
+        } else if (content.isFurnace(tb)) {
+            items::FurnaceState& f = furnaces[to];
+            const u32 slot = fromAbove ? items::kFurnaceInput : items::kFurnaceFuel;
+            if (items::furnaceAccepts(content, slot, one)) {
+                std::array<items::ItemStack, 1> single{f.slots[slot]};
+                moved = insertOne(content, single, 1, one);
+                if (moved)
+                    f.slots[slot] = single[0];
+            }
+        } else {
+            return false;
+        }
+        if (moved) {
+            if (--from[i].count == 0)
+                from[i] = {};
+            return true;
+        }
+    }
+    return false;
+}
+
+bool Sim::Impl::hopperTake(ivec3 v, ChestSlots& into) {
+    const items::Content& content = *config->content;
+    const ivec3 above = v + ivec3(0, 1, 0);
+    if (!world.hasChunk(world::chunkOf(above)))
+        return false;
+    const world::BlockId ab = world.getBlock(above);
+    if (content.isStorage(ab)) {
+        auto it = chests.find(above);
+        if (it == chests.end())
+            return false;
+        return hopperGive(it->second, storageSlots(above), v, true);
+    }
+    if (content.isFurnace(ab)) {
+        auto it = furnaces.find(above);
+        if (it == furnaces.end() || it->second.slots[items::kFurnaceOutput].empty())
+            return false;
+        items::ItemStack& out = it->second.slots[items::kFurnaceOutput];
+        items::ItemStack one = out;
+        one.count = 1;
+        if (!insertOne(content, into, world::kHopperSlots, one))
+            return false;
+        if (--out.count == 0)
+            out = {};
+        return true;
+    }
+    if (registry.isSolid(ab))
+        return false;
+    // Items lying in the bowl or on top of it fall in, a whole stack at a time.
+    const vec3 lo = vec3(v), hi = vec3(v) + vec3(1.0f, 2.0f, 1.0f);
+    for (auto it = dropped.begin(); it != dropped.end(); ++it) {
+        const vec3 q = it->item.position;
+        if (q.x < lo.x || q.y < lo.y + 0.5f || q.z < lo.z || q.x >= hi.x || q.y >= hi.y || q.z >= hi.z || it->pickableAt > tick)
+            continue;
+        items::ItemStack& st = it->item.stack;
+        bool any = false;
+        while (st.count > 0) {
+            items::ItemStack one = st;
+            one.count = 1;
+            if (!insertOne(content, into, world::kHopperSlots, one))
+                break;
+            --st.count;
+            any = true;
+        }
+        if (st.count == 0) {
+            pendingDespawn.push_back(it->item.entity);
+            dropped.erase(it);
+        }
+        return any;
+    }
+    return false;
+}
+
+void Sim::Impl::stepHoppers() {
+    if (!config->content || !circuits.enabled() || tick % kHopperIntervalTicks != 0)
+        return;
+    const std::vector<ivec3> all(circuits.hoppers().begin(), circuits.hoppers().end());
+    for (const ivec3& v : all) {
+        if (circuits.hopperLocked(v) || !hopperAt(v))
+            continue;
+        const world::CircuitPart& hp = circuits.table().part(world.getBlock(v));
+        ChestSlots& mine = chests[v];
+        hopperGive(mine, world::kHopperSlots, v + world::pointOffset(hp.facing, hp.pitch), hp.pitch < 0);
+        hopperTake(v, chests[v]);
+    }
 }
 
 void Sim::Impl::tickFurnaces(f32 dt) {
@@ -1886,8 +2149,9 @@ void Sim::Impl::containerUpdates(std::vector<net::ContainerSnapshot>& out) {
             snap.voxel = p.container;
             for (const ivec3& half : storageHalves(p.container)) {
                 const ChestSlots& slots = chests[half]; // made on open; a new partner chest starts empty
-                for (const items::ItemStack& st : slots)
-                    snap.slots.push_back(slotStateOf(st));
+                const u32 n = storageSlots(half);      // a hopper shows its 5
+                for (u32 i = 0; i < n; ++i)
+                    snap.slots.push_back(slotStateOf(slots[i]));
             }
         } else if (p.containerOpen && snap.kind == net::ContainerKind::None) {
             const items::FurnaceState& f = furnaces.at(p.container);
@@ -2239,6 +2503,18 @@ bool Sim::Impl::applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEd
         // Use, not place: open or close a door, lie down in a bed, scoop or pour with a bucket.
         if (e.block == world::kAir && doors.isDoor(targetBlock))
             return useDoor(p, e.target, out);
+        // Throw a lever, press a button, switch a logic block's mode.
+        if (e.block == world::kAir && circuits.enabled()) {
+            if (const world::BlockId used = circuits.used(targetBlock); used != world::kInvalidBlock) {
+                world.setBlock(e.target, used);
+                out = {e.target, used, p.id};
+                editedChunks.insert(world::chunkOf(e.target));
+                circuits.onBlockChanged(e.target);
+                MiningState& m = mining[p.id];
+                m.swings = static_cast<u8>((m.swings + 1) & net::kAnimSwingMask);
+                return true;
+            }
+        }
         if (content && e.block == world::kAir) {
             if (content->isBed(targetBlock))
                 return useBed(p, e.target);
@@ -2275,9 +2551,17 @@ bool Sim::Impl::applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEd
         // Stairs, slabs and ladders: the orientation comes from the player's view and the clicked face.
         // A door turns by the view alone, whatever face was clicked, and needs room for its top half.
         const bool door = doors.isDoor(e.block);
-        const world::BlockId placed = world::placementVariant(registry, e.block, yaw.contains(p.id) ? yaw.at(p.id) : 0.0f,
-                                                              door ? ivec3(0, 1, 0) : e.normal);
+        const f32 placeYaw = yaw.contains(p.id) ? yaw.at(p.id) : 0.0f;
+        const world::CircuitTable& circuitIds = circuits.table();
+        const world::BlockId placed =
+            circuitIds.isCircuit(e.block) && circuitIds.kind(e.block) != world::CircuitKind::Door
+                ? world::circuitPlacement(circuitIds, e.block, placeYaw, p.pitch, e.normal)
+                : world::placementVariant(registry, e.block, placeYaw, door ? ivec3(0, 1, 0) : e.normal);
         if (placed == world::kInvalidBlock)
+            return false;
+        // Wires, levers, buttons and plates lie on a solid block.
+        if (world::circuitNeedsFloor(circuitIds.kind(placed)) &&
+            (!world.hasChunk(world::chunkOf(at - ivec3(0, 1, 0))) || !registry.isSolid(world.getBlock(at - ivec3(0, 1, 0)))))
             return false;
         if (door) {
             const ivec3 above = at + ivec3(0, 1, 0);
@@ -2317,6 +2601,7 @@ bool Sim::Impl::applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEd
             sideEdits.push_back({above, top, p.id});
             editedChunks.insert(world::chunkOf(above));
             fluids.onBlockChanged(world, above, tick);
+            circuits.onBlockChanged(above);
         }
         tracker->blockPlaced(p, placed);
         if (content && p.mode != world::GameMode::Creative) { // creative places without spending
@@ -2329,6 +2614,7 @@ bool Sim::Impl::applyEdit(PlayerInfo& p, const net::EditRequest& e, net::BlockEd
     }
     editedChunks.insert(world::chunkOf(out.voxel));
     fluids.onBlockChanged(world, out.voxel, tick);
+    circuits.onBlockChanged(out.voxel);
     return true;
 }
 
@@ -2393,6 +2679,7 @@ void Sim::Impl::setDoorPartner(const PlayerInfo& p, ivec3 at, world::BlockId was
     sideEdits.push_back({other, b, p.id});
     editedChunks.insert(world::chunkOf(other));
     fluids.onBlockChanged(world, other, tick);
+    circuits.onBlockChanged(other);
 }
 
 std::optional<vec3> Sim::Impl::bedSpawn(ivec3 bed) const {
@@ -2574,6 +2861,7 @@ bool Sim::Impl::applyBoneMeal(PlayerInfo& p, const net::EditRequest& e) {
         sideEdits.push_back({v, b, p.id});
         editedChunks.insert(world::chunkOf(v));
         fluids.onBlockChanged(world, v, tick);
+        circuits.onBlockChanged(v);
         startGrowing(v, b);
     }
     p.inventory.takeOne(p.selectedSlot);
@@ -2603,6 +2891,7 @@ bool Sim::Impl::applyTill(PlayerInfo& p, const net::EditRequest& e, net::BlockEd
     m.swings = static_cast<u8>((m.swings + 1) & net::kAnimSwingMask);
     editedChunks.insert(world::chunkOf(out.voxel));
     fluids.onBlockChanged(world, out.voxel, tick);
+    circuits.onBlockChanged(out.voxel);
     return true;
 }
 
@@ -2715,6 +3004,7 @@ void Sim::Impl::addStreamedChunk(world::ChunkCoord c, world::ChunkData data, boo
         addGeneratedChests(c);
     }
     structures->onChunkLoaded(c);
+    circuits.onChunkLoaded(world, c);
     fluidScan.push_back(c);
     if (!growable.empty()) // saplings and crops players planted, sugar cane the world grew
         growScan.push_back(c);
@@ -2822,6 +3112,7 @@ void Sim::Impl::unloadFarChunks(i32 radius) {
     for (const world::ChunkCoord& c : drop) {
         std::optional<world::ChunkData> data = world.removeChunk(c);
         fluids.onChunkUnloaded(c);
+        circuits.onChunkUnloaded(c);
         structures->onChunkUnloaded(c);
         std::erase(fluidScan, c);
         std::erase(growScan, c);
@@ -3484,6 +3775,9 @@ TickResult Sim::tick(std::span<const net::PlayerCommand> commands) {
             s.breakUnsupportedAround(r.edits[i].voxel, r.edits);
     }
     s.dropStaleSigns(std::span(r.edits).subspan(firstFluidEdit));
+    // Circuits: switches, logic blocks, wires and what they power; then hoppers.
+    s.stepCircuits(r.edits);
+    s.stepHoppers();
     // Grass regrowth: due soil first, then every change this tick (its own
     // included, so grass spreads on from where it just grew).
     s.stepSoil(r.edits);

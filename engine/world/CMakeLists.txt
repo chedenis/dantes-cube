@@ -14,6 +14,7 @@ dc_add_module(world
         src/day_cycle.cpp
         src/map.cpp
         src/rules.cpp
+        src/circuits.cpp
         src/doors.cpp
     DEPS
         core
