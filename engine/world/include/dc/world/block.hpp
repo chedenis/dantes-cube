@@ -36,6 +36,18 @@ enum class BlockShape : u8 {
     Sign,     // standing: a board on a post; the text faces `facing`
     WallSign, // a board hung on the wall behind it, like a ladder; the text faces `facing`
     Carpet,   // a 1/8 m layer on the floor; walked over, no orientation
+    // Circuits (dc/world/circuits.hpp). For Lever, Button and Plate, `top`
+    // means switched on / pressed.
+    Wire,       // flat strips on the floor joining neighbours (links: WireLink bits); no collision
+    Lever,      // floor lever; the handle leans toward `facing` when on
+    Button,     // small floor button; lower when pressed
+    Plate,      // pressure plate: a thin slab inset from the voxel edges; walked over
+    LogicAnd,   // logic block, AND mode: a flat-backed "D" body pointing its output at `facing`
+    LogicOr,    // logic block, OR mode: a notched-back, pointed body
+    LogicNot,   // logic block, NOT mode: a triangle with a round tip
+    PistonBase, // extended piston: the base with its front quarter open toward `facing` / `pitch`
+    PistonHead, // piston head: a plate on a rod, pushed out of the base toward `facing` / `pitch`
+    Hopper,     // a funnel: wide bowl on top, spout down (pitch -1) or toward `facing`
 };
 
 // Horizontal orientation. Stairs ascend toward `facing`; a ladder's or a
@@ -66,6 +78,9 @@ struct BlockDesc {
     BlockShape shape = BlockShape::Cube;
     Facing facing = Facing::North;
     bool top = false;       // slabs and stairs: upper half / upside down
+    // Six-way blocks (pistons, hoppers): +1 points up, -1 points down, 0 points
+    // along `facing`.
+    i8 pitch = 0;
     bool climbable = false; // ladders: players inside the voxel climb instead of falling
     bool cutout = false;    // texture alpha < 0.5 is a hole (plants, ladders, leaves)
     // Name of the block this one is an orientation variant of (the item players
@@ -93,6 +108,7 @@ struct BlockInfo {
     BlockShape shape = BlockShape::Cube;
     Facing facing = Facing::North;
     bool top = false;
+    i8 pitch = 0;
     bool climbable = false;
     bool cutout = false;
     BlockId family = kAir; // own id unless this is an orientation variant

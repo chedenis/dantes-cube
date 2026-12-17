@@ -31,11 +31,15 @@ struct ShapeBoxes {
 
 // Fence rail bits: which horizontal neighbours a fence joins.
 enum FenceLink : u8 { kLinkPosX = 1, kLinkNegX = 2, kLinkPosZ = 4, kLinkNegZ = 8 };
+// Wires use the FenceLink bits for strips along the floor toward a side, plus
+// these for a strip climbing the wall on that side (to a wire one block up).
+// dc/world/circuits.hpp computes them (wireLinks).
+enum WireLink : u8 { kWireUpPosX = 16, kWireUpNegX = 32, kWireUpPosZ = 64, kWireUpNegZ = 128 };
 
 // Render boxes of a block (collision = false) or its collision boxes (at most
 // 5, see VoxelCollision). Cube = the unit box, Cross = none. `links` only
 // matters for fences, whose collision rails are full height so players cannot
-// squeeze between posts.
+// squeeze between posts, and wires (FenceLink | WireLink bits).
 ShapeBoxes shapeBoxes(const BlockInfo& info, u8 links = 0, bool collision = false);
 
 // True if a fence next to `neighbor` draws a rail to it (fences and solid cubes).

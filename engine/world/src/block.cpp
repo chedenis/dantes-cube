@@ -44,6 +44,7 @@ BlockId BlockRegistry::add(const BlockDesc& desc) {
     info.shape = desc.shape;
     info.facing = desc.facing;
     info.top = desc.top;
+    info.pitch = desc.pitch;
     info.climbable = desc.climbable;
     info.cutout = desc.cutout;
     info.family = family;

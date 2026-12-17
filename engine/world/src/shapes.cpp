@@ -114,6 +114,18 @@ ShapeBoxes shapeBoxes(const BlockInfo& info, u8 links, bool collision) {
     case BlockShape::Carpet:
         push(out, {0, 0, 0, 8, 1, 8});
         break;
+    // Circuit shapes (dc/world/circuits.hpp): their boxes land with the circuits implementation.
+    case BlockShape::Wire:
+    case BlockShape::Lever:
+    case BlockShape::Button:
+    case BlockShape::Plate:
+    case BlockShape::LogicAnd:
+    case BlockShape::LogicOr:
+    case BlockShape::LogicNot:
+    case BlockShape::PistonBase:
+    case BlockShape::PistonHead:
+    case BlockShape::Hopper:
+        break; // TODO(circuits)
     }
     return out;
 }
